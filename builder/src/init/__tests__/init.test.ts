@@ -113,7 +113,7 @@ const typeCheck = (folder: string): { status: number | null; stdout: string } =>
                 return [`@francisdesjardins/bead/${name.slice(2)}`, [from(join(RUNTIME, path))]];
               })
           ),
-          ws: [from(join(RUNTIME, 'node_modules', '@types', 'ws', 'index.d.mts'))],
+          ws: [from(join(BUILDER, 'node_modules', '@types', 'ws', 'index.d.mts'))],
           '@bufbuild/protobuf': [
             from(
               join(BUILDER, 'node_modules', '@bufbuild', 'protobuf', 'dist', 'esm', 'index.d.ts')

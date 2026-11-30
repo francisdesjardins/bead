@@ -14,7 +14,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's `typescript-7` alias's range. */
   typescript: '^7.0.2',
   /** The side's devDependency `@types/node`. */
-  nodeTypes: '^24.19.2',
+  nodeTypes: '^24.19.4',
   /** The side's peer `@bufbuild/protobuf`, for a `proto` binding. */
   protobuf: '^2.17.0',
   /** The side's peer `ws`, for a WebSocket server or client. */

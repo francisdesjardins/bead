@@ -133,6 +133,8 @@ ENV PATH=${PATH}:/busybox
 RUN ["node", "-e", "if (process.version !== `v${process.env.NODE_VERSION}`) { console.error(`the image's Node is ${process.version}, not v${process.env.NODE_VERSION}`); process.exit(1); }"]
 WORKDIR /opt/bead
 COPY spec/ spec/
+# hello's contract, which init's tests bring into a service of their own
+COPY examples/hello/proto/ examples/hello/proto/
 COPY implementations/typescript/package.json implementations/typescript/tsconfig.base.json implementations/typescript/.oxlintrc.base.json implementations/typescript/
 COPY implementations/typescript/tools/playwright-base.mjs implementations/typescript/tools/
 COPY implementations/typescript/interop/generated/ implementations/typescript/interop/generated/
