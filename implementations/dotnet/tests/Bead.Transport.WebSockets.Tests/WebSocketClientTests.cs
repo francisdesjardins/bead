@@ -89,7 +89,12 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         public static async Task<EnvelopePeer> Start()
         {
             var peer = new EnvelopePeer();
-            peer._transport.Connection += (handle) => { peer._handle = handle; };
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            peer._transport.Connection += (handle) =>
+            {
+                peer._handle = handle;
+                connected.TrySetResult();
+            };
             peer._transport.Message += (message, _) =>
             {
                 peer._received.Writer.TryWrite(EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server })!);
@@ -98,6 +103,8 @@ public sealed class WebSocketClientTests : IAsyncLifetime
             {
                 var bound = await peer._transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
                 await peer.Client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = bound.Port, CancellationToken = Cancelled });
+                // ! the client's upgrade can finish before the server gives this peer its handle
+                await connected.Task.WaitAsync(Patience, Cancelled);
                 return peer;
             }
             catch
