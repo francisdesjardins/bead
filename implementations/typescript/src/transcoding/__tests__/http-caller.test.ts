@@ -836,8 +836,8 @@ test('wraps malformed JSON UTF-8 base64 and event framing as an undecodable payl
       fetch: stubOf(body, { fragmented: true }),
     });
     await expect(async () => {
-      for await (const event of caller.subscribe(mapped, {})) {
-        void event;
+      for await (const _event of caller.subscribe(mapped, {})) {
+        // * consume the stream until it rejects
       }
     }).rejects.toMatchObject({ code: ProtocolCode.PAYLOAD_UNDECODABLE, origin: 'local' });
   }
@@ -855,8 +855,8 @@ test('wraps malformed JSON UTF-8 base64 and event framing as an undecodable payl
     const waiting =
       type === 'text/event-stream'
         ? (async () => {
-            for await (const event of client.subscribeWatch({})) {
-              void event;
+            for await (const _event of client.subscribeWatch({})) {
+              // * consume the stream until it rejects
             }
           })()
         : client.json(null);
@@ -1789,8 +1789,8 @@ test('frames events across chunks by any line end and refuses a line of no UTF-8
       },
     });
     await expect(async () => {
-      for await (const event of caller.subscribe(route, {})) {
-        void event;
+      for await (const _event of caller.subscribe(route, {})) {
+        // * consume the stream until it rejects
       }
     }).rejects.toMatchObject({ detail });
   }

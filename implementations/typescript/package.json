@@ -225,13 +225,13 @@
     "prepack": "node ../../tools/pack-typescript.mjs"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@bufbuild/buf": "1.75.0",
     "@bufbuild/protobuf": "2.17.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@playwright/test": "1.65.1",
     "@sinonjs/fake-timers": "15.5.0",
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.4",
     "@types/ws": "^8.18.2",
     "c8": "12.0.0",
     "esbuild": "0.28.2",

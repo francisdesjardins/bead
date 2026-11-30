@@ -121,7 +121,7 @@ export interface IMascotOptions {
   readonly sections?: string;
   /** The text's column: the mascot stands beside it, where the page leaves room. */
   readonly content?: string;
-  /** What may widen past the column, which the mascot slides clear of. */
+  /** What may widen past the column, whose span hides the mascot where it would cover its place. */
   readonly avoid?: string;
   /** The page's fixed bar, under which it stands beside the column. */
   readonly dock?: string;

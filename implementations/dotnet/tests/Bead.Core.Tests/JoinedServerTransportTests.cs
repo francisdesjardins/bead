@@ -331,6 +331,32 @@ public sealed class JoinedServerTransportTests
         Assert.StartsWith("a join takes one transport at least", RefusalOf([]), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Keeps_the_clock_its_first_transport_named_as_it_was_joined()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var other = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var reads = 0;
+        var first = new PairedTransport(new SerialScheduler())
+        {
+            ReadClock = () =>
+            {
+                reads++;
+
+                return reads == 1 ? clock : other;
+            },
+        };
+        var second = new PairedTransport(new SerialScheduler()) { Kind = TransportTypes.Http, Clock = clock };
+        await using var joined = new JoinedServerTransport([first, second]);
+
+        Assert.Equal(1, reads);
+        Assert.Same(clock, joined.Clock);
+        Assert.Same(clock, joined.Clock);
+        Assert.Equal(1, reads);
+        Assert.Same(other, first.Clock);
+        Assert.Equal(2, reads);
+    }
+
     // spec 15.14
     [Fact]
     public async Task Joins_two_transports_given_no_clock_on_the_platform_s()
@@ -536,6 +562,7 @@ public sealed class JoinedServerTransportTests
     private sealed class PairedTransport : IServerTransport
     {
         private readonly SerialScheduler _scheduler;
+        private readonly TimeProvider _clock = TimeProvider.System;
 
         public PairedTransport(SerialScheduler scheduler)
         {
@@ -569,7 +596,19 @@ public sealed class JoinedServerTransportTests
 
         public Func<Task>? Stopping { get; init; }
 
-        public TimeProvider Clock { get; init; } = TimeProvider.System;
+        public Func<TimeProvider>? ReadClock { get; init; }
+
+        public TimeProvider Clock
+        {
+            get
+            {
+                return ReadClock?.Invoke() ?? _clock;
+            }
+            init
+            {
+                _clock = value;
+            }
+        }
 
         public bool IsSecured { get; init; } = true;
 

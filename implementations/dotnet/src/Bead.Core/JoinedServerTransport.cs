@@ -23,6 +23,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     private const string TypePrefix = "type=";
 
     private readonly IReadOnlyList<IServerTransport> _transports;
+    private readonly TimeProvider _clock;
     // each transport by the type its handles begin with
     private readonly FrozenDictionary<string, IServerTransport> _byType;
     // how its events are told: what a listener throws is reported through Error, with its connection
@@ -97,6 +98,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
             throw new ArgumentException("a join's transports run on one clock", nameof(transports));
         }
 
+        _clock = clocks[0];
         _transports = [.. transports];
         _byType = byType.ToFrozenDictionary(StringComparer.Ordinal);
         _namesProcedures = _transports.Any((transport) =>
@@ -190,7 +192,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     {
         get
         {
-            return _transports[0].Clock;
+            return _clock;
         }
     }
 
