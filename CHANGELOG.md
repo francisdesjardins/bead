@@ -25,7 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
   empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
   each under its language's gates, then runs each client against each server, on Linux, on Windows
-  and on Node 24.9. The rows are a 2-way covering set, which `tools/check-init.mjs --rows` holds.
+  and on Node 24.9: on init's own contract, the client sends `Echo` the text `bead`, and checks it
+  comes back. The rows are a 2-way covering set, which `tools/check-init.mjs --rows` holds.
   beadc's image job inits a project through each wrapper, with no network.
 
 ### Changed

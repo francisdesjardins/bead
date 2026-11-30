@@ -430,10 +430,16 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '    let options = RequestOptions::default();',
             ...service.calls.flatMap((procedure) => {
               const name = snakeIdentifierOf(procedure.procedureName);
+              // * init's own contract's Echo is sent the text `bead`, so its answer shows the text
+              // crossed both ways; every other its request's default
+              const request =
+                project.own && procedure.procedureName === 'echo'
+                  ? 'String::from("bead")'
+                  : 'Default::default()';
 
               return [
                 '',
-                `    match ${toSnakeCase(service.name)}.request().${name}.call(Default::default(), &options) {`,
+                `    match ${toSnakeCase(service.name)}.request().${name}.call(${request}, &options) {`,
                 '        Ok(answer) => match answer.await {',
                 `            Ok(value) => println!("${procedure.procedureName}: ${shownOf(procedure.result)}"),`,
                 `            Err(error) => println!("${procedure.procedureName}: {error}"),`,

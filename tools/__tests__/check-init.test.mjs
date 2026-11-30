@@ -164,13 +164,17 @@ describe('the rows', () => {
 // ── What a run shows ──────────────────────────────────────────────────────────
 
 describe('what a run shows', () => {
-  test('on A, Echo answers its request’s text, the empty text, and a failure is no answer', () => {
-    assert.ok(showsAll('webSocket listens at 127.0.0.1:8411\necho: \n', answersOf(rowOf(1))));
-    assert.ok(showsAll('webSocket listens at 127.0.0.1:8411\r\necho: \r\n', answersOf(rowOf(2))));
+  test('on A, Echo answers the text bead its client sends, the whole line, and a failure is no answer', () => {
+    const answers = answersOf(rowOf(1));
+
+    assert.ok(showsAll('webSocket listens at 127.0.0.1:8411\necho: bead\n', answers));
     assert.ok(
-      !showsAll('echo: server protocol failure 64 PROCEDURE_FAILED\n', answersOf(rowOf(1)))
+      showsAll('webSocket listens at 127.0.0.1:8411\r\necho: bead\r\n', answersOf(rowOf(2)))
     );
-    assert.ok(!showsAll('webSocket listens at 127.0.0.1:8411\n', answersOf(rowOf(1))));
+    assert.ok(!showsAll('echo: \n', answers));
+    assert.ok(!showsAll('echo: beads\n', answers));
+    assert.ok(!showsAll('echo: server protocol failure 64 PROCEDURE_FAILED\n', answers));
+    assert.ok(!showsAll('webSocket listens at 127.0.0.1:8411\n', answers));
     assert.deepEqual(reportsOf(rowOf(1)), []);
   });
 

@@ -96,6 +96,13 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       }
     }
   };
+  // what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer
+  // shows the text crossed both ways; every other its request's default
+  const requestOf = (procedure: IProcedureEntry): string => {
+    return project.own && procedure.procedureName === 'echo'
+      ? '"bead"'
+      : defaultOf(procedure.request);
+  };
   const failureOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
     return procedure.failures.length === 0
       ? 'NoFailure'
@@ -445,7 +452,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               return [
                 '        try',
                 '        {',
-                `            var answer = await ${key}.${rpc}(${defaultOf(procedure.request)})();`,
+                `            var answer = await ${key}.${rpc}(${requestOf(procedure)})();`,
                 '',
                 `            Say($"${procedure.procedureName}: {answer}");`,
                 '        }',

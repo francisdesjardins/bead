@@ -67,6 +67,12 @@ const defaultOf = (binding: IBinding): string => {
   }
 };
 
+// what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer shows
+// the text crossed both ways; every other its request's default
+const requestOf = (procedure: IProcedureEntry, own: boolean): string => {
+  return own && procedure.procedureName === 'echo' ? "'bead'" : defaultOf(procedure.request);
+};
+
 // the generated module of `service`, from a file `depth` folders under `src/`
 const moduleOf = (
   service: IPlannedService,
@@ -401,7 +407,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ...service.calls.flatMap((procedure) => {
               return [
                 '  try {',
-                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${defaultOf(procedure.request)})())}\`);`,
+                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)})())}\`);`,
                 '  } catch (error) {',
                 `    say(\`${procedure.procedureName}: \${failureOf(error)}\`);`,
                 '  }',

@@ -285,6 +285,15 @@ test("writes each resolver failing until it is written, but its own contract's E
     );
     expect(echo?.[1], language).not.toContain('TODO: answer echo');
 
+    // * its calls send Echo the text bead, which its answer shows crossed both ways
+    const calls = [...files].find(([path]) => {
+      return /(?:^|\/)calls\.(?:ts|rs)$|^Calls\.cs$/u.test(path);
+    });
+
+    expect(calls?.[1], language).toMatch(
+      /\.echo\('bead'\)|\.Echo\("bead"\)|String::from\("bead"\)/u
+    );
+
     const hello = helloService(`hello-${language}`);
 
     expect(

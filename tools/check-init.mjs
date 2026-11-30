@@ -194,14 +194,14 @@ export const rowProblemsOf = (input) => {
 
 // ── What a run shows ───────────────────────────────────────────────────────────
 
-// the lines a client writes, each matched whole: on A, Echo answering its request's text, its
-// default the empty text; on B, sayHello failing as a resolver not written yet does, and countDown
+// the lines a client writes, each matched whole: on A, Echo answering the text bead its client
+// sends it, so the text crossed both ways; on B, sayHello failing as a resolver not written yet does, and countDown
 // refused by the hook not written yet, where the client calls it
 // TODO: what a server of a subset answers for a procedure outside it (spec 9.11), with the rows of
 // steps 5 and 6
 export const answersOf = (client) => {
   if (client.contract === 'A') {
-    return [/^echo: $/u];
+    return [/^echo: bead$/u];
   }
 
   return [
