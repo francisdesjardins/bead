@@ -72,6 +72,13 @@ const hexOf = (bytes: Uint8Array): string => {
   }).join('');
 };
 
+/** The first name `names` gives a second time, if any. */
+const twiceOf = (names: readonly string[]): string | undefined => {
+  return names.find((name, index) => {
+    return names.indexOf(name) !== index;
+  });
+};
+
 /**
  * What each name served takes (spec 9.11), checked as the transport is built (9.12): a name it does
  * not serve, or an address out of 16.2's ranges, is a {@link ProgrammerError}.
@@ -172,6 +179,13 @@ export const createBrokerTransportServer = (
     throw new ProgrammerError(
       "a broker's server transport serves one name at least, each a token of base64url's alphabet, 1 to 64 characters"
     );
+  }
+
+  // * a name given twice, refused once its names are tokens, before any is reserved (spec 15.16)
+  const twice = twiceOf(names);
+
+  if (twice !== undefined) {
+    throw new ProgrammerError(`the name ${twice} is given twice`);
   }
 
   if (group && port.adapter.capabilities.groups !== true) {

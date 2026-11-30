@@ -631,6 +631,34 @@ async fn refuses_a_server_transport_a_name_another_of_its_server_transports_serv
 }
 
 #[tokio::test]
+async fn refuses_a_server_transport_whose_names_give_one_name_twice() {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+
+    assert_eq!(
+        participant
+            .server(&BrokerTransportServerOptions::new([
+                "echo", "other", "echo"
+            ]))
+            .expect_err("refused")
+            .message(),
+        "the name echo is given twice",
+        "refused"
+    );
+
+    // * the one refused reserved nothing
+    assert!(
+        participant
+            .server(&BrokerTransportServerOptions::new(["echo"]))
+            .is_ok(),
+        "its names free"
+    );
+}
+
+#[tokio::test]
 async fn closes_each_connection_bound_to_the_incarnation_a_gone_names_and_none_bound_to_another() {
     let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
     let _first = pair.connect().await;

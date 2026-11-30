@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A broker's server transport refuses a name its names give twice, as it refuses a name another
+  server transport of its participant serves (spec 15.16).
 - The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
   once all were asked; its addresses nest under `server`.
 - `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It

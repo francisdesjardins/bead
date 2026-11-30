@@ -1293,6 +1293,19 @@ test.describe('broker participant', () => {
     expect(participant.transportServer({ names: ['other'] })).toBeDefined();
   });
 
+  test('refuses a server transport whose names give one name twice (spec 15.16)', () => {
+    const participant = createBrokerParticipant({
+      adapter: createMemoryBroker().adapter({ id: 'server' }),
+    });
+
+    expect(() => {
+      return participant.transportServer({ names: ['echo', 'other', 'echo'] });
+    }).toThrow(new ProgrammerError('the name echo is given twice'));
+
+    // * the one refused reserved nothing
+    expect(participant.transportServer({ names: ['echo'] })).toBeDefined();
+  });
+
   test('a parcel that does not read closes its connection with 1002 at once, but a kind to come, which is taken in its order', async () => {
     const broker = createMemoryBroker();
     const peer = await peerOf(broker, { id: 'acceptor', isServing: true });

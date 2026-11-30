@@ -6,7 +6,7 @@ namespace Bead;
 /// <summary>How a broker's server transport is built (spec 15.12, 15.18, 15.23).</summary>
 public sealed record BrokerTransportServerOptions
 {
-    /// <summary>The names it serves, each a token, a server's as a host name is (spec 15.16): its clients' OPENs go to them; one at least.</summary>
+    /// <summary>The names it serves, each a token, a server's as a host name is (spec 15.16): its clients' OPENs go to them; one at least, none given twice.</summary>
     public required IReadOnlyList<string> Names { get; init; }
 
     /// <summary>
@@ -115,6 +115,17 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             throw new ArgumentException("a broker's server transport serves one name at least, each a token of base64url's alphabet, 1 to 64 characters", nameof(options));
         }
 
+        // * a name given twice, refused once its names are tokens, before any is reserved (spec 15.16)
+        var given = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var name in options.Names)
+        {
+            if (!given.Add(name))
+            {
+                throw new ArgumentException($"the name {name} is given twice", nameof(options));
+            }
+        }
+
         if (options.IsInGroup && (participant.Adapter.Capabilities & BrokerCapabilities.Groups) == 0)
         {
             throw new ArgumentException($"a name served in a group needs an adapter that offers groups, and the adapter of {participant.Id} does not", nameof(options));
@@ -131,7 +142,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         _participant = participant;
         _options = options with
         {
-            Names = [.. options.Names.Distinct(StringComparer.Ordinal)],
+            Names = [.. options.Names],
 
             // ! never without end: a half-open place held for ever is a place taken (spec 15.23)
             AcceptTimeout = Clocks.AssertHeldFinite((nameof(BrokerTransportServerOptions.AcceptTimeout), nameof(BrokerTransportServerOptions.AcceptTimeout)), options.AcceptTimeout),

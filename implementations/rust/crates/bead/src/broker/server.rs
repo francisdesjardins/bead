@@ -57,7 +57,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[non_exhaustive]
 pub struct BrokerTransportServerOptions {
     /// The names it serves, each a token, a server's as a host name is (spec 15.16): its clients'
-    /// OPENs go to them; one at least.
+    /// OPENs go to them; one at least, none given twice.
     pub names: Vec<String>,
     /// Whether it serves its names in a group, its broker handing each OPEN to one of the
     /// participants serving it, as a name served by several needs (spec 15.18); while it holds
@@ -832,10 +832,10 @@ impl BrokerTransportServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for no name, a name that is no token, one another of its participant's
-    /// server transports serves, a group its adapter does not offer, a bound under 1, an accept
-    /// timeout spec 1.4 does not hold, procedures that name service 0 or an id 0, or procedures
-    /// given for a name it does not serve (spec 9.12).
+    /// A [`ProgrammerError`] for no name, a name that is no token, a name given twice or one
+    /// another of its participant's server transports serves (spec 15.16), a group its adapter
+    /// does not offer, a bound under 1, an accept timeout spec 1.4 does not hold, procedures that
+    /// name service 0 or an id 0, or procedures given for a name it does not serve (spec 9.12).
     pub fn new(
         participant: &BrokerParticipant,
         options: &BrokerTransportServerOptions,
@@ -844,6 +844,15 @@ impl BrokerTransportServer {
             return Err(ProgrammerError::new(
                 "a broker's server transport serves one name at least, each a token of base64url's alphabet, 1 to 64 characters",
             ));
+        }
+
+        // * a name given twice, refused once its names are tokens, before any is reserved (spec 15.16)
+        let mut given = BTreeSet::new();
+
+        if let Some(twice) = options.names.iter().find(|name| !given.insert(*name)) {
+            return Err(ProgrammerError::new(format!(
+                "the name {twice} is given twice"
+            )));
         }
 
         let is_in_group = options.is_in_group.unwrap_or(false);
@@ -876,14 +885,7 @@ impl BrokerTransportServer {
             "acceptTimeout",
             options.accept_timeout.unwrap_or(ACCEPT_TIMEOUT),
         )?;
-        let mut names: Vec<String> = Vec::new();
-
-        for name in &options.names {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-
+        let names = options.names.clone();
         let taken = "a broker's server transport";
         let procedures = options
             .procedures
