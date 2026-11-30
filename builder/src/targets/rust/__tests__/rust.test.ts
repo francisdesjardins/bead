@@ -371,9 +371,9 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
   );
 });
 
-test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over one WebSocket transport, the procedures it takes and the service's records", () => {
-  const { input } = wiredOf();
-  const written = rustTarget.generate(input, DEFAULTS);
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const written = rustTarget.generate(input, { ...DEFAULTS, http });
 
   expect(
     written
@@ -381,7 +381,7 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
         return file.name;
       })
       .toSorted()
-  ).toEqual(['bead_served.rs', 'bead_wiring.rs', 'mod.rs', 'services/__buffa.rs']);
+  ).toEqual(['bead_http.rs', 'bead_served.rs', 'bead_wiring.rs', 'mod.rs', 'services/__buffa.rs']);
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
@@ -394,6 +394,49 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
     'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;'
   );
+});
+
+test('the wiring sets its own members over what a shaping function gives', () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const wiring = contentOf(rustTarget.generate(input, { ...DEFAULTS, http }), 'bead_wiring.rs');
+  // the lines in their order, each once
+  const inOrder = (lines: readonly string[]): void => {
+    const at = lines.map((line) => {
+      return wiring.indexOf(line);
+    });
+
+    expect(
+      at.every((index) => {
+        return index >= 0;
+      }),
+      lines.join('\n')
+    ).toBe(true);
+    expect(at).toEqual(
+      [...at].sort((one, other) => {
+        return one - other;
+      })
+    );
+  };
+
+  // * the broker kind's transport: the shaping function first, then its names and their
+  // procedures assigned again, its procedures none
+  inOrder([
+    'let mut mqtt_broker_shaped = transports.brokers.mqtt.server.transport.as_ref().map_or_else(|| mqtt_broker_options.clone(), |shape| shape(&mqtt_broker_options));',
+    'mqtt_broker_shaped.names = mqtt_broker_options.names;',
+    'mqtt_broker_shaped.procedures = None;',
+    'mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;',
+    'let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
+  ]);
+
+  // * the gateway: its transport, its routes, its document and its problem types assigned again
+  inOrder([
+    'let mut gateway_shaped = transports.gateway.gateway.as_ref().map_or_else(|| gateway_options.clone(), |shape| shape(&gateway_options));',
+    'gateway_shaped.transport = gateway_options.transport;',
+    'gateway_shaped.routes = gateway_options.routes;',
+    'gateway_shaped.document = gateway_options.document;',
+    'gateway_shaped.problem_types = gateway_options.problem_types;',
+    'let gateway = ::bead::HttpGateway::new(&gateway_shaped)?;',
+  ]);
 });
 
 test("writes the split output of the subsets' blueprint as its goldens byte for byte: each class over its pick, the gateway's routes and each transport's procedures", () => {

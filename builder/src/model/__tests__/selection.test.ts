@@ -9,6 +9,7 @@ import {
   type Selections,
   selectionFindingsOf,
   selectionOf,
+  wiringPlanOf,
 } from '../selection.ts';
 
 const SUBSETS = new URL('../../../test/golden/subsets.blueprint.json', import.meta.url);
@@ -145,4 +146,45 @@ test("the findings of an output's selections name each by its key", () => {
     },
   ]);
   expect(selectionFindingsOf(blueprint(), { sides: {}, key: 'outputs[0]' })).toEqual([]);
+});
+
+test("a wiring's plan: its transports that listen in key order, each broker kind of each side in kind order, and a gateway where it holds a server", () => {
+  const blueprint = JSON.parse(readFileSync(SUBSETS, 'utf8')) as IBlueprint;
+  const { wiring } = cutOf(blueprint, {
+    server: {
+      transports: [
+        { key: 'amqp', kind: 'amqp' },
+        { key: 'webSocket', kind: 'websocket' },
+        { key: 'mqtt', kind: 'mqtt' },
+        { key: 'http', kind: 'http' },
+        { key: 'mqttOther', kind: 'mqtt' },
+      ],
+    },
+    client: { transports: [{ key: 'mqtt', kind: 'mqtt' }] },
+    gateway: {},
+    wiring: true,
+  });
+
+  expect(wiring === undefined ? undefined : wiringPlanOf(wiring)).toEqual({
+    sockets: [
+      { key: 'webSocket', kind: 'websocket' },
+      { key: 'http', kind: 'http' },
+    ],
+    brokerServers: [
+      { kind: 'mqtt', keys: ['mqtt', 'mqttOther'] },
+      { kind: 'amqp', keys: ['amqp'] },
+    ],
+    brokerClients: [{ kind: 'mqtt', keys: ['mqtt'] }],
+    brokers: ['mqtt', 'amqp'],
+    gateway: true,
+  });
+
+  // * a gateway on an output with no server: its wiring holds none
+  const clientOnly = cutOf(blueprint, {
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    gateway: {},
+    wiring: true,
+  }).wiring;
+
+  expect(clientOnly === undefined ? undefined : wiringPlanOf(clientOnly).gateway).toBe(false);
 });

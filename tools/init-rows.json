@@ -86,7 +86,7 @@
     "5": [5, 9, 12, 13],
     "6": [4, 6, 7, 8, 10, 11]
   },
-  "landed": 4,
+  "landed": 6,
   "rows": [
     {
       "language": "typescript",

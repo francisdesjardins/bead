@@ -2819,7 +2819,7 @@ src/transcoding/http-gateway.ts IHTTPGateway
     readonly listener: (request: IHTTPRequestLike, response: IHTTPResponseLike) => boolean
     off: <K extends keyof HTTPGatewayEventMap>(event: K, listener: EmitterListener<HTTPGatewayEventMap[K]>) => void
     on: <K extends keyof HTTPGatewayEventMap>(event: K, listener: EmitterListener<HTTPGatewayEventMap[K]>) => void
-    start: (options?: IHTTPGatewayStartOptions) => Promise<{address: string; port: number}>
+    start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>
     stop: () => Promise<void>
 src/transcoding/http-gateway.ts IHTTPGatewayOptions
   interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOption

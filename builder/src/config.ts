@@ -282,15 +282,17 @@ export const TRANSPORT_KINDS: readonly TransportKind[] = Object.freeze([
   'mqtt',
   'amqp',
 ]);
-/** The kinds the wiring is written over; another is ahead (`WIRING_KIND_AHEAD`). */
-export const WIRED_KINDS: ReadonlySet<TransportKind> = new Set<TransportKind>(['websocket']);
 // the kinds one join takes once each: two of them would be one type of transport (spec 15.14)
 const ONCE_KINDS: ReadonlySet<TransportKind> = new Set<TransportKind>(['websocket', 'http']);
 /** A version, SemVer 2.0.0's grammar, its build metadata allowed. */
 export const SEMVER =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
-/** A proto package's part, buf's lower snake case: the name `init` takes. */
-export const INIT_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
+/**
+ * A proto package's part, buf's lower snake case: the name `init` takes; at most 57 characters, so
+ * each token init derives from it, `<name>-server` and `<name>-client` the longest, fits spec
+ * 15.16's 64.
+ */
+export const INIT_NAME = /^(?=[a-z0-9_]{1,57}$)[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
 const TYPESCRIPT_GATEWAY_KEYS = new Set(['procedures', 'runtime']);
 const SELECTION_KEYS = new Set(['include', 'exclude', 'kind', 'idempotencyLevel']);
 const KINDS: readonly string[] = Object.freeze(['request', 'notifies', 'command']);
@@ -986,8 +988,9 @@ export const parseConfig = (
       ...(sides.wiring === true ? { wiring: true } : {}),
     };
   };
-  // * the wiring: one output of a file; each of its transports a kind, one join taking one of a
-  // type (spec 15.14); and only what it is written over, WebSocket
+  // * the wiring: one output of a file; each of its transports a kind, one join taking one
+  // transport that listens of a type (spec 15.14); what a target wires is generate's to hold
+  // (WIRING_UNGENERATED)
   const wiringOf = (outputs: readonly Output[]): void => {
     const wired = outputs.flatMap((output, at) => {
       return output.wiring === true ? [at] : [];
@@ -1044,19 +1047,7 @@ export const parseConfig = (
           }
 
           seen.set(kind, transport.key);
-
-          if (!WIRED_KINDS.has(kind)) {
-            refuse(
-              `${key}.${side}.transports.${transport.key}: the wiring is written over websocket, and ${kind} is ahead (WIRING_KIND_AHEAD)`
-            );
-          }
         }
-      }
-
-      if (output.gateway !== undefined) {
-        refuse(
-          `${key}.gateway: the wiring is written over websocket, and a gateway in it is ahead (WIRING_KIND_AHEAD)`
-        );
       }
     }
   };
@@ -1224,7 +1215,9 @@ export const parseConfig = (
     }
 
     if (typeof name !== 'string' || !INIT_NAME.test(name)) {
-      return refuse("init.name is a proto package's part, buf's lower snake case");
+      return refuse(
+        "init.name is a proto package's part, buf's lower snake case, of at most 57 characters"
+      );
     }
 
     if (layout !== undefined && layout !== 'file' && layout !== 'procedure') {

@@ -17,18 +17,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each GitHub Release carries the TypeScript tarball and the eight C# packages, with SHA-256
   sums and build-provenance attestations. Rust libraries are consumed by Git tag.
 - `beadc init` writes a contract, or one service that compiles, starts and answers: its language,
-  its server, its client or both over WebSocket, its resolvers in one file or a file each, each
-  failing until it is written, and its contract its own or a folder under it at a version
-  `beadc.yaml` names. `beadc generate` writes the wiring the choices give, `createWiring`, and
-  each service's record of resolvers, whose every member the compiler requires.
+  its server, its client or both over WebSocket, HTTP, MQTT 5 or AMQP 1.0, a gateway beside its
+  server, its resolvers in one file or a file each, each failing until it is written, and its
+  contract its own or a folder under it at a version `beadc.yaml` names. `beadc generate` writes
+  the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
+  member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
+- In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
+  and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
+  shapes a broker's server transport and the gateway, and the wiring sets its own members again
+  over what it gives.
+- A service over MQTT 5 or AMQP 1.0 gets a `compose.yaml` that starts its broker on the loopback,
+  Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
+  the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
+  their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+- A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
+  its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
+  file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
+  each, `main` and the manifest among them.
+- The C# side's `Client<TTransport>`, a client over any transport, with `ClientOptions`.
 - CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
   empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
   each under its language's gates, then runs each client against each server, on Linux, on Windows
-  and on Node 24.9. The rows are a 2-way covering set, which `tools/check-init.mjs --rows` holds.
-  beadc's image job inits a project through each wrapper, with no network.
+  and on Node 24.9: on init's own contract, the client sends `Echo` the text `bead`, and checks it
+  comes back. A broker row runs against one broker a kind, the server row's where it holds that
+  kind, each other process a user of its own. The rows are a 2-way covering set, which
+  `tools/check-init.mjs --rows` holds. beadc's image job inits a project through each wrapper, with
+  no network.
 
 ### Changed
 
+- A broker's server transport refuses a name its names give twice, as it refuses a name another
+  server transport of its participant serves (spec 15.16).
+- The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
+  once all were asked; its addresses nest under `server`, beside `gateway`.
+- On the TypeScript side, a gateway's `start` is typed `ITransportServerAddress`, the shape it
+  gives, as the other sides give a `TransportServerAddress`.
 - `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It
   no longer writes an output for every language.
 - `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
