@@ -63,6 +63,7 @@ export const WIRING_FILE = 'BeadWiring.cs';
 const WEB_SOCKETS = 'global::Bead.Transport.WebSockets';
 const TASK = 'global::System.Threading.Tasks.Task';
 const VALUE_TASK = 'global::System.Threading.Tasks.ValueTask';
+const DISPATCH = 'global::System.Runtime.ExceptionServices.ExceptionDispatchInfo';
 const DATA = '/// <typeparam name="TData">What a session of its server keeps.</typeparam>';
 
 // helpers
@@ -291,6 +292,18 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ...classOf(
         {
           type: typeOf('Addresses'),
+          summary: 'The address each listener listens at: each server transport by its key.',
+        },
+        [
+          {
+            summary: "The server's transports', by their keys.",
+            declaration: `public required ${typeOf('ServerAddresses')} Server { get; init; }`,
+          },
+        ]
+      ),
+      ...classOf(
+        {
+          type: typeOf('ServerAddresses'),
           summary: 'The address each server transport listens at, by its key.',
         },
         servers.map((transport) => {
@@ -524,12 +537,22 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           '',
           `${INDENT}${INDENT}return new ${typeOf('Addresses')}`,
           `${INDENT}${INDENT}{`,
-          ...servers.map((transport) => {
-            return `${INDENT}${INDENT}${INDENT}${upperFirst(transport.key)} = ${transport.key},`;
-          }),
+          `${INDENT}${INDENT}${INDENT}Server = new ${typeOf('ServerAddresses')} { ${servers
+            .map((transport) => {
+              return `${upperFirst(transport.key)} = ${transport.key}`;
+            })
+            .join(', ')} },`,
           `${INDENT}${INDENT}};`,
         ]
       : []),
+  ];
+
+  // * the stop's parts, in its order: each client in reverse key order, then the server
+  const stopped = [
+    ...[...clients].reverse().map((transport) => {
+      return `Clients.${upperFirst(transport.key)}.Client`;
+    }),
+    ...(serving ? ['Server'] : []),
   ];
 
   lines.push(
@@ -576,22 +599,37 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ...start,
     `${INDENT}}`,
     '',
-    `${INDENT}/// <summary>Disconnects each client, then stops the server.</summary>`,
+    `${INDENT}/// <summary>Disposes each client, then the server, which stops its transports: every part asked, whatever an earlier one did; then throws the first exception any part threw.</summary>`,
     `${INDENT}public async ${TASK} Stop()`,
     `${INDENT}{`,
-    ...[...clients].reverse().map((transport) => {
-      return `${INDENT}${INDENT}await Clients.${upperFirst(transport.key)}.Client.Disconnect();`;
+    `${INDENT}${INDENT}// ! every part is asked, whatever an earlier one did: a part that throws leaves none running`,
+    `${INDENT}${INDENT}global::System.IAsyncDisposable[] parts =`,
+    `${INDENT}${INDENT}[`,
+    ...stopped.map((part) => {
+      return `${INDENT}${INDENT}${INDENT}${part},`;
     }),
-    ...(serving ? [`${INDENT}${INDENT}await Server.DisposeAsync();`] : []),
+    `${INDENT}${INDENT}];`,
+    `${INDENT}${INDENT}${DISPATCH}? first = null;`,
+    '',
+    `${INDENT}${INDENT}foreach (var part in parts)`,
+    `${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}try`,
+    `${INDENT}${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}${INDENT}await part.DisposeAsync();`,
+    `${INDENT}${INDENT}${INDENT}}`,
+    `${INDENT}${INDENT}${INDENT}catch (global::System.Exception exception)`,
+    `${INDENT}${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}${INDENT}first ??= ${DISPATCH}.Capture(exception);`,
+    `${INDENT}${INDENT}${INDENT}}`,
+    `${INDENT}${INDENT}}`,
+    '',
+    `${INDENT}${INDENT}first?.Throw();`,
     `${INDENT}}`,
     '',
-    `${INDENT}/// <summary>Disposes each client, then the server, which stops its transports.</summary>`,
+    `${INDENT}/// <summary>The stop: <see cref="Stop"/>.</summary>`,
     `${INDENT}public async ${VALUE_TASK} DisposeAsync()`,
     `${INDENT}{`,
-    ...[...clients].reverse().map((transport) => {
-      return `${INDENT}${INDENT}await Clients.${upperFirst(transport.key)}.Client.DisposeAsync();`;
-    }),
-    ...(serving ? [`${INDENT}${INDENT}await Server.DisposeAsync();`] : []),
+    `${INDENT}${INDENT}await Stop();`,
     `${INDENT}}`,
     '}',
     '',

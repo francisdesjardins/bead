@@ -568,7 +568,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             'const addresses = await wiring.start();',
             '',
             ...server.map((transport) => {
-              return `process.stdout.write(\`${transport.key} listens at \${addresses.${transport.key}.address}:\${String(addresses.${transport.key}.port)}\\n\`);`;
+              return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
             }),
           ]
         : ['await wiring.start();']),

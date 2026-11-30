@@ -70,8 +70,15 @@ public sealed class BeadWiringWebSocketServer
     public required global::Bead.TransportServerStartOptions Start { get; init; }
 }
 
-/// <summary>The address each server transport listens at, by its key.</summary>
+/// <summary>The address each listener listens at: each server transport by its key.</summary>
 public sealed class BeadWiringAddresses
+{
+    /// <summary>The server's transports', by their keys.</summary>
+    public required BeadWiringServerAddresses Server { get; init; }
+}
+
+/// <summary>The address each server transport listens at, by its key.</summary>
+public sealed class BeadWiringServerAddresses
 {
     /// <summary>Where <c>webSocket</c> listens.</summary>
     public required global::Bead.TransportServerAddress WebSocket { get; init; }
@@ -181,22 +188,40 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         return new BeadWiringAddresses
         {
-            WebSocket = webSocket,
+            Server = new BeadWiringServerAddresses { WebSocket = webSocket },
         };
     }
 
-    /// <summary>Disconnects each client, then stops the server.</summary>
+    /// <summary>Disposes each client, then the server, which stops its transports: every part asked, whatever an earlier one did; then throws the first exception any part threw.</summary>
     public async global::System.Threading.Tasks.Task Stop()
     {
-        await Clients.WebSocket.Client.Disconnect();
-        await Server.DisposeAsync();
+        // ! every part is asked, whatever an earlier one did: a part that throws leaves none running
+        global::System.IAsyncDisposable[] parts =
+        [
+            Clients.WebSocket.Client,
+            Server,
+        ];
+        global::System.Runtime.ExceptionServices.ExceptionDispatchInfo? first = null;
+
+        foreach (var part in parts)
+        {
+            try
+            {
+                await part.DisposeAsync();
+            }
+            catch (global::System.Exception exception)
+            {
+                first ??= global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+            }
+        }
+
+        first?.Throw();
     }
 
-    /// <summary>Disposes each client, then the server, which stops its transports.</summary>
+    /// <summary>The stop: <see cref="Stop"/>.</summary>
     public async global::System.Threading.Tasks.ValueTask DisposeAsync()
     {
-        await Clients.WebSocket.Client.DisposeAsync();
-        await Server.DisposeAsync();
+        await Stop();
     }
 }
 

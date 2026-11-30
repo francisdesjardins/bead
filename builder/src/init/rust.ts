@@ -681,7 +681,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             ...server.map((transport) => {
               const key = snakeIdentifierOf(transport.key);
 
-              return `    println!("${transport.key} listens at {}:{}", addresses.${key}.address, addresses.${key}.port);`;
+              return `    println!("${transport.key} listens at {}:{}", addresses.server.${key}.address, addresses.server.${key}.port);`;
             }),
           ]
         : ['    wiring.start().await.map_err(|error| error.to_string())?;']),

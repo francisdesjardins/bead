@@ -600,7 +600,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             'var addresses = await wiring.Start();',
             '',
             ...server.map((transport) => {
-              return `Console.Out.Write($"${transport.key} listens at {addresses.${upperFirst(transport.key)}.Address}:{addresses.${upperFirst(transport.key)}.Port}\\n");`;
+              return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
             }),
           ]
         : ['await wiring.Start();']),
@@ -629,7 +629,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             'await stopping.Task;',
           ]
         : []),
-      'await wiring.Stop();',
+      '',
+      '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
       '',
       'static int PortOf(string name, int fallback)',
       '{',

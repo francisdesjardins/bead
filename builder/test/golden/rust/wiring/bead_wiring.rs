@@ -75,9 +75,16 @@ pub struct WiringWebSocketServer {
     pub start: ::bead::TransportServerStartOptions,
 }
 
-/// The address each server transport listens at, by its key.
+/// The address each listener listens at: each server transport by its key.
 #[derive(Debug, Clone)]
 pub struct WiringAddresses {
+    /// The server's transports', by their keys.
+    pub server: WiringServerAddresses,
+}
+
+/// The address each server transport listens at, by its key.
+#[derive(Debug, Clone)]
+pub struct WiringServerAddresses {
     /// Where `webSocket` listens.
     pub web_socket: ::bead::TransportServerAddress,
 }
@@ -250,14 +257,15 @@ impl Wiring {
             .await
             .map_err(WiringStartError::Connect)?;
 
-        Ok(WiringAddresses { web_socket })
+        Ok(WiringAddresses { server: WiringServerAddresses { web_socket } })
     }
 
-    /// Disposes each client, then the server, which stops its transports.
+    /// Disposes each client, then the server, which stops its transports: every part asked,
+    /// whatever an earlier one did.
     ///
     /// # Errors
     ///
-    /// A [`RouterError`](::bead::RouterError) where the server's stop fails.
+    /// A [`RouterError`](::bead::RouterError) where the server's stop fails, once every part was asked.
     pub async fn stop(&self) -> Result<(), ::bead::RouterError> {
         self.clients.web_socket.client.dispose().await;
 

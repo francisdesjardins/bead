@@ -323,6 +323,19 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...structOf(
         {
           name: 'WiringAddresses',
+          summary: 'The address each listener listens at: each server transport by its key.',
+          derives: '#[derive(Debug, Clone)]',
+        },
+        [
+          {
+            summary: "The server's transports', by their keys.",
+            declaration: 'pub server: WiringServerAddresses,',
+          },
+        ]
+      ),
+      ...structOf(
+        {
+          name: 'WiringServerAddresses',
           summary: 'The address each server transport listens at, by its key.',
           derives: '#[derive(Debug, Clone)]',
         },
@@ -704,19 +717,20 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     }),
     '',
     serving
-      ? `${INDENT}${INDENT}Ok(WiringAddresses { ${servers
+      ? `${INDENT}${INDENT}Ok(WiringAddresses { server: WiringServerAddresses { ${servers
           .map((transport) => {
             return fieldOf(transport.key);
           })
-          .join(', ')} })`
+          .join(', ')} } })`
       : `${INDENT}${INDENT}Ok(())`,
     `${INDENT}}`,
     '',
-    `${INDENT}/// Disposes each client, then the server, which stops its transports.`,
+    `${INDENT}/// Disposes each client, then the server, which stops its transports: every part asked,`,
+    `${INDENT}/// whatever an earlier one did.`,
     `${INDENT}///`,
     `${INDENT}/// # Errors`,
     `${INDENT}///`,
-    `${INDENT}/// A [\`RouterError\`](${ROUTER_ERROR}) where the server's stop fails.`,
+    `${INDENT}/// A [\`RouterError\`](${ROUTER_ERROR}) where the server's stop fails, once every part was asked.`,
     `${INDENT}pub async fn stop(&self) -> Result<(), ${ROUTER_ERROR}> {`,
     ...[...clients].reverse().map((transport) => {
       return `${INDENT}${INDENT}self.clients.${fieldOf(transport.key)}.client.dispose().await;`;

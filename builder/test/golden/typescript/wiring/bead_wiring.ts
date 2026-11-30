@@ -90,10 +90,15 @@ export interface IWiringOptions<Data> {
 }
 
 /**
- * The address each server transport listens at, by its key.
+ * The address each listener listens at: each server transport by its key.
  */
 export interface IWiringAddresses {
-  readonly webSocket: ITransportServerAddress;
+  /**
+   * The server's transports', by their keys.
+   */
+  readonly server: {
+    readonly webSocket: ITransportServerAddress;
+  };
 }
 
 /**
@@ -124,7 +129,7 @@ export interface IWiring<Data> extends AsyncDisposable {
    */
   readonly start: () => Promise<IWiringAddresses>;
   /**
-   * Disconnects each client, then stops the server.
+   * Disposes each client, then the server, which stops its transports: every part asked, whatever an earlier one did; then rejects with the first error any part gave.
    */
   readonly stop: () => Promise<void>;
 }
@@ -160,11 +165,27 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
     const webSocketAddress = await webSocketTransport.start(transports.server.webSocket.start);
     await webSocketClient.connect(transports.client.webSocket.connect);
 
-    return { webSocket: webSocketAddress };
+    return { server: { webSocket: webSocketAddress } };
   };
+  // ! every part is asked, whatever an earlier one did: a part that refuses leaves none running
   const stop = async (): Promise<void> => {
-    await webSocketClient.disconnect();
-    await server[Symbol.asyncDispose]();
+    const parts: readonly AsyncDisposable[] = [
+      webSocketClient,
+      server,
+    ];
+    const errors: unknown[] = [];
+
+    for (const part of parts) {
+      try {
+        await part[Symbol.asyncDispose]();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+
+    if (errors.length > 0) {
+      throw errors[0];
+    }
   };
 
   return {

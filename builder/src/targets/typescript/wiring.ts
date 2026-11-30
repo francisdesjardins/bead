@@ -264,20 +264,23 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print('  };');
   f.print('}');
 
-  // * what it gives: the address each server transport listens at, and the wiring itself
+  // * what it gives: the addresses, nested as its options are, and the wiring itself
   if (serving) {
     f.print();
-    f.print(f.jsDoc('The address each server transport listens at, by its key.'));
+    f.print(f.jsDoc('The address each listener listens at: each server transport by its key.'));
     f.print(f.export('interface', 'IWiringAddresses'), ' {');
+    f.print(f.jsDoc("The server's transports', by their keys.", '  '));
+    f.print('  readonly server: {');
 
     for (const transport of servers) {
       f.print(
-        `  readonly ${transport.key}: `,
+        `    readonly ${transport.key}: `,
         fromPackage('ITransportServerAddress', 'transport-server', { typeOnly: true }),
         ';'
       );
     }
 
+    f.print('  };');
     f.print('}');
   }
 
@@ -351,7 +354,12 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     )
   );
   f.print(`  readonly start: () => Promise<${serving ? 'IWiringAddresses' : 'void'}>;`);
-  f.print(f.jsDoc('Disconnects each client, then stops the server.', '  '));
+  f.print(
+    f.jsDoc(
+      'Disposes each client, then the server, which stops its transports: every part asked, whatever an earlier one did; then rejects with the first error any part gave.',
+      '  '
+    )
+  );
   f.print('  readonly stop: () => Promise<void>;');
   f.print('}');
 
@@ -480,25 +488,43 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   if (serving) {
     f.print();
     f.print(
-      `    return { ${servers
+      `    return { server: { ${servers
         .map((transport) => {
           return `${transport.key}: ${transport.key}Address`;
         })
-        .join(', ')} };`
+        .join(', ')} } };`
     );
   }
 
   f.print('  };');
+  f.print(
+    '  // ! every part is asked, whatever an earlier one did: a part that refuses leaves none running'
+  );
   f.print('  const stop = async (): Promise<void> => {');
+  f.print('    const parts: readonly AsyncDisposable[] = [');
 
   for (const transport of [...clients].reverse()) {
-    f.print(`    await ${transport.key}Client.disconnect();`);
+    f.print(`      ${transport.key}Client,`);
   }
 
   if (serving) {
-    f.print('    await server[Symbol.asyncDispose]();');
+    f.print('      server,');
   }
 
+  f.print('    ];');
+  f.print('    const errors: unknown[] = [];');
+  f.print();
+  f.print('    for (const part of parts) {');
+  f.print('      try {');
+  f.print('        await part[Symbol.asyncDispose]();');
+  f.print('      } catch (error) {');
+  f.print('        errors.push(error);');
+  f.print('      }');
+  f.print('    }');
+  f.print();
+  f.print('    if (errors.length > 0) {');
+  f.print('      throw errors[0];');
+  f.print('    }');
   f.print('  };');
   f.print();
   f.print('  return {');

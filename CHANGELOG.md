@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
+  once all were asked; its addresses nest under `server`.
 - `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It
   no longer writes an output for every language.
 - `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
