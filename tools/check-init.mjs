@@ -238,14 +238,38 @@ export const reportsIn = (text, reports) => {
   }).length;
 };
 
-// whether a client's output holds its answers: each pattern on a line, and the first, which every
-// server of the contract gives, once for each transport the client calls over, so a transport a
-// helper serves never stands in for one its server does
+// the line each call of a client prints, by its start, on every transport it calls over: on A,
+// Echo; on B, sayHello, then on all countDown and its notifications, the last a transport prints
+export const callsOf = (client) => {
+  if (client.contract === 'A') {
+    return ['echo: '];
+  }
+
+  return [
+    'sayHello: ',
+    ...(client.subset === 'all' ? ['countDown: ', 'countDown notifies: '] : []),
+  ];
+};
+
+// whether a client's output holds its answers: each pattern on a line, the first, which every
+// server of the contract gives, and each call's line, once for each transport the client calls
+// over, so a transport a helper serves never stands in for one its server does
+// ! every transport's last call awaited: a SIGTERM sent before then lands on a process still
+// calling, which only installs its handler once its calls are made, and ends it by the signal
 export const answeredIn = (text, client, server) => {
   const answers = answersOf(client, server);
+  const lines = text.split(/\r?\n/u);
 
   return (
-    showsAll(text, answers) && reportsIn(text, answers.slice(0, 1)) >= client.transports.length
+    showsAll(text, answers) &&
+    reportsIn(text, answers.slice(0, 1)) >= client.transports.length &&
+    callsOf(client).every((start) => {
+      return (
+        lines.filter((line) => {
+          return line.startsWith(start);
+        }).length >= client.transports.length
+      );
+    })
   );
 };
 

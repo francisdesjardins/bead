@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import {
   answeredIn,
   answersOf,
+  callsOf,
   argumentsOf,
   connectOf,
   COOLED_DAYS,
@@ -245,6 +246,30 @@ describe('what a run shows', () => {
       )
     );
     assert.ok(!answeredIn('sayHello: x PROCEDURE_FAILED\n', rowOf(7), rowOf(4)));
+  });
+
+  test('a client has answered once its last transport’s countDown and its notifications came, not at its sayHello', () => {
+    const transport = [
+      'sayHello: server protocol failure 64 PROCEDURE_FAILED',
+      'countDown: server protocol failure 33 ACCESS_DENIED: the hook greeted is not written yet',
+      'countDown notifies: server protocol failure 33 ACCESS_DENIED: the hook greeted is not written yet',
+    ];
+
+    assert.deepEqual(callsOf(rowOf(11)), ['sayHello: ', 'countDown: ', 'countDown notifies: ']);
+    assert.deepEqual(callsOf(rowOf(7)), ['sayHello: ']);
+    assert.ok(
+      answeredIn([...transport, ...transport, ...transport, ''].join('\n'), rowOf(11), rowOf(11))
+    );
+    assert.ok(
+      !answeredIn([...transport, ...transport, transport[0], ''].join('\n'), rowOf(11), rowOf(11))
+    );
+    assert.ok(
+      !answeredIn(
+        [...transport, ...transport, ...transport.slice(0, 2), ''].join('\n'),
+        rowOf(11),
+        rowOf(11)
+      )
+    );
   });
 
   test('a server listens once its line names its key', () => {
