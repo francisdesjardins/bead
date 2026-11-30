@@ -219,7 +219,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         {
             var name = await NameServedOver(transport);
             var link = await LinkedOver(transport);
-            var broker = new BrokerClient(link.Participant.Client());
+            var broker = new Client<BrokerTransportClient>(link.Participant.Client());
 
             await broker.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
 
@@ -791,7 +791,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         for (var index = 0; index < 16; index += 1)
         {
-            await using var each = new BrokerClient(link.Participant.Client());
+            await using var each = new Client<BrokerTransportClient>(link.Participant.Client());
             var payload = $"{{\"index\":{index}}}";
 
             await each.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop-both", CancellationToken = Cancelled });
@@ -844,7 +844,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     {
         var name = await NameServedOver(transport);
         var link = await LinkedOver(transport);
-        await using var client = new BrokerClient(link.Participant.Client());
+        await using var client = new Client<BrokerTransportClient>(link.Participant.Client());
         var closes = new ConcurrentQueue<bool>();
 
         client.Transport.Close += (isClean, _) =>
@@ -885,7 +885,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         });
         Assert.NotEqual(former, link.Participant.Incarnation);
 
-        await using var next = new BrokerClient(link.Participant.Client());
+        await using var next = new Client<BrokerTransportClient>(link.Participant.Client());
 
         await next.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
         Assert.Equal("\"after\"", (await new InteropClient(next).Echo(JsonOf("\"after\""))().WaitAsync(Patience, Cancelled)).GetRawText());
@@ -1007,39 +1007,6 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         public JsonElement Decode(ReadOnlyMemory<byte> response)
         {
             return new JsonPayloads().Decode(response);
-        }
-    }
-
-    /// <summary>A client of Bead over a broker's client transport: its router and its services, as each other client's.</summary>
-    private sealed class BrokerClient : IClient
-    {
-        public BrokerClient(BrokerTransportClient transport)
-        {
-            Transport = transport;
-            Router = new RouterClient(transport);
-            Services = new ServiceManager(Router);
-        }
-
-        public BrokerTransportClient Transport { get; }
-
-        public RouterClient Router { get; }
-
-        public IServiceManagerClient Services { get; }
-
-        public Task Disconnect(TransportClientDisconnectOptions? options = null)
-        {
-            return Transport.CloseConnection(options);
-        }
-
-        public Task Reconnect(TransportClientReconnectOptions? options = null)
-        {
-            return Transport.Reconnect(options);
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            Router.Dispose();
-            await Transport.DisposeAsync();
         }
     }
 

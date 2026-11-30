@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   failing until it is written, and its contract its own or a folder under it at a version
   `beadc.yaml` names. `beadc generate` writes the wiring the choices give, `createWiring`, and
   each service's record of resolvers, whose every member the compiler requires.
+- The C# side's `Client<TTransport>`, a client over any transport, with `ClientOptions`.
 - CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
   empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
   each under its language's gates, then runs each client against each server, on Linux, on Windows
