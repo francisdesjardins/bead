@@ -74,6 +74,13 @@ export const literalOf = (text: string): string => {
   return `'${escaped}'`;
 };
 
+/**
+ * The line before each runtime contract's `void`: tsgolint's `no-meaningless-void-operator` takes
+ * a `void` for a call's alone, and this one keeps the constant's import used.
+ */
+export const CONTRACT_DIRECTIVE =
+  '// oxlint-disable-next-line typescript/no-meaningless-void-operator';
+
 /** A doc comment's tail for `deprecation`: none, or `@deprecated` and its text, after a blank line. */
 export const deprecatedOf = (deprecation: IDeprecation | undefined): string => {
   return deprecation === undefined ? '' : `\n\n@deprecated ${deprecationTextOf(deprecation)}`;

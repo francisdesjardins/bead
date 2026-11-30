@@ -35,6 +35,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its contract's `contract.version`.
 - `beadc check` refuses, in a C# namespace, a message or an enum named as a service's
   `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring`.
+- beadc's TypeScript target writes an `oxlint-disable-next-line` line for tsgolint's
+  `no-meaningless-void-operator` before each runtime contract's `void`. An HTTP client with no
+  procedure to answer calls `createHTTPCaller` for its checks alone, with no unused `caller`.
 - The Rust test kit's compiler-backed surface checks find the core's libraries from Cargo's JSON
   messages, so they hold under the build-directory layout Cargo 1.100 makes its default.
 - beadc's image is distroless, on `gcr.io/distroless/nodejs26-debian13`: the same Node 26.13.1, with

@@ -20,6 +20,7 @@ import { InputError } from '../../diagnostics.ts';
 import type { IServiceEntry } from '../../model/blueprint.ts';
 import type { IWiredTransport, IWiringCut } from '../../model/selection.ts';
 import { lowerFirst, upperFirst } from '../names.ts';
+import { CONTRACT_DIRECTIVE } from './templates.ts';
 
 // types
 
@@ -544,5 +545,6 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print(
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
+  f.print(CONTRACT_DIRECTIVE);
   f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_9', runtime), ';');
 };

@@ -42,7 +42,7 @@ import {
 import { HTTP_FILE, printHttp } from './http.ts';
 import type { ITypeScriptOptions } from './options.ts';
 import { printServed, SERVED_FILE } from './served.ts';
-import { printService } from './templates.ts';
+import { CONTRACT_DIRECTIVE, printService } from './templates.ts';
 import { printValidators } from './validators.ts';
 import { printWiring, WIRING_FILE } from './wiring.ts';
 
@@ -192,10 +192,12 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
           f.print(
             '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
           );
+          f.print(CONTRACT_DIRECTIVE);
           f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_7', runtime), ';');
 
           // * a record of command resolvers names the runtime's type of contract 9
           if (commandResolvers) {
+            f.print(CONTRACT_DIRECTIVE);
             f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_9', runtime), ';');
           }
         }
