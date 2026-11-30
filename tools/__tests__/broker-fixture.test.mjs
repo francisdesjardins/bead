@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
@@ -16,6 +18,8 @@ import {
   isContainerOf,
   parseCommand,
   powerShellQuoted,
+  removeContainer,
+  runContainer,
 } from '../broker-fixture.mjs';
 
 // a fixture of no broker, which records what it was asked
@@ -64,6 +68,70 @@ const mainOf = async (fixture, args) => {
 };
 
 describe('the run’s own broker', () => {
+  test('removes a container with its anonymous volumes and its labelled folder', (context) => {
+    const folder = folderFor('fake');
+    const calls = [];
+    const replaced = context.mock.method(childProcess, 'spawnSync', (command, args) => {
+      calls.push({ command, args });
+      return { status: 0, stdout: `${folder}\n` };
+    });
+    syncBuiltinESMExports();
+
+    try {
+      removeContainer('fake', 'bead-fake-00000000');
+      assert.deepEqual(calls, [
+        {
+          command: 'docker',
+          args: [
+            'inspect',
+            '--format',
+            '{{ index .Config.Labels "bead.fake.folder" }}',
+            'bead-fake-00000000',
+          ],
+        },
+        { command: 'docker', args: ['rm', '--force', '--volumes', 'bead-fake-00000000'] },
+      ]);
+      assert.ok(!existsSync(folder));
+    } finally {
+      replaced.mock.restore();
+      syncBuiltinESMExports();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test('removes a container with its anonymous volumes when its published port cannot be read', (context) => {
+    const calls = [];
+    const execute = context.mock.method(childProcess, 'execFileSync', (command, args) => {
+      calls.push({ command, args });
+      return '';
+    });
+    const spawn = context.mock.method(childProcess, 'spawnSync', (command, args) => {
+      calls.push({ command, args });
+      return { status: 0 };
+    });
+    syncBuiltinESMExports();
+
+    try {
+      assert.throws(() => {
+        runContainer('fake', {
+          name: 'bead-fake-00000000',
+          folder: '/fixture',
+          image: 'fake',
+          ports: [1234],
+        });
+      }, /no port on 127\.0\.0\.1/);
+      assert.deepEqual(calls.at(-1), {
+        command: 'docker',
+        args: ['rm', '--force', '--volumes', 'bead-fake-00000000'],
+      });
+      assert.equal(calls.length, 3);
+    } finally {
+      execute.mock.restore();
+      spawn.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+
   test('draws a container name of its kind, which no other kind takes for its own', () => {
     const name = containerNameOf('amqp');
 
