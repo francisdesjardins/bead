@@ -456,7 +456,10 @@ public sealed partial class HttpTransportServer
             // 40 ms unanswered; an answer within them goes whole, its length with its head (spec 15.7)
             await Task.WhenAny(ended, waiting.HeadDue.Task).WaitAsync(context.RequestAborted);
 
-            if (!ended.IsCompleted)
+            // ! its head's due, not this flow's turn, decides: an answer that comes after its 40 ms, before
+            // this flow runs again, still goes chunked behind its head; due and ended are set under one
+            // lock, so a due head is one its answer came after
+            if (waiting.HeadDue.Task.IsCompleted)
             {
                 await HttpServerFields.SendHead(context);
             }
