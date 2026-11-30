@@ -2,15 +2,17 @@
 
 - **Status**: accepted
 - **Scope**: `beadc init`: its two levels, a contract and a service, its flags and its refusals,
-  the files it writes in each language and layout, `BEADC-TODO.md`, a second init's rules and its
-  all-or-nothing; `beadc.yaml`'s keys `init`, `contract` and `source.contract`, a transport's
-  `kind`, `client.transports` and `wiring`, and the refusals `CONTRACT_VERSION_DIFFERS`,
-  `CONTRACT_ROOT_OUTSIDE`, `WIRING_KIND_MISSING`, `WIRING_KIND_TWICE`, `WIRING_TWICE` and
-  `WIRING_KIND_AHEAD`; the generated `<Name>Resolvers` and `<Name>CommandResolvers` on every side,
-  and the TypeScript side's `ServiceCommandResolvers`; the wiring, `bead_wiring.ts`,
-  `BeadWiring.cs` and `bead_wiring.rs`; the contract with generated code 9; CI's `init` job,
-  `tools/check-init.mjs` and `tools/init-rows.json`. The builder, its outputs, its targets, the
-  files it owns and the names a target reserves stay
+  the files it writes in each language and layout, a broker's `compose.yaml`, its `broker/` files
+  and `.env`, `BEADC-TODO.md`, a second init's rules and its all-or-nothing; `beadc.yaml`'s keys
+  `init`, `contract` and `source.contract`, a transport's `kind`, `client.transports` and `wiring`,
+  the refusals `CONTRACT_VERSION_DIFFERS`, `CONTRACT_ROOT_OUTSIDE`, `WIRING_KIND_MISSING`,
+  `WIRING_KIND_TWICE` and `WIRING_TWICE`, and generate's diagnostic `WIRING_UNGENERATED`; the
+  generated `<Name>Resolvers` and `<Name>CommandResolvers` on every side, and the TypeScript side's
+  `ServiceCommandResolvers`; the wiring, `bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`,
+  over WebSocket, HTTP, MQTT 5 and AMQP 1.0, with a gateway; the C# side's `Client<TTransport>`;
+  spec 15.16's refusal of a name a broker's server transport is given twice; the contract with
+  generated code 9; CI's `init` job, `tools/check-init.mjs` and `tools/init-rows.json`. The
+  builder, its outputs, its targets, the files it owns and the names a target reserves stay
   [0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s;
   an output's selections and its server's transports
   [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)'s;
@@ -74,6 +76,27 @@ omission a compile error on every side: C# 11's `required` members (CS9035), Typ
   and never extracts again a version its global packages folder holds.
 - **git-config(1)**'s `url.<base>.insteadOf`, set for one run by `GIT_CONFIG_COUNT`, and Cargo's
   `net.git-fetch-with-cli`, which hands the fetch to git.
+- **Closing before letting go**: WebSocket's Close of 1000
+  ([RFC 6455 §7.1.2](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.2)), MQTT 5.0's DISCONNECT
+  of Reason Code 0x00, which leaves the Will unpublished (§3.14.2.1), and AMQP 1.0's `close`
+  performative (Part 2, §2.4.3). A peer then sees a clean end, and a broker publishes no GONE (spec
+  15.21).
+- **Disposing every resource whatever one threw**: ECMA-262's explicit resource management,
+  `AsyncDisposableStack`, disposes every resource of a stack when one throws, then throws; .NET's
+  "Implement a DisposeAsync method" asks that a dispose run to its end.
+- **MQTT 5.0 §3.1.4**, point 3: a second CONNECT of one Client Identifier ends the first
+  connection (Reason Code 0x8E, Session taken over). Spec 15.21 holds a participant's takeover the
+  same way.
+- **Tokens**: a name and an id are 1 to 64 characters of base64url's alphabet
+  ([RFC 4648 §5](https://www.rfc-editor.org/rfc/rfc4648#section-5), spec 15.16).
+- **A list that names one member twice**: JSON Schema's `uniqueItems` (JSON Schema Validation
+  2020-12, §6.4.3) and a JSON reader's refusal of a member named twice (RFC 7493 §2.3) treat a
+  duplicate as an error. Spec 9.12 refuses a procedure outside its ranges as a side builds it.
+- **The Compose Specification's interpolation**, `${VAR:-default}` and `${VAR:?error}`.
+  RabbitMQ's definitions imported at boot, a password hashed by `rabbit_password_hashing_sha256`;
+  Mosquitto's `mosquitto_passwd -b`, and its ACL's `pattern` lines (`mosquitto.conf(5)`).
+- **gitattributes(5)**'s `text eol=lf`, which holds whatever `core.autocrlf` is.
+- **Yarn's `npmMinimalAgeGate`**, `3d` in every `.yarnrc.yml` of the repository.
 
 **The name.** The module makes and joins transports, registers resolvers and connects clients, in
 one process. A service mesh, as CNCF's glossary gives it, discovers, routes and secures traffic
@@ -107,6 +130,43 @@ is. The module is the **wiring**: `createWiring`, `BeadWiring<TData>`, `Wiring`.
 - **Cargo's `[patch]` for CI's Rust.** Cargo resolves the original tag first, which does not exist
   on a release branch before its tag.
 - **ACTS or PICT in CI.** A check over committed rows holds the covering property with no new tool.
+- **A stop that awaits each part in turn.** A part that refuses leaves the others running: a broker
+  client is no longer open after a link loss or a failed start, and its disconnect is refused.
+- **`AsyncDisposableStack` on the TypeScript side.** It throws a `SuppressedError` chain, which C#
+  and Rust cannot give, where "the first error" is one behaviour on three sides; and it disposes in
+  reverse order of adoption, where the wiring's order is written out.
+- **A C# `DisposeAsync` that swallows.** TypeScript's `[Symbol.asyncDispose]` is its `stop` and
+  rejects, so C#'s `DisposeAsync` calls `Stop`, one behaviour. An application that wants the
+  stop's error calls `Stop`.
+- **Rust's broker client `dispose()` in the stop.** It resets the connection, where the other sides
+  close it clean; `close()` is the counterpart.
+- **RabbitMQ's users made at start by `rabbitmqctl`.** The users exist only after port 5672
+  listens, it needs `gosu`, an import of the topology before the topic permissions, a deletion of
+  `guest`, a marker file and a trap, and its grants and names are literals, so `.env` is not the
+  one source.
+- **A git-ignored `definitions.json`.** A second ignored file that must agree with `.env`, written
+  again by a tool at each change of a password or a user.
+- **`RABBITMQ_DEFAULT_USER` and `_PASS`.** One user, and no topic permissions, where spec 15.38
+  needs a user a side and topic permissions.
+- **Main that reads no `_USER` and `_NAME`, init writing each value twice.** A value held in two
+  files that must agree.
+- **A broker user per project alone, `server` and `client`.** Two services on one broker would take
+  each other over.
+- **Spec 15.14's list rule for the configuration's refusals.** It orders a runtime's join, so that
+  three implementations refuse alike; beadc's configuration is one implementation, and refuses in
+  reading order everywhere.
+- **`WIRING_GATEWAY_UNSERVED`.** A client-only output with `gateway` writes the HTTP client, a
+  valid output.
+- **A kind a target cannot wire as a configuration refusal.** What a target writes is generate's
+  diagnostic family, `FEATURE_UNGENERATED`'s.
+- **`WIRING_KEY_RESERVED`.** The nested addresses remove the collision by construction.
+- **Default broker names by key position.** They depend on the order of the keys and on the side
+  whose key comes first, and nothing init writes produces them.
+- **A generated `BeadWiringClientOverBroker`.** A third copy of the same class, public in every
+  project, where [0047](0047-every-side-shows-one-public-surface.md) calls for the runtime's class,
+  as TypeScript and Rust have.
+- **The wiring's own check of a name given twice.** The runtime's refusal reaches the wiring, and
+  hand-written code, on three sides.
 
 ## Decision
 
@@ -115,9 +175,12 @@ is. The module is the **wiring**: `createWiring`, `BeadWiring<TData>`, `Wiring`.
 ```text
 beadc init <name>                                  # a contract
 beadc init <name> --language typescript|csharp|rust
-           [--server websocket] [--client websocket]
+           [--server <kind>[,<kind>]…] [--client <kind>[,<kind>]…] [--gateway]
            [--layout file|procedure] [--contract <folder>] [--procedure <selector>]…
 ```
+
+A `<kind>` is `websocket`, `http`, `mqtt` or `amqp`. `--gateway` puts a gateway beside the server,
+on the in-memory transport.
 
 **Without `--language`, init writes a contract**: a `beadc.yaml` holding `init: { beadc, name }`,
 `contract: { version: 0.1.0 }`, `source` and `blueprint`, and no outputs; the `.proto` under
@@ -134,10 +197,12 @@ refused, "a service has one language; init the other in a folder of its own". `-
 <folder>` names a folder under this one whose `beadc.yaml` holds `contract.version`; without it,
 the contract is the folder's own, under `proto/`. There is no interactive form.
 
-**Every refusal exits 2 before any write**: each of the builder's, an unknown kind, a kind the
-wiring is not written over, a `--contract` outside the folder, naming the image's mount as
-`generate` does, a `--contract` folder whose `beadc.yaml` holds no `contract.version`, a selector
-that matches nothing (`SELECTOR_UNMATCHED`), and a contract `check` refuses.
+**Every refusal exits 2 before any write**: each of the builder's, an unknown kind, a kind its
+language's target does not wire, naming `WIRING_UNGENERATED` and the row of `docs/support.md`, a
+`--gateway` with no `--server`, a name past 57 characters, a `--contract` outside the folder,
+naming the image's mount as `generate` does, a `--contract` folder whose `beadc.yaml` holds no
+`contract.version`, a selector that matches nothing (`SELECTOR_UNMATCHED`), and a contract `check`
+refuses.
 
 ### `beadc.yaml`
 
@@ -185,9 +250,20 @@ clean: true
 - **`client.transports`** maps each key to `{ kind }` alone.
 - **`wiring: {}`** is allowed on one output of a file (`WIRING_TWICE`, which names several services
   in one folder as ahead). Under it, two server keys of `websocket`, or two of `http`, are refused
-  (`WIRING_KIND_TWICE`): one join takes one transport of a type (spec 15.14). The wiring is written
-  over WebSocket, and an output with `wiring` whose transports name another kind is refused
-  (`WIRING_KIND_AHEAD`).
+  (`WIRING_KIND_TWICE`): one join takes one transport of a type (spec 15.14). Several keys of
+  `mqtt`, or of `amqp`, are one broker transport, each key one of its names.
+- **The configuration refuses in the order it reads `beadc.yaml`**, at the first refusal, as it
+  does for every other key: each output in order, then its `server` transports and its `client`
+  transports in the file's order. A `gateway` on an output with no server is no refusal: the wiring
+  then holds no gateway, and generate still writes the route table, the OpenAPI document and the
+  `<Service>HttpClient`. Init keeps its own refusal, `--gateway serves a server`.
+- **Each target declares the kinds it wires**, a set beside its `features` and `http`: TypeScript
+  and C# `websocket`, `http`, `mqtt` and `amqp`; Rust `websocket`, `http` and `mqtt`. Generate
+  reports a key whose kind its output's target does not wire as `WIRING_UNGENERATED`, an error of
+  `FEATURE_UNGENERATED`'s family placed at the key, whose message names `docs/support.md`. Init's
+  refusal of the same choice reads the same sets, and names the same code and row.
+- **`init.name` is at most 57 characters**, so each token derived from it, `<init.name>-server` and
+  `<init.name>-client` among them, fits spec 15.16's 64.
 
 ### The contract: its path, its version, its commit and its content
 
@@ -221,12 +297,17 @@ into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src
 **Each dependency is the least the choices need**, at the floor its side states, which
 `tools/check-examples.mjs` holds to that side's manifest:
 
-| Choice             | TypeScript                                                                                                                                                               | C#                                                          | Rust                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| always             | `@francisdesjardins/bead`: `file:bead-release/francisdesjardins-bead-<v>.tgz`; dev: `typescript` `^7.0.2`, the side's `typescript-7` alias, and `@types/node` `^24.19.2` | `Bead.Core` through the transport packages, `Version="<v>"` | `bead`, `package = "francisdesjardins-bead"`, by git at `tag = "v<v>"`; `tokio = { version = "1", features = ["rt-multi-thread", "signal"] }` |
-| a `proto` binding  | `@bufbuild/protobuf` `^2.17.0`, the side's peer                                                                                                                          | `Bead.Protobuf`; `Google.Protobuf` at `protoc.json`'s floor | `bead-protobuf`, by git at the tag; `buffa` and `buffa-descriptor` at `protoc-gen-buffa.json`'s pin                                           |
-| `websocket` server | `ws` `^8.23.0`, a peer, and `@types/ws` `^8.18.2`, the side's devDependency                                                                                              | `Bead.Transport.WebSockets`                                 | the feature `websocket`                                                                                                                       |
-| `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                 | the feature `websocket`                                                                                                                       |
+| Choice             | TypeScript                                                                                                                                                               | C#                                                                                      | Rust                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| always             | `@francisdesjardins/bead`: `file:bead-release/francisdesjardins-bead-<v>.tgz`; dev: `typescript` `^7.0.2`, the side's `typescript-7` alias, and `@types/node` `^24.19.4` | `Bead.Core` through the transport packages, `Version="<v>"`                             | `bead`, `package = "francisdesjardins-bead"`, by git at `tag = "v<v>"`; `tokio = { version = "1", features = ["rt-multi-thread", "signal"] }` |
+| a `proto` binding  | `@bufbuild/protobuf` `^2.17.0`, the side's peer                                                                                                                          | `Bead.Protobuf`; `Google.Protobuf` at `protoc.json`'s floor                             | `bead-protobuf`, by git at the tag; `buffa` and `buffa-descriptor` at `protoc-gen-buffa.json`'s pin                                           |
+| `websocket` server | `ws` `^8.23.0`, a peer, and `@types/ws` `^8.18.2`, the side's devDependency                                                                                              | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
+| `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
+| `http` server      | none: `node:http`                                                                                                                                                        | `Bead.Transport.Http`, which brings the `FrameworkReference` `Microsoft.AspNetCore.App` | the feature `http`                                                                                                                            |
+| `http` client      | `undici` `^8`, a peer                                                                                                                                                    | `Bead.Transport.Http`                                                                   | the feature `http`                                                                                                                            |
+| `mqtt`             | `mqtt` `^5.16.1`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
+| `amqp`             | `rhea` `^3.0.5`, a peer                                                                                                                                                  | `Bead.Transport.Amqp`                                                                   | none: `WIRING_UNGENERATED`                                                                                                                    |
+| `--gateway`        | `@bufbuild/protobuf` `^2.17.0`                                                                                                                                           | `Bead.Transcoding.Http`                                                                 | the feature `gateway`; `bead-protobuf`'s `transcoding`                                                                                        |
 
 `<v>` is the running beadc's version. There is no framework, CLI library, DI container or logger.
 
@@ -247,22 +328,37 @@ written yet`. **Init's own contract** is the one exception: its `Echo` is writte
 its request's text, so a call crosses a result's encode and decode.
 
 **The calls** make each request, and each procedure that notifies, once, with its request's
-default, and print what each answered, a failure among them. They then register each notification
-and print each one until the client stops.
+default, and print what each answered, a failure among them. On init's own contract, `Echo` is
+sent the text `bead` instead, so its answer shows the text crossed both ways. They then register
+each notification and print each one until the client stops.
 
 **Main** runs the same steps on every side:
 
 1. It reads each deployment's decision from the environment, with a loopback default, and reads no
    `.env` itself. `<KEY>` is the transport's key in upper snake case: `webSocket` gives
-   `WEB_SOCKET`.
+   `WEB_SOCKET`. `<KIND>` is `MQTT` or `AMQP`. Init writes one key a kind, `webSocket`, `http`,
+   `mqtt` and `amqp`, so its broker key's `<KEY>` is its `<KIND>`.
 
-   | Variable                             | For                            | Default             |
-   | ------------------------------------ | ------------------------------ | ------------------- |
-   | `BEAD_<KEY>_LISTEN_HOST`             | a server transport `websocket` | `127.0.0.1`         |
-   | `BEAD_<KEY>_LISTEN_PORT`             | the same                       | `8411`, never 0     |
-   | `BEAD_<KEY>_HOST`, `BEAD_<KEY>_PORT` | a client transport `websocket` | `127.0.0.1`, `8411` |
+   | Variable                                                     | Read by       | For                                                                            | Default                                                                        |
+   | ------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+   | `BEAD_<KEY>_LISTEN_HOST`, `BEAD_<KEY>_LISTEN_PORT`           | main          | a `websocket` or `http` server key                                             | `127.0.0.1`; `8411` websocket, `8412` http, never 0                            |
+   | `BEAD_GATEWAY_LISTEN_HOST`, `BEAD_GATEWAY_LISTEN_PORT`       | main          | the gateway                                                                    | `127.0.0.1`, `8413`                                                            |
+   | `BEAD_<KEY>_HOST`, `BEAD_<KEY>_PORT`                         | main          | a `websocket` or `http` client key                                             | `127.0.0.1`, its kind's listening default                                      |
+   | `BEAD_<KEY>_NAME`                                            | main, compose | a broker key's name, both sides                                                | `init.name`                                                                    |
+   | `BEAD_<KIND>_BROKER`                                         | main          | a broker kind, both sides                                                      | `mqtt://127.0.0.1:1883`, `amqp://127.0.0.1:5672`                               |
+   | `BEAD_<KIND>_SERVER_USER`, `BEAD_<KIND>_CLIENT_USER`         | main, compose | a kind's link, a side each: its id (spec 15.16)                                | `<init.name>-server`, `<init.name>-client`                                     |
+   | `BEAD_<KIND>_SERVER_PASSWORD`, `BEAD_<KIND>_CLIENT_PASSWORD` | main, compose | the same                                                                       | none: main refuses to start without it, naming it; compose refuses by `${…:?}` |
+   | `BEAD_<KIND>_MORE_SERVERS`, `BEAD_<KIND>_MORE_CLIENTS`       | compose alone | another process's users on this broker: `user:password` pairs, space-separated | empty                                                                          |
 
    A service of both sides gets defaults that meet, so after init one process calls its own server.
+   **One user, so one id, a process and side**: two links of one id take each other over (spec
+   15.21). Defaults per project keep two services apart on one broker; two processes of one
+   project, or two projects of one `init.name`, set their users apart in `.env`. `BEADC-TODO.md`
+   gives a split's lines: one broker, the other process's user added to its `.env` by
+   `BEAD_<KIND>_MORE_CLIENTS` (or `_MORE_SERVERS`), and that process's `BEAD_<KIND>_CLIENT_USER`
+   and `BEAD_<KEY>_NAME` set in its own `.env`. A key added by hand takes its name from the
+   variable main gives it, and that name joins the broker's names in `compose.yaml`
+   (`BEAD_BROKER_NAMES`), by a line `BEADC-TODO.md` gives.
 
 2. It calls `createWiring`, then `start`. It registers a listener that prints every report, the
    router's and the transport's, as `examples/hello`'s servers do, and prints each address.
@@ -271,6 +367,50 @@ and print each one until the client stops.
    `process.once`, C# by `PosixSignalRegistration`, Rust by `tokio::signal::ctrl_c()` everywhere
    and `tokio::signal::unix::signal(SignalKind::terminate())` under `#[cfg(unix)]`. A client alone
    exits after its calls.
+
+### A broker's files
+
+Init writes these for a service that holds `mqtt` or `amqp` on either side. Its broker grants the
+sides the service holds: a server-only service's takes no `BEAD_BROKER_CLIENTS` but its
+`_MORE_CLIENTS`, and a client-only service's no `BEAD_BROKER_SERVERS` but its `_MORE_SERVERS`. A
+client-only service in a split points at the server's broker instead, by `BEADC-TODO.md`'s lines.
+Each start script takes an empty list.
+
+- **`compose.yaml`**: one service a kind chosen.
+  - `mqtt`: Mosquitto, by the digest `tools/mqtt-broker.mjs` pins; `amqp`: RabbitMQ, by the digest
+    `tools/amqp-broker.mjs` pins, with a `tmpfs` for its data.
+  - Each publishes on `127.0.0.1` alone, at its kind's default port, and runs
+    `entrypoint: ["sh", "/bead/start.sh"]`.
+  - Each takes three variables, built from main's by Compose's interpolation, main's defaults
+    written in: `BEAD_BROKER_SERVERS`,
+    `${BEAD_<KIND>_SERVER_USER:-<init.name>-server}:${BEAD_<KIND>_SERVER_PASSWORD:?…} ${BEAD_<KIND>_MORE_SERVERS:-}`;
+    `BEAD_BROKER_CLIENTS`, the same for the client; and `BEAD_BROKER_NAMES`,
+    `${BEAD_<KEY>_NAME:-<init.name>}`.
+  - Mosquitto's healthcheck is `["CMD", "nc", "-z", "127.0.0.1", "1883"]`, every 2 s, and
+    RabbitMQ's `["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]`. Each broker
+    reads its users before it listens, so a port that listens is a broker that authenticates.
+- **`broker/mosquitto.conf`** and **`broker/mosquitto-start.sh`**. The script runs before
+  Mosquitto starts. It checks each user and name as a token, writes the password file by
+  `mosquitto_passwd -b`, and writes spec 15.31's ACL: `tools/mqtt-broker.mjs`'s four `pattern`
+  lines, `topic read bead/s/<name>` for each server user and name, and `topic write bead/s/<name>`
+  for each client user and name. It gives both files to `mosquitto` at `0600`, then `exec`s
+  `mosquitto`.
+- **`broker/rabbitmq.conf`** and **`broker/rabbitmq-start.sh`**. The script runs before RabbitMQ
+  boots. It checks each user and name as a token, then writes `/tmp/bead/definitions.json`: each
+  user, its password salted and hashed by `rabbit_password_hashing_sha256` with the image's
+  `openssl`; spec 15.38's permissions and topic permissions, each dot written `[.]`; and the `bead`
+  exchange, each name's queue and its binding. It then `exec`s the image's `docker-entrypoint.sh
+  rabbitmq-server`. `rabbitmq.conf` imports the definitions at boot, so the image seeds no `guest`
+  user.
+- **The scripts** are the same text for every project, and are LF: `.gitattributes` holds
+  `broker/*.sh text eol=lf`, beside `beadc.sh`'s line. A name or a user that is no token stops the
+  container with exit 2, so `up --wait` fails.
+- **`.env`**, git-ignored, holds each password init draws: 18 random bytes in base64url, so no `:`
+  and no space. **`.env.example`** names every variable without a value, the `_MORE_` lines
+  commented.
+- **The secret's one source is `.env`**, for both brokers and main. A second clone, a changed user,
+  name or password, or another process's user is an edit of `.env`, then
+  `docker compose up -d --force-recreate --wait`.
 
 ### The layouts
 
@@ -304,32 +444,99 @@ the output's root; `BeadWiring.cs` in the first service's namespace, beside `Bea
 `bead_wiring.rs`, the module `bead_wiring`, which `mod.rs` mounts under `#[rustfmt::skip]`. In
 order, it:
 
-1. makes each server transport by its kind's factory, passing the caller's options with
-   `procedures` from `bead_served`;
-2. joins them (spec 15.14);
-3. makes the server and each service class, registers each resolver of the record, one line a
+1. makes each socket server transport, `websocket` and `http`, by its kind's factory, passing the
+   caller's options with `procedures` from `bead_served`;
+2. makes each broker kind's links: on the server, one adapter and one participant from
+   `brokers.<kind>.server`, and on the client another from `brokers.<kind>.client`; then one server
+   transport a kind over the server link, its `names` each server key's `name` in key order, and
+   its `proceduresByName` each of those names' `SERVED_PROCEDURES.<key>`;
+3. joins the server transports, a broker kind's one transport as one (spec 15.14);
+4. makes the server and each service class, registers each resolver of the record, one line a
    procedure, and offers each service;
-4. makes one client per client transport, each service's client class over it, and registers its
-   command resolvers from the record.
+5. where the output holds a gateway and a server, makes the gateway over the in-memory transport;
+6. makes one client per client key, each service's client class over it, and registers its
+   command resolvers from the record. A broker key's client is made over its kind's client link,
+   and connects to `client.<key>.connect`, whose `server` is the name it calls.
 
-`start` starts each server transport in key order, then connects each client, and returns each
-address by key. `stop` runs in reverse. The wiring decides no port, host, TLS, credential, name or
-limit: each is an option.
+Two broker keys given one name are refused by the runtime: a broker's server transport refuses a
+name its names give twice, as it refuses one another server transport of its participant serves
+(spec 15.16). The wiring passes every key's name, so the refusal reaches `createWiring`,
+`new BeadWiring` and `Wiring::new` with no check of its own.
 
-Its options are a record of services and a record of transports, every member required. A service
-takes its server's options, a factory of its `<Name>Resolvers` over its server class, a factory of
-its `<Name>CommandResolvers` over its client class where its client holds a command, and its client's
-options. A transport takes its factory's options, its `procedures` aside, and its start's or its
-connect's. On the TypeScript side, `createWiring<Data>(options: IWiringOptions<Data>):
+**`start`** starts each socket server transport in key order; each broker kind's one server
+transport in kind order, `mqtt` then `amqp`, whose start links its participant; the in-memory
+transport, then the gateway over it; then each client in key order, a broker client's connect
+linking its kind's client participant. It gives the addresses, nested as the options are:
+`server`, each `websocket` or `http` server key's, where the output has one, and `gateway`, where
+the wiring holds one. A wiring with neither gives nothing: TypeScript's `Promise<void>`, C#'s
+`Task`, Rust's `Result<(), WiringStartError>`. A start that fails leaves what it started as it is,
+and the caller stops the wiring.
+
+**`stop`** disposes every part, whatever an earlier part did: each client in reverse key order,
+each client participant in reverse kind order, the gateway, the server, which stops every joined
+transport, and each server participant in reverse kind order. Once every part was asked, it gives
+the first error any part gave: TypeScript rejects with it, C# rethrows it by
+`ExceptionDispatchInfo`, and Rust returns the first `RouterError`, the gateway's then the
+server's, the other parts giving none. A client's dispose closes its connection clean where it is
+open, then lets go: TypeScript's `[Symbol.asyncDispose]()`, C#'s `DisposeAsync()`, and Rust's
+`dispose()` of the WebSocket and HTTP clients, and for a broker key `client.dispose()` then
+`transport.close()`. Never open, a client is let go and refuses nothing. The stop is final, since
+it disposes the server: TypeScript's `[Symbol.asyncDispose]` is `stop`, and C#'s `DisposeAsync`
+calls `Stop`. The wiring decides no port, host, TLS, credential, name or limit: each is an option.
+
+Its options are a record of services and a record of transports, both required, every member of
+the transports required, and its keys under `server` and `client` alone. A service takes its
+server's options, a factory of its `<Name>Resolvers` over its server class, a factory of its
+`<Name>CommandResolvers` over its client class where its client holds a command, and its client's
+options. On the TypeScript side, `createWiring<Data>(options: IWiringOptions<Data>):
 IWiring<Data>`, an `AsyncDisposable` holding `server`, `services`, `clients`, `start` and `stop`. On
 the C# side, `new BeadWiring<TData>(BeadWiringOptions<TData>)`, each record a sealed class of
 `required` members, holding `Server`, `Services`, `Clients`, `Start()`, `Stop()` and
 `DisposeAsync()`. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a
-`::bead::ProgrammerError`; `start`, which gives a `WiringStartError`, `Start` a server transport's
-`RouterError` or `Connect` a client's `TransportError`; and `stop`, which gives a `RouterError`.
-`WiringOptions` is `#[non_exhaustive]`, made by `new(services, transports)`; a service's factories
-are `Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>` and the same over `&HelloClient`;
+`::bead::ProgrammerError`; `start`, which gives a `WiringStartError`, `Start` a server transport's,
+the gateway's or the in-memory transport's `RouterError`, or `Connect` a client's
+`TransportError`; and `stop`, which gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`,
+made by `new(services, transports)`; a service's factories are
+`Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>` and the same over `&HelloClient`;
 every option type taken by `&` is `Clone`.
+
+The records, by kind. `<Key>` is the key in PascalCase, and `?` marks an optional member: C#'s
+nullable without `required`, TypeScript's optional property, Rust's plain field with its
+`Default`. `<Kind>` is `Mqtt` or `Amqp`, and the adapter's options are that kind's
+(`IMqttBrokerAdapterOptions`, `MqttBrokerAdapterOptions`, and so on); AMQP 1.0's records are absent
+on the Rust side.
+
+| Record (where)                                | TypeScript                                                                                                                                                                                                               | C#                                                                                                                                                         | Rust                                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| WebSocket server, `server.<key>`              | `{ transport: Omit<IWebSocketTransportServerOptions, 'procedures'>; start: ITransportServerStartOptions }`                                                                                                               | `BeadWiringWebSocketServer { Transport; Start }`                                                                                                           | `WiringWebSocketServer { transport, start }`                                                                                          |
+| WebSocket client, `client.<key>`              | `{ client: IWebSocketClientOptions; connect }`                                                                                                                                                                           | `BeadWiringWebSocketClient { Client?; Connect }`                                                                                                           | `WiringWebSocketClient { client, connect }`                                                                                           |
+| HTTP server, `server.<key>`                   | `{ transport: Omit<IHTTPTransportServerOptions, 'procedures'>; start: ITransportServerStartOptions }`                                                                                                                    | `BeadWiringHttpServer { Transport: HttpTransportServerOptions; Start }`                                                                                    | `WiringHttpServer { transport: HttpTransportServerOptions, start }`                                                                   |
+| HTTP client, `client.<key>`                   | `{ client?: IHTTPClientOptions; connect: IHTTPTransportClientConnectOptions }`                                                                                                                                           | `BeadWiringHttpClient { Client?: BeadHttpClientOptions; Connect }`                                                                                         | `WiringHttpClient { client: HttpClientOptions, connect }`                                                                             |
+| A broker key on the server, `server.<key>`    | `IWiringBrokerName { name: string }`                                                                                                                                                                                     | `BeadWiringBrokerName { Name }`                                                                                                                            | `WiringBrokerName { name: String }`                                                                                                   |
+| A broker key on the client, `client.<key>`    | `IWiringBrokerClient { client?: IClientOptions; transport?: IBrokerTransportClientOptions; connect: IBrokerTransportClientConnectOptions }`                                                                              | `BeadWiringBrokerClient { Client?: ClientOptions; Transport?: BrokerTransportClientOptions; Connect }`                                                     | `WiringBrokerClient { client: ClientOptions, transport: BrokerTransportClientOptions, connect }`                                      |
+| The broker kinds, `brokers`                   | `{ mqtt: { server; client }; amqp: { server; client } }`                                                                                                                                                                 | `BeadWiringBrokers { Mqtt: BeadWiringMqtt; Amqp: BeadWiringAmqp }`, each `{ Server; Client }`                                                              | `WiringBrokers { mqtt: WiringMqtt }`, `WiringMqtt { server, client }`                                                                 |
+| A kind's server link, `brokers.<kind>.server` | `IWiring<Kind>Server { adapter: I<Kind>BrokerAdapterOptions; participant?: Omit<IBrokerParticipantOptions, 'adapter'>; transport?: Omit<IBrokerTransportServerOptions, 'names' \| 'procedures' \| 'proceduresByName'> }` | `BeadWiring<Kind>Server { Adapter; Participant?: BrokerParticipantOptions; Transport?: Func<BrokerTransportServerOptions, BrokerTransportServerOptions> }` | `Wiring<Kind>Server { adapter, participant: BrokerParticipantOptions, transport: Option<WiringShape<BrokerTransportServerOptions>> }` |
+| A kind's client link, `brokers.<kind>.client` | `IWiring<Kind>Client { adapter; participant?: Omit<IBrokerParticipantOptions, 'adapter'> }`                                                                                                                              | `BeadWiring<Kind>Client { Adapter; Participant? }`                                                                                                         | `Wiring<Kind>Client { adapter, participant }`                                                                                         |
+| The gateway, `gateway`                        | `IWiringGateway { gateway: Omit<IHTTPGatewayOptions, 'document' \| 'problemTypes' \| 'routes' \| 'transport'>; start: IHTTPGatewayStartOptions }`                                                                        | `BeadWiringGateway { Gateway?: Func<HttpGatewayOptions, HttpGatewayOptions>; Start }`                                                                      | `WiringGateway { gateway: Option<WiringShape<HttpGatewayOptions>>, start }`                                                           |
+| The addresses `start` gives                   | `IWiringAddresses { server: { <key>: ITransportServerAddress }; gateway: ITransportServerAddress }`                                                                                                                      | `BeadWiringAddresses { Server: BeadWiringServerAddresses { <Key> }; Gateway }`                                                                             | `WiringAddresses { server: WiringServerAddresses { <key> }, gateway }`                                                                |
+| A broker key's client, `clients.<key>`        | `{ transport: BrokerTransportClient; client: IClient<BrokerTransportClient>; <service>: <Name>Client }`, inline, one per key                                                                                             | `BeadWiring<Key>Services { Transport: BrokerTransportClient; Client: Client<BrokerTransportClient>; <Service> }`                                           | `Wiring<Key>Services { transport: BrokerTransportClient, client: Client, <service> }`                                                 |
+| The participants                              | `participants: { <kind>: { server: IBrokerParticipant; client: IBrokerParticipant } }`                                                                                                                                   | `Participants: BeadWiringParticipants { <Kind>: BeadWiring<Kind>Participants { Server; Client } }`                                                         | `participants(): &WiringParticipants { <kind>: Wiring<Kind>Participants { server, client } }`                                         |
+| The gateway, made                             | `gateway: IHTTPGateway`                                                                                                                                                                                                  | `Gateway: HttpGateway`                                                                                                                                     | `gateway(): &HttpGateway`                                                                                                             |
+
+- Rust's `WiringShape<Options>` is `Arc<dyn Fn(&Options) -> Options + Send + Sync>`, the options taken by `&` as
+  every Rust function takes them. A record that holds one implements `Debug` by hand, naming no function.
+- A server-only output's records are these without `client`, `brokers.<kind>.client` and
+  `clients`, and a client-only output's without `server`, `brokers.<kind>.server`, `gateway`,
+  `participants.<kind>.server` and the server.
+- A broker kind's participants are a record of their own, which holds the sides that kind holds:
+  one kind may be the server's alone where another is both sides'.
+
+**Every member the wiring sets wins.** A shaping function, on the C# and Rust sides, is applied to
+the options the wiring makes, and the wiring then sets its own members again over what it gives:
+for a broker kind's server transport, `Names` and `ProceduresByName`, with `Procedures` set to
+none; for the gateway, `Transport`, `Routes`, `Document` and `ProblemTypes`. C# writes
+`shaped with { … }`, and Rust assigns the fields after the call. On the TypeScript side, `Omit`
+takes none of them, and the wiring spreads main's options before its own.
 
 **A transport added to `beadc.yaml` adds a required member**, so `main` stops compiling until it is
 given (TS2741, CS9035, E0063).
@@ -355,15 +562,16 @@ rule for a name it prints holds `<Name>CommandResolvers` as it holds `<Name>Reso
 Init reads the choices, `init`, `contract` and the output that holds `wiring`, and never which
 files are there.
 
-| Case                                                          | What init does                                                                                                  |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| the same choices, or a subset                                 | writes nothing, prints `nothing to add`, exit 0                                                                 |
-| a contract's folder, `init` with no outputs, and `--language` | adds the service, its contract the folder's own                                                                 |
-| a contrary name, language, layout or contract                 | refuses, exit 2, naming each difference: `init.layout is file; --layout procedure differs`                      |
-| a planned file that is there and is not beadc's own           | refuses, exit 2, naming it                                                                                      |
-| a procedure the contract gained since                         | no file: the compiler names its missing member                                                                  |
-| a choice absent from the command line                         | no removal; removing is an edit of `beadc.yaml`                                                                 |
-| a `beadc.yaml` with no `init`                                 | refused, exit 2: "beadc.yaml holds no init choices: init writes into a folder it made", as `cargo init` refuses |
+| Case                                                          | What init does                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the same choices, or a subset                                 | writes nothing, prints `nothing to add`, exit 0                                                                                                                                                                                                                                                    |
+| a contract's folder, `init` with no outputs, and `--language` | adds the service, its contract the folder's own                                                                                                                                                                                                                                                    |
+| one more side, transport, gateway or selector                 | adds its files alone: each file the choices plan that the held ones did not, each password `.env` lacks, and the choice in `beadc.yaml`, every line it held kept; a file both plan is the project's, written over by no init, and `BEADC-TODO.md` gives the lines the choice adds to it, as a diff |
+| a contrary name, language, layout or contract                 | refuses, exit 2, naming each difference: `init.layout is file; --layout procedure differs`                                                                                                                                                                                                         |
+| a planned file that is there and is not beadc's own           | refuses, exit 2, naming it                                                                                                                                                                                                                                                                         |
+| a procedure the contract gained since                         | no file: the compiler names its missing member                                                                                                                                                                                                                                                     |
+| a choice absent from the command line                         | no removal; removing is an edit of `beadc.yaml`                                                                                                                                                                                                                                                    |
+| a `beadc.yaml` with no `init`                                 | refused, exit 2: "beadc.yaml holds no init choices: init writes into a folder it made", as `cargo init` refuses                                                                                                                                                                                    |
 
 ### All or nothing
 
@@ -389,24 +597,34 @@ AMQP; a client takes no gateway; a client-only row passes `--procedure`, and eac
 is served on its contract by a row that holds a server; a layout counts only where a resolver file
 is written; and each language writes a server's resolvers in both layouts.
 
-**The contract.** Each row runs on init's own: `beadc init demo …`, so one name writes one
-`.proto` byte for byte and the rows talk to each other.
+**The contract.** A row of contract A runs on init's own: `beadc init demo …`, so one name writes
+one `.proto` byte for byte and the rows talk to each other. A row of contract B takes hello's
+`.proto` under `contract/proto`, a folder whose `beadc.yaml` states its version, as a team brings a
+contract in.
 
-**The job.** `init` runs `tools/check-init.mjs` over each row whose choices init writes: rows 1, 2
-and 3, TypeScript in the `file` layout and C# and Rust in `procedure`, each a server and a client
-over WebSocket on init's own contract. Each row:
+**The job.** `init` runs `tools/check-init.mjs` over each row whose choices init writes. Each row:
 
 1. is written by init from an empty folder;
 2. passes `generate --check`;
-3. resolves once: npm by `npm install --before=<the commit's date less 3 days>`, Dependabot's
-   shortest cooldown, which every floor init writes has passed; Cargo from the project's
+3. resolves once: npm by `npm install --before=<the commit's date less 3 days>`, the window of
+   Yarn's `npmMinimalAgeGate` that every `.yarnrc.yml` of the repository sets, which every floor
+   init writes has passed; Cargo from the project's
    `Cargo.lock` seeded with `implementations/rust/Cargo.lock`, then an unlocked `cargo fetch`,
    which keeps a locked version the manifest allows; NuGet by its exact references;
 4. passes its gates, locked: `tsc --noEmit`, `dotnet build` under `TreatWarningsAsErrors`, `cargo
    clippy --all-targets --locked -- -D warnings`;
-5. runs its client against each row's server, itself among them, nine runs, six across languages,
-   each checking the whole line `echo: `, `Echo`'s answer to its request's default, the empty
-   text;
+5. runs its client against each row's server on its contract, over each transport both hold,
+   itself among them. On init's own contract, each run checks the whole line `echo: bead`,
+   `Echo`'s answer to the text `bead` its client sends; on contract B, each resolver not written
+   yet fails its call, and a server of a subset answers a procedure outside it `PROCEDURE_UNKNOWN`
+   (spec 9.11). Each run starts its processes afresh. A transport of the client that the server
+   lacks is served by the client's own server where the row holds one, or else by the first other
+   row of its contract that serves it. Each broker kind of a run has one broker, run by the
+   `compose.yaml` of the run's first row holding it, the server row's first, with `up -d --wait`,
+   and `down` after. That row's `.env` gets each other row's own users, `r<n>-server` and
+   `r<n>-client`, by `BEAD_<KIND>_MORE_SERVERS` and `_MORE_CLIENTS`. Each other row's process gets
+   them as `BEAD_<KIND>_SERVER_USER` and `BEAD_<KIND>_CLIENT_USER`, and every process the server
+   row's `BEAD_<KEY>_NAME`;
 6. on Linux, stops its server by `SIGTERM`, which ends it with exit 0 within 15 s.
 
 Row 1 runs init again with the same flags: `nothing to add`, and `git status --porcelain` is empty.
@@ -421,8 +639,7 @@ package of the same version never shadows the commit's. Rust: a bare repository 
 commit of the commit's working tree under init's tag, git's `url.<mirror>.insteadOf https://github.com/francisdesjardins/bead`
 set for the run alone by `GIT_CONFIG_COUNT`, and `CARGO_NET_GIT_FETCH_WITH_CLI=true`: no `[patch]`,
 no fetch of Bead from the network, and it works from CI's shallow checkout and on a release branch
-before its tag. Nothing init
-wrote is edited.
+before its tag. Nothing init wrote is edited.
 
 ### Where the user's decisions are carried out differently
 
@@ -443,12 +660,6 @@ wrote is edited.
 
 ### Ahead
 
-- the wiring and init over HTTP, with a gateway on the in-memory transport, and over MQTT 5 and
-  AMQP 1.0, one broker transport a kind serving each of its keys as one of its names, `main` giving
-  each name, with a compose file that starts the broker and no secret derived into a committed
-  file; the signatures of their records in the wiring, by a round of their own;
-- a second init that adds a side, a transport, a gateway or a selector, its files alone, and
-  rewrites `BEADC-TODO.md`;
 - several services in one folder, `wiring` on several outputs;
 - a local workspace of several services: a generated `compose.yaml`, then a Procfile;
 - a contract fetched by the wrappers from a git commit, and a contract as a package;
@@ -484,13 +695,25 @@ which is the case of several bases, ahead.
 - **The Cargo seed** keeps the workspace's versions, every feature's graph among them, where a
   project's manifest allows them; a fresh `cargo generate-lockfile` would rebuild the lock at the
   newest versions, past the repository's cooldown.
+- **A wiring's stop leaves no part running.** It asks every part, whatever an earlier one threw,
+  and gives the first error alone; an application that wants each part's error disposes the parts
+  itself.
+- **A broker's server transport given one name twice is refused as it is built**, on every side
+  (spec 15.16), whether the wiring or the application's own code builds it.
+- **The C# side has a client over any transport**, `Client<TTransport>`, with `ClientOptions`, as
+  the TypeScript side's `createClient` and the Rust side's `Client::new` take any.
+- **A service over a broker runs its broker by Docker Compose**, and its passwords live in `.env`
+  alone, which git ignores: a second clone writes its own from `.env.example`.
 
 **Its gates** ([0006](0006-a-rule-has-its-gate.md)): the builder's tests of init, of the keys, of
 the wiring's rules and of the records; the goldens of the wiring and their consumers, a record
 missing a resolver and a wiring missing a transport each a compile error on every side
 (`yarn type-check`, `Bead.Goldens.Tests`, `bead-goldens`); `tools/check-examples.mjs`, which holds
 the dependencies' table to the sides' manifests; the `init` job, `tools/check-init.mjs` and its
-`--rows`; `builder-image`'s run of init through each wrapper; and the twins of the counter.
+`--rows`, its broker rows running the start scripts; check-init's own test of its npm window
+against each `.yarnrc.yml`'s `npmMinimalAgeGate`; `builder-image`'s run of init through each
+wrapper; the twins of the counter; and the twins of a name given twice, of the stop after a failed
+start and of a shaping function overridden.
 
 ## The Tenth Man
 
@@ -519,3 +742,32 @@ who took the recommendation.
 | **T15.** `createMesh` names the network [0021](0021-a-broker-is-a-transport-and-bead-is-never-a-network.md) says Bead never is. The module discovers and routes nothing.                                                                 | **In part: put to the user.** Verified: 0021's "a network of Bead's own: nodes that route envelopes between them, find each other", and CNCF's glossary, which gives a service mesh discovery, routing and mTLS between services. The user took the recommendation: `createWiring`, `BeadWiring<TData>`, `Wiring::new`, `bead_wiring`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **T16.** The scaffold pins Bead's development toolchains on the user's project.                                                                                                                                                          | **Accepted.** Verified: hello's `global.json` is `rollForward: disable` at 10.0.404. Init writes the floors alone: `net10.0`, `rust-version = "1.99.1"`, the Rust side's own floor, and `engines.node >=24.9`. CI pins its toolchains as it does for the rest of the repository.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **T17.** The round would settle signatures nothing has run, and its list of what is ahead omits the one-socket-a-kind limit.                                                                                                             | **Accepted.** The one-transport signature ran whole in TypeScript and Rust, which corrected Rust's start error to `WiringStartError`, and its options, `Start` and `DisposeAsync` ran in C#. The records of HTTP, the brokers and the gateway in the wiring are ahead, by a round of their own. Ahead states that one wiring holds one socket transport of each kind.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+### The short round: HTTP, the brokers and the gateway in the wiring
+
+The signatures of steps 5 to 7 met one dissenter at xhigh effort. Every record had run on its side,
+and one split deployment as two processes. Each objection was checked against the code, and the
+revision ran on three sides:
+
+- a stop after a failed start;
+- the shaping applied first, and a shaping function that sets the wiring's members overridden;
+- the addresses nested;
+- both brokers derived from `.env` before they boot, under a split of three users.
+
+Thirteen objections: twelve accepted, one in part, none refused.
+
+| Objection                                                                                                                                                                                                   | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **O1.** The draft's stop aborts at the first part that refuses on TypeScript and C#, leaving the listeners and participants running; Rust asks every part.                                                  | **Accepted.** Verified: a disconnect is refused unless open on every side, and the run left both listeners up after the stop. Every side now disposes every part in a fixed order, whatever an earlier one did, then gives the first error. A client's dispose closes clean where it is open: Rust's broker client by `close()`, not `dispose()`, which resets. C#'s `DisposeAsync` calls `Stop`. Step 3's wiring takes the same rule. Ran on three sides: the stop settles, and each port binds again at once. Twin: `a stop after a failed start settles and frees each port the start bound`. |
+| **O2.** The broker files fix users and names at init time while main reads them from the environment, so `.env` is the one source for the password alone.                                                   | **Accepted.** Verified: the derived-at-start script grants literal names, and a renamed name fails with `no queue 'bead.s.renamed'`. Both brokers derive every value from the variables main reads, with main's defaults written into `compose.yaml`.                                                                                                                                                                                                                                                                                                                                            |
+| **O3.** A third RabbitMQ way: derive `definitions.json` in the container before boot, then exec the image's entrypoint. It has one source and no race, and needs no `gosu`, no `rabbitmqctl` and no trap.   | **Accepted.** Verified on the pinned 4.4.0: users created before the listener, `guest` not seeded, healthy in about 6 s. Mosquitto takes the same shape: its password file and ACL are derived before it starts. It ran, with RabbitMQ, under a split of three users, and a name that is no token stops the container with exit 2. Each script is LF by `broker/*.sh text eol=lf`, checked under `core.autocrlf=true`.                                                                                                                                                                           |
+| **O4.** The default users `server` and `client` are ids: two processes sharing a default take each other over, so a split or check-init's cross-row runs break.                                             | **Accepted.** Verified: spec 15.21's takeover, and MQTT 5.0 §3.1.4. The rule is one user a process and side. The defaults are `<init.name>-server` and `<init.name>-client`. `BEAD_<KIND>_MORE_SERVERS` and `_MORE_CLIENTS` add another process's users to a broker's `.env`, and `BEADC-TODO.md` gives a split's lines. check-init gives each client row its own user on the server row's broker. Defaults cannot part two projects of one `init.name`; their `.env` does.                                                                                                                      |
+| **O5.** The shaping function runs after the wiring sets its members, so main can replace `Names`, `ProceduresByName`, the gateway's `Transport` or `Routes`, against step 3's rule and TypeScript's `Omit`. | **Accepted.** Verified: C#'s records take `with`, and Rust's fields are public. The shaping function is applied first, and the wiring's members are set again over what it gives (`Procedures` set to none). Ran on C# and Rust, under their gates: a shaping function that empties the names and the routes leaves every call answered. Twin: `a shaping function that sets the wiring's own members is overridden`.                                                                                                                                                                            |
+| **O6.** C# has no client over any transport, so the broker key's record differs on three sides; a generated class would be a third copy, public in every project.                                           | **Accepted.** Verified: `tools/names.tsv:47` and `:53`, and the interop's private `BrokerClient`. The C# side gains `Client<TTransport> : IClient`, `IClientTransport` and `ClientOptions`, before step 6. A broker key's services are `{ transport, client, <service> }`, one record a key, on every side.                                                                                                                                                                                                                                                                                      |
+| **O7.** Two keys given one name belong to the runtime: each refuses a name another transport serves, but keeps a name given twice silently.                                                                 | **Accepted.** Verified on three sides: `Set`, `Distinct`, and the reserve loops. Spec 15.16 gains the refusal of a name given twice, beside the one it now states for a name another transport serves, with a twin on each side. The wiring adds no check of its own.                                                                                                                                                                                                                                                                                                                            |
+| **O8.** `WIRING_GATEWAY_UNSERVED` refuses a valid output: `gateway` writes the route table, the document and the HTTP client, apart from both sides.                                                        | **Accepted.** Verified: the README and a client-only generate. Under `wiring`, an output with `gateway` and no server holds no gateway in its wiring, and still writes the HTTP client. The rule stays init's.                                                                                                                                                                                                                                                                                                                                                                                   |
+| **O9.** A kind a target cannot wire is generate's collected diagnostic, as `FEATURE_UNGENERATED` and `HTTP_UNGENERATED` are, not a refusal thrown while reading.                                            | **Accepted.** Each target declares the kinds it wires, and generate reports `WIRING_UNGENERATED` at the key. Init's refusal reads the same sets. `WIRING_KIND_AHEAD` goes with it.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **O10.** The draft's F3 is no defect: 15.14's list rule orders a runtime join, while beadc's configuration refuses in reading order everywhere.                                                             | **In part.** Verified: `config.ts` refuses as it reads, and outputs are mapped before `wiringOf`. The configuration keeps its reading order, and the draft's order is withdrawn. Its two inputs are answered `WIRING_KIND_TWICE`. Refused: reporting every wiring refusal at once. No other configuration refusal does, and O9 already moves the one that describes a target into generate's collected diagnostics.                                                                                                                                                                              |
+| **O11.** `WIRING_KEY_RESERVED` rests on the wrong reason. The flat addresses record collides by construction, and a broker key named `gateway` collides with nothing.                                       | **Accepted.** The addresses nest as the options do, `{ server: { <key> }, gateway }`, on three sides and on step 3's record, which is unreleased. The refusal goes. TypeScript's gateway `start` is typed `ITransportServerAddress`. Ran on three sides.                                                                                                                                                                                                                                                                                                                                         |
+| **O12.** Default broker names by key position depend on order, nothing writes them, and their length is unbounded.                                                                                          | **Accepted.** `init.name` names the one key a kind that init writes, and a key added by hand takes its name from main. `init.name` is bounded to 57 characters, so every token derived from it fits 64.                                                                                                                                                                                                                                                                                                                                                                                          |
+| **O13.** The 3-day `--before` is right, but its bound is Yarn's `npmMinimalAgeGate`, not Dependabot's cooldown, and nothing ties them.                                                                      | **Accepted.** Verified: every `.yarnrc.yml` sets `3d`. `cooledOf`'s comment names Yarn's gate, its days are exported, and a test holds them equal to each side's gate.                                                                                                                                                                                                                                                                                                                                                                                                                           |
