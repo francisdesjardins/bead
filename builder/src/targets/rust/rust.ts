@@ -36,7 +36,7 @@ import {
 } from '../../model/blueprint.ts';
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf } from '../../model/selection.ts';
+import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import {
@@ -263,6 +263,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
   name: 'rust',
   features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
+  wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt']),
   generate: (input: ITargetInput, options: IRustOptions): readonly IGeneratedFile[] => {
     // * what the output holds: every procedure, both sides whole, where no cut is given
     const cut = input.cut ?? cutOf(input.blueprint, {});

@@ -2723,8 +2723,8 @@ impl BrokerParticipant {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a name another of its server transports serves, or for options it
-    /// refuses.
+    /// A [`ProgrammerError`] for a name its options give twice, or one another of its server
+    /// transports serves (spec 15.16), or for options it refuses.
     pub fn server(
         &self,
         options: &BrokerTransportServerOptions,

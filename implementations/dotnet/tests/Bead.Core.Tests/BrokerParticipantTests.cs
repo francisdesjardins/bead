@@ -299,6 +299,20 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public void Refuses_a_server_transport_whose_names_give_one_name_twice()
+    {
+        var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+
+        Assert.Equal("the name echo is given twice (Parameter 'options')", Assert.Throws<ArgumentException>(() =>
+        {
+            return participant.Server(new BrokerTransportServerOptions { Names = ["echo", "other", "echo"] });
+        }).Message);
+
+        // * the one refused reserved nothing
+        Assert.NotNull(participant.Server(new BrokerTransportServerOptions { Names = ["echo"] }));
+    }
+
+    [Fact]
     public async Task Closes_each_connection_bound_to_the_incarnation_a_GONE_names_and_none_bound_to_another()
     {
         await using var pair = await BrokerPair.Of();

@@ -575,7 +575,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// A server transport over it, serving <see cref="BrokerTransportServerOptions.Names"/>; a name
-    /// another of its server transports serves is an <see cref="ArgumentException"/>.
+    /// they give twice, or one another of its server transports serves, is an
+    /// <see cref="ArgumentException"/> (spec 15.16).
     /// </summary>
     public BrokerTransportServer Server(BrokerTransportServerOptions options)
     {

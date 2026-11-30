@@ -8,7 +8,7 @@
 pub struct WiringOptions {
     /// Each service, by its name.
     pub services: WiringServices,
-    /// Each transport, by the key `beadc.yaml` gives it.
+    /// Each transport, by the key `beadc.yaml` gives it; each broker kind's links, and the gateway.
     pub transports: WiringTransports,
 }
 
@@ -50,13 +50,17 @@ impl ::core::fmt::Debug for WiringStationService {
     }
 }
 
-/// Each transport the wiring makes.
+/// Each transport the wiring makes, each broker kind's links, and the gateway.
 #[derive(Debug, Clone)]
 pub struct WiringTransports {
     /// The server's transports.
     pub server: WiringServerTransports,
     /// The client's transports, a client each.
     pub client: WiringClientTransports,
+    /// Each broker kind's links, one a side: what its keys share.
+    pub brokers: WiringBrokers,
+    /// The gateway, on the in-memory transport the server takes beside the others (spec 15.14).
+    pub gateway: WiringGateway,
 }
 
 /// The server's transports, by their keys.
@@ -64,6 +68,12 @@ pub struct WiringTransports {
 pub struct WiringServerTransports {
     /// The websocket transport `webSocket`.
     pub web_socket: WiringWebSocketServer,
+    /// The http transport `http`.
+    pub http: WiringHttpServer,
+    /// The mqtt name `mqtt`.
+    pub mqtt: WiringBrokerName,
+    /// The mqtt name `mqttReport`.
+    pub mqtt_report: WiringBrokerName,
 }
 
 /// A WebSocket server transport: its options, and where it listens.
@@ -75,18 +85,20 @@ pub struct WiringWebSocketServer {
     pub start: ::bead::TransportServerStartOptions,
 }
 
-/// The address each server transport listens at, by its key.
+/// An HTTP server transport: its options, and where it listens.
 #[derive(Debug, Clone)]
-pub struct WiringAddresses {
-    /// Where `webSocket` listens.
-    pub web_socket: ::bead::TransportServerAddress,
+pub struct WiringHttpServer {
+    /// Its options; its procedures are the ones `beadc.yaml` gives.
+    pub transport: ::bead::HttpTransportServerOptions,
+    /// Where it listens.
+    pub start: ::bead::TransportServerStartOptions,
 }
 
-/// Each service offered on the server, by its name.
+/// A key of a broker kind on the server: the name its broker serves it as.
 #[derive(Debug, Clone)]
-pub struct WiringServers {
-    /// The server side of `Station`.
-    pub station: super::services::StationServer,
+pub struct WiringBrokerName {
+    /// The name, a token (spec 15.16).
+    pub name: ::std::string::String,
 }
 
 /// The client's transports, by their keys.
@@ -94,6 +106,12 @@ pub struct WiringServers {
 pub struct WiringClientTransports {
     /// The websocket client `webSocket`.
     pub web_socket: WiringWebSocketClient,
+    /// The http client `http`.
+    pub http: WiringHttpClient,
+    /// The mqtt client `mqtt`.
+    pub mqtt: WiringBrokerClient,
+    /// The mqtt client `mqttReport`.
+    pub mqtt_report: WiringBrokerClient,
 }
 
 /// A WebSocket client: its options, and where it connects.
@@ -105,11 +123,146 @@ pub struct WiringWebSocketClient {
     pub connect: ::bead::WebSocketTransportClientConnectOptions,
 }
 
+/// An HTTP client: its options, and where it connects.
+#[derive(Debug, Clone)]
+pub struct WiringHttpClient {
+    /// Its options: its transport, its limits and its credential.
+    pub client: ::bead::HttpClientOptions,
+    /// Where it connects.
+    pub connect: ::bead::HttpTransportClientConnectOptions,
+}
+
+/// A client over a broker kind's link: its client's options, its transport's, and the name it connects to.
+#[derive(Debug, Clone)]
+pub struct WiringBrokerClient {
+    /// Its client's options: its credential and its limits.
+    pub client: ::bead::ClientOptions,
+    /// Its transport's options.
+    pub transport: ::bead::BrokerTransportClientOptions,
+    /// Where it connects: `server`, the name it calls.
+    pub connect: ::bead::BrokerTransportClientConnectOptions,
+}
+
+/// How a broker kind's transport's options, or the gateway's, are shaped from the ones the
+/// wiring makes, which then assigns its own fields again over what it gives.
+pub type WiringShape<Options> = ::std::sync::Arc<dyn Fn(&Options) -> Options + Send + Sync>;
+
+/// Each broker kind's links.
+#[derive(Debug, Clone)]
+pub struct WiringBrokers {
+    /// MQTT 5's links.
+    pub mqtt: WiringMqtt,
+}
+
+/// MQTT 5's links, one a side, each one participant.
+#[derive(Debug, Clone)]
+pub struct WiringMqtt {
+    /// The server's link: one transport, each mqtt key one of its names.
+    pub server: WiringMqttServer,
+    /// The client's link: a client over it for each mqtt key.
+    pub client: WiringMqttClient,
+}
+
+/// The server's link to an MQTT 5 broker.
+#[derive(Clone)]
+pub struct WiringMqttServer {
+    /// Its adapter's options: the broker's URL, the user, its password, TLS.
+    pub adapter: ::bead::MqttBrokerAdapterOptions,
+    /// Its participant's options.
+    pub participant: ::bead::BrokerParticipantOptions,
+    /// Its transport's options, shaped from the ones the wiring makes of its keys: its names and their procedures.
+    pub transport: ::core::option::Option<WiringShape<::bead::BrokerTransportServerOptions>>,
+}
+
+impl ::core::fmt::Debug for WiringMqttServer {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter
+            .debug_struct("WiringMqttServer")
+            .field("adapter", &self.adapter)
+            .field("participant", &self.participant)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The client's link to an MQTT 5 broker.
+#[derive(Debug, Clone)]
+pub struct WiringMqttClient {
+    /// Its adapter's options: the broker's URL, the user, its password, TLS.
+    pub adapter: ::bead::MqttBrokerAdapterOptions,
+    /// Its participant's options.
+    pub participant: ::bead::BrokerParticipantOptions,
+}
+
+/// The gateway: its options, and where it listens.
+#[derive(Clone)]
+pub struct WiringGateway {
+    /// Its options, shaped from the ones the wiring makes: its transport, its routes, its document and its problem types.
+    pub gateway: ::core::option::Option<WiringShape<::bead::HttpGatewayOptions>>,
+    /// Where it listens.
+    pub start: ::bead::HttpGatewayStartOptions,
+}
+
+impl ::core::fmt::Debug for WiringGateway {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter
+            .debug_struct("WiringGateway")
+            .field("start", &self.start)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The address each listener listens at: each server transport by its key, and the gateway.
+#[derive(Debug, Clone)]
+pub struct WiringAddresses {
+    /// The server's transports', by their keys.
+    pub server: WiringServerAddresses,
+    /// The gateway's.
+    pub gateway: ::bead::TransportServerAddress,
+}
+
+/// The address each server transport listens at, by its key.
+#[derive(Debug, Clone)]
+pub struct WiringServerAddresses {
+    /// Where `webSocket` listens.
+    pub web_socket: ::bead::TransportServerAddress,
+    /// Where `http` listens.
+    pub http: ::bead::TransportServerAddress,
+}
+
+/// Each service offered on the server, by its name.
+#[derive(Debug, Clone)]
+pub struct WiringServers {
+    /// The server side of `Station`.
+    pub station: super::services::StationServer,
+}
+
+/// Each broker kind's participants, a side each: their reports.
+#[derive(Debug, Clone)]
+pub struct WiringParticipants {
+    /// MQTT 5's.
+    pub mqtt: WiringMqttParticipants,
+}
+
+/// MQTT 5's participants, one a side it holds.
+#[derive(Debug, Clone)]
+pub struct WiringMqttParticipants {
+    /// The server's.
+    pub server: ::bead::BrokerParticipant,
+    /// The client's.
+    pub client: ::bead::BrokerParticipant,
+}
+
 /// Each client, by its transport.
 #[derive(Debug, Clone)]
 pub struct WiringClients {
     /// The client `webSocket`, and each service over it.
     pub web_socket: WiringWebSocketServices,
+    /// The client `http`, and each service over it.
+    pub http: WiringHttpServices,
+    /// The client `mqtt`, and each service over it.
+    pub mqtt: WiringMqttServices,
+    /// The client `mqttReport`, and each service over it.
+    pub mqtt_report: WiringMqttReportServices,
 }
 
 /// The client `webSocket`, and each service over it.
@@ -121,11 +274,42 @@ pub struct WiringWebSocketServices {
     pub station: super::services::StationClient,
 }
 
-/// What a start fails by: a server transport's start, or a client's connect.
+/// The client `http`, and each service over it.
+#[derive(Debug, Clone)]
+pub struct WiringHttpServices {
+    /// The client.
+    pub client: ::bead::HttpClient,
+    /// The client side of `Station`, over it.
+    pub station: super::services::StationClient,
+}
+
+/// The client `mqtt`, and each service over it.
+#[derive(Debug, Clone)]
+pub struct WiringMqttServices {
+    /// Its transport, over its kind's client participant, which connects it.
+    pub transport: ::bead::BrokerTransportClient,
+    /// The client.
+    pub client: ::bead::Client,
+    /// The client side of `Station`, over it.
+    pub station: super::services::StationClient,
+}
+
+/// The client `mqttReport`, and each service over it.
+#[derive(Debug, Clone)]
+pub struct WiringMqttReportServices {
+    /// Its transport, over its kind's client participant, which connects it.
+    pub transport: ::bead::BrokerTransportClient,
+    /// The client.
+    pub client: ::bead::Client,
+    /// The client side of `Station`, over it.
+    pub station: super::services::StationClient,
+}
+
+/// What a start fails by: a server transport's start, the gateway's, or a client's connect.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum WiringStartError {
-    /// A server transport did not start.
+    /// A server transport, the in-memory one or the gateway did not start.
     Start(::bead::RouterError),
     /// A client did not connect.
     Connect(::bead::TransportError),
@@ -149,35 +333,67 @@ impl ::std::error::Error for WiringStartError {
     }
 }
 
-/// The wiring of `Station`: its server and each service offered on it, and each client with
-/// its services; `start` starts each server transport then connects each client, `stop` the
+/// The wiring of `Station`: its server and each service offered on it, its gateway, and each
+/// client with its services.
+///
+/// `start` starts each server transport, the gateway, then connects each client; `stop` the
 /// reverse.
 #[derive(Debug, Clone)]
 pub struct Wiring {
     server: ::bead::Server,
     services: WiringServers,
+    gateway: ::bead::HttpGateway,
+    participants: WiringParticipants,
     clients: WiringClients,
     web_socket_transport: ::bead::WebSocketTransportServer,
-    web_socket_start: ::bead::TransportServerStartOptions,
-    web_socket_connect: ::bead::WebSocketTransportClientConnectOptions,
+    http_transport: ::bead::HttpTransportServer,
+    mqtt_broker_transport: ::bead::BrokerTransportServer,
+    memory: ::bead::MemoryTransportServer,
+    options: WiringTransports,
 }
 
 impl Wiring {
-    /// Makes each transport by its kind's factory, the server and each service offered with its
-    /// resolvers, and each client with its services.
+    /// Makes each transport by its kind's constructor, one a broker kind, the server and each
+    /// service offered with its resolvers, the gateway, and each client with its services.
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses a transport's, the server's,
-    /// a service's or a client's options, or a registration.
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses a transport's, an adapter's, a
+    /// participant's, the server's, a service's, the gateway's or a client's options, or a
+    /// registration.
     pub fn new(options: &WiringOptions) -> Result<Self, ::bead::ProgrammerError> {
-        let mut web_socket_options = options.transports.server.web_socket.transport.clone();
+        let transports = &options.transports;
+        let mut web_socket_options = transports.server.web_socket.transport.clone();
 
         web_socket_options.procedures = Some(super::bead_served::SERVED_PROCEDURES.web_socket.to_vec());
 
         let web_socket_transport = ::bead::WebSocketTransportServer::new(&web_socket_options)?;
-        let transports: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone())];
-        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(transports)?), &::bead::ServerOptions::default())?;
+        let mut http_options = transports.server.http.transport.clone();
+
+        http_options.procedures = Some(super::bead_served::SERVED_PROCEDURES.http.to_vec());
+
+        let http_transport = ::bead::HttpTransportServer::new(&http_options)?;
+
+        // * one participant and one transport a broker kind, each of its keys one of its names
+        let mqtt_server_participant = ::bead::BrokerParticipant::new(::std::sync::Arc::new(::bead::MqttBrokerAdapter::new(&transports.brokers.mqtt.server.adapter)?), &transports.brokers.mqtt.server.participant)?;
+        let mut mqtt_broker_options = ::bead::BrokerTransportServerOptions::new([transports.server.mqtt.name.clone(), transports.server.mqtt_report.name.clone()]);
+
+        mqtt_broker_options.procedures_by_name = Some(::std::collections::BTreeMap::from([
+            (transports.server.mqtt.name.clone(), super::bead_served::SERVED_PROCEDURES.mqtt.to_vec()),
+            (transports.server.mqtt_report.name.clone(), super::bead_served::SERVED_PROCEDURES.mqtt_report.to_vec()),
+        ]));
+
+        // ! what a shaping function gives, the wiring's own fields assigned again over it
+        let mut mqtt_broker_shaped = transports.brokers.mqtt.server.transport.as_ref().map_or_else(|| mqtt_broker_options.clone(), |shape| shape(&mqtt_broker_options));
+
+        mqtt_broker_shaped.names = mqtt_broker_options.names;
+        mqtt_broker_shaped.procedures = None;
+        mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;
+
+        let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;
+        let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
+        let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
+        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;
         let station = super::services::StationServer::new(&options.services.station.server)?;
         let station_resolvers = (options.services.station.resolvers)(&station);
 
@@ -189,27 +405,88 @@ impl Wiring {
         station.on_watch(move |request, response| station_watch(request, response))?;
         station.offer(&server)?;
 
-        let web_socket_client = ::bead::WebSocketClient::new(&options.transports.client.web_socket.client)?;
+        let routes = super::bead_http::HttpRoutes::get()?;
+        let mut gateway_options = ::bead::HttpGatewayOptions::new(memory.clone(), routes.all.clone());
+
+        gateway_options.document = Some(super::bead_http::OPENAPI_DOCUMENT.as_bytes().to_vec().into());
+        gateway_options.problem_types = super::bead_http::HTTP_PROBLEM_TYPES.map(str::to_owned);
+
+        // ! what a shaping function gives, the wiring's own fields assigned again over it
+        let mut gateway_shaped = transports.gateway.gateway.as_ref().map_or_else(|| gateway_options.clone(), |shape| shape(&gateway_options));
+
+        gateway_shaped.transport = gateway_options.transport;
+        gateway_shaped.routes = gateway_options.routes;
+        gateway_shaped.document = gateway_options.document;
+        gateway_shaped.problem_types = gateway_options.problem_types;
+
+        let gateway = ::bead::HttpGateway::new(&gateway_shaped)?;
+
+        let mqtt_client_participant = ::bead::BrokerParticipant::new(::std::sync::Arc::new(::bead::MqttBrokerAdapter::new(&transports.brokers.mqtt.client.adapter)?), &transports.brokers.mqtt.client.participant)?;
+
+        let web_socket_client = ::bead::WebSocketClient::new(&transports.client.web_socket.client)?;
         let web_socket_station = super::services::StationClient::new(web_socket_client.client(), &options.services.station.client)?;
         let web_socket_station_commands = (options.services.station.commands)(&web_socket_station);
         let web_socket_station_ask_name = web_socket_station_commands.ask_name;
 
         web_socket_station.on_ask_name(move |request, response| web_socket_station_ask_name(request, response))?;
 
+        let http_client = ::bead::HttpClient::new(&transports.client.http.client)?;
+        let http_station = super::services::StationClient::new(http_client.client(), &options.services.station.client)?;
+        let http_station_commands = (options.services.station.commands)(&http_station);
+        let http_station_ask_name = http_station_commands.ask_name;
+
+        http_station.on_ask_name(move |request, response| http_station_ask_name(request, response))?;
+
+        let mqtt_transport_client = mqtt_client_participant.client(&transports.client.mqtt.transport)?;
+        let mqtt_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_transport_client.clone()), &transports.client.mqtt.client)?;
+        let mqtt_station = super::services::StationClient::new(&mqtt_client, &options.services.station.client)?;
+        let mqtt_station_commands = (options.services.station.commands)(&mqtt_station);
+        let mqtt_station_ask_name = mqtt_station_commands.ask_name;
+
+        mqtt_station.on_ask_name(move |request, response| mqtt_station_ask_name(request, response))?;
+
+        let mqtt_report_transport_client = mqtt_client_participant.client(&transports.client.mqtt_report.transport)?;
+        let mqtt_report_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_report_transport_client.clone()), &transports.client.mqtt_report.client)?;
+        let mqtt_report_station = super::services::StationClient::new(&mqtt_report_client, &options.services.station.client)?;
+        let mqtt_report_station_commands = (options.services.station.commands)(&mqtt_report_station);
+        let mqtt_report_station_ask_name = mqtt_report_station_commands.ask_name;
+
+        mqtt_report_station.on_ask_name(move |request, response| mqtt_report_station_ask_name(request, response))?;
+
         Ok(Self {
             server,
             services: WiringServers {
                 station,
+            },
+            gateway,
+            participants: WiringParticipants {
+                mqtt: WiringMqttParticipants { server: mqtt_server_participant, client: mqtt_client_participant },
             },
             clients: WiringClients {
                 web_socket: WiringWebSocketServices {
                     client: web_socket_client,
                     station: web_socket_station,
                 },
+                http: WiringHttpServices {
+                    client: http_client,
+                    station: http_station,
+                },
+                mqtt: WiringMqttServices {
+                    transport: mqtt_transport_client,
+                    client: mqtt_client,
+                    station: mqtt_station,
+                },
+                mqtt_report: WiringMqttReportServices {
+                    transport: mqtt_report_transport_client,
+                    client: mqtt_report_client,
+                    station: mqtt_report_station,
+                },
             },
             web_socket_transport,
-            web_socket_start: options.transports.server.web_socket.start.clone(),
-            web_socket_connect: options.transports.client.web_socket.connect.clone(),
+            http_transport,
+            mqtt_broker_transport,
+            memory,
+            options: transports.clone(),
         })
     }
 
@@ -225,43 +502,108 @@ impl Wiring {
         &self.services
     }
 
+    /// The gateway, over the in-memory transport.
+    #[must_use]
+    pub const fn gateway(&self) -> &::bead::HttpGateway {
+        &self.gateway
+    }
+
+    /// Each broker kind's participants.
+    #[must_use]
+    pub const fn participants(&self) -> &WiringParticipants {
+        &self.participants
+    }
+
     /// Each client, by its transport, and each service over it.
     #[must_use]
     pub const fn clients(&self) -> &WiringClients {
         &self.clients
     }
 
-    /// Starts each server transport, then connects each client; gives each address.
+    /// Starts each server transport in key order, each broker kind's, the in-memory one and the
+    /// gateway over it, then connects each client in key order; gives each address.
     ///
     /// # Errors
     ///
-    /// A [`WiringStartError`]: a server transport's start, or a client's connect.
+    /// A [`WiringStartError`]: a server transport's start or the gateway's, or a client's connect.
     pub async fn start(&self) -> Result<WiringAddresses, WiringStartError> {
+        let options = &self.options;
+
         let web_socket = self
             .web_socket_transport
-            .start(&self.web_socket_start)
+            .start(&options.server.web_socket.start)
+            .await
+            .map_err(WiringStartError::Start)?;
+
+        let http = self
+            .http_transport
+            .start(&options.server.http.start)
+            .await
+            .map_err(WiringStartError::Start)?;
+
+        self.mqtt_broker_transport.start().await.map_err(WiringStartError::Start)?;
+
+        self.memory.start().await.map_err(WiringStartError::Start)?;
+
+        let gateway_at = self
+            .gateway
+            .start(&options.gateway.start)
             .await
             .map_err(WiringStartError::Start)?;
 
         self.clients
             .web_socket
             .client
-            .connect(&self.web_socket_connect)
+            .connect(&options.client.web_socket.connect)
             .await
             .map_err(WiringStartError::Connect)?;
 
-        Ok(WiringAddresses { web_socket })
+        self.clients
+            .http
+            .client
+            .connect(&options.client.http.connect)
+            .await
+            .map_err(WiringStartError::Connect)?;
+
+        self.clients
+            .mqtt
+            .transport
+            .connect(&options.client.mqtt.connect)
+            .await
+            .map_err(WiringStartError::Connect)?;
+
+        self.clients
+            .mqtt_report
+            .transport
+            .connect(&options.client.mqtt_report.connect)
+            .await
+            .map_err(WiringStartError::Connect)?;
+
+        Ok(WiringAddresses { server: WiringServerAddresses { web_socket, http }, gateway: gateway_at })
     }
 
-    /// Disposes each client, then the server, which stops its transports.
+    /// Disposes each client, each client participant, the gateway, the server, which stops its
+    /// transports, then each server participant: every part asked, whatever an earlier one did.
     ///
     /// # Errors
     ///
-    /// A [`RouterError`](::bead::RouterError) where the server's stop fails.
+    /// A [`RouterError`](::bead::RouterError) where the gateway's stop or the server's fails: the first, once every part was asked.
     pub async fn stop(&self) -> Result<(), ::bead::RouterError> {
+        // ! every part is asked, whatever an earlier one did: a part that fails leaves none running
+        self.clients.mqtt_report.client.dispose().await;
+        self.clients.mqtt_report.transport.close();
+        self.clients.mqtt.client.dispose().await;
+        self.clients.mqtt.transport.close();
+        self.clients.http.client.dispose().await;
         self.clients.web_socket.client.dispose().await;
+        self.participants.mqtt.client.dispose().await;
 
-        self.server.dispose().await
+        let gateway = self.gateway.dispose().await;
+        let server = self.server.dispose().await;
+
+        self.participants.mqtt.server.dispose().await;
+
+        gateway.and(server)
     }
 }
 

@@ -2254,7 +2254,9 @@ _Vectors: `parcels`, `parcelRefusals`._
 link of a side to a broker — its adapter's client (section 15.24) — and holds an inbox, the topic
 every parcel of its connections reaches, which it subscribes as its link starts, before anything of
 it goes. A server's transport over a participant serves names, each the topic of a server, which
-every participant serving it shares in a group. A connection is placed once, as it opens: a
+every participant serving it shares in a group. A side refuses to build a server's transport over
+a participant whose names give one name twice, or name one that another server's transport of that
+participant serves. A connection is placed once, as it opens: a
 client's OPEN goes to a server's name, the broker hands it to one participant serving it — the one
 its shared subscription, its queue's competing consumers or its queue group picks, as a listening
 socket's accept takes one connection — and every parcel of the connection after it goes from one

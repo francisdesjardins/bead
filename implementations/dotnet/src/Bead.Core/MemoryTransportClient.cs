@@ -68,7 +68,7 @@ public sealed record MemoryTransportClientConnectOptions
 /// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and
 /// Closed, and connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
-public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDisposable
+public sealed class MemoryTransportClient : IClientTransport
 {
     private readonly TimeProvider _clock;
     // where what comes to it is told, one turn at a time, in order

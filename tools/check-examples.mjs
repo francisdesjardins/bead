@@ -277,6 +277,9 @@ export const versionDifferences = (versions, sources) => {
     ],
     ['ws', ts.ws, side.peerDependencies?.ws, `${manifest}'s peer ws`],
     ['wsTypes', ts.wsTypes, side.devDependencies?.['@types/ws'], `${manifest}'s @types/ws`],
+    ['undici', ts.undici, side.peerDependencies?.undici, `${manifest}'s peer undici`],
+    ['mqtt', ts.mqtt, side.peerDependencies?.mqtt, `${manifest}'s peer mqtt`],
+    ['rhea', ts.rhea, side.peerDependencies?.rhea, `${manifest}'s peer rhea`],
     ['node', ts.node, side.engines?.node, `${manifest}'s engines.node`],
     [
       'framework',

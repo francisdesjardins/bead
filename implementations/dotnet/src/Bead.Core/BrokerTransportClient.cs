@@ -103,7 +103,7 @@ public sealed record BrokerTransportClientConnectOptions
 /// comes on it, in order, to <c>maximumHeldEnvelopeBytes</c>, and never pauses its link (spec
 /// 15.12, 15.23).
 /// </summary>
-public sealed class BrokerTransportClient : IRouterClientTransport, IAsyncDisposable, IBrokerConnectionOwner
+public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionOwner
 {
     private readonly BrokerParticipant _participant;
     private readonly long _maximumUnsentBytes;

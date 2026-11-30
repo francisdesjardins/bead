@@ -1262,19 +1262,25 @@ jobs:
   # over the rows of tools/init-rows.json that have landed. Each is written from an empty folder by
   # beadc on Node, held by generate --check, resolved once, held by its language's gates under its
   # lock, then run: each row's client against each row's server over each transport both hold,
-  # itself among them, and on Linux each server stopped by SIGTERM. Bead's libraries come from the
-  # commit, the release's way: the TypeScript tarball and the C# packages packed into each project's
-  # bead-release/, restored into a NuGet folder of the run's own, and the Rust crates by the
-  # release's tag on a local repository of the commit. On Linux and Node 26, the rows themselves
-  # first, a 2-way covering set, then every row landed; on Windows rows 1 to 3, where the harness
-  # ends a server's process; on Node 24.9, the floor engines.node declares, row 1. The C# SDK
-  # without its NuGet cache, so no package of the release's version stands in for the commit's.
+  # itself among them, and on Linux each server stopped by SIGTERM. Another row of the run serves a
+  # transport of the client that its server lacks. Each broker kind of a run has one broker, run by
+  # Docker Compose from the compose.yaml of the run's first row holding it, whose .env grants the
+  # other rows their own users. Bead's libraries come from the commit, the release's way: the
+  # TypeScript tarball and the C# packages packed into each project's bead-release/, restored into
+  # a NuGet folder of the run's own, and the Rust crates by the release's tag on a local repository
+  # of the commit. On Linux and Node 26, the rows themselves first, a 2-way covering set, then every
+  # row landed, the rows over a broker among them; on Windows rows 1 to 3, where the harness ends a
+  # server's process and no broker runs; on Node 24.9, the floor engines.node declares, row 1. The
+  # C# SDK without its NuGet cache, so no package of the release's version stands in for the
+  # commit's.
   init:
     name: beadc init's projects (${{ matrix.os }}, Node ${{ matrix.node }})
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.areas), 'init')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # every row landed, each Rust row built in a target of its own, and each run over a broker
+    # bringing it up and down: about 10 minutes on a desktop
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

@@ -12,7 +12,15 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
-import { clientVariablesOf, serverVariablesOf } from './environment.ts';
+import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import { brokerKindsOf } from './broker.ts';
+import {
+  brokerVariablesOf,
+  clientVariablesOf,
+  gatewayVariablesOf,
+  nameVariableOf,
+  serverVariablesOf,
+} from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { TYPESCRIPT_VERSIONS } from './versions.ts';
 
@@ -65,6 +73,12 @@ const defaultOf = (binding: IBinding): string => {
       return '{}';
     }
   }
+};
+
+// what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer shows
+// the text crossed both ways; every other its request's default
+const requestOf = (procedure: IProcedureEntry, own: boolean): string => {
+  return own && procedure.procedureName === 'echo' ? "'bead'" : defaultOf(procedure.request);
 };
 
 // the generated module of `service`, from a file `depth` folders under `src/`
@@ -153,10 +167,21 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
   });
   const server = project.server ?? [];
   const client = project.client ?? [];
+  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
+    return side.some((transport) => {
+      return transport.kind === kind;
+    });
+  };
+  const webSocket = holds(server, 'websocket') || holds(client, 'websocket');
   const dependencies: Record<string, string> = {
-    ...(project.proto ? { '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf } : {}),
+    ...(project.proto || project.gateway
+      ? { '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf }
+      : {}),
     '@francisdesjardins/bead': `file:bead-release/francisdesjardins-bead-${project.version}.tgz`,
-    ws: TYPESCRIPT_VERSIONS.ws,
+    ...(holds([...server, ...client], 'mqtt') ? { mqtt: TYPESCRIPT_VERSIONS.mqtt } : {}),
+    ...(holds([...server, ...client], 'amqp') ? { rhea: TYPESCRIPT_VERSIONS.rhea } : {}),
+    ...(holds(client, 'http') ? { undici: TYPESCRIPT_VERSIONS.undici } : {}),
+    ...(webSocket ? { ws: TYPESCRIPT_VERSIONS.ws } : {}),
   };
 
   files.set(
@@ -173,7 +198,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         dependencies,
         devDependencies: {
           '@types/node': TYPESCRIPT_VERSIONS.nodeTypes,
-          '@types/ws': TYPESCRIPT_VERSIONS.wsTypes,
+          ...(webSocket ? { '@types/ws': TYPESCRIPT_VERSIONS.wsTypes } : {}),
           typescript: TYPESCRIPT_VERSIONS.typescript,
         },
         engines: { node: TYPESCRIPT_VERSIONS.node },
@@ -401,7 +426,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ...service.calls.flatMap((procedure) => {
               return [
                 '  try {',
-                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${defaultOf(procedure.request)})())}\`);`,
+                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)})())}\`);`,
                 '  } catch (error) {',
                 `    say(\`${procedure.procedureName}: \${failureOf(error)}\`);`,
                 '  }',
@@ -441,12 +466,20 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
 
     return [`    ${key}: { ${members.join(', ')} },`];
   });
+  const sockets = server.filter((transport) => {
+    return !isBrokerKind(transport.kind);
+  });
+  const brokers = brokerKindsOf(project);
+  const listening = sockets.length > 0 || project.gateway;
+  const fromWs = [
+    ...(holds(client, 'websocket') ? ['WebSocket'] : []),
+    ...(holds(server, 'websocket') ? ['WebSocketServer'] : []),
+  ];
   const imports = [
-    ...(client.length > 0 && server.length > 0
-      ? ["import { WebSocket, WebSocketServer } from 'ws';"]
-      : client.length > 0
-        ? ["import { WebSocket } from 'ws';"]
-        : ["import { WebSocketServer } from 'ws';"]),
+    ...(holds(server, 'http') || project.gateway
+      ? ["import { createServer } from 'node:http';", '']
+      : []),
+    ...(fromWs.length === 0 ? [] : [`import { ${fromWs.join(', ')} } from 'ws';`]),
     "import { createWiring } from '../gen/bead_wiring.ts';",
     ...(calling.length > 0
       ? [
@@ -511,6 +544,21 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       '',
       '  return port;',
       '};',
+      ...(brokers.length > 0
+        ? [
+            '',
+            '// a password has no default: main refuses to start without it, naming the variable',
+            'const secretOf = (name: string): string => {',
+            '  const value = env[name];',
+            '',
+            "  if (value === undefined || value === '') {",
+            "    throw new Error(`${name} is not set: the broker's password, which .env holds`);",
+            '  }',
+            '',
+            '  return value;',
+            '};',
+          ]
+        : []),
       '',
       `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
       '  services: {',
@@ -521,12 +569,28 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         ? [
             '    server: {',
             ...server.flatMap((transport) => {
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `      ${transport.key}: { name: env['${named.name}'] ?? '${String(named.fallback)}' },`,
+                ];
+              }
+
               const { host, port } = serverVariablesOf(transport.key, transport.kind);
 
               return [
                 `      ${transport.key}: {`,
-                '        transport: { WebSocketServer },',
-                `        start: { address: env['${host.name}'] ?? '${host.fallback}', port: portOf('${port.name}', ${port.fallback}) },`,
+                transport.kind === 'http'
+                  ? [
+                      '        transport: {',
+                      '          createServer: (listener) => {',
+                      '            return createServer(listener);',
+                      '          },',
+                      '        },',
+                    ].join('\n')
+                  : '        transport: { WebSocketServer },',
+                `        start: { address: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
                 '      },',
               ];
             }),
@@ -537,15 +601,58 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         ? [
             '    client: {',
             ...client.flatMap((transport) => {
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `      ${transport.key}: { connect: { server: env['${named.name}'] ?? '${String(named.fallback)}' } },`,
+                ];
+              }
+
               const { host, port } = clientVariablesOf(transport.key, transport.kind);
 
               return [
                 `      ${transport.key}: {`,
-                '        client: { transport: { WebSocket } },',
-                `        connect: { host: env['${host.name}'] ?? '${host.fallback}', port: portOf('${port.name}', ${port.fallback}) },`,
+                ...(transport.kind === 'websocket'
+                  ? ['        client: { transport: { WebSocket } },']
+                  : []),
+                `        connect: { host: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
                 '      },',
               ];
             }),
+            '    },',
+          ]
+        : []),
+      ...(brokers.length > 0
+        ? [
+            '    brokers: {',
+            ...brokers.flatMap((kind) => {
+              const variables = brokerVariablesOf(kind, project.name);
+              const sideOf = (side: 'server' | 'client'): string => {
+                const { user, password } = variables[side];
+
+                return `        ${side}: { adapter: { url: env['${variables.broker.name}'] ?? '${String(variables.broker.fallback)}', id: env['${user.name}'] ?? '${String(user.fallback)}', password: secretOf('${password.name}') } },`;
+              };
+
+              return [
+                `      ${kind}: {`,
+                ...(holds(server, kind) ? [sideOf('server')] : []),
+                ...(holds(client, kind) ? [sideOf('client')] : []),
+                '      },',
+              ];
+            }),
+            '    },',
+          ]
+        : []),
+      ...(project.gateway
+        ? [
+            '    gateway: {',
+            '      gateway: {',
+            '        createServer: (listener) => {',
+            '          return createServer(listener);',
+            '        },',
+            '      },',
+            `      start: { address: env['${gatewayVariablesOf().host.name}'] ?? '${String(gatewayVariablesOf().host.fallback)}', port: portOf('${gatewayVariablesOf().port.name}', ${String(gatewayVariablesOf().port.fallback)}) },`,
             '    },',
           ]
         : []),
@@ -554,7 +661,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       '',
       ...(server.length > 0
         ? [
-            "// * every report: the router's, and the transport's errors and refusals",
+            "// * every report: the router's, the transport's errors and refusals, and the gateway's",
             "wiring.server.router.on('error', (error, connectionHandle) => {",
             "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${error.message}\\n`);",
             '});',
@@ -564,24 +671,21 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             "wiring.server.transport.on('refusal', ({ reason, status }) => {",
             '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
             '});',
+            ...(project.gateway
+              ? [
+                  "wiring.gateway.on('error', (error) => {",
+                  '  process.stderr.write(`gateway: ${error.message}\\n`);',
+                  '});',
+                ]
+              : []),
             '',
-            'const addresses = await wiring.start();',
-            '',
-            ...server.map((transport) => {
-              return `process.stdout.write(\`${transport.key} listens at \${addresses.${transport.key}.address}:\${String(addresses.${transport.key}.port)}\\n\`);`;
-            }),
           ]
-        : ['await wiring.start();']),
-      ...client.flatMap((transport) => {
-        return calling.map((service) => {
-          return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
-        });
-      }),
+        : []),
       ...(server.length > 0
         ? [
-            '',
-            '// * served until SIGINT or SIGTERM, then stopped',
-            'await new Promise<void>((resolve) => {',
+            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+            '// among them',
+            'const stopping = new Promise<void>((resolve) => {',
             "  process.once('SIGINT', () => {",
             '    resolve();',
             '  });',
@@ -589,8 +693,29 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             '    resolve();',
             '  });',
             '});',
+            '',
           ]
         : []),
+      ...(listening
+        ? [
+            'const addresses = await wiring.start();',
+            '',
+            ...sockets.map((transport) => {
+              return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
+            }),
+            ...(project.gateway
+              ? [
+                  'process.stdout.write(`gateway listens at ${addresses.gateway.address}:${String(addresses.gateway.port)}\\n`);',
+                ]
+              : []),
+          ]
+        : ['await wiring.start();']),
+      ...client.flatMap((transport) => {
+        return calling.map((service) => {
+          return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
+        });
+      }),
+      ...(server.length > 0 ? ['', 'await stopping;'] : []),
       'await wiring.stop();',
       '',
     ].join('\n')
