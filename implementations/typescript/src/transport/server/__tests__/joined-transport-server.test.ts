@@ -560,6 +560,29 @@ test.describe('joinTransports', () => {
     );
   });
 
+  test('keeps the clock its first transport named as it was joined', async () => {
+    const clock = createTestClock();
+    const other = createTestClock();
+    let reads = 0;
+    const first: IJoinableTransportServer = {
+      ...createFake('WS', { flags: {} }).transport,
+      get clock() {
+        reads++;
+
+        return reads === 1 ? clock : other;
+      },
+    };
+    const second = createFake('HTTP', { clock, flags: {} }).transport;
+    await using joined = joinTransports([first, second]);
+
+    expect(reads).toBe(1);
+    expect(joined.clock).toBe(clock);
+    expect(joined.clock).toBe(clock);
+    expect(reads).toBe(1);
+    expect(first.clock).toBe(other);
+    expect(reads).toBe(2);
+  });
+
   // spec 15.14
   test('joins two transports given no clock, on the platform’s', async () => {
     using worker = createWorker();
