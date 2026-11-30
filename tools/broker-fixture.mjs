@@ -123,7 +123,7 @@ export const runContainer = (broker, { name, folder, image, ports, args = [], co
     );
   } catch (error) {
     // ! a container whose ports could not be read is still up, under its name alone
-    spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+    spawnSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'ignore' });
     throw error;
   }
 };
@@ -135,7 +135,7 @@ export const removeContainer = (broker, name) => {
     ['inspect', '--format', `{{ index .Config.Labels "${labelOf(broker)}" }}`, name],
     { encoding: 'utf8' }
   );
-  spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+  spawnSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'ignore' });
   const folder = inspected.status === 0 ? inspected.stdout.trim() : '';
 
   if (folder !== '') {
