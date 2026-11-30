@@ -45,4 +45,10 @@ public static class GeneratedCode
     /// <c>beadc.yaml</c> names it (decision 0048), beside the contract 7.
     /// </summary>
     public const bool SupportsVersion8 = true;
+
+    /// <summary>
+    /// Beside the contract 8, the runtime carries the factories and option types a generated
+    /// <c>BeadWiring.cs</c> calls.
+    /// </summary>
+    public const bool SupportsVersion9 = true;
 }

@@ -14,6 +14,9 @@ public sealed class GeneratedCodeTests
     // the procedures a server's transports take, which a served file alone names, beside it
     private const bool SupportsServed = GeneratedCode.SupportsVersion8;
 
+    // the factories and option types a wiring alone names, beside it
+    private const bool SupportsWiring = GeneratedCode.SupportsVersion9;
+
     // a file that holds no command, which conforms through this runtime as it did, beside it
     private const bool SupportsWithoutCommands = GeneratedCode.SupportsVersion6;
 
@@ -21,16 +24,17 @@ public sealed class GeneratedCodeTests
     private const bool SupportsRoutes = GeneratedCode.SupportsVersion5;
 
     [Fact]
-    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_6_7_and_8_and_no_other()
+    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_6_7_8_and_9_and_no_other()
     {
         Assert.True(Supports);
         Assert.True(SupportsServed);
+        Assert.True(SupportsWiring);
         Assert.True(SupportsWithoutCommands);
         Assert.True(SupportsRoutes);
 
         // * 4 goes: code that names it reads a required field unset, which no longer conforms
         Assert.Equal(
-            ["SupportsVersion5", "SupportsVersion6", "SupportsVersion7", "SupportsVersion8"],
+            ["SupportsVersion5", "SupportsVersion6", "SupportsVersion7", "SupportsVersion8", "SupportsVersion9"],
             typeof(GeneratedCode).GetFields(BindingFlags.Public | BindingFlags.Static).Select((field) =>
             {
                 return field.Name;

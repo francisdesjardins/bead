@@ -28,9 +28,14 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_6,
   GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
+  GENERATED_CODE_SUPPORTS_VERSION_9,
 } from './generated-code';
 export { createServiceClient } from './service-client';
-export type { IServiceClient, IServiceClientOptions } from './service-client';
+export type {
+  IServiceClient,
+  IServiceClientOptions,
+  ServiceCommandResolvers,
+} from './service-client';
 export { createServiceServer } from './service-server';
 export type {
   IJudgingOptions,
