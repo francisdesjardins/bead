@@ -10,7 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
-  the beads' colour. On the page, it reads beside the text, its face following the section read,
+  the beads' colour. On the page, it stands still beside the text, its face following the section read,
   and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the face,
   and its link to the top plays the eclipse. The demo's mascot shows each call's end, and the
   DevTools panel's waits, listening, until a client announces itself. One module, `implementations/typescript/skin/mascot.js`, serves all three.
@@ -156,6 +156,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript and C# sides, an AMQP 1.0 adapter gives a name's first receiver no credit when
   an unsubscription met it as it attached. Its broker could send it messages before its DETACH, and
   under at most once such a message was lost.
+
 ## [0.17.0] - 2026-11-24
 
 ### Added
@@ -2870,7 +2871,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc makes its temporary folders, `breaking`'s and protoc's, under the project's `.beadc/` where a
   `beadc.yaml` is read, which `init`'s `.gitignore` and the repository's ignore.
 - An earlier's root that holds no `.proto` is refused, named as its `beadc.yaml` names it, `git
-archive` writing a submodule as an empty folder.
+  archive` writing a submodule as an empty folder.
 - An archive's pax `size` overrides its ustar size, as GNU tar and bsdtar read it; an empty or NUL
   path, and an entry over an earlier one, are refused.
 - buf's finding on a deleted file is placed at the earlier's path, and a `buf:` waiver is held to the
@@ -3528,7 +3529,7 @@ archive` writing a submodule as an empty folder.
   and `LastActivityChanged`, and a session manager's update `updateLastActivity` and
   `UpdateLastActivity`. The TypeScript side's `timestamp()` and `ITimestamp` go.
 - A trace tells `startedAt` and `duration`, flat on its event, where it told `timestamp: { event,
-duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `TimeSpan?` in
+  duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `TimeSpan?` in
   whole milliseconds, and `DebugTimestamp` goes. A notification's one step starts as it is sent or
   heard, and a failed notify tells its failure at that same start.
 - The banned-API analyzer (RS0030) on the C# side, and oxlint's `no-restricted-globals` and

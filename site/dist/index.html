@@ -7132,10 +7132,7 @@ ${rulesOf(FACE_DARK, { scope: SYSTEM_DARK, drawings: BOTH })}
   background: transparent;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition:
-    transform 380ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    left 450ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 450ms ease;
+  transition: opacity 450ms ease;
 }
 .bead-mascot:focus-visible {
   outline: 2px solid var(--focus, var(--app-accent, #c13584));
@@ -7143,8 +7140,8 @@ ${rulesOf(FACE_DARK, { scope: SYSTEM_DARK, drawings: BOTH })}
   border-radius: 50%;
 }
 .bead-mascot[data-state='hidden'],
-.bead-mascot[data-state='leaving'] {
-  left: 48px;
+.bead-mascot[data-state='leaving'],
+.bead-mascot[data-covered] {
   opacity: 0;
   pointer-events: none;
 }
@@ -7159,7 +7156,6 @@ ${rulesOf(FACE_DARK, { scope: SYSTEM_DARK, drawings: BOTH })}
   .bead-mascot,
   .bead-mascot[data-state='hidden'],
   .bead-mascot[data-state='leaving'] {
-    left: 0;
     transition: none;
   }
   .bead-mark .bead-face {
@@ -7420,13 +7416,8 @@ const ARRIVE_MS = 500;
 const LEAVE_MS = 450;
 // how long it stays outside every marked section before it leaves
 const LINGER_MS = 6000;
-const SHY_MS = 1400;
-// once back, how long before a pointer sends it away again, so a click can reach it
-const SHY_REST_MS = 4000;
-// how far above and below it a wide block sends it away: a fast wheel's step in one frame
+// how far above and below it a wide block covers its place: a fast wheel's step in one frame
 const REACH = 128;
-// how fast it comes back once clear of a wide block, in px a millisecond
-const DODGE_BACK = 0.6;
 const REACT_IN_MS = 300;
 const REACT_HOLD_MS = 2200;
 const REACT_OUT_MS = 600;
@@ -7434,7 +7425,8 @@ const REACT_OUT_MS = 600;
 /**
  * The mascot on the page. Where the page leaves room beside the text, a button at the end of the
  * body, hidden until the reading line, the middle of the viewport, first enters a section with a
- * face (`data-bead-face`) after a scroll; a click on it starts an eclipse. Where it leaves none,
+ * face (`data-bead-face`) after a scroll; a click on it starts an eclipse. It stands still there,
+ * and fades where a block wider than the text covers its place. Where it leaves none,
  * the bar's mark itself, its face shown while the reading line is in such a section; the brand's
  * link to the top starts the eclipse. One or the other, never both. Its face follows the scroll
  * from section to section, and `react` gives it one for a moment.
@@ -7465,17 +7457,12 @@ export const mountMascot = (options = {}) => {
   let obstacles = [];
   let marked = new Set();
   let place = { dock: 'none', size: 0, left: 0, room: 0, band: { top: 0, bottom: 0 } };
-  let scrollMax = 1;
   let eclipseStart = null;
   let reaction = null;
-  let restUntil = 0;
   let frame = null;
   let lastFace = '';
   // the bar's mark while the mascot holds it
   let mark = null;
-  // how far it stands clear of a wide block, and when it was last drawn
-  let dodged = 0;
-  let drawn = 0;
   const timers = new Map();
 
   // each timer by its name, and how long it waits
@@ -7483,7 +7470,6 @@ export const mountMascot = (options = {}) => {
     arrive: ARRIVE_MS,
     leave: LINGER_MS,
     hide: LEAVE_MS,
-    shy: SHY_MS,
   });
 
   const later = (name, run) => {
@@ -7607,7 +7593,6 @@ export const mountMascot = (options = {}) => {
         };
       })
     );
-    scrollMax = Math.max(1, root.scrollHeight - window.innerHeight);
     const content = document.querySelector(contentSelector);
     const right = content === null ? window.innerWidth : content.getBoundingClientRect().right;
     obstacles = [...document.querySelectorAll(avoidSelector)]
@@ -7649,25 +7634,19 @@ export const mountMascot = (options = {}) => {
     schedule();
   };
 
+  // * it stands still in the middle of the room beside the text; whatever is wider than the text, a
+  // block of code, covers its place, and it fades there rather than moving
   const positionOf = () => {
     const { size, room, band } = place;
-    const travel = isReduced() ? 0 : clamp(window.scrollY / scrollMax);
-    const swayX = Math.min(26, Math.max(0, (room - size) / 2 - GAP));
-    const swayY = 0.56 * Math.max(0, (band.bottom - band.top - size) / 2);
-    const x = place.left + (room - size) / 2 + swayX * Math.sin(travel * Math.PI * 3);
-    const y = (band.top + band.bottom - size) / 2 + swayY * Math.sin(travel * Math.PI * 2);
-    // ! whatever is wider than the text, a block of code, it moves clear of in the same frame, a
-    // scroll faster than any transition; it comes back at DODGE_BACK px a millisecond
-    let dodge = 0;
-    for (const obstacle of obstacles) {
+    const x = place.left + (room - size) / 2;
+    const y = (band.top + band.bottom - size) / 2;
+    const isCovered = obstacles.some((obstacle) => {
       const top = obstacle.top - window.scrollY;
       const bottom = obstacle.bottom - window.scrollY;
-      if (top < y + size + REACH && bottom > y - REACH && obstacle.right + GAP > x) {
-        dodge = Math.max(dodge, obstacle.right + GAP - x);
-      }
-    }
-    const shy = state === 'shy' ? size * 0.7 : 0;
-    return { x, y, dodge, shove: shy };
+
+      return top < y + size + REACH && bottom > y - REACH && obstacle.right + GAP > x;
+    });
+    return { x, y, isCovered };
   };
 
   // ── Each frame ──
@@ -7755,15 +7734,9 @@ export const mountMascot = (options = {}) => {
     if (button.dataset['face'] !== named) {
       button.dataset['face'] = named;
     }
-    const { x, y, dodge, shove } = positionOf();
-    dodged =
-      dodge >= dodged ? dodge : Math.max(dodge, dodged - DODGE_BACK * Math.max(0, now - drawn));
-    drawn = now;
-    if (dodged > dodge) {
-      isMoving = true;
-    }
-    button.style.translate = `${fixed(x + dodged)}px ${fixed(y)}px`;
-    button.style.transform = `translateX(${fixed(shove)}px)`;
+    const { x, y, isCovered } = positionOf();
+    button.style.translate = `${fixed(x)}px ${fixed(y)}px`;
+    button.toggleAttribute('data-covered', isCovered);
     if (isMoving) {
       schedule();
     }
@@ -7830,27 +7803,6 @@ export const mountMascot = (options = {}) => {
     schedule();
   };
 
-  const onEnter = (event) => {
-    if (
-      event.pointerType !== 'mouse' ||
-      state !== 'reading' ||
-      place.dock !== 'margin' ||
-      isReduced() ||
-      performance.now() < restUntil
-    ) {
-      return;
-    }
-    set('shy');
-    schedule();
-    later('shy', () => {
-      if (state === 'shy') {
-        set('reading');
-        restUntil = performance.now() + SHY_REST_MS;
-        schedule();
-      }
-    });
-  };
-
   // the keyboard brings it, and it stays while it holds the focus
   const onFocus = () => {
     cancel('leave');
@@ -7865,7 +7817,6 @@ export const mountMascot = (options = {}) => {
     if (eclipseStart !== null) {
       return;
     }
-    cancel('shy');
     set('eclipse');
     eclipseStart = performance.now();
     schedule();
@@ -7894,7 +7845,6 @@ export const mountMascot = (options = {}) => {
 
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', measure);
-  button.addEventListener('pointerenter', onEnter);
   button.addEventListener('click', onClick);
   button.addEventListener('focus', onFocus);
   button.addEventListener('blur', onBlur);
