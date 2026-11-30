@@ -121,6 +121,16 @@ public sealed class HelloNotifiers
     public required global::Bead.Notifier<global::Hello.V1.Tick> CountDown { get; init; }
 }
 
+/// <summary>Each procedure's resolver the server side of <c>hello.v1.HelloService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class HelloResolvers
+{
+    /// <summary>The resolver of <c>sayHello</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Hello.V1.SayHelloRequest, global::Hello.V1.SayHelloResponse, HelloFailures.SayHello> SayHello { get; init; }
+
+    /// <summary>The resolver of <c>countDown</c>, which notifies.</summary>
+    public required global::Bead.ServiceNotificationResolverCallback<global::Hello.V1.CountDownRequest, global::Hello.V1.CountDownResponse, global::Bead.NoFailure> CountDown { get; init; }
+}
+
 /// <summary>The window each procedure of <c>hello.v1.HelloService</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class HelloWindows : global::Bead.IServiceWindows<HelloProcedures>
 {
@@ -141,6 +151,13 @@ public sealed class HelloNotifications
 {
     /// <summary>The notification of <c>countDown</c>.</summary>
     public required global::Bead.INotification<global::Hello.V1.CountDownRequest, global::Hello.V1.Tick> CountDown { get; init; }
+}
+
+/// <summary>Each command's resolver a client side of <c>hello.v1.HelloService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class HelloCommandResolvers
+{
+    /// <summary>The resolver of <c>askName</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Hello.V1.AskNameRequest, global::Hello.V1.AskNameResponse, global::Bead.NoFailure> AskName { get; init; }
 }
 
 /// <summary>The server side of <c>hello.v1.HelloService</c>, offered on one Bead server: only its resolvers are written.</summary>

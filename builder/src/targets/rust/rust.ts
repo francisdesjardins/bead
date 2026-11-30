@@ -88,11 +88,13 @@ export const RUST_CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'ServerOptions',
   'Commands',
   'Notifiers',
+  'Resolvers',
   'Server',
   'Windows',
   'ClientOptions',
   'Requesters',
   'Notifications',
+  'CommandResolvers',
   'Client',
 ]);
 

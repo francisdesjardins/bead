@@ -712,6 +712,61 @@ pub struct TranscodingNotifiers {
     pub watch: ::bead::Notifier<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>,
 }
 
+/// Each procedure's resolver the server side of `bead.transcoding.v1.TranscodingService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct TranscodingResolvers {
+    /// The resolver of `echo`.
+    pub echo: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Everything>>,
+    /// The resolver of `echoEdges`.
+    pub echo_edges: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Edges>>,
+    /// The resolver of `getBook`.
+    pub get_book: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Book>>,
+    /// The resolver of `listBooks`.
+    pub list_books: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListBooksResponse>>,
+    /// The resolver of `updateBook`.
+    pub update_book: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::UpdateBookRequest>>,
+    /// The resolver of `archiveBook`.
+    pub archive_book: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetBookRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    /// The resolver of `listOperations`.
+    pub list_operations: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::ListOperationsResponse>>,
+    /// The resolver of `getOperation`.
+    pub get_operation: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::GetOperationRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Operation>>,
+    /// The resolver of `judge`.
+    pub judge: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Ruled>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    /// The resolver of `ticks`, which notifies.
+    pub ticks: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksResponse>>,
+    /// The resolver of `watch`, which notifies.
+    pub watch: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    /// The resolver of `raw`.
+    pub raw: ::bead::ResolverCallback<::bead::RawCodec, ::bead::RawCodec>,
+    /// The resolver of `text`.
+    pub text: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+    /// The resolver of `json`.
+    pub json: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `fail`.
+    pub fail: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::FailRequest>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    /// The resolver of `whoAmI`.
+    pub who_am_i: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::WhoAmIResponse>>,
+    /// The resolver of `ask`.
+    pub ask: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::AskResponse>>,
+    /// The resolver of `hang`.
+    pub hang: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    /// The resolver of `cancels`.
+    pub cancels: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::CancelsResponse>>,
+    /// The resolver of `require`.
+    pub require: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Requiring>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>,
+    /// The resolver of `getNeeds`.
+    pub get_needs: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>,
+    /// The resolver of `updateNeeds`.
+    pub update_needs: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::NeedsUpdate>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Needs>>,
+}
+
+impl ::core::fmt::Debug for TranscodingResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("TranscodingResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `bead.transcoding.v1.TranscodingService` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -836,6 +891,19 @@ pub struct TranscodingNotifications {
     pub ticks: ::bead::Notification<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksRequest>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::TicksResponse>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>,
     /// The notification of `watch`.
     pub watch: ::bead::Notification<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::transcoding::v1::Tick>>,
+}
+
+/// Each command's resolver a client side of `bead.transcoding.v1.TranscodingService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct TranscodingCommandResolvers {
+    /// The resolver of `answer`.
+    pub answer: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+}
+
+impl ::core::fmt::Debug for TranscodingCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("TranscodingCommandResolvers").finish_non_exhaustive()
+    }
 }
 
 /// The server side of `bead.transcoding.v1.TranscodingService`, offered on one Bead server: only its resolvers are written.

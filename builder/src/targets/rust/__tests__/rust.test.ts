@@ -818,14 +818,19 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
     return `    ${deprecated(text)}\n    ${declaration}`;
   };
 
-  // * ticks's descriptor, its resolver's registration, its notifier, its requester, its window and
-  // its notification, its message; clock's descriptor, its command and its resolver, the default
+  // * ticks's descriptor, its resolver's registration and its record's field, its notifier, its
+  // requester, its window and its notification, its message; clock's descriptor, its command, its
+  // resolver and its record's field, the default
   expect(content).toContain(marked('Use tick.', 'pub ticks: ::bead::NotifyingDescriptor<'));
   expect(content).toContain(marked('Use tick.', 'pub fn on_ticks<F, Fut>(&self, resolver: F)'));
   expect(content).toContain(marked('Use tick.', 'pub ticks: ::bead::Notifier<::bead::JsonCodec>,'));
   expect(content).toContain(marked('Use tick.', 'pub ticks: ::bead::Request<'));
   expect(content).toContain(marked('Use tick.', 'pub ticks: Option<u64>,'));
   expect(content).toContain(marked('Use tick.', 'pub ticks: ::bead::Notification<'));
+  expect(content).toContain(marked('Use tick.', 'pub ticks: ::bead::ResolverCallback<'));
+  expect(content).toContain(
+    marked('No replacement is named.', 'pub clock: ::bead::ResolverCallback<')
+  );
   expect(content).toContain(
     marked(
       'No replacement is named.',
@@ -847,7 +852,7 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
   );
   expect(content).toContain('deprecation: Some(::bead::Deprecation { message: None }),');
   // ON_PURPOSE's constant besides, and nothing else
-  expect(content.split('#[deprecated(')).toHaveLength(11);
+  expect(content.split('#[deprecated(')).toHaveLength(13);
 });
 
 test('marks every type of a deprecated service', () => {
@@ -863,6 +868,7 @@ test('marks every type of a deprecated service', () => {
     'pub struct OldCommentsServerOptions {',
     'pub struct OldCommentsCommands;',
     'pub struct OldCommentsNotifiers;',
+    'pub struct OldCommentsResolvers {',
     'pub struct OldCommentsWindows;',
     'pub struct OldCommentsClientOptions {',
     'pub struct OldCommentsRequesters {',
@@ -878,8 +884,9 @@ test('marks every type of a deprecated service', () => {
     );
   }
 
-  // and its procedure, deprecated through it: its descriptor, its registration and its requester
-  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(16);
+  // and its procedure, deprecated through it: its descriptor, its registration, its resolver's
+  // field and its requester
+  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(18);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

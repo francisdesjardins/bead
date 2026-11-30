@@ -558,7 +558,7 @@ test('puts the header above the imports', () => {
     `// Messages: protoc-gen-es ${protocGenEsVersion()}, for @bufbuild/protobuf ${PROTOBUF_FLOOR} or later.`,
     '/* eslint-disable */',
     '',
-    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
+    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
   ]);
   expect(content.split('eslint-disable')).toHaveLength(2);
 });
@@ -576,7 +576,10 @@ test('aliases a runtime type a class of the service takes the name of', () => {
   );
 
   expect(content).toContain(
-    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+  );
+  expect(content).toContain(
+    'export type ServiceCommandResolvers = ServiceCommandResolvers$1<typeof ServiceProcedures>;'
   );
   expect(content).toContain(
     'export type ServiceResolvers = ServiceResolvers$1<typeof ServiceProcedures>;'

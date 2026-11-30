@@ -6,8 +6,8 @@ import type { IViolationRule, IViolationSink } from "@francisdesjardins/bead/pro
 import { protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { CountDownRequest } from "./hello_pb.ts";
 import { AskNameRequestSchema, AskNameResponseSchema, CountDownRequestSchema, CountDownResponseSchema, SayHelloRequestSchema, SayHelloResponseSchema, TickSchema } from "./hello_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_9, requestOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -98,6 +98,11 @@ export type HelloClientOptions = IServiceClientOptions<typeof HelloProcedures>;
 export type HelloWindows = NonNullable<HelloClientOptions['windows']>;
 
 /**
+ * Each command's resolver a client side of `hello.v1.HelloService` answers, by its name: for resolvers written in a module of their own.
+ */
+export type HelloCommandResolvers = ServiceCommandResolvers<typeof HelloProcedures>;
+
+/**
  * The server side of `hello.v1.HelloService`, offered on one Bead server: only its resolvers are written.
  */
 export class HelloServer<Data = unknown> {
@@ -172,3 +177,4 @@ export class HelloClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 void GENERATED_CODE_SUPPORTS_VERSION_7;
+void GENERATED_CODE_SUPPORTS_VERSION_9;

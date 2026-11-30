@@ -260,6 +260,23 @@ pub struct ShopNotifiers {
     pub watch_orders: ::bead::Notifier<::bead::JsonCodec>,
 }
 
+/// Each procedure's resolver the server side of `Shop` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct ShopResolvers {
+    /// The resolver of `placeOrder`.
+    pub place_order: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `cancelOrder`.
+    pub cancel_order: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `watchOrders`, which notifies.
+    pub watch_orders: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for ShopResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("ShopResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `Shop` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -304,6 +321,19 @@ pub struct ShopRequesters {
 pub struct ShopNotifications {
     /// The notification of `watchOrders`.
     pub watch_orders: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// Each command's resolver a client side of `Shop` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct ShopCommandResolvers {
+    /// The resolver of `refreshCatalogue`.
+    pub refresh_catalogue: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for ShopCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("ShopCommandResolvers").finish_non_exhaustive()
+    }
 }
 
 /// The server side of `Shop`, offered on one Bead server: only its resolvers are written.

@@ -42,6 +42,12 @@ export interface ITemplateOptions {
   readonly validators: ReadonlyMap<string, string>;
 }
 
+/** What a service's printing gave its file, which the file's contract with the runtime follows. */
+export interface IPrinted {
+  /** Whether it printed `<Name>CommandResolvers`, which names the runtime's contract 9. */
+  readonly commandResolvers: boolean;
+}
+
 // constants
 
 // the layer's codec of each encoding that is no message's
@@ -128,7 +134,7 @@ export const printService = (
     readonly served: ReadonlySet<string> | undefined;
     readonly called: ReadonlySet<string> | undefined;
   }
-): void => {
+): IPrinted => {
   const { service, runtime, protoRuntime, messageOf, validators } = details;
   const name = service.serviceName;
   const shown = service.proto?.fullName ?? name;
@@ -158,6 +164,9 @@ export const printService = (
   const calledPick = pickOf(details.called, `${name}Called`);
   const answered = (calledPick?.held ?? []).filter((procedure) => {
     return procedure.procedureKind !== 'command';
+  });
+  const answering = (calledPick?.held ?? []).some((procedure) => {
+    return procedure.procedureKind === 'command';
   });
   const hooks = [
     ...new Set(
@@ -401,6 +410,22 @@ export const printService = (
       )
     );
     f.print(f.export('type', `${name}Windows`), ` = NonNullable<${name}ClientOptions['windows']>;`);
+
+    // * the record of the commands its client answers, which the wiring registers one by one
+    if (answering) {
+      f.print();
+      f.print(
+        f.jsDoc(
+          `Each command's resolver a client side of \`${shown}\` answers, by its name: for resolvers written in a module of their own.${serviceDeprecated}`
+        )
+      );
+      f.print(
+        f.export('type', `${name}CommandResolvers`),
+        ' = ',
+        fromRuntime('ServiceCommandResolvers', true),
+        `<typeof ${called}>;`
+      );
+    }
   }
 
   if (servedPick !== undefined) {
@@ -563,4 +588,6 @@ export const printService = (
     f.print('  }');
     f.print('}');
   }
+
+  return { commandResolvers: answering };
 };

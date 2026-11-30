@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `beadc check` refuses, in a C# namespace, a message or an enum named as a service's
+  `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring`.
 - The Rust test kit's compiler-backed surface checks find the core's libraries from Cargo's JSON
   messages, so they hold under the build-directory layout Cargo 1.100 makes its default.
 - beadc's image is distroless, on `gcr.io/distroless/nodejs26-debian13`: the same Node 26.13.1, with

@@ -300,6 +300,14 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
   const notified = called.filter((procedure) => {
     return procedure.procedureKind === 'notifies';
   });
+  // what each record of resolvers holds: the server's requests and procedures that notify, and the
+  // client's commands
+  const resolved = served.filter((procedure) => {
+    return procedure.procedureKind !== 'command';
+  });
+  const answeredCommands = called.filter((procedure) => {
+    return procedure.procedureKind === 'command';
+  });
   const hooks = [
     ...new Set(
       served.flatMap((procedure) => {
@@ -340,6 +348,37 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         ? { markup: `The requester of <c>${procedure.procedureName}</c>.` }
         : { description: procedure.description },
       indent
+    );
+  };
+  // a resolver's callback, as the layer's `On` takes it
+  const callbackOf = (procedure: IProcedureEntry): string => {
+    const callback =
+      procedure.procedureKind === 'notifies'
+        ? 'ServiceNotificationResolverCallback'
+        : 'ServiceResolverCallback';
+
+    return `global::Bead.${callback}<${typeOf(procedure.request)}, ${typeOf(procedure.result)}, ${failureOf(procedure)}>`;
+  };
+  // * a record of resolvers over `held`, a required member a procedure: an object initializer that
+  // leaves one out does not compile (CS9035)
+  const resolversOf = (
+    type: string,
+    details: { readonly doc: string; readonly held: readonly IProcedureEntry[] }
+  ): void => {
+    if (details.held.length === 0) {
+      return;
+    }
+
+    classOf(
+      { type, doc: details.doc },
+      details.held.map((procedure) => {
+        return {
+          doc: [
+            `${INDENT}/// <summary>The resolver of <c>${procedure.procedureName}</c>${procedure.procedureKind === 'notifies' ? ', which notifies' : ''}.</summary>`,
+          ],
+          declaration: `public required ${callbackOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(procedure))}`,
+        };
+      })
     );
   };
   // a codec: the runtime's of the message, which holds spec 17.9 whole, the records checked before
@@ -619,6 +658,10 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         };
       })
     );
+    resolversOf(`${name}Resolvers`, {
+      doc: `Each procedure's resolver the server side of ${shown} answers, by its rpc's name: every one is required.`,
+      held: resolved,
+    });
   }
 
   if (calledPick !== undefined) {
@@ -657,6 +700,10 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         };
       })
     );
+    resolversOf(`${name}CommandResolvers`, {
+      doc: `Each command's resolver a client side of ${shown} answers, by its rpc's name: every one is required.`,
+      held: answeredCommands,
+    });
   }
 
   if (servedPick !== undefined) {

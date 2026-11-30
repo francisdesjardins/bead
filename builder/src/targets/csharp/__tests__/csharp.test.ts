@@ -338,6 +338,7 @@ test("an accepted case's output differs from the interop's by its patch alone: S
             `    public static global::Bead.RequestProcedure<InteropProcedures, ${json}, ${raw}, ${json}, InteropFailures.Ticks> Ticks { get; } = new(`,
             `        new global::Bead.ProcedureBindings<${json}, ${raw}, ${json}>`,
             '            Result = global::Bead.PayloadCodecs.Raw,',
+            `    public required global::Bead.ServiceNotificationResolverCallback<${json}, ${raw}, InteropFailures.Ticks> Ticks { get; init; }`,
             `    public global::System.Func<${json}, global::Bead.BoundCall<${raw}>> Ticks { get; }`,
           ]
     );
@@ -599,19 +600,26 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
       'public static global::Bead.CommandProcedure<GreeterProcedures, string,'
     )
   );
-  // the command's requester, the notifier and the notification, required, by their getter, which
-  // every use but the file's own initializer reads (CS9042 refuses a required member marked)
+  // the command's requester, the notifier, the notification and each resolver of a record,
+  // required, by their getter, which every use but the file's own initializer reads (CS9042 refuses
+  // a required member marked)
   expect(content).toContain(
     ` Name { ${obsolete('No replacement is named.')} get; init; }\n}\n\n/// <summary>What notifies`
   );
   expect(content).toContain(
-    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>The window each`
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>Each procedure's resolver`
   );
   expect(content).toContain(
-    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>The server side`
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n\n    /// <summary>The resolver of <c>sayGoodbye</c>`
+  );
+  expect(content).toContain(
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>Each command's resolver`
+  );
+  expect(content).toContain(
+    ` Name { ${obsolete('No replacement is named.')} get; init; }\n}\n\n/// <summary>The server side`
   );
   // the resolver's registration is through the descriptor; sayHello and sayGoodbye carry no mark
-  expect(content.split('[global::System.Obsolete(')).toHaveLength(8);
+  expect(content.split('[global::System.Obsolete(')).toHaveLength(10);
 });
 
 test('marks every type of a deprecated service', () => {
@@ -626,6 +634,7 @@ test('marks every type of a deprecated service', () => {
     'public sealed class OldCommentsAdmissions',
     'public sealed class OldCommentsCommands',
     'public sealed class OldCommentsNotifiers',
+    'public sealed class OldCommentsResolvers',
     'public sealed class OldCommentsWindows',
     'public sealed class OldCommentsNotifications',
     'public sealed class OldCommentsServer<TData>',
@@ -638,7 +647,7 @@ test('marks every type of a deprecated service', () => {
   }
 
   // and its procedure, deprecated through it: its descriptor and its requester
-  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(12);
+  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(14);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

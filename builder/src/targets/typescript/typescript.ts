@@ -169,8 +169,10 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             messageOf,
           });
 
+          let commandResolvers = false;
+
           for (const service of services) {
-            printService(f, {
+            const printed = printService(f, {
               service,
               runtime,
               protoRuntime,
@@ -179,6 +181,8 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
               served: cut.served?.get(service.serviceName),
               called: cut.called?.get(service.serviceName),
             });
+
+            commandResolvers ||= printed.commandResolvers;
           }
 
           f.print();
@@ -186,6 +190,11 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
           );
           f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_7', runtime), ';');
+
+          // * a record of command resolvers names the runtime's type of contract 9
+          if (commandResolvers) {
+            f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_9', runtime), ';');
+          }
         }
 
         // * an output whose server names its transports: the procedures each takes, beside the

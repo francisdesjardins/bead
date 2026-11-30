@@ -13,8 +13,8 @@
 /**
  * The types a service gives, after its name, in every official target: its descriptors, its
  * catalogue, its server and its options, its client and its options, its hooks and its windows;
- * TypeScript's resolvers; and the classes C#'s server and client hold, a member a command, a
- * procedure that notifies, or its notification.
+ * the records of its resolvers and of its client's command resolvers; and the classes C#'s server
+ * and client hold, a member a command, a procedure that notifies, or its notification.
  */
 export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'Procedures',
@@ -24,6 +24,7 @@ export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'Client',
   'ClientOptions',
   'Resolvers',
+  'CommandResolvers',
   'Admissions',
   'Windows',
   'Commands',
@@ -31,6 +32,13 @@ export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'Notifications',
   'HttpClient',
 ]);
+
+/**
+ * The prefix of the types C#'s wiring declares, in the namespace of an output's first service,
+ * `BeadWiring.cs`'s: no message, enum or service class of a service's namespace takes it, wiring or
+ * not (decision 0058).
+ */
+export const C_SHARP_WIRING_PREFIX = 'BeadWiring';
 
 /**
  * The procedure names TypeScript's generated client refuses: its own members, `on` and

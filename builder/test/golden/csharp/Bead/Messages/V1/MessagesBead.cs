@@ -127,6 +127,19 @@ public sealed class GreeterNotifiers
     public required global::Bead.Notifier<global::Google.Protobuf.WellKnownTypes.Timestamp> Watch { [global::System.Obsolete("Use sayHello.", DiagnosticId = "BEAD0001")] get; init; }
 }
 
+/// <summary>Each procedure's resolver the server side of <c>bead.messages.v1.GreeterService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class GreeterResolvers
+{
+    /// <summary>The resolver of <c>sayHello</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Messages.V1.Greeting, global::Bead.Messages.V1.Greeting.Types.Reply, GreeterFailures.SayHello> SayHello { get; init; }
+
+    /// <summary>The resolver of <c>watch</c>, which notifies.</summary>
+    public required global::Bead.ServiceNotificationResolverCallback<global::Bead.Messages.V1.Greeting, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Watch { [global::System.Obsolete("Use sayHello.", DiagnosticId = "BEAD0001")] get; init; }
+
+    /// <summary>The resolver of <c>sayGoodbye</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Messages.V1.Farewell, global::Bead.Messages.V1.Farewell.Types.Reply, global::Bead.NoFailure> SayGoodbye { get; init; }
+}
+
 /// <summary>The window each procedure of <c>bead.messages.v1.GreeterService</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class GreeterWindows : global::Bead.IServiceWindows<GreeterProcedures>
 {
@@ -148,6 +161,13 @@ public sealed class GreeterNotifications
 {
     /// <summary>The notification of <c>watch</c>.</summary>
     public required global::Bead.INotification<global::Bead.Messages.V1.Greeting, global::Google.Protobuf.WellKnownTypes.Timestamp> Watch { [global::System.Obsolete("Use sayHello.", DiagnosticId = "BEAD0001")] get; init; }
+}
+
+/// <summary>Each command's resolver a client side of <c>bead.messages.v1.GreeterService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class GreeterCommandResolvers
+{
+    /// <summary>The resolver of <c>name</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<string, global::Bead.Messages.V1.Greeting, global::Bead.NoFailure> Name { [global::System.Obsolete("No replacement is named.", DiagnosticId = "BEAD0001")] get; init; }
 }
 
 /// <summary>The server side of <c>bead.messages.v1.GreeterService</c>, offered on one Bead server: only its resolvers are written.</summary>

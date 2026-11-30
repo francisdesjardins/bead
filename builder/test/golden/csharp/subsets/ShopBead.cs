@@ -164,6 +164,19 @@ public sealed class ShopNotifiers
     public required global::Bead.Notifier<global::System.Text.Json.JsonElement> WatchOrders { get; init; }
 }
 
+/// <summary>Each procedure's resolver the server side of <c>Shop</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class ShopResolvers
+{
+    /// <summary>The resolver of <c>placeOrder</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> PlaceOrder { get; init; }
+
+    /// <summary>The resolver of <c>cancelOrder</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, ShopFailures.CancelOrder> CancelOrder { get; init; }
+
+    /// <summary>The resolver of <c>watchOrders</c>, which notifies.</summary>
+    public required global::Bead.ServiceNotificationResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> WatchOrders { get; init; }
+}
+
 /// <summary>The window each procedure of <c>Shop</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class ShopWindows : global::Bead.IServiceWindows<ShopProcedures>
 {
@@ -184,6 +197,13 @@ public sealed class ShopNotifications
 {
     /// <summary>The notification of <c>watchOrders</c>.</summary>
     public required global::Bead.INotification<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> WatchOrders { get; init; }
+}
+
+/// <summary>Each command's resolver a client side of <c>Shop</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class ShopCommandResolvers
+{
+    /// <summary>The resolver of <c>refreshCatalogue</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> RefreshCatalogue { get; init; }
 }
 
 /// <summary>The server side of <c>Shop</c>, offered on one Bead server: only its resolvers are written.</summary>
