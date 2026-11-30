@@ -66,6 +66,20 @@ public sealed class BrokerParcelFuzzTests
 
     // definition
 
+    /// <summary>Seed 1 holds every parcel mutation to the shared properties.</summary>
+    [Fact]
+    public void Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel_seed_1()
+    {
+        Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel(1);
+    }
+
+    /// <summary>Seed 2 holds every parcel mutation to the shared properties.</summary>
+    [Fact]
+    public void Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel_seed_2()
+    {
+        Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel(2);
+    }
+
     /// <summary>The vectors hold the parcels' bytes, in the order every side holds them.</summary>
     [Fact]
     public void Finds_the_parcels_bytes()
