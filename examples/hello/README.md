@@ -31,7 +31,7 @@ connect to, and refuses a page that rebinds its name to it (spec 15.12).
 
 | Path                               | What it is                                                                                                                   |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `beadc.yaml`, `proto/`, `buf.yaml` | what `beadc init hello` writes, each language's output split in two: its messages beadc's, or the platform's own             |
+| `beadc.yaml`, `proto/`, `buf.yaml` | the contract and its outputs, each language's split in two: its messages beadc's, or the platform's own                      |
 | `beadc.sh`, `beadc.ps1`            | the wrappers that run beadc's image, as `beadc wrapper` prints them                                                          |
 | `gen/hello.blueprint.json`         | the blueprint beadc resolves the `.proto` into                                                                               |
 | `gen/openapi.json`                 | the OpenAPI document beadc writes of the blueprint, which each half embeds and its gateway serves byte for byte              |

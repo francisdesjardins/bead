@@ -835,6 +835,24 @@ TypeScript runtime's sources must set, which the C# half never meets, is a row o
 | curl's requests      | TypeScript, C#, Rust | beadc's, the platform's | HTTP/1.1, the gateway        |    36 | `examples/hello/pairs.mjs`, the gateway's lines of `transcript.txt`           |
 | either               | either               | either                  | HTTP/1.1, the HTTP transport |     0 | not run: the interop holds HTTP; the example serves Bead over WebSocket alone |
 
+## beadc init's projects
+
+A project beadc's `init` writes is a consumer's project: its manifest, its `main`, its resolvers
+and its calls, with Bead's libraries taken as a release gives them. CI packs the commit's own
+libraries that way ([0058](decisions/0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)). CI's `init` job writes each row of `tools/init-rows.json` whose choices init writes, from an empty
+folder through beadc, holds it to what `generate` writes by its check, resolves it once, passes its language's gates
+under its lock, and runs each row's client against each row's server over each transport both hold,
+itself among them: `tools/check-init.mjs`. On Linux, each server stops on `SIGTERM` with exit 0
+within 15 s. Windows gives a child no `SIGTERM`, so on Windows the harness ends a server's process,
+and the clean stop is Linux's leg.
+
+| Project                                                                                                 | Kind     | Linux                                                                             | Windows                                                                                                                                                                                                                         | Test                                                 |
+| ------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Row 1: TypeScript, a server and a client over WebSocket, the resolvers in one file, init's own contract | —        | runs, on Node 26 and on Node 24.9; a second init of the same flags writes nothing | runs                                                                                                                                                                                                                            | `tools/check-init.mjs`, the `init` job               |
+| Row 2: C#, a server and a client over WebSocket, a file a procedure, init's own contract                | —        | runs                                                                              | runs                                                                                                                                                                                                                            | `tools/check-init.mjs`, the `init` job               |
+| Row 3: Rust, a server and a client over WebSocket, a file a procedure, init's own contract              | —        | runs                                                                              | runs                                                                                                                                                                                                                            | `tools/check-init.mjs`, the `init` job               |
+| Bead's Rust crates as a git dependency on Windows                                                       | platform | fetched                                                                           | fetched under the runner's default `CARGO_HOME`; a `CARGO_HOME` past about 90 characters fails Cargo's checkout with "path too long", since the repository's longest path is 168 characters, shown by a probe outside the suite | `tools/check-init.mjs`, the `init` job's Windows leg |
+
 ## beadc's wrappers
 
 A project runs beadc's image through two wrappers it commits, `beadc.sh` under bash and `beadc.ps1`

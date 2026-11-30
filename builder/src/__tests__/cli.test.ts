@@ -637,6 +637,34 @@ test('clean takes out the stale work areas, saying which and how many bytes; --a
   expect(beadc(['check', '--all', INTEROP], { temporary }).status).toBe(2);
 });
 
+test('clean takes out the staging folders of inits gone', () => {
+  const temporary = temporaryOfCase();
+  const project = test.info().outputPath('project');
+  const gone = join(project, '.beadc', `init-${String(DEAD_PID)}-1`);
+  const running = join(project, '.beadc', `init-${String(process.pid)}-2`);
+
+  mkdirSync(join(gone, 'new'), { recursive: true });
+  writeFileSync(join(gone, 'new', 'beadc.yaml'), 'version: 1\n');
+  mkdirSync(running, { recursive: true });
+  mkdirSync(join(project, '.beadc', 'include'), { recursive: true });
+  writeFileSync(join(project, 'beadc.yaml'), 'version: 1\nsource:\n  proto: [proto]\n');
+  mkdirSync(join(project, 'src'), { recursive: true });
+
+  // * from a folder under the one that holds beadc.yaml, as generate finds it
+  const clean = beadc(['clean'], { cwd: join(project, 'src'), temporary });
+
+  expect(clean.stderr).toBe('');
+  expect(clean.status).toBe(0);
+  expect(clean.stdout).toContain(
+    `beadc: clean takes out .beadc/init-${String(DEAD_PID)}-1, an init's staging gone\n`
+  );
+  expect(existsSync(gone)).toBe(false);
+  expect(existsSync(running)).toBe(true);
+  expect(readdirSync(join(project, '.beadc')).toSorted()).toEqual(
+    ['include', `init-${String(process.pid)}-2`].toSorted()
+  );
+});
+
 test('--help prints the usage, clean among the commands, exit 0', () => {
   const run = beadc(['--help']);
 

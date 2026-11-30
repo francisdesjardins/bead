@@ -1,0 +1,49 @@
+// ── Versions ──────────────────────────────────────────────────────────────────
+
+// The dependencies a service init writes, each the least its choices need and each at the floor its
+// side states (decision 0058): the TypeScript side's `peerDependencies` and devDependency ranges,
+// `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, and the Rust workspace's
+// `rust-version` and tokio's major. `tools/check-examples.mjs` holds each to its source, so this
+// module states plain data and imports nothing: the gate reads it as Node strips its types. Bead's
+// own libraries take the running beadc's version: the release's tarball, `.nupkg`s or git tag.
+
+// definition
+
+/** The TypeScript side's floors, as `package.json` writes a range. */
+export const TYPESCRIPT_VERSIONS = Object.freeze({
+  /** The side's `typescript-7` alias's range. */
+  typescript: '^7.0.2',
+  /** The side's devDependency `@types/node`. */
+  nodeTypes: '^24.19.2',
+  /** The side's peer `@bufbuild/protobuf`, for a `proto` binding. */
+  protobuf: '^2.17.0',
+  /** The side's peer `ws`, for a WebSocket server or client. */
+  ws: '^8.23.0',
+  /** The side's devDependency `@types/ws`. */
+  wsTypes: '^8.18.2',
+  /** The side's `engines.node`. */
+  node: '>=24.9',
+});
+
+/** The C# side's floors. */
+export const CSHARP_VERSIONS = Object.freeze({
+  /** The target framework. */
+  framework: 'net10.0',
+  /** `protoc.json`'s Google.Protobuf, for a `proto` binding. */
+  googleProtobuf: '3.36.2',
+});
+
+/** The Rust side's floors. */
+export const RUST_VERSIONS = Object.freeze({
+  /** The workspace's `rust-version`. */
+  rustVersion: '1.99.1',
+  /** The edition every crate of the side is written in. */
+  edition: '2024',
+  /** tokio's major, the workspace's. */
+  tokio: '1',
+  /** `protoc-gen-buffa.json`'s Buffa, for a `proto` binding: `buffa` and `buffa-descriptor`. */
+  buffa: '=0.9.2',
+});
+
+/** Where Bead's Rust crates come from, by their release's git tag. */
+export const BEAD_GIT = 'https://github.com/francisdesjardins/bead';

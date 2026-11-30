@@ -440,7 +440,10 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   notifiers `Notifier<TNotification>` on the C# side, and a catalogue takes its service's id and its
   codes as two parameters on the TypeScript side, and 8 since a file of the procedures a server's
   transports take hands each transport its `procedures`
-  ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md));
+  ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)),
+  and 9 since the wiring calls the transports' factories and their option types, and a client's
+  record of its commands' resolvers is `ServiceCommandResolvers` on the TypeScript side
+  ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md));
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -1315,7 +1318,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
 `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
-`GENERATED_CODE_SUPPORTS_VERSION_6`, `_7` and `_8`, the violations' `violationsOf`,
+`GENERATED_CODE_SUPPORTS_VERSION_6`, `_7`, `_8` and `_9`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
 types. A generated
 service's file imports nothing else of Bead's but `./proto`'s codec and validators, where it binds
@@ -1358,18 +1361,25 @@ TypeScript side a catalogue of two parameters, `failuresOf(serviceId, codes)`; 8
 a server's transports take, `SERVED_PROCEDURES` in `bead_served.ts` and `ServedProcedures` in
 `BeadServed.cs`, which hand each transport its `procedures`
 ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)): only that file
-names 8, every other keeping 7, as a file names the highest it needs. An older constant
+names 8, every other keeping 7, as a file names the highest it needs; 9 for the wiring,
+`bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`, which calls the transports' factories and
+their option types
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+On the TypeScript side, 9 also holds `ServiceCommandResolvers`, a client's record of its commands'
+resolvers, so a service's file that prints `<Name>CommandResolvers` names 9. The C# and Rust
+records stand on callback types of contract 7, so a service's file there keeps 7. An older constant
 stays while the runtime still serves the code that names it: before 1.0.0, it goes once the code
 that names it no longer conforms through the runtime, and from 1.0.0 it stays for the whole major.
-The TypeScript and C# runtimes hold 5, 6, 7 and 8: 5 for a route table, which calls no codec; 6 for a file that still
+The TypeScript and C# runtimes hold 5, 6, 7, 8 and 9: 5 for a route table, which calls no codec; 6 for a file that still
 conforms, on the C# side one whose `…Commands` class holds no command and whose `…Notifiers` class
 holds no notifier, and on the TypeScript side one that makes no catalogue, while one that does fails
 at its type, `BoundCall` against `BoundCommand`, a `Func` against `Notifier<TNotification>`, an
 object against two parameters; and none older: code that names 4 judges no required
 field, code that names 3 judges no request by its rules, and code that names 2 reads a `proto`
-payload unchecked, none of which conforms through any runtime. The Rust runtime holds 7 and 8,
+payload unchecked, none of which conforms through any runtime. The Rust runtime holds 7, 8 and 9,
 and 5 under its core's feature `gateway`. Rust code names no other: a package's file of services
-names 7, `bead_served.rs` 8 and its route table, `bead_http.rs`, 5, as on the other sides. A file
+names 7, `bead_served.rs` 8, `bead_wiring.rs` 9 and its route table, `bead_http.rs`, 5, as on the
+other sides. A file
 of a later beadc, built against a runtime that lacks its constant, fails on the counter (TS2724,
 CS0117, E0425), not on a signature.
 
@@ -1442,10 +1452,12 @@ The draft met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-t
 xhigh effort, on every name of the surface, the `proto` rows and their schema, the filter's shape,
 the window's refusal and the procedure's kind. Each claim was verified before its answer; the user
 chose where it asked, each way as the revised draft recommended, and added room for a validator. The
-name of the procedure's kind met it on its own, at xhigh effort: the table's last ten rows. Its rows
-on `proto`, the section, the nesting bound and the writer's clause, are
+name of the procedure's kind met it on its own, at xhigh effort: the table's last ten rows. The
+draft's rows on `proto`, the section, the nesting bound and the writer's clause, are
 [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)'s, which keeps them.
-Its other objections, each with its answer:
+The contract 9 and a client's record of its commands' resolvers met it in
+[0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
+round, which that record keeps. The draft's other objections, each with its answer:
 
 | Objection                                                                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

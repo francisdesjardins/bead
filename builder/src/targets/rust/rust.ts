@@ -172,11 +172,13 @@ const CONTRACT = [
 
 // helpers
 
-// each message of the set, by its full name, as its path under `messages` names it, or
-// buffa-types' for a well-known type, as Buffa's context maps them: a package's segments, then the
-// module of its nested types, its top-level message's deconflicted against the package's
-// sub-packages
-const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<string, string> => {
+/**
+ * Each message of the set, by its full name, as its path under `messages` names it, or
+ * buffa-types' for a well-known type, as Buffa's context maps them: a package's segments, then the
+ * module of its nested types, its top-level message's deconflicted against the package's
+ * sub-packages.
+ */
+export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<string, string> => {
   const packages = new Set(
     files.map((file) => {
       return file.package;

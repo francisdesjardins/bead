@@ -9,8 +9,9 @@
 // The rules follow what each job reads, not the folders' names: `spec` reads every side's tests,
 // the builder's, `docs/support.md` and the README; `typescript` reads the builder's sources, which
 // the demo imports, and `site/`, which its accessibility sweep serves; `dotnet` and `rust` compile
-// the builder's goldens; `builder` checks the code it generates into each side; `examples` and both
-// conformance jobs build every side's runtime. A side's runtime reaches the jobs that make the sides
+// the builder's goldens; `builder` checks the code it generates into each side; `examples`, `init`
+// and both conformance jobs build every side's runtime, `init` from beadc's init and the wiring it
+// writes. A side's runtime reaches the jobs that make the sides
 // talk, `dotnet`'s interop, `interop-rust`, `mqtt` and `amqp`; its demo, its DevTools extension and
 // one side's own tests reach fewer. `commits` runs always. An area pulls in the jobs it needs:
 // `interop-rust` takes the binaries `rust` builds, and five areas' jobs run in the image `playwright`
@@ -61,6 +62,7 @@ export const AREAS = Object.freeze([
   'amqp',
   'builder',
   'examples',
+  'init',
   'protobuf-conformance',
   'protovalidate-differential',
   'commits',
@@ -103,8 +105,8 @@ export const PARTS = Object.freeze({
 // ── The rules ──────────────────────────────────────────────────────────────────
 
 // what a side's runtime reaches: its own jobs, the interop, the brokers, the builder that generates
-// into it, the examples and both conformance jobs that build it, and spec/check.py, which reads its
-// tests
+// into it, the examples, init's projects and both conformance jobs that build it, and spec/check.py,
+// which reads its tests
 const TYPESCRIPT_RUNTIME = [
   'spec',
   'typescript',
@@ -114,6 +116,7 @@ const TYPESCRIPT_RUNTIME = [
   'amqp',
   'builder',
   'examples',
+  'init',
   'protobuf-conformance',
   'protovalidate-differential',
 ];
@@ -125,6 +128,7 @@ const CSHARP_RUNTIME = [
   'amqp',
   'builder',
   'examples',
+  'init',
   'protobuf-conformance',
   'protovalidate-differential',
 ];
@@ -136,6 +140,7 @@ const RUST_RUNTIME = [
   'mqtt',
   'builder',
   'examples',
+  'init',
   'protobuf-conformance',
   'protovalidate-differential',
 ];
@@ -273,6 +278,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'examples'],
   },
   {
+    why: "beadc init's projects, and the rows they are written by",
+    patterns: [...tool('check-init', 'init-rows'), 'tools/init-rows.json'],
+    areas: ['commits', 'init'],
+  },
+  {
     why: "protobuf's conformance suite, whose floor spec/check.py reads",
     patterns: [...tool('protobuf-conformance'), 'tools/protobuf-conformance/**'],
     areas: ['commits', 'spec', 'protobuf-conformance'],
@@ -326,6 +336,11 @@ export const RULES = Object.freeze([
     why: "the wrappers' templates, which beadc init writes into the examples",
     patterns: ['builder/wrappers/**'],
     areas: ['builder', 'examples'],
+  },
+  {
+    why: "beadc's init and the wiring it writes, which init's projects run",
+    patterns: ['builder/src/init/**', 'builder/src/targets/*/wiring.ts'],
+    areas: [...BUILDER_SOURCE, 'init'],
   },
   {
     why: "beadc's sources and its packages",
@@ -933,6 +948,13 @@ export const LOCAL = Object.freeze({
     step('.', 'node examples/hello/pairs.mjs', {
       suite: true,
       note: "the external builds, beside protoc's own generators, are the examples job's",
+    }),
+  ],
+  init: [
+    step('.', 'node tools/check-init.mjs --rows'),
+    step('.', 'node tools/check-init.mjs', {
+      suite: true,
+      note: 'builder/ and implementations/typescript installed, BEADC_PROTOC and BEADC_PROTOC_GEN_BUFFA in the environment',
     }),
   ],
   'protobuf-conformance': [
