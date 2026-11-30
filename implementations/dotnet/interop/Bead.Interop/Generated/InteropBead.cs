@@ -341,6 +341,64 @@ public sealed class InteropNotifiers
     public required global::Bead.Notifier<global::System.Text.Json.JsonElement> Ticks { get; init; }
 }
 
+/// <summary>Each procedure's resolver the server side of <c>Interop</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class InteropResolvers
+{
+    /// <summary>The resolver of <c>echo</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Echo { get; init; }
+
+    /// <summary>The resolver of <c>fail</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Fail> Fail { get; init; }
+
+    /// <summary>The resolver of <c>slow</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Slow { get; init; }
+
+    /// <summary>The resolver of <c>cancellations</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Cancellations { get; init; }
+
+    /// <summary>The resolver of <c>denied</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Denied { get; init; }
+
+    /// <summary>The resolver of <c>broken</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Broken { get; init; }
+
+    /// <summary>The resolver of <c>bytes</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Bytes { get; init; }
+
+    /// <summary>The resolver of <c>ask</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Ask { get; init; }
+
+    /// <summary>The resolver of <c>ticks</c>, which notifies.</summary>
+    public required global::Bead.ServiceNotificationResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Ticks> Ticks { get; init; }
+
+    /// <summary>The resolver of <c>tick</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Tick { get; init; }
+
+    /// <summary>The resolver of <c>login</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Login { get; init; }
+
+    /// <summary>The resolver of <c>logout</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Logout { get; init; }
+
+    /// <summary>The resolver of <c>whoami</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Whoami { get; init; }
+
+    /// <summary>The resolver of <c>register</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, InteropFailures.Register> Register { get; init; }
+
+    /// <summary>The resolver of <c>unregister</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Unregister { get; init; }
+
+    /// <summary>The resolver of <c>endSession</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> EndSession { get; init; }
+
+    /// <summary>The resolver of <c>endSessionsOf</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> EndSessionsOf { get; init; }
+
+    /// <summary>The resolver of <c>checked</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Checked { get; init; }
+}
+
 /// <summary>The window each procedure of <c>Interop</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class InteropWindows : global::Bead.IServiceWindows<InteropProcedures>
 {
@@ -361,6 +419,13 @@ public sealed class InteropNotifications
 {
     /// <summary>The notification of <c>ticks</c>.</summary>
     public required global::Bead.INotification<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Ticks { get; init; }
+}
+
+/// <summary>Each command's resolver a client side of <c>Interop</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class InteropCommandResolvers
+{
+    /// <summary>The resolver of <c>clock</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Clock { get; init; }
 }
 
 /// <summary>The server side of <c>Interop</c>, offered on one Bead server: only its resolvers are written.</summary>

@@ -46,3 +46,14 @@ export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
  * void GENERATED_CODE_SUPPORTS_VERSION_8;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
+
+/**
+ * Beside the contract 8, `ServiceCommandResolvers`, a client's record of its commands' resolvers,
+ * and the factories and option types a generated `bead_wiring.ts` calls.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_9 } from '@francisdesjardins/bead/service';
+ *
+ * void GENERATED_CODE_SUPPORTS_VERSION_9;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_9 = true;

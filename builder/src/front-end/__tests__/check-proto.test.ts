@@ -69,3 +69,20 @@ test("two kinds are buf's refusal, exit 2", () => {
     return checkRoots([root]);
   }).toThrow(/oneof `?bead\.Procedure\.procedure_kind`? set multiple times/u);
 });
+
+test("a message of a service's C# namespace that takes the wiring's prefix is NAME_TARGET", () => {
+  const root = deriveRoot(INTEROP_PROTO, {
+    root: 'wiring-prefix',
+    change: (text) => {
+      return `${text}\n// A message named as a type of the C# wiring.\nmessage BeadWiringOptions {}\n`;
+    },
+  });
+  const checked = checkRoots([root]);
+
+  expect(
+    checked.diagnostics.map((diagnostic) => {
+      return diagnostic.rule;
+    })
+  ).toEqual(['NAME_TARGET']);
+  expect(checked.diagnostics[0]?.message).toContain('BeadWiringOptions');
+});

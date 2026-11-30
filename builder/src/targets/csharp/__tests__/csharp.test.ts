@@ -17,6 +17,7 @@ import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.t
 import { csharpTarget, GENERATED_MARKER } from '../csharp.ts';
 import type { ICSharpOptions } from '../options.ts';
 import { SUBSETS_GOLDEN, SUBSETS_NAMESPACE, subsetsOf } from '../../__tests__/subsets.ts';
+import { WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -164,6 +165,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           name.endsWith('.cs') &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
       })
@@ -285,6 +287,48 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
+  const { input } = wiredOf();
+  const written = csharpTarget.generate(input, {
+    namespace: WIRING_NAMESPACE,
+    messages: Messages.GENERATE,
+  });
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(GOLDEN, WIRING_GOLDEN, file.name)), { recursive: true });
+      writeFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), file.content);
+    }
+  }
+
+  expect(
+    written
+      .map((file) => {
+        return file.name;
+      })
+      .sort()
+  ).toEqual(['BeadServed.cs', 'BeadWiring.cs', 'StationBead.cs']);
+  expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'BeadServed.cs',
+    'BeadWiring.cs',
+    'StationBead.cs',
+  ]);
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(
+        readFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), 'utf8'),
+        input.blueprint.specVersion
+      )
+    );
+  }
+
+  // * the wiring names the runtime's contract 9; the service's file, whose records stand on the
+  // callbacks of contract 7, keeps 7
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion9;');
+  expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion7;');
+});
+
 test("the goldens' .editorconfig is implementations/dotnet's, byte for byte", () => {
   expect(readFileSync(join(GOLDEN, '.editorconfig'), 'utf8')).toBe(
     readFileSync(EDITORCONFIG, 'utf8')
@@ -338,6 +382,7 @@ test("an accepted case's output differs from the interop's by its patch alone: S
             `    public static global::Bead.RequestProcedure<InteropProcedures, ${json}, ${raw}, ${json}, InteropFailures.Ticks> Ticks { get; } = new(`,
             `        new global::Bead.ProcedureBindings<${json}, ${raw}, ${json}>`,
             '            Result = global::Bead.PayloadCodecs.Raw,',
+            `    public required global::Bead.ServiceNotificationResolverCallback<${json}, ${raw}, InteropFailures.Ticks> Ticks { get; init; }`,
             `    public global::System.Func<${json}, global::Bead.BoundCall<${raw}>> Ticks { get; }`,
           ]
     );
@@ -599,19 +644,26 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
       'public static global::Bead.CommandProcedure<GreeterProcedures, string,'
     )
   );
-  // the command's requester, the notifier and the notification, required, by their getter, which
-  // every use but the file's own initializer reads (CS9042 refuses a required member marked)
+  // the command's requester, the notifier, the notification and each resolver of a record,
+  // required, by their getter, which every use but the file's own initializer reads (CS9042 refuses
+  // a required member marked)
   expect(content).toContain(
     ` Name { ${obsolete('No replacement is named.')} get; init; }\n}\n\n/// <summary>What notifies`
   );
   expect(content).toContain(
-    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>The window each`
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>Each procedure's resolver`
   );
   expect(content).toContain(
-    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>The server side`
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n\n    /// <summary>The resolver of <c>sayGoodbye</c>`
+  );
+  expect(content).toContain(
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>Each command's resolver`
+  );
+  expect(content).toContain(
+    ` Name { ${obsolete('No replacement is named.')} get; init; }\n}\n\n/// <summary>The server side`
   );
   // the resolver's registration is through the descriptor; sayHello and sayGoodbye carry no mark
-  expect(content.split('[global::System.Obsolete(')).toHaveLength(8);
+  expect(content.split('[global::System.Obsolete(')).toHaveLength(10);
 });
 
 test('marks every type of a deprecated service', () => {
@@ -626,6 +678,7 @@ test('marks every type of a deprecated service', () => {
     'public sealed class OldCommentsAdmissions',
     'public sealed class OldCommentsCommands',
     'public sealed class OldCommentsNotifiers',
+    'public sealed class OldCommentsResolvers',
     'public sealed class OldCommentsWindows',
     'public sealed class OldCommentsNotifications',
     'public sealed class OldCommentsServer<TData>',
@@ -638,7 +691,7 @@ test('marks every type of a deprecated service', () => {
   }
 
   // and its procedure, deprecated through it: its descriptor and its requester
-  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(12);
+  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(14);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

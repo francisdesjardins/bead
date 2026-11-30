@@ -21,7 +21,10 @@
   procedures each transport of its server takes
   [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)'s;
   the Rust target's layout, names, messages and gates
-  [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)'s
+  [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)'s;
+  `beadc init`'s two levels and the files it writes, `beadc.yaml`'s `init`, `contract` and
+  `source.contract`, the records of a service's resolvers and the wiring
+  [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
 
 ## Context
 
@@ -225,9 +228,12 @@ form.
 
 **The unit of generation is the service**, and one blueprint is one id space. A service gives
 `<Name>Procedures`, `<Name>Failures`, `<Name>Server`, `<Name>Client`, `<Name>Admissions` and
-`<Name>Windows`, and `<Name>HttpClient` where an output names `gateway`, its name its `.proto` name
-with a trailing `Service` taken off; in TypeScript also
-`<Name>Resolvers`, and `<Name>ServerOptions` and `<Name>ClientOptions`, the layer's options named
+`<Name>Windows`, `<Name>HttpClient` where an output names `gateway`, `<Name>Resolvers` where its
+server class holds a request or a procedure that notifies, and `<Name>CommandResolvers` where its
+client class holds a command, the records of its resolvers, each member one the compiler requires
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
+its name its `.proto` name with a trailing `Service` taken off; in TypeScript also
+`<Name>ServerOptions` and `<Name>ClientOptions`, the layer's options named
 for the service, which C# names `ServiceServerOptions<<Name>Procedures>` and
 `ServiceClientOptions<<Name>Procedures>`; in C# also `<Name>Commands`, `<Name>Notifiers` and
 `<Name>Notifications`, the classes of a server's `Command` and `Notify` and of a client's
@@ -245,7 +251,12 @@ sits in, or a class name a message or a public type of the runtime holds, or a m
 the C# namespace it is written in, in any file of the set that shares the namespace, is refused,
 never escaped (`NAME_TARGET`): the rule runs on the blueprint, and on a `.proto` for the messages
 and enums of each C# namespace, which a blueprint does not hold, over every official target, so one
-blueprint has one verdict whatever targets a project names. A rendering that keeps the key is no
+blueprint has one verdict whatever targets a project names. Those names include, on the C# side, a
+service's `<Name>Resolvers` and `<Name>CommandResolvers` in its namespace and any type whose name
+starts with `BeadWiring` in the namespace the wiring is written in, whether an output names
+`wiring` or not; the TypeScript and Rust targets hold `<Name>CommandResolvers` to the rule that
+holds `<Name>Resolvers`
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)). A rendering that keeps the key is no
 escape: snake case, a raw identifier, or Buffa's `_` where Rust holds no raw one, as the Rust
 target writes a procedure's members (`on_say_hello`, `r#type`, `self_`), the descriptor's
 `procedureName` never moving.
@@ -265,6 +276,8 @@ writes both whole ([0048](0048-one-contract-gives-several-packages-and-a-servers
 file names its runtime's contract, `GENERATED_CODE_SUPPORTS_VERSION_7`,
 `GeneratedCode.SupportsVersion7` or `bead::GENERATED_CODE_SUPPORTS_VERSION_7`, one number a
 contract, every side's, moved together, the file of the procedures a server's transports take 8,
+the wiring 9, and on the TypeScript side a service's file that prints a client's record of command
+resolvers 9 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
 and a route table 5, `./transcoding`'s `GENERATED_CODE_SUPPORTS_VERSION_5` or
 `GeneratedCode.SupportsVersion5`
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); a
@@ -301,7 +314,8 @@ protoc-gen-es writes in every file: the TypeScript side's lint holds beadc's out
 wherever nothing is marked. `generate` refuses two files it would write at one path, over every
 output, the paths compared case-folded. It removes nothing unless `beadc.yaml` sets `clean`, buf's
 opt-in, protoc never removing a file. The files beadc owns are those under its header: a `_bead.ts`,
-`bead_http.ts` or `bead_served.ts` in TypeScript, a `.cs` in C# and a `.rs` in Rust. Without
+`bead_http.ts`, `bead_served.ts` or `bead_wiring.ts` in TypeScript, a `.cs` in C#, `BeadWiring.cs`
+among them, and a `.rs` in Rust, `bead_wiring.rs` among them. Without
 `clean`, such a file that the source no longer gives, which nothing but beadc writes, is named by
 `generate` and left, and fails `generate --check`, so a service a source dropped never ships in
 silence. A file under protoc's, protoc-gen-es's or Buffa's header, a project's own as much as
@@ -405,12 +419,18 @@ the caller, as the container's root under a rootless engine, whose root is the c
 network, its root read-only, under an init that passes a signal on, and pass it the arguments as the
 shell hands them, one engine call from both; and beadc runs from `builder/` on Node, which is how
 the repository uses it.
-`beadc init` writes a project's starter: `beadc.yaml` at its root, its `.proto` under `proto/`, a
-package a folder, and each language's generated code under that language's own folder,
-`typescript/gen`, `dotnet/gen` and `rust/src/generated`, since `gen` is reserved in Rust's edition 2024. A generated file resolves what it imports from where it sits, so a `package.json` at the
-project's root or in its language's folder serves it, and the .NET SDK's default items compile it
-from a project in either place. `examples/hello` is that starter, each
-output split by its messages, beadc's or the project's own build's.
+`beadc init` writes a contract, its `beadc.yaml`, its `.proto` under `proto/`, a package a folder,
+and its editor's files; or, with `--language`, one service in one language at the folder's root
+that compiles, starts and answers, its generated code under `gen/`, and under `src/generated` in
+Rust, since `gen` is reserved in Rust's edition 2024. Its `beadc.yaml` holds the choices, `init`,
+the contract's `contract.version` and, for a contract in a folder under it, `source.contract`, the
+version it takes, which every command holds
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+`examples/hello` stays the example CI holds, its generated code under a folder a language,
+`typescript/gen`, `dotnet/gen` and `rust/src/generated`, each output split by its messages, beadc's
+or the project's own build's. A generated file resolves what it imports from where it sits, so a
+`package.json` at the project's root or in its language's folder serves it, and the .NET SDK's
+default items compile it from a project in either place.
 
 **What a peer receives does not change.** No envelope, no code, no conversation: ids travel, names
 never; a payload's bytes are its encoding's (spec 17).
@@ -513,7 +533,10 @@ The builder's design met the Tenth Man
 decisions were the user's, each as recommended; its MVP's design met it again, and so did the
 interop's blueprint, the front end, the TypeScript target, the C# target, the image and its
 wrappers, the example, `beadc breaking`, and the 0.3.0 reviews' debts of beadc, each where it
-departed from them.
+departed from them. `beadc init`'s two levels, the records of a service's resolvers and the wiring
+met it in
+[0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
+round, which that record keeps.
 Each objection, with the answer that holds:
 
 ### On the builder's design

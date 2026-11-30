@@ -215,6 +215,15 @@ that meets the Tenth Man:
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and
   the route it came of; an event for each refusal of the gateway's own; and an occurrence's id in a
   problem, [RFC 9457 §3.1.5](https://www.rfc-editor.org/rfc/rfc9457#section-3.1.5)'s `instance`;
+- what
+  [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)
+  keeps ahead of `beadc init` and the wiring: the wiring and init over HTTP, with a gateway on the
+  in-memory transport, and over MQTT 5 and AMQP 1.0, with a compose file that starts the broker,
+  the signatures of their records in the wiring by a round of their own; a second init that adds a
+  side, a transport, a gateway or a selector, its files alone; several services in one folder; a
+  local workspace of several services; a contract fetched by the wrappers from a git commit, and a
+  contract as a package; a service in a page; removing a choice by init; and Rust's init over AMQP
+  1.0, after Rust's AMQP 1.0 binding;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
@@ -254,6 +263,7 @@ table.
 | [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)                                  | One contract gives several packages, and a server's transport takes the procedures it is given                                                          | accepted |
 | [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)                                                 | beadc writes Rust each package's typed shells beside the messages Buffa writes                                                                          | accepted |
 | [0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md) | The Rust side's gateway is a feature of its core and its JSON mapping a feature of its proto codec, met by one trait, and a `HEAD` never holds a stream | accepted |
+| [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)                                       | beadc init writes a contract or one service that runs, and generate writes the wiring its choices give                                                  | accepted |
 
 ### Transports and relays
 
@@ -333,7 +343,7 @@ table.
 
 ## Writing one
 
-The next decision is 0057. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0059. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

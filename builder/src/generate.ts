@@ -128,8 +128,8 @@ export const EDITOR_COPY = '.beadc/include';
 export const UNWALKED: ReadonlySet<string> = new Set(['bin', 'obj', 'node_modules']);
 
 // what a TypeScript output's folder holds of beadc's: its services, its route table, the procedures
-// its transports take, and its messages when it writes them
-const SERVICES = /(?:_bead\.ts|(?:^|[\\/])bead_(?:http|served)\.ts)$/u;
+// its transports take, its wiring, and its messages when it writes them
+const SERVICES = /(?:_bead\.ts|(?:^|[\\/])bead_(?:http|served|wiring)\.ts)$/u;
 const MESSAGES = /_pb\.ts$/u;
 
 // a C# file, a Rust file, and the first line of a file beadc's targets write

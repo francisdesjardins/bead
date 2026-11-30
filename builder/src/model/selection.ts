@@ -41,9 +41,20 @@ export interface ISide {
   readonly procedures?: Selections;
 }
 
+/** The kind of a transport, which the wiring makes it by (decision 0058). */
+export type TransportKind = 'websocket' | 'http' | 'mqtt' | 'amqp';
+
+/** A transport of a client, by its key: its kind alone (decision 0058). */
+export interface IClientTransport {
+  readonly key: string;
+  readonly kind?: TransportKind;
+}
+
 /** A transport of a server, by the key the application hands its procedures to it under. */
 export interface ITransportSide extends ISide {
   readonly key: string;
+  /** Its kind, which the wiring makes it by; optional, but required under `wiring`. */
+  readonly kind?: TransportKind;
 }
 
 /** An output's server: the procedures its class holds, and those each of its transports takes. */
@@ -52,11 +63,33 @@ export interface IServerSide extends ISide {
   readonly transports?: readonly ITransportSide[];
 }
 
+/** An output's client: the procedures its class holds, and its transports, each a kind. */
+export interface IClientSide extends ISide {
+  /** In the order `beadc.yaml` writes them. */
+  readonly transports?: readonly IClientTransport[];
+}
+
 /** What an output names of its sides: none of `server` and `client` writes both whole. */
 export interface ISides {
   readonly server?: IServerSide;
-  readonly client?: ISide;
+  readonly client?: IClientSide;
   readonly gateway?: ISide;
+  /** Whether generate writes the wiring of its transports, server and clients (decision 0058). */
+  readonly wiring?: boolean;
+}
+
+/** A transport the wiring makes: its key, and its kind. */
+export interface IWiredTransport {
+  readonly key: string;
+  readonly kind: TransportKind;
+}
+
+/** What an output's wiring makes: its server's transports and its client's, in their order. */
+export interface IWiringCut {
+  /** Its server's transports; none where it writes no server. */
+  readonly server?: readonly IWiredTransport[];
+  /** Its client's transports; none where it writes no client. */
+  readonly client?: readonly IWiredTransport[];
 }
 
 /** A procedure's address: its service id and its id (spec 16.7). */
@@ -88,6 +121,8 @@ export interface ICut {
   readonly gateway?: IBlueprint;
   /** Each transport of its server, in their order; none where `server.transports` is not given. */
   readonly transports?: readonly ITransportCut[];
+  /** What its wiring makes; none where it names no `wiring`. */
+  readonly wiring?: IWiringCut;
 }
 
 /** What `generate` refuses of an output's selections, a rule and its message. */
@@ -260,12 +295,29 @@ const heldOf = (blueprint: IBlueprint, sides: ISides) => {
   return { every, server, client, gateway, transports };
 };
 
+// the transports a side's wiring makes, each with its kind, which config holds given under `wiring`
+const wiredOf = (
+  transports: readonly { readonly key: string; readonly kind?: TransportKind }[] | undefined
+): readonly IWiredTransport[] => {
+  return (transports ?? []).flatMap(({ key, kind }) => {
+    return kind === undefined ? [] : [{ key, kind }];
+  });
+};
+
 /** What `sides` holds of `blueprint`, as the targets print it. */
 export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
   const { server, client, gateway, transports } = heldOf(blueprint, sides);
   const union = [...(server ?? []), ...(client ?? []), ...(gateway ?? [])];
 
   return {
+    ...(sides.wiring === true
+      ? {
+          wiring: {
+            ...(sides.server === undefined ? {} : { server: wiredOf(sides.server.transports) }),
+            ...(sides.client === undefined ? {} : { client: wiredOf(sides.client.transports) }),
+          },
+        }
+      : {}),
     blueprint: viewOf(blueprint, union),
     ...(server === undefined ? {} : { served: picksOf(server) }),
     ...(client === undefined ? {} : { called: picksOf(client) }),

@@ -129,7 +129,10 @@ pub use gateway::host::{
 };
 #[cfg(feature = "gateway")]
 pub use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
-pub use generated_code::{GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8};
+pub use generated_code::{
+    GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8,
+    GENERATED_CODE_SUPPORTS_VERSION_9,
+};
 #[cfg(feature = "http")]
 pub use http::client::{
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions,

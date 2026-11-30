@@ -1,0 +1,1061 @@
+// ── Init ──────────────────────────────────────────────────────────────────────
+
+// `beadc init <name>`, by what a team wants to generate (decision 0058). Without `--language`, a
+// contract: its `beadc.yaml`, its `.proto` of one service that `beadc check` passes and buf's
+// STANDARD lint takes, buf's own `buf.yaml` for an editor, the editor's copy of Bead's options, the
+// wrappers `beadc.sh` and `beadc.ps1` filled with beadc's version, and the contract's git lines.
+// With `--language`, one service in that language at the folder's root, over WebSocket, that
+// compiles, starts and answers: its manifest, `main`, its resolvers in one file or a file a
+// procedure, its commands' resolvers, its calls, `BEADC-TODO.md`, and what generate writes for it,
+// its wiring among them. Its contract is the folder's own, or a folder under it at the version
+// `beadc.yaml` names.
+//
+// A second init reads the choices `beadc.yaml` holds, never which files are there: the same, or
+// fewer, write nothing; a contract's folder takes a service; a contrary one is refused, naming each
+// difference. It writes all or nothing: every path planned in memory, its own and generate's, a
+// planned path refused where it is there and is not beadc's own, each new file written under
+// `.beadc/init-<id>/new/` inside the project, then moved into place, `beadc.yaml` last, each one it
+// replaces kept under `.beadc/init-<id>/old/` and put back where a move fails. The staging folder
+// is inside the project: the image's `/tmp` is another file system, which `rename(2)` refuses.
+//
+// The name is asked, never taken from the folder: in the image the folder is `/work`, whatever the
+// host calls it, and beadc on Node takes it the same way.
+
+// dependencies
+
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import nodePath, { dirname, join, relative } from 'node:path';
+
+import { fromBinary } from '@bufbuild/protobuf';
+import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
+
+import { checkRoots } from '../check.ts';
+import { BEADC_FOLDER, CONFIG_FILE, type IConfig, isInside, parseConfig } from '../config.ts';
+import { checkContract } from '../config-files.ts';
+import { hasError, InputError } from '../diagnostics.ts';
+import { ErrorFormat, formatDiagnostic } from '../format-diagnostic.ts';
+import { EDITOR_COPY, planOf, ungeneratedOf, writeEditorCopy } from '../generate.ts';
+import type { IProcedureEntry } from '../model/blueprint.ts';
+import { cutOf, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
+import { pascalOfSnake } from '../targets/names.ts';
+import { WRAPPERS, wrapperText } from '../wrappers.ts';
+import { clientVariablesOf, serverVariablesOf } from './environment.ts';
+import {
+  addService,
+  FIRST_CONTRACT_VERSION,
+  type IOutputRecord,
+  type Layout,
+  recordText,
+} from './record.ts';
+import { stagingOf, sweepStaging } from './staging.ts';
+import { TODO_FILE, todoText } from './todo.ts';
+
+// types
+
+/** The languages `init` writes a service in. */
+export const Language = Object.freeze({
+  TYPESCRIPT: 'typescript',
+  CSHARP: 'csharp',
+  RUST: 'rust',
+} as const);
+
+export type Language = (typeof Language)[keyof typeof Language];
+
+/** What the command line gave init, each flag as it came. */
+export interface IInitFlags {
+  readonly language?: readonly string[];
+  readonly server?: readonly string[];
+  readonly client?: readonly string[];
+  readonly gateway?: boolean;
+  readonly layout?: string;
+  readonly contract?: string;
+  readonly procedure?: readonly string[];
+}
+
+/** What `init` did, each path from the folder, with slashes. */
+export interface IInitialized {
+  readonly written: readonly string[];
+  readonly kept: readonly string[];
+  readonly appended: readonly string[];
+  /** Whether the choices given are those `beadc.yaml` holds, or fewer: nothing written. */
+  readonly nothing: boolean;
+  /** What a later init from another beadc says of the folder's templates. */
+  readonly notes: readonly string[];
+  /** `BEADC-TODO.md`'s text, where a service init wrote it. */
+  readonly todo?: string;
+}
+
+/** A service, as a language's printer writes it: what each of its sides holds. */
+export interface IPlannedService {
+  readonly name: string;
+  /** Its `_bead` file's path under the output, the TypeScript target's. */
+  readonly file: string;
+  /** Its `.proto`'s C# namespace, or the output's, where it has a server or a client. */
+  readonly namespace: string;
+  /** Its package's module path under the Rust output's `services`. */
+  readonly module: readonly string[];
+  /** The requests and the procedures that notify its server holds. */
+  readonly resolved: readonly IProcedureEntry[];
+  /** The hooks those name. */
+  readonly hooks: readonly string[];
+  /** Whether its server class is written. */
+  readonly serving: boolean;
+  /** The requests and the procedures that notify its client calls. */
+  readonly calls: readonly IProcedureEntry[];
+  /** The commands its client answers. */
+  readonly commands: readonly IProcedureEntry[];
+  /** Whether its client class is written. */
+  readonly calling: boolean;
+}
+
+/** What a language's printer writes a service from. */
+export interface IProject {
+  readonly name: string;
+  readonly version: string;
+  readonly layout: Layout;
+  readonly out: string;
+  readonly services: readonly IPlannedService[];
+  readonly server?: readonly IWiredTransport[];
+  readonly client?: readonly IWiredTransport[];
+  /** Whether the contract is init's own, whose `echo` is written whole. */
+  readonly own: boolean;
+  /** Whether a message of the contract is a protobuf message. */
+  readonly proto: boolean;
+  /** A message's C# type, by its full name, qualified from `global::`. */
+  readonly csharpTypeOf: (fullName: string) => string;
+  /** A message's Rust path, by its full name, from the crate's root. */
+  readonly rustPathOf: (fullName: string) => string;
+}
+
+// a planned file: its text, and whether one there is beadc's to replace
+interface IPlanned {
+  readonly text: string;
+  readonly replaces: boolean;
+}
+
+// what init chose, read from the flags
+interface IChoices {
+  readonly language?: Language;
+  readonly server?: readonly TransportKind[];
+  readonly client?: readonly TransportKind[];
+  readonly gateway: boolean;
+  readonly layout: Layout;
+  readonly layoutGiven: boolean;
+  readonly contract?: string;
+  readonly procedures: readonly string[];
+}
+
+// constants
+
+// a proto package's part, buf's lower snake case: words of lower-case letters and digits, each
+// after the first parted by one underscore, a letter first
+const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
+
+// what Windows PowerShell's `>` writes, which pwsh does not: a UTF-16 or a UTF-8 byte order mark,
+// and CRLF
+const UTF16_BOMS: readonly (readonly [number, number])[] = [
+  [0xff, 0xfe],
+  [0xfe, 0xff],
+];
+const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
+
+const LANGUAGES: readonly string[] = Object.values(Language);
+const KINDS: readonly string[] = ['websocket', 'http', 'mqtt', 'amqp'];
+// the kinds the wiring is written over; another is ahead
+const WIRED: ReadonlySet<string> = new Set(['websocket']);
+// the key a transport of a kind takes in beadc.yaml
+const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
+  websocket: 'webSocket',
+  http: 'http',
+  mqtt: 'mqtt',
+  amqp: 'amqp',
+});
+
+// * each language's generated code under its service's folder: `gen/`, or Rust's module of its
+// crate's `src/`, `generated`, since edition 2024 reserves `gen` (RFC 3513)
+const OUT: Readonly<Record<Language, string>> = Object.freeze({
+  [Language.TYPESCRIPT]: 'gen',
+  [Language.CSHARP]: 'gen',
+  [Language.RUST]: 'src/generated',
+});
+
+const BUF = [
+  "# buf's workspace, for an editor, for buf lint, and for buf generate where a project's own build",
+  '# writes its messages: beadc passes buf a configuration of its own and never reads this file.',
+  "# .beadc/include holds the editor's copy of Bead's options and protovalidate's, which beadc",
+  '# generate writes.',
+  'version: v2',
+  'modules:',
+  '  - path: proto',
+  '    lint:',
+  '      use: [STANDARD]',
+  '      # bead.Raw, bead.Text and bead.Json serve many rpcs, as request and as response',
+  '      except: [RPC_REQUEST_STANDARD_NAME, RPC_RESPONSE_STANDARD_NAME, RPC_REQUEST_RESPONSE_UNIQUE]',
+  `  - path: ${EDITOR_COPY}`,
+  '    lint:',
+  '      use: [STANDARD]',
+  "      # bead/options.proto's package is `bead`, as protobuf's own options name none",
+  '      except: [PACKAGE_VERSION_SUFFIX]',
+  "      # protovalidate's validate.proto is Buf's to lint, googleapis' google/api Google's",
+  `      ignore: [${EDITOR_COPY}/${VALIDATE_FILE}, ${EDITOR_COPY}/${HTTP_FOLDER}]`,
+  '',
+].join('\n');
+
+// the lines each kind of project owes git, each appended when absent
+const CONTRACT_GIT: ReadonlyMap<string, readonly string[]> = new Map([
+  ['.gitignore', ['.beadc/']],
+  [
+    '.gitattributes',
+    ['beadc.sh text eol=lf', 'beadc.ps1 text eol=lf', 'gen/** text eol=lf linguist-generated=true'],
+  ],
+]);
+
+const SERVICE_IGNORED: Readonly<Record<Language, readonly string[]>> = Object.freeze({
+  [Language.TYPESCRIPT]: ['node_modules/', 'bead-release/', '.beadc/', '.env', TODO_FILE],
+  [Language.CSHARP]: ['bin/', 'obj/', 'bead-release/', '.beadc/', '.env', TODO_FILE],
+  [Language.RUST]: ['/target/', '.beadc/', '.env', TODO_FILE],
+});
+
+// helpers
+
+// why a wrapper's bytes differ, where Windows PowerShell's `>` gives the cause: none otherwise
+const causeOf = (bytes: Uint8Array): string => {
+  const [first, second, third] = bytes;
+  const cause = UTF16_BOMS.some(([one, two]) => {
+    return first === one && second === two;
+  })
+    ? 'a UTF-16 byte order mark'
+    : first === UTF8_BOM[0] && second === UTF8_BOM[1] && third === UTF8_BOM[2]
+      ? 'a UTF-8 byte order mark'
+      : Buffer.from(bytes).includes('\r\n')
+        ? 'CRLF'
+        : undefined;
+
+  return cause === undefined
+    ? ''
+    : `, by ${cause}: Windows PowerShell's > wrote it; run the line in PowerShell 7.6 (pwsh)`;
+};
+
+const protoOf = (name: string): string => {
+  const pascal = pascalOfSnake(name);
+
+  return [
+    'syntax = "proto3";',
+    '',
+    `package ${name}.v1;`,
+    '',
+    'import "bead/options.proto";',
+    '',
+    `// ${pascal}'s service: its procedures, each with its id, which a peer calls it by.`,
+    `service ${pascal}Service {`,
+    '  option (bead.service) = {',
+    '    id: 1',
+    '    revision: 1',
+    '    admission: {',
+    '      none: {}',
+    '    }',
+    '  };',
+    '',
+    "  // Answers its request's text.",
+    '  rpc Echo(bead.Text) returns (bead.Text) {',
+    '    option (bead.procedure) = {id: 1};',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+};
+
+// ! executable where the file system holds a mode its writer may set: git on Windows records none,
+// and a Windows folder Docker Desktop mounts refuses a mode to the image's user for a file the caller
+// wrote, beadc.sh kept as it was printed
+const makeExecutable = (path: string): void => {
+  if ((statSync(path).mode & 0o111) === 0o111) {
+    return;
+  }
+
+  try {
+    chmodSync(path, 0o755);
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== 'EPERM') {
+      throw error;
+    }
+  }
+};
+
+// the lines of `lines` that `text` does not hold yet
+const absentOf = (text: string, lines: readonly string[]): readonly string[] => {
+  const held = new Set(
+    text.split('\n').map((line) => {
+      return line.trim();
+    })
+  );
+
+  return lines.filter((line) => {
+    return !held.has(line);
+  });
+};
+
+// the kinds a side's flag gives, each once, in the order given
+const kindsOf = (
+  given: readonly string[] | undefined,
+  flag: string
+): TransportKind[] | undefined => {
+  if (given === undefined) {
+    return undefined;
+  }
+
+  const kinds = given.flatMap((each) => {
+    return each.split(',').map((kind) => {
+      return kind.trim();
+    });
+  });
+
+  for (const kind of kinds) {
+    if (!KINDS.includes(kind)) {
+      throw new InputError(`--${flag} ${kind}: websocket, http, mqtt or amqp, a kind of transport`);
+    }
+  }
+
+  return [...new Set(kinds)] as TransportKind[];
+};
+
+// the choices the flags give, each refused off its form before anything is read
+const choicesOf = (flags: IInitFlags): IChoices => {
+  const languages = flags.language ?? [];
+
+  for (const language of languages) {
+    if (!LANGUAGES.includes(language)) {
+      throw new InputError(
+        `--language ${language}: typescript, csharp or rust, the targets of this beadc`
+      );
+    }
+  }
+
+  if (new Set(languages).size > 1) {
+    throw new InputError(
+      `--language ${languages.join(', ')}: a service has one language; init the other in a folder of its own`
+    );
+  }
+
+  const language = languages[0] as Language | undefined;
+  const server = kindsOf(flags.server, 'server');
+  const client = kindsOf(flags.client, 'client');
+
+  if (language === undefined) {
+    for (const [flag, given] of [
+      ['server', flags.server],
+      ['client', flags.client],
+      ['gateway', flags.gateway === true ? true : undefined],
+      ['layout', flags.layout],
+      ['contract', flags.contract],
+      ['procedure', flags.procedure],
+    ] as const) {
+      if (given !== undefined) {
+        throw new InputError(
+          `--${flag} is a service's: name its --language, or init the contract alone without it`
+        );
+      }
+    }
+  }
+
+  if (language !== undefined && server === undefined && client === undefined) {
+    throw new InputError(
+      `--language ${language}: a service has a --server, a --client or both, each its transports' kinds`
+    );
+  }
+
+  if (flags.gateway === true && server === undefined) {
+    throw new InputError('--gateway serves a server: name its --server');
+  }
+
+  const layout = flags.layout ?? 'file';
+
+  if (layout !== 'file' && layout !== 'procedure') {
+    throw new InputError(`--layout ${layout}: file or procedure`);
+  }
+
+  // ! the support matrix's row, before what is ahead: AMQP is no Rust binding's
+  if (language === 'rust' && [...(server ?? []), ...(client ?? [])].includes('amqp')) {
+    throw new InputError(
+      "--language rust takes no amqp: the Rust side has no AMQP 1.0 binding (docs/support.md, Rust's AMQP 1.0 binding)"
+    );
+  }
+
+  for (const kind of [...(server ?? []), ...(client ?? [])]) {
+    if (!WIRED.has(kind)) {
+      throw new InputError(
+        `${kind}: the wiring is written over websocket, and ${kind} is ahead (WIRING_KIND_AHEAD)`
+      );
+    }
+  }
+
+  if (flags.gateway === true) {
+    throw new InputError(
+      '--gateway: the wiring is written over websocket, and a gateway in it is ahead (WIRING_KIND_AHEAD)'
+    );
+  }
+
+  return {
+    ...(language === undefined ? {} : { language }),
+    ...(server === undefined ? {} : { server }),
+    ...(client === undefined ? {} : { client }),
+    // a gateway is refused above, ahead
+    gateway: false,
+    layout,
+    layoutGiven: flags.layout !== undefined,
+    ...(flags.contract === undefined ? {} : { contract: flags.contract }),
+    procedures: [...new Set(flags.procedure ?? [])],
+  };
+};
+
+// a side's transports, each under its kind's key
+const transportsOf = (kinds: readonly TransportKind[]): IWiredTransport[] => {
+  return kinds.map((kind) => {
+    return { key: KEYS[kind], kind };
+  });
+};
+
+// a path from `folder`, with slashes
+const shownOf = (folder: string, path: string): string => {
+  return relative(folder, path).split(nodePath.sep).join('/');
+};
+
+// the differences between the choices given and those `config` holds, each said as init says it;
+// whether the given are more than the held besides
+const differencesOf = (
+  config: IConfig,
+  details: { readonly choices: IChoices; readonly name: string; readonly folder: string }
+): { readonly contrary: string[]; readonly more: boolean } => {
+  const { choices, name } = details;
+  const contrary: string[] = [];
+  const held = config.init;
+
+  if (held !== undefined && held.name !== name) {
+    contrary.push(`init.name is ${held.name}; ${name} differs`);
+  }
+
+  const output = config.outputs?.find((each) => {
+    return each.wiring === true;
+  });
+
+  if (output === undefined) {
+    // * a contract's folder: a service is added to it, its contract the folder's own
+    if (choices.contract !== undefined) {
+      contrary.push(
+        `this folder's contract is its own, contract.version ${config.contract?.version ?? 'none'}; --contract ${choices.contract} differs`
+      );
+    }
+
+    return { contrary, more: choices.language !== undefined };
+  }
+
+  if (choices.language === undefined) {
+    return { contrary, more: false };
+  }
+
+  if (output.language !== choices.language) {
+    contrary.push(
+      `outputs' language is ${output.language}; --language ${choices.language} differs`
+    );
+  }
+
+  if (choices.layoutGiven && held?.layout !== undefined && held.layout !== choices.layout) {
+    contrary.push(`init.layout is ${held.layout}; --layout ${choices.layout} differs`);
+  }
+
+  const contract =
+    config.sourceContract === undefined
+      ? undefined
+      : shownOf(details.folder, config.sourceContract.path);
+
+  if ((choices.contract ?? undefined) !== contract) {
+    contrary.push(
+      `${contract === undefined ? "this folder's contract is its own" : `source.contract.path is ${contract}`}; ${choices.contract === undefined ? 'no --contract' : `--contract ${choices.contract}`} differs`
+    );
+  }
+
+  const kindsHeld = (side: 'server' | 'client'): ReadonlySet<string> => {
+    return new Set(
+      (output[side]?.transports ?? []).flatMap((transport) => {
+        return transport.kind === undefined ? [] : [transport.kind];
+      })
+    );
+  };
+  const selectorsHeld = new Set(
+    (output.server?.procedures ?? output.client?.procedures ?? []).flatMap((selection) => {
+      return selection.include ?? [];
+    })
+  );
+  const more =
+    (choices.server ?? []).some((kind) => {
+      return !kindsHeld('server').has(kind);
+    }) ||
+    (choices.client ?? []).some((kind) => {
+      return !kindsHeld('client').has(kind);
+    }) ||
+    (selectorsHeld.size > 0 && choices.procedures.length === 0) ||
+    choices.procedures.some((selector) => {
+      return selectorsHeld.size > 0 && !selectorsHeld.has(selector);
+    });
+
+  return { contrary, more };
+};
+
+// the diagnostics a check gives, one a line, as `beadc check` prints them
+const linesOf = (diagnostics: Parameters<typeof hasError>[0]): string => {
+  return diagnostics
+    .map((diagnostic) => {
+      return formatDiagnostic(diagnostic, ErrorFormat.TEXT);
+    })
+    .join('\n');
+};
+
+// the services of `blueprint` an output holds, each as a printer writes it
+const plannedOf = (details: {
+  readonly cut: ReturnType<typeof cutOf>;
+  readonly namespaceOf: (file: string | undefined) => string;
+  readonly packageOf: (file: string | undefined) => string;
+}): IPlannedService[] => {
+  const { cut } = details;
+
+  return cut.blueprint.services.map((service) => {
+    const served = cut.served?.get(service.serviceName);
+    const called = cut.called?.get(service.serviceName);
+    const of = (names: ReadonlySet<string> | undefined): IProcedureEntry[] => {
+      return service.procedures.filter((procedure) => {
+        return names?.has(procedure.procedureName) === true;
+      });
+    };
+    const resolved = of(served).filter((procedure) => {
+      return procedure.procedureKind !== 'command';
+    });
+    const packageName = details.packageOf(service.proto?.file);
+
+    return {
+      name: service.serviceName,
+      file:
+        service.proto === undefined
+          ? `${service.serviceName.slice(0, 1).toLowerCase()}${service.serviceName.slice(1)}_bead.ts`
+          : service.proto.file.replace(/\.proto$/u, '_bead.ts'),
+      namespace: details.namespaceOf(service.proto?.file),
+      module: packageName === '' ? [] : packageName.split('.'),
+      resolved,
+      hooks: [
+        ...new Set(
+          of(served).flatMap((procedure) => {
+            return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
+          })
+        ),
+      ].sort(),
+      serving: served !== undefined && served.size > 0,
+      calls: of(called).filter((procedure) => {
+        return procedure.procedureKind !== 'command';
+      }),
+      commands: of(called).filter((procedure) => {
+        return procedure.procedureKind === 'command';
+      }),
+      calling: called !== undefined && called.size > 0,
+    };
+  });
+};
+
+// definition
+
+/**
+ * Writes `name` into `options.folder` by `options.flags`: a contract, or one service, its wrappers
+ * filled with `options.version`; or nothing, where `beadc.yaml` holds the same choices or more.
+ * Each language's printer writes a service's own files; `options.rename` moves each file into place.
+ * Throws an {@link InputError} for every refusal, before anything is written.
+ */
+export const initProject = async (
+  name: string | undefined,
+  options: {
+    readonly folder: string;
+    readonly version: string;
+    readonly flags?: IInitFlags;
+    /** Moves a file into place, `renameSync` unless a test gives a move that fails. */
+    readonly rename?: (from: string, to: string) => void;
+  }
+): Promise<IInitialized> => {
+  const { folder, version } = options;
+  const rename = options.rename ?? renameSync;
+  const hadBeadc = existsSync(join(folder, BEADC_FOLDER));
+
+  if (name === undefined) {
+    throw new InputError("init names the project: beadc init <name>, a proto package's part");
+  }
+
+  if (!NAME.test(name)) {
+    throw new InputError(
+      `init ${name}: a proto package's part is due, buf's lower snake case: words of lower-case letters and digits, one _ between two, a letter first`
+    );
+  }
+
+  const choices = choicesOf(options.flags ?? {});
+  const configPath = join(folder, CONFIG_FILE);
+  const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : undefined;
+  const held =
+    existing === undefined ? undefined : parseConfig(existing, { folder, path: nodePath });
+
+  sweepStaging(folder);
+
+  if (held !== undefined && held.init === undefined) {
+    throw new InputError(`${CONFIG_FILE} holds no init choices: init writes into a folder it made`);
+  }
+
+  const notes =
+    held?.init !== undefined && held.init.beadc !== version
+      ? [`this project's files are beadc ${held.init.beadc}'s templates; this is ${version}`]
+      : [];
+
+  if (held !== undefined) {
+    const { contrary, more } = differencesOf(held, { choices, name, folder });
+
+    if (contrary.length > 0) {
+      throw new InputError(contrary.join('\n'));
+    }
+
+    if (!more) {
+      return { written: [], kept: [], appended: [], nothing: true, notes };
+    }
+
+    // ! a service's folder that takes one more choice: its files alone, a second init's, are ahead
+    if (
+      held.outputs?.some((output) => {
+        return output.wiring === true;
+      }) === true
+    ) {
+      throw new InputError(
+        'adding a choice to a service is ahead: init it in a folder of its own, or add it to beadc.yaml by hand'
+      );
+    }
+  }
+
+  const planned = new Map<string, IPlanned>();
+  const fresh = held === undefined;
+  const own = choices.contract === undefined;
+
+  // * the contract's files, where the folder holds none yet
+  if (fresh && own) {
+    planned.set(`proto/${name}/v1/${name}.proto`, { text: protoOf(name), replaces: false });
+    planned.set('buf.yaml', { text: BUF, replaces: false });
+  }
+
+  const wrappers = new Map(
+    WRAPPERS.map((wrapper) => {
+      return [wrapper, wrapperText(wrapper, { version })] as const;
+    })
+  );
+  const kept: string[] = [];
+
+  for (const [wrapper, text] of wrappers) {
+    const path = join(folder, wrapper);
+
+    if (existsSync(path)) {
+      const bytes = readFileSync(path);
+
+      if (bytes.toString('utf8') !== text) {
+        throw new InputError(
+          `init writes ${wrapper}, which is there and differs from beadc ${version}'s${causeOf(bytes)}: init writes over no file`
+        );
+      }
+
+      kept.push(wrapper);
+    } else {
+      planned.set(wrapper, { text, replaces: false });
+    }
+  }
+
+  const gitLines = new Map(CONTRACT_GIT);
+
+  if (choices.language === undefined) {
+    // * a contract alone: its beadc.yaml, no output
+    planned.set(CONFIG_FILE, {
+      text: recordText({
+        beadc: version,
+        name,
+        contract: FIRST_CONTRACT_VERSION,
+        roots: ['proto'],
+      }),
+      replaces: false,
+    });
+
+    return commit(folder, { planned, kept, gitLines, notes, version, rename });
+  }
+
+  // * a service: its contract read, its output planned, generate's files planned beside init's
+  const language = choices.language;
+  const contractFolder =
+    choices.contract === undefined ? undefined : nodePath.resolve(folder, choices.contract);
+  let contractVersion = held?.contract?.version ?? FIRST_CONTRACT_VERSION;
+  let roots = ['proto'];
+
+  if (contractFolder !== undefined && choices.contract !== undefined) {
+    if (!isInside(folder, { target: contractFolder, path: nodePath })) {
+      throw new InputError(
+        `--contract: ${choices.contract} is outside the folder init runs in, which is all the image sees; bring the contract under it, as a submodule, a subtree or a copy`
+      );
+    }
+
+    const contractConfig = join(contractFolder, CONFIG_FILE);
+
+    if (!existsSync(contractConfig)) {
+      throw new InputError(
+        `--contract ${choices.contract} holds no ${CONFIG_FILE}, which states the contract's version`
+      );
+    }
+
+    const contract = parseConfig(readFileSync(contractConfig, 'utf8'), {
+      folder: contractFolder,
+      path: nodePath,
+    });
+
+    if (contract.contract === undefined || !('proto' in contract.source)) {
+      throw new InputError(
+        `--contract ${choices.contract}: its ${CONFIG_FILE} holds no contract.version, which its owner moves at each release, or no .proto roots`
+      );
+    }
+
+    contractVersion = contract.contract.version;
+    roots = contract.source.proto.map((root) => {
+      return shownOf(folder, root);
+    });
+  }
+
+  const output: IOutputRecord = {
+    language,
+    out: OUT[language],
+    ...(choices.server === undefined ? {} : { server: transportsOf(choices.server) }),
+    ...(choices.client === undefined ? {} : { client: transportsOf(choices.client) }),
+    procedures: choices.procedures,
+  };
+  const configText =
+    existing === undefined
+      ? recordText({
+          beadc: version,
+          name,
+          ...(own ? { contract: contractVersion } : {}),
+          ...(choices.contract === undefined
+            ? {}
+            : { sourceContract: { path: choices.contract, version: contractVersion } }),
+          roots,
+          layout: choices.layout,
+          output,
+        })
+      : addService(existing, { layout: choices.layout, output });
+
+  planned.set(CONFIG_FILE, { text: configText, replaces: true });
+
+  // * the shadow project: what init writes, beside a copy of its contract, checked and generated
+  // as generate would, inside the project, before anything moves
+  const stage = stagingOf(folder);
+  const shadow = join(stage, 'new');
+
+  mkdirSync(shadow, { recursive: true });
+
+  try {
+    for (const [path, { text }] of planned) {
+      mkdirSync(dirname(join(shadow, path)), { recursive: true });
+      writeFileSync(join(shadow, path), text);
+    }
+
+    for (const root of roots) {
+      if (existsSync(join(folder, root)) && !existsSync(join(shadow, root))) {
+        cpSync(join(folder, root), join(shadow, root), { recursive: true });
+      }
+    }
+
+    if (contractFolder !== undefined && choices.contract !== undefined) {
+      cpSync(join(contractFolder, CONFIG_FILE), join(shadow, choices.contract, CONFIG_FILE));
+    }
+
+    const config = parseConfig(configText, { folder: shadow, path: nodePath });
+
+    checkContract(config);
+
+    const checked = checkRoots('proto' in config.source ? config.source.proto : []);
+
+    if (hasError(checked.diagnostics) || checked.blueprint === undefined) {
+      throw new InputError(`the contract does not check:\n${linesOf(checked.diagnostics)}`);
+    }
+
+    const ungenerated = ungeneratedOf(config, { checked });
+
+    if (hasError(ungenerated)) {
+      throw new InputError(linesOf(ungenerated));
+    }
+
+    const plan = planOf(config, checked);
+
+    for (const file of plan.files) {
+      planned.set(shownOf(shadow, file.path), { text: file.content, replaces: true });
+    }
+
+    // * what each printer names its messages by: C#'s types and Rust's paths, from buf's set
+    const set =
+      checked.set === undefined ? [] : fromBinary(FileDescriptorSetSchema, checked.set).file;
+    const { messageTypesOf, namespaceOfFile } = await import('../targets/csharp/csharp.ts');
+    const { messagePathsOf } = await import('../targets/rust/rust.ts');
+    const csharpTypes = messageTypesOf(set);
+    const rustPaths = messagePathsOf(set);
+    const files = new Map(
+      set.map((file) => {
+        return [file.name, file] as const;
+      })
+    );
+    const firstOutput = config.outputs?.[0];
+
+    if (firstOutput === undefined) {
+      throw new Error('a service init plans one output');
+    }
+
+    const cut = cutOf(checked.blueprint, firstOutput);
+    const project: IProject = {
+      name,
+      version,
+      layout: choices.layout,
+      out: OUT[language],
+      services: plannedOf({
+        cut,
+        namespaceOf: (file) => {
+          const descriptor = file === undefined ? undefined : files.get(file);
+
+          return descriptor === undefined ? '' : namespaceOfFile(descriptor);
+        },
+        packageOf: (file) => {
+          return (file === undefined ? undefined : files.get(file))?.package ?? '';
+        },
+      }),
+      ...(output.server === undefined ? {} : { server: output.server }),
+      ...(output.client === undefined ? {} : { client: output.client }),
+      own,
+      proto: checked.blueprint.services.some((service) => {
+        return service.procedures.some((procedure) => {
+          return [procedure.request, procedure.result, procedure.notification].some((binding) => {
+            return binding?.encoding === 'proto';
+          });
+        });
+      }),
+      csharpTypeOf: (fullName) => {
+        return csharpTypes.get(fullName) ?? fullName;
+      },
+      rustPathOf: (fullName) => {
+        const path = rustPaths.get(fullName);
+
+        return path === undefined || path.startsWith('::')
+          ? (path ?? fullName)
+          : `crate::generated::${path}`;
+      },
+    };
+    const printer =
+      language === 'typescript'
+        ? (await import('./typescript.ts')).typescriptProject
+        : language === 'csharp'
+          ? (await import('./csharp.ts')).csharpProject
+          : (await import('./rust.ts')).rustProject;
+
+    for (const [path, text] of printer(project)) {
+      planned.set(path, { text, replaces: false });
+    }
+
+    const variables = [
+      ...(output.server ?? []).flatMap((transport) => {
+        const { host, port } = serverVariablesOf(transport.key, transport.kind);
+
+        return [host, port];
+      }),
+      ...(output.client ?? []).flatMap((transport) => {
+        const { host, port } = clientVariablesOf(transport.key, transport.kind);
+
+        return [host, port];
+      }),
+    ];
+    const todo = todoText({
+      language,
+      name,
+      version,
+      proto: project.proto,
+      ...(choices.contract === undefined
+        ? {}
+        : { contract: { path: choices.contract, version: contractVersion } }),
+      variables,
+    });
+
+    planned.set(TODO_FILE, { text: todo, replaces: true });
+    gitLines.set('.gitignore', [
+      ...new Set([...(gitLines.get('.gitignore') ?? []), ...SERVICE_IGNORED[language]]),
+    ]);
+
+    if (language === 'rust') {
+      gitLines.set('.gitattributes', [
+        ...(gitLines.get('.gitattributes') ?? []),
+        'src/generated/** text eol=lf linguist-generated=true',
+      ]);
+    }
+
+    return {
+      ...commit(folder, { planned, kept, gitLines, notes, version, stage, rename }),
+      todo,
+    };
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+
+    // ! a refusal writes nothing: the editor's folder the staging made goes with it
+    const beadc = join(folder, BEADC_FOLDER);
+
+    if (!hadBeadc && existsSync(beadc) && readdirSync(beadc).length === 0) {
+      rmSync(beadc, { recursive: true, force: true });
+    }
+  }
+};
+
+// * all or nothing: each planned path refused where it is there and is not beadc's own, each new
+// file staged, then moved into place, `beadc.yaml` last, each one replaced put back on a failure
+const commit = (
+  folder: string,
+  details: {
+    readonly planned: Map<string, IPlanned>;
+    readonly kept: readonly string[];
+    readonly gitLines: ReadonlyMap<string, readonly string[]>;
+    readonly notes: readonly string[];
+    readonly version: string;
+    readonly stage?: string;
+    readonly rename: (from: string, to: string) => void;
+  }
+): IInitialized => {
+  const { rename } = details;
+  const { planned } = details;
+  const appended: string[] = [];
+
+  for (const [file, lines] of details.gitLines) {
+    const path = join(folder, file);
+    const before = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    const absent = absentOf(before, lines);
+
+    if (absent.length > 0) {
+      const separator = before === '' || before.endsWith('\n') ? '' : '\n';
+
+      planned.set(file, { text: `${before}${separator}${absent.join('\n')}\n`, replaces: true });
+      appended.push(file);
+    }
+  }
+
+  for (const [path, { replaces }] of planned) {
+    if (!replaces && existsSync(join(folder, ...path.split('/')))) {
+      throw new InputError(
+        `init writes ${path}, which is there and is not beadc's own: init writes over no file`
+      );
+    }
+  }
+
+  const stage = details.stage ?? stagingOf(folder);
+  const staged = join(stage, 'staged');
+  const old = join(stage, 'old');
+  // ! beadc.yaml last: a folder whose beadc.yaml is the old one holds the old choices whole
+  const order = [...planned.keys()].sort((one, other) => {
+    return Number(one === CONFIG_FILE) - Number(other === CONFIG_FILE);
+  });
+  const moved: { readonly path: string; readonly replaced: boolean }[] = [];
+
+  try {
+    for (const path of order) {
+      const target = join(staged, ...path.split('/'));
+
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, planned.get(path)?.text ?? '');
+    }
+
+    for (const path of order) {
+      const target = join(folder, ...path.split('/'));
+      const replaced = existsSync(target);
+
+      if (replaced) {
+        mkdirSync(dirname(join(old, ...path.split('/'))), { recursive: true });
+        renameSync(target, join(old, ...path.split('/')));
+      }
+
+      moved.push({ path, replaced });
+      mkdirSync(dirname(target), { recursive: true });
+      rename(join(staged, ...path.split('/')), target);
+    }
+  } catch (error) {
+    // * undone in reverse: each new file taken out, each old one moved back
+    for (const { path, replaced } of moved.reverse()) {
+      const target = join(folder, ...path.split('/'));
+
+      rmSync(target, { force: true });
+
+      if (replaced) {
+        renameSync(join(old, ...path.split('/')), target);
+      }
+    }
+
+    throw error;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+
+  if (planned.has('beadc.sh') || details.kept.includes('beadc.sh')) {
+    makeExecutable(join(folder, 'beadc.sh'));
+  }
+
+  writeEditorCopy(folder);
+
+  const editorCopies = [...BEADC_FILES].map((file) => {
+    return `${EDITOR_COPY}/${file}`;
+  });
+
+  return {
+    written: [
+      ...order.filter((path) => {
+        return !appended.includes(path);
+      }),
+      ...editorCopies,
+    ],
+    kept: details.kept,
+    appended,
+    nothing: false,
+    notes: details.notes,
+  };
+};
+
+/** What `beadc init` prints once it ran: what it did, then the next commands. */
+export const initLines = (initialized: IInitialized): readonly string[] => {
+  if (initialized.nothing) {
+    return [...initialized.notes, 'nothing to add'];
+  }
+
+  return [
+    ...initialized.notes,
+    ...initialized.written.map((path) => {
+      return `wrote ${path}`;
+    }),
+    ...initialized.kept.map((path) => {
+      return `kept ${path}, beadc's own`;
+    }),
+    ...initialized.appended.map((path) => {
+      return `appended to ${path}`;
+    }),
+    ...(initialized.todo === undefined
+      ? [
+          'next, in bash or in PowerShell 7.6:',
+          '  ./beadc.sh blueprint',
+          '  ./beadc.ps1 blueprint',
+          'and, since git on Windows records no mode:',
+          '  git add --chmod=+x beadc.sh',
+        ]
+      : ['', ...initialized.todo.trimEnd().split('\n')]),
+  ];
+};

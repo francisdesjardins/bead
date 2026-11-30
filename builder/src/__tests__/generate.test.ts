@@ -1409,3 +1409,46 @@ test("a Rust output that generates its messages writes Buffa's under messages/, 
     'gen/messages/acme.v1.mod.rs: proto no longer gives it: beadc generate takes it out, under clean',
   ]);
 });
+
+test('an output with wiring writes it beside the procedures served, and clean takes it out once wiring is gone', () => {
+  const wired = (language: string, out: string): string[] => {
+    return [
+      `  - language: ${language}`,
+      `    out: ${out}`,
+      ...(language === 'csharp' ? ['    namespace: Shop.V1'] : []),
+      '    server:',
+      '      procedures: { include: [Shop/placeOrder, Shop/watchOrders] }',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '    client:',
+      '      procedures: { include: [Shop/listOrders, Shop/refreshCatalogue] }',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '    wiring: {}',
+    ];
+  };
+  const folder = subsetsProject(wired('typescript', 'gen/ts'));
+
+  generate(folder);
+
+  const wiring = textOf(folder, 'gen/ts/bead_wiring.ts');
+
+  // * one line a resolver of the server's pick, a command's of the client's, and the contract 9
+  expect(wiring).toContain("shopService.on('placeOrder', shopResolvers.placeOrder);");
+  expect(wiring).toContain("shopService.on('watchOrders', shopResolvers.watchOrders);");
+  expect(wiring).not.toContain("shopService.on('listOrders'");
+  expect(wiring).toContain(
+    "webSocketShop.on('refreshCatalogue', webSocketShopCommands.refreshCatalogue);"
+  );
+  expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  expect(findingsOf(folder)).toEqual([]);
+
+  // * wiring taken off: its file is a run's no longer, and clean takes it out
+  writeFileSync(
+    join(folder, 'beadc.yaml'),
+    readFileSync(join(folder, 'beadc.yaml'), 'utf8').replace('    wiring: {}\n', '')
+  );
+  expect(findingsOf(folder)).toEqual([
+    'gen/ts/bead_wiring.ts: shop.blueprint.json no longer gives it: beadc generate takes it out, under clean',
+  ]);
+});

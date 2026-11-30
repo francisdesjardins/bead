@@ -11,6 +11,13 @@
         "../../../../implementations/typescript/src/service/service.ts"
       ],
       "@francisdesjardins/bead/proto": ["../../../../implementations/typescript/src/proto/proto.ts"],
+      // the wiring's modules, which the wired output imports beside the service layer
+      "@francisdesjardins/bead/joined-transport-server": ["../../../../implementations/typescript/src/transport/server/joined-transport-server.ts"],
+      "@francisdesjardins/bead/server": ["../../../../implementations/typescript/src/server/server.ts"],
+      "@francisdesjardins/bead/transport-server": ["../../../../implementations/typescript/src/transport/server/transport-server.ts"],
+      "@francisdesjardins/bead/websocket-client": ["../../../../implementations/typescript/src/client/websocket-client.ts"],
+      "@francisdesjardins/bead/websocket-transport-client": ["../../../../implementations/typescript/src/transport/client/websocket-transport-client.ts"],
+      "@francisdesjardins/bead/websocket-transport-server": ["../../../../implementations/typescript/src/transport/server/websocket-transport-server.ts"],
       "@francisdesjardins/bead/transcoding": [
         "../../../../implementations/typescript/src/transcoding/transcoding.ts"
       ],

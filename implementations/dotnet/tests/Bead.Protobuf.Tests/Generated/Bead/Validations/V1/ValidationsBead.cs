@@ -209,6 +209,49 @@ public sealed class ValidationsNotifiers
 {
 }
 
+/// <summary>Each procedure's resolver the server side of <c>bead.validations.v1.ValidationsService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class ValidationsResolvers
+{
+    /// <summary>The resolver of <c>judgeNumbers</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Numbers, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeNumbers { get; init; }
+
+    /// <summary>The resolver of <c>judgeFloats</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Floats, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeFloats { get; init; }
+
+    /// <summary>The resolver of <c>judgeStrings</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Strings, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeStrings { get; init; }
+
+    /// <summary>The resolver of <c>judgeBytes</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Bytes, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeBytes { get; init; }
+
+    /// <summary>The resolver of <c>judgeEnums</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Enums, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeEnums { get; init; }
+
+    /// <summary>The resolver of <c>judgeRepeated</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Repeated, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeRepeated { get; init; }
+
+    /// <summary>The resolver of <c>judgeMaps</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Maps, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeMaps { get; init; }
+
+    /// <summary>The resolver of <c>judgePresence</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Presence, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgePresence { get; init; }
+
+    /// <summary>The resolver of <c>judgeWrappers</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Wrappers, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeWrappers { get; init; }
+
+    /// <summary>The resolver of <c>judgeOneofs</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Oneofs, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeOneofs { get; init; }
+
+    /// <summary>The resolver of <c>judgeNested</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Nested, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeNested { get; init; }
+
+    /// <summary>The resolver of <c>judgeOrder</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Order, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgeOrder { get; init; }
+
+    /// <summary>The resolver of <c>judgePatterns</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Validations.V1.Patterns, global::Bead.Validations.V1.Taken, global::Bead.NoFailure> JudgePatterns { get; init; }
+}
+
 /// <summary>The window each procedure of <c>bead.validations.v1.ValidationsService</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class ValidationsWindows : global::Bead.IServiceWindows<ValidationsProcedures>
 {

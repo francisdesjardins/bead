@@ -254,6 +254,31 @@ pub struct CommentsCommands;
 #[non_exhaustive]
 pub struct CommentsNotifiers;
 
+/// Each procedure's resolver the server side of `bead.comments.v1.CommentsService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct CommentsResolvers {
+    /// The resolver of `escapes`.
+    pub escapes: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+    /// The resolver of `trailing`.
+    #[deprecated(note = "Use escapes.")]
+    pub trailing: ::bead::ResolverCallback<::bead::RawCodec, ::bead::RawCodec>,
+    /// The resolver of `detached`.
+    #[deprecated(note = "No replacement is named.")]
+    pub detached: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `block`.
+    pub block: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `indented`.
+    pub indented: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `empty`.
+    pub empty: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for CommentsResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("CommentsResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `bead.comments.v1.CommentsService` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -666,6 +691,21 @@ pub struct OldCommentsCommands;
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct OldCommentsNotifiers;
+
+/// Each procedure's resolver the server side of `bead.comments.v1.OldCommentsService` answers, by its name: every one is required.
+#[deprecated(note = "Use CommentsService.")]
+#[derive(Clone)]
+pub struct OldCommentsResolvers {
+    /// The resolver of `escapes`.
+    #[deprecated(note = "Use CommentsService.")]
+    pub escapes: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+impl ::core::fmt::Debug for OldCommentsResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("OldCommentsResolvers").finish_non_exhaustive()
+    }
+}
 
 /// The window each procedure of `bead.comments.v1.OldCommentsService` that notifies is asked for; none, unpaced.
 #[deprecated(note = "Use CommentsService.")]

@@ -608,6 +608,7 @@
   GENERATED_CODE_SUPPORTS_VERSION_6	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_7	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
+  GENERATED_CODE_SUPPORTS_VERSION_9	src/service/generated-code.ts
   GivenOf	src/service/descriptors.ts
   HookName	src/service/descriptors.ts
   IAdmissionHook	src/service/descriptors.ts
@@ -650,6 +651,7 @@
   ProcedureKind	src/router/shared/constants.ts
   ProgrammerError	src/transport/shared/errors.ts
   RequestDescriptor	src/service/descriptors.ts
+  ServiceCommandResolvers	src/service/service-client.ts
   ServiceProcedures	src/service/descriptors.ts
   ServiceResolverCallback	src/service/service-server.ts
   ServiceResolvers	src/service/service-server.ts
@@ -2726,6 +2728,8 @@ src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_7
   const GENERATED_CODE_SUPPORTS_VERSION_7: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_8
   const GENERATED_CODE_SUPPORTS_VERSION_8: true
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_9
+  const GENERATED_CODE_SUPPORTS_VERSION_9: true
 src/service/service-client.ts IServiceClient
   interface IServiceClient<S extends ServiceProcedures>
     readonly notifications: {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotification<GivenOf<S[Name]['request']>, ValueOf<NonNullable<S[Name]['notification']>>>}
@@ -2736,6 +2740,8 @@ src/service/service-client.ts IServiceClientOptions
     readonly windows?: | {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]?: | number | undefined} | undefined
     readonly failFast?: boolean | undefined
     readonly validates?: boolean | undefined
+src/service/service-client.ts ServiceCommandResolvers
+  type ServiceCommandResolvers<S extends ServiceProcedures> = {readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>}
 src/service/service-client.ts createServiceClient
   const createServiceClient<const S extends ServiceProcedures>(procedures: S, client: IClient, options: IServiceClientOptions<S> = {}): IServiceClient<S>
 src/service/service-server.ts IJudgingOptions

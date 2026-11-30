@@ -46,6 +46,7 @@ test("a service's classes, in every official target", () => {
     'InteropClient',
     'InteropClientOptions',
     'InteropResolvers',
+    'InteropCommandResolvers',
     'InteropAdmissions',
     'InteropWindows',
     'InteropCommands',
@@ -192,4 +193,25 @@ test("refuses Object.prototype's seven names and the two classes a TypeScript se
     })
   ).toEqual(['NAME_TARGET /services/0/serviceName']);
   expect(diagnostics[0]?.message).toContain('InteropClientOptions, InteropResolvers');
+});
+
+test("refuses a service whose classes take the C# wiring's prefix, wiring or not", () => {
+  const blueprint = structuredClone(interop()) as unknown as {
+    services: { serviceName: string }[];
+  };
+
+  (blueprint.services[0] as { serviceName: string }).serviceName = 'BeadWiringInterop';
+
+  const diagnostics = checkBlueprint(blueprint as unknown as IBlueprint, {
+    placeOf: (pointer) => {
+      return { file: 'case.json', pointer };
+    },
+  });
+
+  expect(
+    diagnostics.map((diagnostic) => {
+      return `${diagnostic.rule} ${diagnostic.pointer ?? ''}`;
+    })
+  ).toEqual(['NAME_TARGET /services/0/serviceName']);
+  expect(diagnostics[0]?.message).toContain('BeadWiring');
 });

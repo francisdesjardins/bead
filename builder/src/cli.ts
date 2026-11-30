@@ -15,7 +15,10 @@
 //   node src/cli.ts generate [--check]
 //   node src/cli.ts breaking [<root or blueprint>] --against <folder, - or blueprint>
 //     [--category WIRE|API]
-//   node src/cli.ts init <name> [--language typescript|csharp|rust]...
+//   node src/cli.ts init <name>
+//   node src/cli.ts init <name> --language typescript|csharp|rust [--server <kind>[,<kind>]]
+//     [--client <kind>[,<kind>]] [--layout file|procedure] [--contract <folder>]
+//     [--procedure <selector>]...
 //   node src/cli.ts wrapper beadc.sh|beadc.ps1
 //   node src/cli.ts clean [--all]
 //   node src/cli.ts version
@@ -37,9 +40,10 @@ import { parseArgs } from 'node:util';
 import { readStandardInput, STANDARD_INPUT } from './breaking/against.ts';
 import { breaking } from './breaking/breaking.ts';
 import { checkBlueprintFile, checkRoots, type IChecked } from './check.ts';
-import { findConfig } from './config-files.ts';
+import { checkContract, findConfig } from './config-files.ts';
 import { type IConfig, parseConfig, type Source } from './config.ts';
 import { hasError, type IDiagnostic, InputError } from './diagnostics.ts';
+import type { IInitFlags } from './init/init.ts';
 import {
   ErrorFormat,
   escapeData,
@@ -92,7 +96,9 @@ const USAGE = [
   '  generate --check              holds them to what generate writes, writing nothing',
   '  breaking --against <folder, - or blueprint>',
   '                                holds the input to an earlier release, writing nothing',
-  '  init <name>                   writes a project here, its .proto, its beadc.yaml and its wrappers',
+  '  init <name>                   writes a contract here, its .proto, its beadc.yaml and its wrappers',
+  '  init <name> --language <language> [--server <kinds>] [--client <kinds>]',
+  '                                writes one service here, in that language, that runs',
   "  wrapper beadc.sh|beadc.ps1    prints a wrapper that runs beadc's image",
   "  clean [--all]                 takes out the work areas of runs gone, under the system's",
   '                                temporary folder; --all those without a marker too, a minute old',
@@ -101,7 +107,9 @@ const USAGE = [
   '       --descriptor-set-out <file> (blueprint, from a .proto),',
   '       --category WIRE|API (breaking, API by default), --except <RULE>@<subject> or',
   '       buf:<RULE>@<path> (breaking, any finding: a subject as its line prints it)',
-  '       --language typescript|csharp|rust (init, repeated; each when none is named),',
+  '       --language typescript|csharp|rust, --server and --client websocket (init, a service',
+  '       over WebSocket), --layout file|procedure, --contract <folder>, a contract under this one,',
+  '       --procedure Service/procedure or Service/* (init, repeated; every procedure when none),',
   '       --all (clean), --help (this usage)',
 ].join('\n');
 
@@ -150,6 +158,9 @@ const sourceOf = (
     folder: dirname(config),
     path: nodePath,
   });
+
+  // * the contract a service takes, held to its folder's version before any command reads it
+  checkContract(parsed);
 
   return {
     source: parsed.source,
@@ -368,13 +379,14 @@ const runBreaking = async (call: ICall): Promise<Exit> => {
   return report(run.diagnostics, call) ? Exit.FINDINGS : Exit.DONE;
 };
 
-const runInit = async (name: string | undefined, languages: readonly string[]): Promise<Exit> => {
-  // * the editor's copy is written as generate writes it, which loads the targets
-  const { initLines, initProject } = await import('./init.ts');
-  const initialized = initProject(name, {
+const runInit = async (name: string | undefined, flags: IInitFlags): Promise<Exit> => {
+  // * the editor's copy and a service's code are written as generate writes them, which loads the
+  // targets
+  const { initLines, initProject } = await import('./init/init.ts');
+  const initialized = await initProject(name, {
     folder: process.cwd(),
     version: beadcVersion(),
-    languages,
+    flags,
   });
 
   for (const line of initLines(initialized)) {
@@ -384,11 +396,22 @@ const runInit = async (name: string | undefined, languages: readonly string[]): 
   return Exit.DONE;
 };
 
-const runClean = (all: boolean): Exit => {
+const runClean = async (all: boolean): Promise<Exit> => {
   const swept = sweepWorkAreas({ all });
 
   for (const { path, bytes } of swept) {
     print(`beadc: clean takes out ${path}, ${String(bytes)} bytes`);
+  }
+
+  // * and init's staging folders of runs gone, under the folder that holds beadc.yaml
+  const config = findConfig(process.cwd());
+
+  if (config !== undefined) {
+    const { sweepStaging } = await import('./init/staging.ts');
+
+    for (const path of sweepStaging(dirname(config))) {
+      print(`beadc: clean takes out ${path}, an init's staging gone`);
+    }
   }
 
   const bytes = swept.reduce((sum, area) => {
@@ -505,6 +528,12 @@ export const run = async (args: readonly string[]): Promise<Exit> => {
         check: { type: 'boolean' },
         'descriptor-set-out': { type: 'string' },
         language: { type: 'string', multiple: true },
+        server: { type: 'string', multiple: true },
+        client: { type: 'string', multiple: true },
+        gateway: { type: 'boolean' },
+        layout: { type: 'string' },
+        contract: { type: 'string' },
+        procedure: { type: 'string', multiple: true },
         against: { type: 'string' },
         category: { type: 'string' },
         all: { type: 'boolean' },
@@ -526,8 +555,18 @@ export const run = async (args: readonly string[]): Promise<Exit> => {
       throw new InputError(USAGE);
     }
 
-    if (values.language !== undefined && command !== 'init') {
-      throw new InputError(`--language is init's, not ${command}'s`);
+    for (const flag of [
+      'language',
+      'server',
+      'client',
+      'gateway',
+      'layout',
+      'contract',
+      'procedure',
+    ] as const) {
+      if (values[flag] !== undefined && command !== 'init') {
+        throw new InputError(`--${flag} is init's, not ${command}'s`);
+      }
     }
 
     if (values.all !== undefined && command !== 'clean') {
@@ -539,7 +578,7 @@ export const run = async (args: readonly string[]): Promise<Exit> => {
         throw new InputError('clean takes no input: it takes out the work areas of runs gone');
       }
 
-      return runClean(values.all === true);
+      return await runClean(values.all === true);
     }
 
     sweepFirst();
@@ -570,7 +609,15 @@ export const run = async (args: readonly string[]): Promise<Exit> => {
         return await runBreaking(callOf(values, { input, command }));
       }
       case 'init': {
-        return await runInit(input, values.language ?? []);
+        return await runInit(input, {
+          ...(values.language === undefined ? {} : { language: values.language }),
+          ...(values.server === undefined ? {} : { server: values.server }),
+          ...(values.client === undefined ? {} : { client: values.client }),
+          ...(values.gateway === undefined ? {} : { gateway: values.gateway }),
+          ...(values.layout === undefined ? {} : { layout: values.layout }),
+          ...(values.contract === undefined ? {} : { contract: values.contract }),
+          ...(values.procedure === undefined ? {} : { procedure: values.procedure }),
+        });
       }
       case 'wrapper': {
         return runWrapper(input);

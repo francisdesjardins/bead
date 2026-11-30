@@ -111,6 +111,19 @@ pub struct RegistryCommands;
 #[non_exhaustive]
 pub struct RegistryNotifiers;
 
+/// Each procedure's resolver the server side of `bead.messages.v1.RegistryService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct RegistryResolvers {
+    /// The resolver of `register`.
+    pub register: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Member>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::member::Receipt>>,
+}
+
+impl ::core::fmt::Debug for RegistryResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("RegistryResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `bead.messages.v1.RegistryService` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]

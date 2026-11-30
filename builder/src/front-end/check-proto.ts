@@ -15,7 +15,7 @@ import type { DescriptorProto, FieldDescriptorProto } from '@bufbuild/protobuf/w
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
 import type { RuleName } from '../rules.ts';
 import { NAMESPACE } from '../targets/csharp/options.ts';
-import { classNamesOf, csharpNamespaceOf } from '../targets/names.ts';
+import { C_SHARP_WIRING_PREFIX, classNamesOf, csharpNamespaceOf } from '../targets/names.ts';
 import { enumNamed, messageNamed, PAYLOAD_TYPES } from './blueprint-of.ts';
 import { pathOf, positionOf } from './comments.ts';
 import type { IProtoFile, IProtoInput } from './input.ts';
@@ -237,6 +237,21 @@ export const checkProto = (
           file,
           path: [...declaration, 1],
           message: `${service.typeName} gives the classes ${taken.join(', ')}, which a message or an enum of its C# namespace, ${namespace}, holds already`,
+        });
+      }
+
+      // * the wiring's types, which C# declares in an output's first service's namespace
+      const wiring = [...(typesByNamespace.get(namespace) ?? [])]
+        .filter((typeName) => {
+          return typeName.startsWith(C_SHARP_WIRING_PREFIX);
+        })
+        .sort();
+
+      if (wiring.length > 0) {
+        report('NAME_TARGET', {
+          file,
+          path: [...declaration, 1],
+          message: `${service.typeName}'s C# namespace, ${namespace}, holds ${wiring.join(', ')}, a name the wiring's types take in C# (${C_SHARP_WIRING_PREFIX}…): rename it`,
         });
       }
 

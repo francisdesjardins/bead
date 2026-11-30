@@ -404,9 +404,9 @@ test.describe('createServiceClient', () => {
   });
 
   test("a mapped member keeps its descriptor's @deprecated", async () => {
-    // * each requester, notification and window of a deprecated descriptor is flagged at each use, and none of another
+    // * each requester, notification, window and command resolver of a deprecated descriptor is flagged at each use, and none of another
     expect(await deprecationsIn('deprecated-client-uses.ts')).toEqual({
-      directives: 4,
+      directives: 5,
       files: 1,
       reports: [],
     });

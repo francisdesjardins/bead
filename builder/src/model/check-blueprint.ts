@@ -13,6 +13,7 @@ import { diagnosticOf, type IDiagnostic, type IPlace } from '../diagnostics.ts';
 import type { RuleName } from '../rules.ts';
 import {
   C_SHARP_OBJECT_MEMBERS,
+  C_SHARP_WIRING_PREFIX,
   C_SHARP_PROCEDURE_NAMES,
   classNamesOf,
   csharpNameOfFailure,
@@ -201,6 +202,13 @@ export const checkBlueprint = (
       report('NAME_TARGET', {
         at: `${place}/serviceName`,
         message: `${service.serviceName} gives the classes ${taken.join(', ')}, which a public type of the runtime or a message holds already`,
+      });
+    }
+
+    if (service.serviceName.startsWith(C_SHARP_WIRING_PREFIX)) {
+      report('NAME_TARGET', {
+        at: `${place}/serviceName`,
+        message: `${service.serviceName}'s classes start with ${C_SHARP_WIRING_PREFIX}, the wiring's types' prefix in C#: rename the service`,
       });
     }
 

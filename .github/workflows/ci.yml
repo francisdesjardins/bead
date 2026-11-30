@@ -1086,7 +1086,8 @@ jobs:
 
   # beadc's tests on its image, the Dockerfile's test stage built on the image itself: the image's
   # Node, its protoc and its environment, the tests and the files of the repository they read laid
-  # over it. On each architecture natively, beside the builder job's image legs, which build the
+  # over it. Then the image itself, as a consumer runs it: beadc init through each wrapper into an
+  # empty folder. On each architecture natively, beside the builder job's image legs, which build the
   # image again for the wrappers' tests.
   builder-image:
     name: beadc's image, tested (${{ matrix.os }})
@@ -1102,6 +1103,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -f builder/Dockerfile --target test .
+      # * the image a consumer runs, with no network, its wrappers' own `--network none`: through each
+      # wrapper the image prints, a contract inited into an empty folder, then a service of each
+      # language over it, then held by generate --check
+      - name: beadc init through each wrapper, on the image
+        env:
+          BEADC_IMAGE: beadc:ci
+        run: |
+          docker build -f builder/Dockerfile -t beadc:ci .
+          for wrapper in beadc.sh beadc.ps1; do
+            if [ "$wrapper" = beadc.sh ]; then
+              beadc=(bash ./beadc.sh)
+            else
+              beadc=(pwsh -NoProfile -NonInteractive -File ./beadc.ps1)
+            fi
+            for language in typescript csharp rust; do
+              folder="$RUNNER_TEMP/init/$wrapper-$language"
+              mkdir -p "$folder"
+              cd "$folder"
+              docker run --rm beadc:ci wrapper "$wrapper" > "$wrapper"
+              "${beadc[@]}" init demo
+              "${beadc[@]}" init demo --language "$language" --server websocket --client websocket
+              "${beadc[@]}" generate --check
+              cd "$GITHUB_WORKSPACE"
+            done
+          done
 
   # ── Examples ─────────────────────────────────────────────────────────────────
   # Each project of examples/, written as a consumer writes one, its runtimes from their source: a
@@ -1230,6 +1256,111 @@ jobs:
         env:
           # the Rust half's pairs where it is built; any other word leaves them out
           HELLO_RUST: ${{ matrix.rust && 'built' || 'absent' }}
+
+  # ── beadc init ───────────────────────────────────────────────────────────────
+  # The projects beadc init writes, as a consumer gets them (decision 0058): tools/check-init.mjs
+  # over the rows of tools/init-rows.json that have landed. Each is written from an empty folder by
+  # beadc on Node, held by generate --check, resolved once, held by its language's gates under its
+  # lock, then run: each row's client against each row's server over each transport both hold,
+  # itself among them, and on Linux each server stopped by SIGTERM. Bead's libraries come from the
+  # commit, the release's way: the TypeScript tarball and the C# packages packed into each project's
+  # bead-release/, restored into a NuGet folder of the run's own, and the Rust crates by the
+  # release's tag on a local repository of the commit. On Linux and Node 26, the rows themselves
+  # first, a 2-way covering set, then every row landed; on Windows rows 1 to 3, where the harness
+  # ends a server's process; on Node 24.9, the floor engines.node declares, row 1. The C# SDK
+  # without its NuGet cache, so no package of the release's version stands in for the commit's.
+  init:
+    name: beadc init's projects (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.areas), 'init')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-26.04
+            node: '26'
+            rows: ''
+            sides: true
+            covering: true
+          - os: windows-2025
+            node: '26'
+            rows: '1 2 3'
+            sides: true
+          - os: ubuntu-26.04
+            node: '24.9'
+            rows: '1'
+    defaults:
+      run:
+        # Git Bash on Windows, so every step reads alike on both
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - if: matrix.sides
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: implementations/dotnet/global.json
+      # 1.99.1 and its clippy, as the Rust side's rust-toolchain.toml names them; the projects,
+      # outside the repository, take it by RUSTUP_TOOLCHAIN, which check-init sets from the same file
+      - if: matrix.sides
+        run: rustup toolchain install
+        working-directory: implementations/rust
+      # the registry alone: Bead's crates come by git from the run's own repository, never a cache
+      - if: matrix.sides
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: init-cargo-registry-${{ runner.os }}-${{ hashFiles('implementations/rust/Cargo.lock') }}
+          restore-keys: init-cargo-registry-${{ runner.os }}-
+      - name: Locate the Yarn cache
+        id: yarn-cache
+        working-directory: builder
+        run: echo "dir=$($YARN config get cacheFolder)" >> "$GITHUB_OUTPUT"
+      # The download cache, not `node_modules`: cache what was downloaded, always install.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.yarn-cache.outputs.dir }}
+          key: init-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('builder/yarn.lock', 'implementations/typescript/yarn.lock') }}
+          restore-keys: init-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: builder/.protoc
+          key: protoc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('builder/protoc.json') }}
+      # `--immutable` fails if `yarn.lock` would change: beadc's, then the TypeScript side's, which
+      # packs its tarball
+      - run: $YARN install --immutable
+        working-directory: builder
+      - run: $YARN install --immutable
+        working-directory: implementations/typescript
+      # assigned first: a failed fetch fails the step
+      - name: protoc, by its pin's sha256
+        working-directory: builder
+        run: |
+          protoc="$(node tools/fetch-protoc.mjs)"
+          echo "BEADC_PROTOC=$protoc" >> "$GITHUB_ENV"
+      # a Rust project's messages, beadc's through Buffa's plugin
+      - if: matrix.sides
+        name: protoc-gen-buffa, by its pin's sha256
+        working-directory: builder
+        run: |
+          plugin="$(node tools/fetch-protoc-gen-buffa.mjs)"
+          echo "BEADC_PROTOC_GEN_BUFFA=$plugin" >> "$GITHUB_ENV"
+      - if: matrix.covering
+        name: The rows, a 2-way covering set
+        run: node tools/check-init.mjs --rows
+      - name: Each row written, held, resolved, gated and run
+        env:
+          ROWS: ${{ matrix.rows }}
+        # ! the row numbers split by the shell, one argument each
+        run: node tools/check-init.mjs $ROWS
 
   # ── Protobuf conformance ─────────────────────────────────────────────────────
   # Protobuf's conformance suite through each side's generated `proto` codec, the check of a
@@ -1610,6 +1741,7 @@ jobs:
         builder,
         builder-image,
         examples,
+        init,
         protobuf-conformance,
         protovalidate-differential,
         commits,

@@ -362,4 +362,5 @@ export class RegistryClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
+// oxlint-disable-next-line typescript/no-meaningless-void-operator
 void GENERATED_CODE_SUPPORTS_VERSION_7;

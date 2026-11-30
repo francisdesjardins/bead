@@ -148,6 +148,28 @@ public sealed class CommentsNotifiers
 {
 }
 
+/// <summary>Each procedure's resolver the server side of <c>bead.comments.v1.CommentsService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class CommentsResolvers
+{
+    /// <summary>The resolver of <c>escapes</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<string, string, global::Bead.NoFailure> Escapes { get; init; }
+
+    /// <summary>The resolver of <c>trailing</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.ReadOnlyMemory<byte>, global::System.ReadOnlyMemory<byte>, global::Bead.NoFailure> Trailing { [global::System.Obsolete("Use escapes.", DiagnosticId = "BEAD0001")] get; init; }
+
+    /// <summary>The resolver of <c>detached</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Detached { [global::System.Obsolete("No replacement is named.", DiagnosticId = "BEAD0001")] get; init; }
+
+    /// <summary>The resolver of <c>block</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, CommentsFailures.Block> Block { get; init; }
+
+    /// <summary>The resolver of <c>indented</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Indented { get; init; }
+
+    /// <summary>The resolver of <c>empty</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement, global::Bead.NoFailure> Empty { get; init; }
+}
+
 /// <summary>The window each procedure of <c>bead.comments.v1.CommentsService</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class CommentsWindows : global::Bead.IServiceWindows<CommentsProcedures>
 {
@@ -335,6 +357,14 @@ public sealed class OldCommentsCommands
 [global::System.Obsolete("Use CommentsService.", DiagnosticId = "BEAD0001")]
 public sealed class OldCommentsNotifiers
 {
+}
+
+/// <summary>Each procedure's resolver the server side of <c>bead.comments.v1.OldCommentsService</c> answers, by its rpc's name: every one is required.</summary>
+[global::System.Obsolete("Use CommentsService.", DiagnosticId = "BEAD0001")]
+public sealed class OldCommentsResolvers
+{
+    /// <summary>The resolver of <c>escapes</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<string, string, global::Bead.NoFailure> Escapes { [global::System.Obsolete("Use CommentsService.", DiagnosticId = "BEAD0001")] get; init; }
 }
 
 /// <summary>The window each procedure of <c>bead.comments.v1.OldCommentsService</c> that notifies is asked for; none, unpaced.</summary>

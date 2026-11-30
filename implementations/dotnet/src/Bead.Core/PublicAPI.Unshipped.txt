@@ -1,1 +1,2 @@
 #nullable enable
+const Bead.GeneratedCode.SupportsVersion9 = true -> bool

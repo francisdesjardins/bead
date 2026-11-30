@@ -18,6 +18,7 @@ test.describe('the service entry', () => {
       'GENERATED_CODE_SUPPORTS_VERSION_6',
       'GENERATED_CODE_SUPPORTS_VERSION_7',
       'GENERATED_CODE_SUPPORTS_VERSION_8',
+      'GENERATED_CODE_SUPPORTS_VERSION_9',
       'PAYLOAD_CODECS',
       'ProcedureKind',
       'ProgrammerError',

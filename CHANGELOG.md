@@ -16,9 +16,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   DevTools panel's waits, listening, until a client announces itself. One module, `implementations/typescript/skin/mascot.js`, serves all three.
 - Each GitHub Release carries the TypeScript tarball and the eight C# packages, with SHA-256
   sums and build-provenance attestations. Rust libraries are consumed by Git tag.
+- `beadc init` writes a contract, or one service that compiles, starts and answers: its language,
+  its server, its client or both over WebSocket, its resolvers in one file or a file each, each
+  failing until it is written, and its contract its own or a folder under it at a version
+  `beadc.yaml` names. `beadc generate` writes the wiring the choices give, `createWiring`, and
+  each service's record of resolvers, whose every member the compiler requires.
+- CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
+  empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
+  each under its language's gates, then runs each client against each server, on Linux, on Windows
+  and on Node 24.9. The rows are a 2-way covering set, which `tools/check-init.mjs --rows` holds.
+  beadc's image job inits a project through each wrapper, with no network.
 
 ### Changed
 
+- `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It
+  no longer writes an output for every language.
+- `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
+  its contract's `contract.version`.
+- `beadc check` refuses, in a C# namespace, a message or an enum named as a service's
+  `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring`.
+- beadc's TypeScript target writes an `oxlint-disable-next-line` line for tsgolint's
+  `no-meaningless-void-operator` before each runtime contract's `void`. An HTTP client with no
+  procedure to answer calls `createHTTPCaller` for its checks alone, with no unused `caller`.
 - The Rust test kit's compiler-backed surface checks find the core's libraries from Cargo's JSON
   messages, so they hold under the build-directory layout Cargo 1.100 makes its default.
 - beadc's image is distroless, on `gcr.io/distroless/nodejs26-debian13`: the same Node 26.13.1, with
@@ -121,7 +140,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   comes before the exchange's flow runs again. That answer used to go whole, with its length.
 - A C# joined transport keeps the first transport's clock as read and validated at construction,
   even when a custom transport exposes another clock on a later read.
-
 - A C# client router refuses a default JWT credential with no token as it is built, as the other
   sides do, in their words: `a call that presents a JWT gives its token, a string`.
 - The C# side's WebSocket connection grew a new writer for each message of several reads, so a

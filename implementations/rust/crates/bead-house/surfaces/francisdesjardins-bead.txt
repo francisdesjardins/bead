@@ -133,6 +133,7 @@ crate
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_7
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
+  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_9
   use http::client::HttpTransportClient #[cfg(feature = "http")]
   use http::client::HttpTransportClientConnectOptions #[cfg(feature = "http")]
   use http::client::HttpTransportClientOptions #[cfg(feature = "http")]
@@ -1190,6 +1191,7 @@ crate::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
   const GENERATED_CODE_SUPPORTS_VERSION_7: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_9: bool
 crate::http::client
   struct HttpTransportClientOptions #[non_exhaustive] #[cfg(feature = "http")]
     pub clock: Option<SharedClock> #[cfg(feature = "http")]

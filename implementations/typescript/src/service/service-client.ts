@@ -91,6 +91,19 @@ export interface IServiceClientOptions<S extends ServiceProcedures> extends IJud
 
 // types
 
+/**
+ * Each command's resolver a client side answers, by name, the callback its `on` takes, for
+ * resolvers written in a module apart.
+ */
+export type ServiceCommandResolvers<S extends ServiceProcedures> = {
+  // ! keyof S, filtered: a computed key drops the link to the descriptor, and its
+  // @deprecated with it
+  readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ServiceResolverCallback<
+    S[Name],
+    RouterClientConnectionHandle
+  >;
+};
+
 /** A command's resolver registered. */
 type AnyCallback = (
   request: IRequestProps<unknown, RouterClientConnectionHandle>,

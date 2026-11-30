@@ -616,6 +616,52 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
     ];
   };
 
+  // * a record of resolvers over `held`, a field a procedure, every one required: the struct literal
+  // that builds it names each (E0063), and its `Debug` names no callback
+  const resolversOf = (details: {
+    readonly name: string;
+    readonly summary: string;
+    readonly held: readonly IProcedureEntry[];
+  }): string[] => {
+    if (details.held.length === 0) {
+      return [];
+    }
+
+    return [
+      '',
+      ...structOf(
+        {
+          doc: [...docOf({ summary: details.summary }, ''), ...serviceMark],
+          derives: '#[derive(Clone)]',
+          name: details.name,
+        },
+        details.held.map((procedure) => {
+          return {
+            doc: [
+              ...docOf(
+                {
+                  summary:
+                    procedure.procedureKind === 'notifies'
+                      ? `The resolver of \`${procedure.procedureName}\`, which notifies.`
+                      : `The resolver of \`${procedure.procedureName}\`.`,
+                },
+                INDENT
+              ),
+              ...deprecatedOf(deprecationOf(procedure), INDENT),
+            ],
+            declaration: `pub ${fieldOf(procedure)}: ::bead::ResolverCallback<${pairOf(procedure)}>,`,
+          };
+        })
+      ),
+      '',
+      `impl ::core::fmt::Debug for ${details.name} {`,
+      `${INDENT}fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {`,
+      `${INDENT}${INDENT}formatter.debug_struct(${literalOf(details.name)}).finish_non_exhaustive()`,
+      `${INDENT}}`,
+      '}',
+    ];
+  };
+
   if (servedPick !== undefined) {
     // * the server's records: its hooks, its options, its commands and its notifiers
     lines.push(
@@ -745,6 +791,11 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
         type: (procedure) => {
           return `::bead::Notifier<${codecTypeOf(notificationOf(procedure))}>`;
         },
+      }),
+      ...resolversOf({
+        name: `${name}Resolvers`,
+        summary: `Each procedure's resolver the server side of ${shown} answers, by its name: every one is required.`,
+        held: answering,
       })
     );
   }
@@ -848,6 +899,11 @@ export const printService = (service: IServiceEntry, options: IRustTemplateOptio
         type: (procedure) => {
           return `::bead::Notification<${pairOf(procedure)}, ${codecTypeOf(notificationOf(procedure))}>`;
         },
+      }),
+      ...resolversOf({
+        name: `${name}CommandResolvers`,
+        summary: `Each command's resolver a client side of ${shown} answers, by its name: every one is required.`,
+        held: answeredCommands,
       })
     );
   }

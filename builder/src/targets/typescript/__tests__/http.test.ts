@@ -64,7 +64,11 @@ test('writes bead_http.ts at the root, each procedure a client calls by its desc
   expect(table).toContain("    notification: 'json',");
   expect(table).not.toContain('InteropProcedures.clock');
   expect(table).toContain('export const HTTP_PROBLEM_TYPES = undefined;');
-  expect(table.endsWith('void GENERATED_CODE_SUPPORTS_VERSION_5;\n')).toBe(true);
+  expect(
+    table.endsWith(
+      '// oxlint-disable-next-line typescript/no-meaningless-void-operator\nvoid GENERATED_CODE_SUPPORTS_VERSION_5;\n'
+    )
+  ).toBe(true);
 });
 
 test('writes a typed HTTP client on default routes, with a stream for each notifying procedure and no command', () => {
@@ -119,7 +123,8 @@ test('writes an HTTP client for a service whose procedures are commands alone', 
   });
 
   expect(table).toContain('export class InteropHttpClient');
-  expect(table).toContain('    void caller;');
+  expect(table).toContain('    createHTTPCaller(HTTP_ROUTES, url, options);');
+  expect(table).not.toContain('const caller');
   expect(table).not.toContain('httpRequesterOf(');
   expect(table).not.toContain('httpSubscriberOf(');
 });

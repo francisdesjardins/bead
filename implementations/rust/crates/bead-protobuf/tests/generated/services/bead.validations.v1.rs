@@ -424,6 +424,43 @@ pub struct ValidationsCommands;
 #[non_exhaustive]
 pub struct ValidationsNotifiers;
 
+/// Each procedure's resolver the server side of `bead.validations.v1.ValidationsService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct ValidationsResolvers {
+    /// The resolver of `judgeNumbers`.
+    pub judge_numbers: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Numbers>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeFloats`.
+    pub judge_floats: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Floats>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeStrings`.
+    pub judge_strings: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Strings>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeBytes`.
+    pub judge_bytes: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Bytes>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeEnums`.
+    pub judge_enums: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Enums>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeRepeated`.
+    pub judge_repeated: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Repeated>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeMaps`.
+    pub judge_maps: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Maps>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgePresence`.
+    pub judge_presence: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Presence>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeWrappers`.
+    pub judge_wrappers: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Wrappers>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeOneofs`.
+    pub judge_oneofs: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Oneofs>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeNested`.
+    pub judge_nested: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Nested>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgeOrder`.
+    pub judge_order: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Order>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+    /// The resolver of `judgePatterns`.
+    pub judge_patterns: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Patterns>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::validations::v1::Taken>>,
+}
+
+impl ::core::fmt::Debug for ValidationsResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("ValidationsResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `bead.validations.v1.ValidationsService` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
