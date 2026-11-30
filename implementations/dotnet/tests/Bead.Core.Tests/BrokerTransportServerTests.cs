@@ -14,6 +14,55 @@ public sealed class BrokerTransportServerTests
         }
     }
 
+    /// <summary>A pause holds messages in order; pause and resume let a closed handle be.</summary>
+    [Fact]
+    public async Task Lets_be_a_pause_and_a_resume_its_router_asks_of_a_connection_gone_its_participant_holding_a_paused_one_in_order()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = await pair.Connect();
+        var handle = Assert.Single(pair.Opened);
+        var log = new ConcurrentQueue<string>();
+        var errors = new ConcurrentQueue<Exception>();
+
+        pair.Server.Message += (message, connectionHandle) =>
+        {
+            Assert.Equal(handle, connectionHandle);
+            log.Enqueue($"{message.Bytes.Span[0]} {message.Bytes.Length}");
+        };
+        pair.Server.Close += (isClean, connectionHandle) =>
+        {
+            Assert.Equal(handle, connectionHandle);
+            log.Enqueue($"closed {isClean}");
+        };
+        pair.Server.Error += (error, _) =>
+        {
+            errors.Enqueue(error);
+        };
+        pair.Server.Pause(handle);
+
+        foreach (var first in new byte[] { 1, 2 })
+        {
+            var payload = new byte[30];
+            payload[0] = first;
+            await client.Send(new TransportMessage(payload, false));
+        }
+
+        await pair.Scheduler.WhenIdle();
+        Assert.Empty(log);
+        pair.Server.Resume(handle);
+        await pair.Scheduler.WhenIdle();
+        Assert.Equal(["1 30", "2 30"], log);
+
+        await client.CloseConnection();
+        await pair.Scheduler.WhenIdle();
+        pair.Server.Pause(handle);
+        pair.Server.Resume(handle);
+        await pair.Scheduler.WhenIdle();
+        Assert.Empty(pair.Server.Clients);
+        Assert.Equal(["1 30", "2 30", "closed True"], log);
+        Assert.Empty(errors);
+    }
+
     [Fact]
     public async Task Draws_a_handle_of_its_adapter_type_for_each_connection_at_its_third_leg_and_gives_none_twice()
     {
