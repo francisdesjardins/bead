@@ -128,6 +128,8 @@ export const RULES = Object.freeze({
   HTTP_ROUTE_OVERLAP: { level: Level.GENERATE, severity: Severity.ERROR },
   HTTP_ROUTE_RESERVED: { level: Level.GENERATE, severity: Severity.ERROR },
   HTTP_UNGENERATED: { level: Level.GENERATE, severity: Severity.ERROR },
+  // and each key an output's wiring makes, of a kind its target wires (decision 0058)
+  WIRING_UNGENERATED: { level: Level.GENERATE, severity: Severity.ERROR },
   // and what an output's server, client and gateway select (decision 0048)
   SELECTOR_UNMATCHED: { level: Level.GENERATE, severity: Severity.ERROR },
   SELECTION_EMPTY: { level: Level.GENERATE, severity: Severity.ERROR },

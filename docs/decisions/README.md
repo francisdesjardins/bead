@@ -217,13 +217,10 @@ that meets the Tenth Man:
   problem, [RFC 9457 §3.1.5](https://www.rfc-editor.org/rfc/rfc9457#section-3.1.5)'s `instance`;
 - what
   [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)
-  keeps ahead of `beadc init` and the wiring: the wiring and init over HTTP, with a gateway on the
-  in-memory transport, and over MQTT 5 and AMQP 1.0, with a compose file that starts the broker,
-  the signatures of their records in the wiring by a round of their own; a second init that adds a
-  side, a transport, a gateway or a selector, its files alone; several services in one folder; a
-  local workspace of several services; a contract fetched by the wrappers from a git commit, and a
-  contract as a package; a service in a page; removing a choice by init; and Rust's init over AMQP
-  1.0, after Rust's AMQP 1.0 binding;
+  keeps ahead of `beadc init` and the wiring: several services in one folder; a local workspace of
+  several services; a contract fetched by the wrappers from a git commit, and a contract as a
+  package; a service in a page; removing a choice by init; and Rust's init over AMQP 1.0, after
+  Rust's AMQP 1.0 binding;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).

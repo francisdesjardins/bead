@@ -258,14 +258,14 @@ export const RULES = Object.freeze([
     areas: ['commits', 'typescript'],
   },
   {
-    why: "the brokers' fixtures, which every side's broker tests start",
+    why: "the brokers' fixtures, which every side's broker tests start and init's broker files follow",
     patterns: tool('mqtt-broker', 'broker-fixture'),
-    areas: ['commits', 'mqtt', 'amqp'],
+    areas: ['commits', 'mqtt', 'amqp', 'builder'],
   },
   {
-    why: "the AMQP 1.0 broker's fixture",
+    why: "the AMQP 1.0 broker's fixture, which init's broker files follow",
     patterns: tool('amqp-broker'),
-    areas: ['commits', 'amqp'],
+    areas: ['commits', 'amqp', 'builder'],
   },
   {
     why: 'what beadc generates for the spec, held in the builder job',

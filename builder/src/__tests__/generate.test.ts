@@ -17,6 +17,7 @@ import { checkBlueprintFile, checkRoots, type IChecked } from '../check.ts';
 import { type IConfig, parseConfig } from '../config.ts';
 import { InputError } from '../diagnostics.ts';
 import type { IBlueprint } from '../model/blueprint.ts';
+import type { TransportKind } from '../model/selection.ts';
 import {
   differencesOf,
   EDITOR_COPY,
@@ -623,7 +624,12 @@ test("an output whose target generates no feature its blueprint requires is FEAT
   expect(ungeneratedOf(config, { checked })).toEqual([]);
 
   // * a target of a third language that judges nothing: refused, by the feature and the target
-  const judgesNothing = { name: 'elsewhere', features: new Set<string>(), http: false };
+  const judgesNothing = {
+    name: 'elsewhere',
+    features: new Set<string>(),
+    http: false,
+    wiring: new Set<TransportKind>(),
+  };
   const found = ungeneratedOf(config, {
     checked,
     targets: { typescript: judgesNothing, csharp: judgesNothing },
@@ -780,7 +786,12 @@ test("an output with a gateway whose target writes no route table is HTTP_UNGENE
   );
   const config = configOf(folder);
   const checked = checkedOf(config);
-  const routeless = { name: 'elsewhere', features: new Set(['validate']), http: false };
+  const routeless = {
+    name: 'elsewhere',
+    features: new Set(['validate']),
+    http: false,
+    wiring: new Set<TransportKind>(),
+  };
 
   expect(ungeneratedOf(config, { checked })).toEqual([]);
   expect(
@@ -799,6 +810,73 @@ test("an output with a gateway whose target writes no route table is HTTP_UNGENE
       ];
     })
   );
+});
+
+test('a key of a wiring whose kind its target does not wire is WIRING_UNGENERATED, placed at the key: an amqp key of a Rust output, naming the support matrix', () => {
+  const folder = routedProject(
+    [
+      'version: 1',
+      'source:',
+      '  proto: [proto]',
+      'outputs:',
+      '  - language: rust',
+      '    out: gen/rs',
+      '    messages: external',
+      '    server:',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '        amqp: { kind: amqp }',
+      '    client:',
+      '      transports:',
+      '        mqtt: { kind: mqtt }',
+      '        amqp: { kind: amqp }',
+      '    wiring: {}',
+      '',
+    ].join('\n'),
+    [['One', '/v1/{name}']]
+  );
+  const config = configOf(folder);
+  const found = ungeneratedOf(config, { checked: checkedOf(config) }).filter((diagnostic) => {
+    return diagnostic.rule === 'WIRING_UNGENERATED';
+  });
+
+  expect(
+    found.map((diagnostic) => {
+      return [diagnostic.severity, diagnostic.file, diagnostic.pointer];
+    })
+  ).toEqual([
+    ['error', 'beadc.yaml', '/outputs/0/server/transports/amqp'],
+    ['error', 'beadc.yaml', '/outputs/0/client/transports/amqp'],
+  ]);
+  expect(found[0]?.message).toBe(
+    "outputs[0].server.transports.amqp: the rust target wires no amqp, which the support matrix's row names (docs/support.md): take the key out, or give it to an output whose target wires it"
+  );
+
+  // * TypeScript and C# wire every kind
+  const wired = configOf(
+    routedProject(
+      [
+        'version: 1',
+        'source:',
+        '  proto: [proto]',
+        'outputs:',
+        '  - language: typescript',
+        '    out: gen/ts',
+        '    server:',
+        '      transports:',
+        '        amqp: { kind: amqp }',
+        '    wiring: {}',
+        '',
+      ].join('\n'),
+      [['One', '/v1/{name}']]
+    )
+  );
+
+  expect(
+    ungeneratedOf(wired, { checked: checkedOf(wired) }).filter((diagnostic) => {
+      return diagnostic.rule === 'WIRING_UNGENERATED';
+    })
+  ).toEqual([]);
 });
 
 test('writes the document openapi.out names, and embeds it byte for byte in each output with gateway: {}, its route table beside it; --check holds them, and clean takes a route table out', () => {

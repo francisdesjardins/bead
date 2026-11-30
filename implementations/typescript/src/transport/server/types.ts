@@ -1090,7 +1090,10 @@ export interface IBrokerTransportServerOptions {
    * Defaults to {@link MAXIMUM_UNSENT_BYTES}.
    */
   maximumUnsentBytes?: number | undefined;
-  /** The names it serves, each a token, as a host name stands for the servers behind it. */
+  /**
+   * The names it serves, each a token given once, as a host name stands for the servers behind it
+   * (spec 15.16).
+   */
   names: readonly string[];
   /**
    * The procedures each of its connections takes (spec 9.11), as a server transport's `procedures`

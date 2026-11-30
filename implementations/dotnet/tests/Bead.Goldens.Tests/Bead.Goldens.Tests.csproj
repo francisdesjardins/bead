@@ -32,8 +32,12 @@
     <ProjectReference Include="../../src/Bead.Protobuf/Bead.Protobuf.csproj" />
     <!-- the runtime of the route table an output with a gateway writes, which a gateway reads -->
     <ProjectReference Include="../../src/Bead.Transcoding/Bead.Transcoding.csproj" />
-    <!-- the transports and clients the wired output's BeadWiring.cs makes -->
+    <!-- the transports, clients, participants and gateway the wired output's BeadWiring.cs makes -->
     <ProjectReference Include="../../src/Bead.Transport.WebSockets/Bead.Transport.WebSockets.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Http/Bead.Transport.Http.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Mqtt/Bead.Transport.Mqtt.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Amqp/Bead.Transport.Amqp.csproj" />
+    <ProjectReference Include="../../src/Bead.Transcoding.Http/Bead.Transcoding.Http.csproj" />
     <!-- the goldens compiled, whose split server class a test registers a resolver on -->
     <ProjectReference Include="../Bead.Goldens/Bead.Goldens.csproj" />
   </ItemGroup>

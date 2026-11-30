@@ -14,6 +14,33 @@ export const SERVED_PROCEDURES = Object.freeze({
     Object.freeze({ serviceId: 1, procedureId: 1 }),
     Object.freeze({ serviceId: 1, procedureId: 2 }),
   ]),
+  /**
+   * The procedures the transport `http` takes: Station/report, Station/watch.
+   */
+  http: Object.freeze([
+    Object.freeze({ serviceId: 1, procedureId: 1 }),
+    Object.freeze({ serviceId: 1, procedureId: 2 }),
+  ]),
+  /**
+   * The procedures the transport `mqtt` takes: Station/report, Station/watch.
+   */
+  mqtt: Object.freeze([
+    Object.freeze({ serviceId: 1, procedureId: 1 }),
+    Object.freeze({ serviceId: 1, procedureId: 2 }),
+  ]),
+  /**
+   * The procedures the transport `mqttReport` takes: Station/report.
+   */
+  mqttReport: Object.freeze([
+    Object.freeze({ serviceId: 1, procedureId: 1 }),
+  ]),
+  /**
+   * The procedures the transport `amqp` takes: Station/report, Station/watch.
+   */
+  amqp: Object.freeze([
+    Object.freeze({ serviceId: 1, procedureId: 1 }),
+    Object.freeze({ serviceId: 1, procedureId: 2 }),
+  ]),
 });
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

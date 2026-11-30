@@ -90,6 +90,8 @@ export interface IWiringCut {
   readonly server?: readonly IWiredTransport[];
   /** Its client's transports; none where it writes no client. */
   readonly client?: readonly IWiredTransport[];
+  /** Whether it holds a gateway: an output with a gateway and a server (decision 0058). */
+  readonly gateway?: boolean;
 }
 
 /** A procedure's address: its service id and its id (spec 16.7). */
@@ -315,6 +317,7 @@ export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
           wiring: {
             ...(sides.server === undefined ? {} : { server: wiredOf(sides.server.transports) }),
             ...(sides.client === undefined ? {} : { client: wiredOf(sides.client.transports) }),
+            ...(sides.gateway !== undefined && sides.server !== undefined ? { gateway: true } : {}),
           },
         }
       : {}),
@@ -436,4 +439,68 @@ export const selectionFindingsOf = (
   }
 
   return findings;
+};
+
+/** A broker's kind: several keys of one are one broker transport, each key one of its names. */
+export type BrokerKind = Extract<TransportKind, 'mqtt' | 'amqp'>;
+
+/** A broker kind as a side of the wiring holds it: its keys, in their order. */
+export interface IWiredBroker {
+  readonly kind: BrokerKind;
+  readonly keys: readonly string[];
+}
+
+/** What a wiring makes, in the order a start takes them (decision 0058). */
+export interface IWiringPlan {
+  /** The server's transports that listen, `websocket` and `http`, in key order. */
+  readonly sockets: readonly IWiredTransport[];
+  /** Each broker kind of the server, in kind order, `mqtt` then `amqp`. */
+  readonly brokerServers: readonly IWiredBroker[];
+  /** Each broker kind of the client, in kind order. */
+  readonly brokerClients: readonly IWiredBroker[];
+  /** Each broker kind of either side, in kind order. */
+  readonly brokers: readonly BrokerKind[];
+  /** Whether it holds a gateway, over the in-memory transport. */
+  readonly gateway: boolean;
+}
+
+/** The broker kinds, in the order a start takes them. */
+export const BROKER_KINDS: readonly BrokerKind[] = Object.freeze(['mqtt', 'amqp']);
+
+/** Whether `kind` is a broker's. */
+export const isBrokerKind = (kind: TransportKind): kind is BrokerKind => {
+  return kind === 'mqtt' || kind === 'amqp';
+};
+
+/** What `wiring` makes, each part in the order a start takes it. */
+export const wiringPlanOf = (wiring: IWiringCut): IWiringPlan => {
+  const brokersOf = (transports: readonly IWiredTransport[] | undefined): IWiredBroker[] => {
+    return BROKER_KINDS.flatMap((kind) => {
+      const keys = (transports ?? [])
+        .filter((transport) => {
+          return transport.kind === kind;
+        })
+        .map((transport) => {
+          return transport.key;
+        });
+
+      return keys.length === 0 ? [] : [{ kind, keys }];
+    });
+  };
+  const brokerServers = brokersOf(wiring.server);
+  const brokerClients = brokersOf(wiring.client);
+
+  return {
+    sockets: (wiring.server ?? []).filter((transport) => {
+      return !isBrokerKind(transport.kind);
+    }),
+    brokerServers,
+    brokerClients,
+    brokers: BROKER_KINDS.filter((kind) => {
+      return [...brokerServers, ...brokerClients].some((broker) => {
+        return broker.kind === kind;
+      });
+    }),
+    gateway: wiring.gateway === true,
+  };
 };

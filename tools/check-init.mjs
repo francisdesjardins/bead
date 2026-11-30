@@ -7,6 +7,14 @@
 // what the server reports. On Linux each server is stopped by SIGTERM and exits 0 within 15 s.
 // Windows gives a child no SIGTERM, so there the harness ends a server's process.
 //
+// A run starts its processes afresh: the server row's, then a row for each transport of the client
+// that the server lacks, which the client connects to all the same, then the client's. Each broker
+// kind of a run has one broker, which the compose.yaml of the first of its rows holding the kind
+// runs, `up -d --wait` before the run and `down` after. That row's `.env` grants every other row of
+// the run its own users, `r<n>-server` and `r<n>-client`, by `BEAD_<KIND>_MORE_SERVERS` and
+// `_MORE_CLIENTS`. Each process takes its own `.env`, then its user and the server row's name. Docker
+// runs the brokers.
+//
 // Bead's libraries come from the working tree, the release's way:
 //
 // - the TypeScript tarball, packed by `yarn pack`, in each project's `bead-release/`;
@@ -19,7 +27,7 @@
 //
 // The first resolution is unlocked and dated:
 //
-// - npm takes no version published past the commit's date less 3 days;
+// - npm takes no version published past the commit's date less Yarn's npmMinimalAgeGate, 3 days;
 // - Cargo's lock is seeded from the Rust side's, and `cargo fetch` keeps each locked version the
 //   manifest allows;
 // - NuGet's references are exact.
@@ -37,6 +45,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   closeSync,
   cpSync,
   existsSync,
@@ -194,20 +203,23 @@ export const rowProblemsOf = (input) => {
 
 // ── What a run shows ───────────────────────────────────────────────────────────
 
-// the lines a client writes, each matched whole: on A, Echo answering its request's text, its
-// default the empty text; on B, sayHello failing as a resolver not written yet does, and countDown
-// refused by the hook not written yet, where the client calls it
-// TODO: what a server of a subset answers for a procedure outside it (spec 9.11), with the rows of
-// steps 5 and 6
-export const answersOf = (client) => {
+// the lines a client writes against a server, each matched whole: on A, Echo answering the text
+// bead its client sends it, so the text crossed both ways; on B, sayHello failing as a resolver not
+// written yet does, and where the client calls countDown, the hook not written yet refusing it, or
+// a server of a subset answering it as a procedure it does not take (spec 9.11)
+export const answersOf = (client, server) => {
   if (client.contract === 'A') {
-    return [/^echo: $/u];
+    return [/^echo: bead$/u];
   }
 
   return [
     /^sayHello: .*PROCEDURE_FAILED$/u,
     ...(client.subset === 'all'
-      ? [/^countDown: .*ACCESS_DENIED: the hook greeted is not written yet$/u]
+      ? [
+          server.subset === 'all'
+            ? /^countDown: .*ACCESS_DENIED: the hook greeted is not written yet$/u
+            : /^countDown: .*PROCEDURE_UNKNOWN: no procedure \d+ in service \d+$/u,
+        ]
       : []),
   ];
 };
@@ -226,9 +238,72 @@ export const reportsIn = (text, reports) => {
   }).length;
 };
 
+// the line each call of a client prints, by its start, on every transport it calls over: on A,
+// Echo; on B, sayHello, then on all countDown and its notifications, the last a transport prints
+export const callsOf = (client) => {
+  if (client.contract === 'A') {
+    return ['echo: '];
+  }
+
+  return [
+    'sayHello: ',
+    ...(client.subset === 'all' ? ['countDown: ', 'countDown notifies: '] : []),
+  ];
+};
+
+// whether a client's output holds its answers: each pattern on a line, the first, which every
+// server of the contract gives, and each call's line, once for each transport the client calls
+// over, so a transport a helper serves never stands in for one its server does
+// ! every transport's last call awaited: a SIGTERM sent before then lands on a process still
+// calling, which only installs its handler once its calls are made, and ends it by the signal
+export const answeredIn = (text, client, server) => {
+  const answers = answersOf(client, server);
+  const lines = text.split(/\r?\n/u);
+
+  return (
+    showsAll(text, answers) &&
+    reportsIn(text, answers.slice(0, 1)) >= client.transports.length &&
+    callsOf(client).every((start) => {
+      return (
+        lines.filter((line) => {
+          return line.startsWith(start);
+        }).length >= client.transports.length
+      );
+    })
+  );
+};
+
 // the line a server prints once a transport of a kind listens
 export const listeningOf = (kind) => {
   return new RegExp(`^${KEYS[kind]} listens at `, 'u');
+};
+
+// the line a server prints once its gateway listens
+export const GATEWAY_LISTENING = /^gateway listens at /u;
+
+// the kinds a broker carries, in kind order; the others listen on a port
+export const BROKER_KINDS = Object.freeze(['mqtt', 'amqp']);
+
+const isBroker = (kind) => {
+  return BROKER_KINDS.includes(kind);
+};
+
+// the lines a row's process prints once it serves: one a transport that listens, then its gateway's
+export const listensOf = (row) => {
+  if (row.side === 'client') {
+    return [];
+  }
+
+  return [
+    ...row.transports
+      .filter((kind) => {
+        return !isBroker(kind);
+      })
+      .map((kind) => {
+        return listeningOf(kind);
+      }),
+    ...(row.gateway === 'yes' ? [GATEWAY_LISTENING] : []),
+  ];
 };
 
 // whether every pattern matches a line of `text`
@@ -247,24 +322,34 @@ const upperOf = (key) => {
   return key.replace(/([a-z0-9])([A-Z])/gu, '$1_$2').toUpperCase();
 };
 
-// the variables a row's process takes: each server transport listening on its port of `listen`,
-// each client transport connecting to its port of `connect`, both on the loopback
+// the variables a row's process takes: each server transport that listens on its port of `listen`,
+// the gateway on `gateway`, and each client transport that connects to its port of `connect`, all
+// on the loopback; a broker kind takes no port
 export const variablesOf = (row, ports) => {
   const variables = {};
+  const sockets = row.transports.filter((kind) => {
+    return !isBroker(kind);
+  });
 
   if (row.side !== 'client') {
-    for (const kind of row.transports) {
+    for (const kind of sockets) {
       const upper = upperOf(KEYS[kind]);
 
       variables[`BEAD_${upper}_LISTEN_HOST`] = '127.0.0.1';
       variables[`BEAD_${upper}_LISTEN_PORT`] = String(ports.listen[kind]);
     }
+    if (row.gateway === 'yes') {
+      if (ports.gateway === undefined) {
+        throw new Error('no port for the gateway');
+      }
+      variables.BEAD_GATEWAY_LISTEN_HOST = '127.0.0.1';
+      variables.BEAD_GATEWAY_LISTEN_PORT = String(ports.gateway);
+    }
   }
   if (row.side !== 'server') {
-    for (const kind of row.transports) {
+    for (const kind of sockets) {
       const upper = upperOf(KEYS[kind]);
 
-      // TODO: a client of a transport its server lacks, with the rows of steps 5 and 6
       if (ports.connect[kind] === undefined) {
         throw new Error(`no server port for the ${kind} client`);
       }
@@ -276,12 +361,239 @@ export const variablesOf = (row, ports) => {
   return variables;
 };
 
+// ── A run ──────────────────────────────────────────────────────────────────────
+
+// the user a row's process links as on a broker another row's compose.yaml runs, a side each
+export const guestOf = (number, side) => {
+  return `r${String(number)}-${side}`;
+};
+
+// the sides of a kind a row holds, server first
+const sidesOf = (row, kind) => {
+  if (!row.transports.includes(kind)) {
+    return [];
+  }
+
+  return [
+    ...(row.side === 'client' ? [] : ['server']),
+    ...(row.side === 'server' ? [] : ['client']),
+  ];
+};
+
+// one run, row `run.client`'s client against row `run.server`'s server, among the rows `selected`
+// gives, each `{ number, row }`. `helpers` names, for each transport of the client the server lacks,
+// the row that serves it: the client's own where it holds a server, or else the first other row of
+// its contract that serves it. `order` is the processes' start order: the server, each helper, then
+// the client where it is another row. `hosts` names, for each broker kind, the first of them
+// holding it, whose compose.yaml runs that kind's broker; `guests`, each other row's link to it.
+// A transport no selected row serves is refused, named
+export const planOf = (selected, run) => {
+  const rowOf = (number) => {
+    return selected.find((each) => {
+      return each.number === number;
+    }).row;
+  };
+  const client = rowOf(run.client);
+  const server = rowOf(run.server);
+  const helpers = {};
+
+  for (const kind of client.transports) {
+    if (server.transports.includes(kind)) {
+      continue;
+    }
+
+    const helper =
+      client.side === 'both'
+        ? run.client
+        : selected.find(({ number, row }) => {
+            return (
+              number !== run.server &&
+              row.side !== 'client' &&
+              row.contract === client.contract &&
+              row.transports.includes(kind)
+            );
+          })?.number;
+
+    if (helper === undefined) {
+      throw new Error(
+        `row ${String(run.client)}'s client calls over ${kind}, which no row run serves on contract ${client.contract}`
+      );
+    }
+    helpers[kind] = helper;
+  }
+
+  const order = [
+    run.server,
+    ...new Set(
+      Object.values(helpers).filter((number) => {
+        return number !== run.server && number !== run.client;
+      })
+    ),
+    ...(run.client === run.server ? [] : [run.client]),
+  ];
+  const rows = Object.fromEntries(
+    order.map((number) => {
+      return [number, rowOf(number)];
+    })
+  );
+  const hosts = {};
+  const guests = [];
+
+  for (const kind of BROKER_KINDS) {
+    const host = order.find((number) => {
+      return rows[number].transports.includes(kind);
+    });
+
+    if (host === undefined) {
+      continue;
+    }
+    hosts[kind] = host;
+    for (const number of order) {
+      if (number === host) {
+        continue;
+      }
+      for (const side of sidesOf(rows[number], kind)) {
+        guests.push({ host, kind, side, number });
+      }
+    }
+  }
+
+  return { client: run.client, server: run.server, helpers, order, rows, hosts, guests };
+};
+
+// the ports a process of a run connects to: the client's, each transport the server holds on the
+// server's port and each other on its helper's; any other process's, its own server's
+export const connectOf = (plan, number, listen) => {
+  const row = plan.rows[number];
+
+  if (row.side === 'server') {
+    return {};
+  }
+  if (number !== plan.client || number === plan.server) {
+    return listen[number];
+  }
+
+  return Object.fromEntries(
+    row.transports
+      .filter((kind) => {
+        return !isBroker(kind);
+      })
+      .map((kind) => {
+        return [kind, listen[plan.helpers[kind] ?? plan.server][kind]];
+      })
+  );
+};
+
+// a process's broker variables in a run: each kind's name, the server row's, and its user on a
+// broker another row's compose.yaml runs, a side each
+export const linksOf = (plan, number) => {
+  const variables = {};
+  const name = NAMES[plan.rows[plan.server].contract];
+
+  for (const kind of BROKER_KINDS) {
+    if (!plan.rows[number].transports.includes(kind)) {
+      continue;
+    }
+    variables[`BEAD_${upperOf(KEYS[kind])}_NAME`] = name;
+  }
+  for (const guest of plan.guests) {
+    if (guest.number === number) {
+      variables[`BEAD_${guest.kind.toUpperCase()}_${guest.side.toUpperCase()}_USER`] = guestOf(
+        number,
+        guest.side
+      );
+    }
+  }
+
+  return variables;
+};
+
+// what each host's `.env` adds over every run, by the host's number: for each of its kinds and
+// sides, the variable compose.yaml reads another process's users from, with its kind, its side and
+// the rows whose users it grants, each once, in row order
+export const moreOf = (plans) => {
+  const more = new Map();
+
+  for (const plan of plans) {
+    for (const guest of plan.guests) {
+      const lines = more.get(guest.host) ?? new Map();
+      const variable = `BEAD_${guest.kind.toUpperCase()}_MORE_${guest.side.toUpperCase()}S`;
+      const line = lines.get(variable) ?? { kind: guest.kind, side: guest.side, numbers: [] };
+
+      if (!line.numbers.includes(guest.number)) {
+        line.numbers.push(guest.number);
+        line.numbers.sort((first, second) => {
+          return first - second;
+        });
+      }
+      lines.set(variable, line);
+      more.set(guest.host, lines);
+    }
+  }
+
+  return more;
+};
+
+// the lines a host's `.env` adds, each guest's user with the password its own `.env` holds for
+// that side, `envs` giving each row's `.env` by its number
+export const moreLinesOf = (lines, envs) => {
+  return [...lines].map(([variable, { kind, side, numbers }]) => {
+    const pairs = numbers.map((number) => {
+      const name = `BEAD_${kind.toUpperCase()}_${side.toUpperCase()}_PASSWORD`;
+      const password = envs.get(number)?.[name];
+
+      if (password === undefined || password === '') {
+        throw new Error(`row ${String(number)}'s .env holds no ${name}`);
+      }
+
+      return `${guestOf(number, side)}:${password}`;
+    });
+
+    return `${variable}=${pairs.join(' ')}`;
+  });
+};
+
+// the runs among the rows `selected`: for each row that serves, in row order, each row of its
+// contract whose client shares a transport with it, in row order, itself among them
+export const pairsOf = (selected) => {
+  return selected.flatMap((server) => {
+    if (server.row.side === 'client') {
+      return [];
+    }
+
+    return selected.flatMap((client) => {
+      const shared = client.row.transports.some((kind) => {
+        return server.row.transports.includes(kind);
+      });
+
+      return client.row.side !== 'server' && client.row.contract === server.row.contract && shared
+        ? [{ client: client.number, server: server.number }]
+        : [];
+    });
+  });
+};
+
+// the variables a `.env` sets, as Node's --env-file and Compose read the lines init writes:
+// `NAME=value`, a comment or a blank line skipped
+export const envOf = (text) => {
+  return Object.fromEntries(
+    text.split(/\r?\n/u).flatMap((line) => {
+      const found = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/u.exec(line);
+
+      return found ? [[found[1], found[2]]] : [];
+    })
+  );
+};
+
 // ── Resolution ─────────────────────────────────────────────────────────────────
 
-// a date less 3 days, as npm's --before reads one: Dependabot's shortest cooldown, so every floor
-// init writes, each a side's own, is past it
+// ! the days npm's --before goes back: Yarn's npmMinimalAgeGate, which each side's .yarnrc.yml sets,
+// so every floor init writes, each a side's own, has passed it; a test holds the two equal
+export const COOLED_DAYS = 3;
+
+// a date less COOLED_DAYS days, as npm's --before reads one
 export const cooledOf = (date) => {
-  return new Date(Date.parse(date) - 3 * 24 * 60 * 60 * 1000).toISOString();
+  return new Date(Date.parse(date) - COOLED_DAYS * 24 * 60 * 60 * 1000).toISOString();
 };
 
 // the `#<commit>` the lock's Bead crate is resolved at, or undefined where the lock holds none
@@ -817,125 +1129,260 @@ const outputOf = (label, process_) => {
   ].join('\n');
 };
 
-// a process started and waited for until each of its server transports listens
+// a process started and waited for until each of its server transports and its gateway listen
 const started = async (project, variables) => {
   const process_ = launch(project, variables);
-  const listening =
-    project.row.side === 'client'
-      ? []
-      : project.row.transports.map((kind) => {
-          return listeningOf(kind);
-        });
   const held = await process_.until(({ stdout }) => {
-    return showsAll(stdout, listening);
+    return showsAll(stdout, listensOf(project.row));
   }, START_MS);
 
   return { process_, held };
 };
 
-// each row's client against each row's server: each server started once, its own client making its
-// run; each other client then started against it. The failures, in words
-const runAll = async (projects) => {
-  const failures = [];
-  const servers = projects.filter(({ row }) => {
-    return row.side !== 'client';
-  });
-  const clients = projects.filter(({ row }) => {
-    return row.side !== 'server';
-  });
+// a run's brokers, each host's kinds by `docker compose up -d --wait` in its project; the hosts
+// asked, pushed onto `up` before each is asked, so a host that failed half way is taken down too
+const brokersUp = (plan, options) => {
+  const kinds = new Map();
 
-  for (const server of servers) {
-    const ports = { listen: {}, connect: {} };
+  for (const [kind, host] of Object.entries(plan.hosts)) {
+    kinds.set(host, [...(kinds.get(host) ?? []), kind]);
+  }
+  for (const [host, each] of kinds) {
+    options.up.push(host);
+    runTo(options.log(`up-${String(host)}`), 'docker', ['compose', 'up', '-d', '--wait', ...each], {
+      cwd: options.projectOf(host).folder,
+      env: process.env,
+    });
+  }
+};
 
-    for (const kind of server.row.transports) {
-      ports.listen[kind] = await freePort();
+// the ports of a run's processes, by their numbers: each transport that listens, and the gateway
+const portsOf = async (plan) => {
+  const listen = {};
+  const gateways = {};
+
+  for (const number of plan.order) {
+    const row = plan.rows[number];
+
+    listen[number] = {};
+    if (row.side === 'client') {
+      continue;
     }
-    ports.connect = server.row.side === 'both' ? ports.listen : {};
+    for (const kind of row.transports) {
+      if (!isBroker(kind)) {
+        listen[number][kind] = await freePort();
+      }
+    }
+    if (row.gateway === 'yes') {
+      gateways[number] = await freePort();
+    }
+  }
 
-    const serving = await started(server, variablesOf(server.row, ports));
-    const label = `row ${String(server.number)}'s server`;
+  return { listen, gateways };
+};
 
-    if (!serving.held) {
-      failures.push(
-        `${label} did not listen within ${String(START_MS / 1000)} s\n${outputOf(label, serving.process_)}`
-      );
-      await stopped(serving.process_);
+// a run in words: its client, its server, the transports they share, and each helper
+const runTitleOf = (plan) => {
+  const { client, server } = plan;
+  const transports = plan.rows[client].transports.filter((kind) => {
+    return plan.rows[server].transports.includes(kind);
+  });
+  const helped = Object.entries(plan.helpers)
+    .filter(([, number]) => {
+      return number !== client;
+    })
+    .map(([kind, number]) => {
+      return `, ${kind} served by row ${String(number)}`;
+    })
+    .join('');
+
+  return `row ${String(client)}'s client against row ${String(server)}'s server over ${transports.join(', ')}${helped}`;
+};
+
+// the client's answers and the server's reports of a run whose processes serve. What went wrong
+const heardOf = async (plan, processes) => {
+  const { client, server } = plan;
+  const problems = [];
+  const calling = processes.get(client);
+  const answered = await calling.until(({ stdout }) => {
+    return answeredIn(stdout, plan.rows[client], plan.rows[server]);
+  }, ANSWER_MS);
+  const reports = reportsOf(plan.rows[server]);
+  const seen =
+    reports.length === 0 ||
+    (await processes.get(server).until(({ stderr }) => {
+      return reportsIn(stderr, reports) > 0;
+    }, ANSWER_MS));
+
+  if (!answered) {
+    problems.push(`the client's answers did not come within ${String(ANSWER_MS / 1000)} s`);
+  }
+  if (!seen) {
+    problems.push('the server did not report the resolver not written yet');
+  }
+  if (client !== server && plan.rows[client].side === 'client') {
+    const end = await calling.endedWithin(STOP_MS);
+
+    if (end === undefined || end.code !== 0) {
+      problems.push('the client alone did not exit 0 after its calls');
+    }
+  }
+
+  return problems;
+};
+
+// each process of a run stopped, in reverse order, a client alone ended; then its brokers down.
+// What went wrong
+const tornDown = async (plan, options) => {
+  const problems = [];
+
+  for (const number of [...options.processes.keys()].reverse()) {
+    const process_ = options.processes.get(number);
+
+    if (number === plan.client && plan.rows[number].side === 'client') {
+      if (!process_.isDone()) {
+        process_.child.kill();
+      }
       continue;
     }
 
-    let reported = 0;
-
-    for (const client of clients) {
-      const transports = client.row.transports.filter((kind) => {
-        return server.row.transports.includes(kind);
-      });
-
-      if (client.row.contract !== server.row.contract || transports.length === 0) {
-        continue;
-      }
-
-      const run = `row ${String(client.number)}'s client against row ${String(server.number)}'s server over ${transports.join(', ')}`;
-      const self = client === server;
-      let calling = serving.process_;
-
-      if (!self) {
-        const own = { listen: {}, connect: ports.listen };
-
-        for (const kind of client.row.side === 'both' ? client.row.transports : []) {
-          own.listen[kind] = await freePort();
-        }
-        calling = (await started(client, variablesOf(client.row, own))).process_;
-      }
-
-      const answered = await calling.until(({ stdout }) => {
-        return showsAll(stdout, answersOf(client.row));
-      }, ANSWER_MS);
-      const reports = reportsOf(server.row);
-      const seen =
-        reports.length === 0 ||
-        (await serving.process_.until(({ stderr }) => {
-          return reportsIn(stderr, reports) > reported;
-        }, ANSWER_MS));
-      const problems = [];
-
-      if (!answered) {
-        problems.push(`the client's answers did not come within ${String(ANSWER_MS / 1000)} s`);
-      }
-      if (!seen) {
-        problems.push('the server did not report the resolver not written yet');
-      }
-      reported = reportsIn(serving.process_.output.stderr, reports);
-      if (!self) {
-        if (client.row.side === 'both') {
-          const stop = await stopped(calling);
-
-          if (stop !== undefined) {
-            problems.push(`the client's process: ${stop}`);
-          }
-        } else {
-          const end = await calling.endedWithin(STOP_MS);
-
-          if (end === undefined || end.code !== 0) {
-            problems.push(`the client alone did not exit 0 after its calls`);
-            calling.child.kill();
-          }
-        }
-      }
-      if (problems.length > 0) {
-        failures.push(
-          `${run}: ${problems.join('; ')}\n${outputOf('the client', calling)}${self ? '' : `\n${outputOf('the server', serving.process_)}`}`
-        );
-      } else {
-        console.log(`init: ${run}: ok`);
-      }
-    }
-
-    const stop = await stopped(serving.process_);
+    const stop = await stopped(process_);
 
     if (stop !== undefined) {
-      failures.push(`${label}'s stop: ${stop}\n${outputOf(label, serving.process_)}`);
-    } else {
-      console.log(`init: ${label} ${WINDOWS ? 'ended' : 'stopped by SIGTERM, exit 0'}`);
+      problems.push(`row ${String(number)}'s process: ${stop}`);
+    }
+  }
+  for (const host of [...options.up].reverse()) {
+    try {
+      runTo(options.log(`down-${String(host)}`), 'docker', ['compose', 'down', '--volumes'], {
+        cwd: options.projectOf(host).folder,
+        env: process.env,
+      });
+    } catch (error) {
+      problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+    }
+  }
+
+  return problems;
+};
+
+// one run of a plan: its brokers up, its processes started in order, the client's answers and the
+// server's reports read, each process stopped in reverse order, its brokers down. Its failure, in
+// words, or undefined
+const runOne = async (context, plan) => {
+  const { client, server } = plan;
+  const log = (step) => {
+    return join(context.logs, `run-${String(client)}-${String(server)}-${step}.log`);
+  };
+  const problems = [];
+  const processes = new Map();
+  const up = [];
+
+  try {
+    brokersUp(plan, { projectOf: context.projectOf, log, up });
+
+    const { listen, gateways } = await portsOf(plan);
+
+    for (const number of plan.order) {
+      const project = context.projectOf(number);
+      const { process_, held } = await started(project, {
+        ...project.dotenv,
+        ...variablesOf(project.row, {
+          listen: listen[number],
+          connect: connectOf(plan, number, listen),
+          gateway: gateways[number],
+        }),
+        ...linksOf(plan, number),
+      });
+
+      processes.set(number, process_);
+      if (!held) {
+        problems.push(
+          `row ${String(number)}'s process did not serve within ${String(START_MS / 1000)} s`
+        );
+        break;
+      }
+    }
+    if (problems.length === 0) {
+      problems.push(...(await heardOf(plan, processes)));
+    }
+  } catch (error) {
+    problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+  } finally {
+    problems.push(...(await tornDown(plan, { projectOf: context.projectOf, log, processes, up })));
+  }
+  if (problems.length > 0) {
+    return `${runTitleOf(plan)}: ${problems.join('; ')}\n${[...processes]
+      .map(([number, process_]) => {
+        return outputOf(`row ${String(number)}'s process`, process_);
+      })
+      .join('\n')}`;
+  }
+  console.log(
+    `init: ${runTitleOf(plan)}: ok, ${WINDOWS ? 'each server ended' : 'each server stopped by SIGTERM, exit 0'}`
+  );
+
+  return undefined;
+};
+
+// each row's client against each row's server on its contract, each run afresh: the plans first,
+// each host's `.env` given every guest's user, then each run. The failures, in words
+const runAll = async (context, projects) => {
+  const failures = [];
+  const projectOf = (number) => {
+    return projects.find((project) => {
+      return project.number === number;
+    });
+  };
+  const pairs = pairsOf(projects);
+  const plans = [];
+
+  for (const project of projects) {
+    const file = join(project.folder, '.env');
+
+    project.dotenv = existsSync(file) ? envOf(readFileSync(file, 'utf8')) : {};
+    if (
+      project.row.side === 'client' &&
+      !pairs.some(({ client }) => {
+        return client === project.number;
+      })
+    ) {
+      failures.push(`row ${String(project.number)}'s client has no server among the rows run`);
+    }
+  }
+  for (const pair of pairs) {
+    try {
+      plans.push(planOf(projects, pair));
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+
+  const envs = new Map(
+    projects.map((project) => {
+      return [project.number, project.dotenv];
+    })
+  );
+
+  for (const [host, lines] of moreOf(plans)) {
+    const file = join(projectOf(host).folder, '.env');
+    const text = readFileSync(file, 'utf8');
+
+    appendFileSync(
+      file,
+      [
+        ...(text === '' || text.endsWith('\n') ? [] : ['']),
+        "# check-init: the other rows' users on this project's brokers",
+        ...moreLinesOf(lines, envs),
+        '',
+      ].join('\n')
+    );
+  }
+  for (const plan of plans) {
+    const failure = await runOne({ ...context, projectOf }, plan);
+
+    if (failure !== undefined) {
+      failures.push(failure);
     }
   }
 
@@ -1092,7 +1539,7 @@ const main = async () => {
       failures.push(`${titleOf(row, number)}: ${error.message}${log}`);
     }
   }
-  failures.push(...(await runAll(projects)));
+  failures.push(...(await runAll(context, projects)));
   for (const failure of failures) {
     console.error(`init: FAIL ${failure}`);
   }

@@ -41,18 +41,40 @@ import { fromBinary } from '@bufbuild/protobuf';
 import { FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 
 import { checkRoots } from '../check.ts';
-import { BEADC_FOLDER, CONFIG_FILE, type IConfig, isInside, parseConfig } from '../config.ts';
+import {
+  BEADC_FOLDER,
+  CONFIG_FILE,
+  type IConfig,
+  INIT_NAME,
+  isInside,
+  parseConfig,
+} from '../config.ts';
 import { checkContract } from '../config-files.ts';
 import { hasError, InputError } from '../diagnostics.ts';
 import { ErrorFormat, formatDiagnostic } from '../format-diagnostic.ts';
-import { EDITOR_COPY, planOf, ungeneratedOf, writeEditorCopy } from '../generate.ts';
+import { EDITOR_COPY, planOf, TARGETS, ungeneratedOf, writeEditorCopy } from '../generate.ts';
 import type { IProcedureEntry } from '../model/blueprint.ts';
-import { cutOf, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import {
+  cutOf,
+  type ISides,
+  type IWiredTransport,
+  type TransportKind,
+} from '../model/selection.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
-import { clientVariablesOf, serverVariablesOf } from './environment.ts';
 import {
+  BROKER_SCRIPTS_ATTRIBUTES,
+  brokerFilesOf,
+  brokerKindsOf,
+  ENV_FILE,
+  ENV_HEAD,
+  envLinesOf,
+  passwordsOf,
+  variablesOf,
+} from './broker.ts';
+import {
+  addChoices,
   addService,
   FIRST_CONTRACT_VERSION,
   type IOutputRecord,
@@ -129,6 +151,8 @@ export interface IProject {
   readonly services: readonly IPlannedService[];
   readonly server?: readonly IWiredTransport[];
   readonly client?: readonly IWiredTransport[];
+  /** Whether a gateway stands beside its server, on the in-memory transport. */
+  readonly gateway: boolean;
   /** Whether the contract is init's own, whose `echo` is written whole. */
   readonly own: boolean;
   /** Whether a message of the contract is a protobuf message. */
@@ -159,10 +183,6 @@ interface IChoices {
 
 // constants
 
-// a proto package's part, buf's lower snake case: words of lower-case letters and digits, each
-// after the first parted by one underscore, a letter first
-const NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
-
 // what Windows PowerShell's `>` writes, which pwsh does not: a UTF-16 or a UTF-8 byte order mark,
 // and CRLF
 const UTF16_BOMS: readonly (readonly [number, number])[] = [
@@ -173,8 +193,6 @@ const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
 
 const LANGUAGES: readonly string[] = Object.values(Language);
 const KINDS: readonly string[] = ['websocket', 'http', 'mqtt', 'amqp'];
-// the kinds the wiring is written over; another is ahead
-const WIRED: ReadonlySet<string> = new Set(['websocket']);
 // the key a transport of a kind takes in beadc.yaml
 const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
   websocket: 'webSocket',
@@ -386,33 +404,22 @@ const choicesOf = (flags: IInitFlags): IChoices => {
     throw new InputError(`--layout ${layout}: file or procedure`);
   }
 
-  // ! the support matrix's row, before what is ahead: AMQP is no Rust binding's
-  if (language === 'rust' && [...(server ?? []), ...(client ?? [])].includes('amqp')) {
-    throw new InputError(
-      "--language rust takes no amqp: the Rust side has no AMQP 1.0 binding (docs/support.md, Rust's AMQP 1.0 binding)"
-    );
-  }
+  // ! what the language's target wires, as generate holds it: AMQP 1.0 is no Rust binding's
+  const target = language === undefined ? undefined : TARGETS[language];
 
-  for (const kind of [...(server ?? []), ...(client ?? [])]) {
-    if (!WIRED.has(kind)) {
+  for (const kind of new Set([...(server ?? []), ...(client ?? [])])) {
+    if (target !== undefined && !target.wiring.has(kind)) {
       throw new InputError(
-        `${kind}: the wiring is written over websocket, and ${kind} is ahead (WIRING_KIND_AHEAD)`
+        `--language ${String(language)} takes no ${kind}: the ${target.name} target wires no ${kind} (WIRING_UNGENERATED; docs/support.md, ${kind === 'amqp' ? "Rust's AMQP 1.0 binding" : 'the support matrix'})`
       );
     }
-  }
-
-  if (flags.gateway === true) {
-    throw new InputError(
-      '--gateway: the wiring is written over websocket, and a gateway in it is ahead (WIRING_KIND_AHEAD)'
-    );
   }
 
   return {
     ...(language === undefined ? {} : { language }),
     ...(server === undefined ? {} : { server }),
     ...(client === undefined ? {} : { client }),
-    // a gateway is refused above, ahead
-    gateway: false,
+    gateway: flags.gateway === true,
     layout,
     layoutGiven: flags.layout !== undefined,
     ...(flags.contract === undefined ? {} : { contract: flags.contract }),
@@ -505,12 +512,138 @@ const differencesOf = (
     (choices.client ?? []).some((kind) => {
       return !kindsHeld('client').has(kind);
     }) ||
-    (selectorsHeld.size > 0 && choices.procedures.length === 0) ||
+    (choices.gateway && output.gateway === undefined) ||
     choices.procedures.some((selector) => {
       return selectorsHeld.size > 0 && !selectorsHeld.has(selector);
     });
 
   return { contrary, more };
+};
+
+// the choices an output of a second init's `beadc.yaml` holds, read as the flags give them: each
+// side's kinds in their order, its gateway and its selectors; the rest as `choices` gives them, a
+// contrary one refused first
+const heldChoicesOf = (
+  output: NonNullable<IConfig['outputs']>[number],
+  details: { readonly layout: Layout; readonly choices: IChoices }
+): IChoices => {
+  const kindsOf = (side: 'server' | 'client'): TransportKind[] | undefined => {
+    const held = output[side];
+
+    return held === undefined
+      ? undefined
+      : [
+          ...new Set(
+            (held.transports ?? []).flatMap((transport) => {
+              return transport.kind === undefined ? [] : [transport.kind];
+            })
+          ),
+        ];
+  };
+  const server = kindsOf('server');
+  const client = kindsOf('client');
+  // ! a side the flags give and the output does not hold is no held choice
+  const { server: _server, client: _client, ...rest } = details.choices;
+
+  return {
+    ...rest,
+    ...(server === undefined ? {} : { server }),
+    ...(client === undefined ? {} : { client }),
+    gateway: output.gateway !== undefined,
+    layout: details.layout,
+    procedures: (output.server?.procedures ?? output.client?.procedures ?? []).flatMap(
+      (selection) => {
+        return selection.include ?? [];
+      }
+    ),
+  };
+};
+
+// a second init's choices: what `beadc.yaml` held, and each one the flags add, held first; every
+// procedure where the held select every one, and the held selectors kept where the flags name none
+const mergedOf = (before: IChoices, given: IChoices): IChoices => {
+  const sideOf = (side: 'server' | 'client'): TransportKind[] | undefined => {
+    const kinds = [...(before[side] ?? []), ...(given[side] ?? [])];
+
+    return before[side] === undefined && given[side] === undefined
+      ? undefined
+      : [...new Set(kinds)];
+  };
+  const server = sideOf('server');
+  const client = sideOf('client');
+
+  return {
+    ...given,
+    ...(server === undefined ? {} : { server }),
+    ...(client === undefined ? {} : { client }),
+    gateway: before.gateway || given.gateway,
+    layout: before.layout,
+    // ! a choice absent from the flags removes nothing: no --procedure keeps the selectors held
+    procedures:
+      before.procedures.length === 0
+        ? []
+        : [...new Set([...before.procedures, ...given.procedures])],
+  };
+};
+
+// what a second init's choices add to a file the first init wrote, as a unified diff's lines (POSIX
+// `diff -u`'s marks): each run of lines `after` adds to `before`, by their longest common
+// subsequence, `+` before each, after the line it follows; none where it adds none
+const linesAddedOf = (before: string, after: string): string[] => {
+  const was = before.split('\n');
+  const is = after.split('\n');
+  // * the longest common subsequence's length of each pair of suffixes
+  const common = Array.from({ length: was.length + 1 }, () => {
+    return Array.from({ length: is.length + 1 }, () => {
+      return 0;
+    });
+  });
+
+  for (let one = was.length - 1; one >= 0; one -= 1) {
+    for (let other = is.length - 1; other >= 0; other -= 1) {
+      const row = common[one] as number[];
+
+      row[other] =
+        was[one] === is[other]
+          ? (common[one + 1]?.[other + 1] ?? 0) + 1
+          : Math.max(common[one + 1]?.[other] ?? 0, row[other + 1] ?? 0);
+    }
+  }
+
+  const lines: string[] = [];
+  let one = 0;
+  let other = 0;
+  let previous: string | undefined;
+  let adding = false;
+
+  while (other < is.length) {
+    const line = is[other] ?? '';
+
+    if (one < was.length && was[one] === line) {
+      previous = line;
+      adding = false;
+      one += 1;
+      other += 1;
+    } else if (
+      one < was.length &&
+      (common[one + 1]?.[other] ?? 0) >= (common[one]?.[other + 1] ?? 0)
+    ) {
+      one += 1;
+    } else {
+      // * a run's first line names the line it follows
+      if (!adding && previous !== undefined) {
+        lines.push(...(lines.length === 0 ? [] : ['...']), ` ${previous}`);
+      }
+
+      adding = true;
+      lines.push(`+${line}`);
+      other += 1;
+    }
+  }
+
+  return lines.filter((line, index) => {
+    return line !== '+' || index < lines.length - 1;
+  });
 };
 
 // the diagnostics a check gives, one a line, as `beadc check` prints them
@@ -597,9 +730,9 @@ export const initProject = async (
     throw new InputError("init names the project: beadc init <name>, a proto package's part");
   }
 
-  if (!NAME.test(name)) {
+  if (!INIT_NAME.test(name)) {
     throw new InputError(
-      `init ${name}: a proto package's part is due, buf's lower snake case: words of lower-case letters and digits, one _ between two, a letter first`
+      `init ${name}: a proto package's part is due, buf's lower snake case: words of lower-case letters and digits, one _ between two, a letter first, at most 57 characters, so that each token init derives from it fits spec 15.16's 64`
     );
   }
 
@@ -630,19 +763,18 @@ export const initProject = async (
     if (!more) {
       return { written: [], kept: [], appended: [], nothing: true, notes };
     }
-
-    // ! a service's folder that takes one more choice: its files alone, a second init's, are ahead
-    if (
-      held.outputs?.some((output) => {
-        return output.wiring === true;
-      }) === true
-    ) {
-      throw new InputError(
-        'adding a choice to a service is ahead: init it in a folder of its own, or add it to beadc.yaml by hand'
-      );
-    }
   }
 
+  // * a service's folder that takes one more choice: what it held, and the choices merged, whose
+  // files alone it writes
+  const heldOutput = held?.outputs?.find((output) => {
+    return output.wiring === true;
+  });
+  const before =
+    heldOutput === undefined
+      ? undefined
+      : heldChoicesOf(heldOutput, { layout: held?.init?.layout ?? 'file', choices });
+  const merged = before === undefined ? choices : mergedOf(before, choices);
   const planned = new Map<string, IPlanned>();
   const fresh = held === undefined;
   const own = choices.contract === undefined;
@@ -734,13 +866,18 @@ export const initProject = async (
     });
   }
 
-  const output: IOutputRecord = {
-    language,
-    out: OUT[language],
-    ...(choices.server === undefined ? {} : { server: transportsOf(choices.server) }),
-    ...(choices.client === undefined ? {} : { client: transportsOf(choices.client) }),
-    procedures: choices.procedures,
+  // the output a service's choices write
+  const outputOf = (chosen: IChoices): IOutputRecord => {
+    return {
+      language,
+      out: OUT[language],
+      ...(chosen.server === undefined ? {} : { server: transportsOf(chosen.server) }),
+      ...(chosen.client === undefined ? {} : { client: transportsOf(chosen.client) }),
+      procedures: chosen.procedures,
+      gateway: chosen.gateway,
+    };
   };
+  const output = outputOf(merged);
   const configText =
     existing === undefined
       ? recordText({
@@ -751,10 +888,12 @@ export const initProject = async (
             ? {}
             : { sourceContract: { path: choices.contract, version: contractVersion } }),
           roots,
-          layout: choices.layout,
+          layout: merged.layout,
           output,
         })
-      : addService(existing, { layout: choices.layout, output });
+      : before === undefined
+        ? addService(existing, { layout: merged.layout, output })
+        : addChoices(existing, { output, selectors: choices.procedures });
 
   planned.set(CONFIG_FILE, { text: configText, replaces: true });
 
@@ -815,50 +954,57 @@ export const initProject = async (
         return [file.name, file] as const;
       })
     );
-    const firstOutput = config.outputs?.[0];
+    const firstOutput = config.outputs?.find((each) => {
+      return each.wiring === true;
+    });
 
     if (firstOutput === undefined) {
       throw new Error('a service init plans one output');
     }
 
-    const cut = cutOf(checked.blueprint, firstOutput);
-    const project: IProject = {
-      name,
-      version,
-      layout: choices.layout,
-      out: OUT[language],
-      services: plannedOf({
-        cut,
-        namespaceOf: (file) => {
-          const descriptor = file === undefined ? undefined : files.get(file);
+    const { blueprint } = checked;
+    // the project a printer writes from an output's sides and the choices that wrote them
+    const projectOf = (sides: ISides, chosen: IOutputRecord): IProject => {
+      return {
+        name,
+        version,
+        layout: merged.layout,
+        out: OUT[language],
+        services: plannedOf({
+          cut: cutOf(blueprint, sides),
+          namespaceOf: (file) => {
+            const descriptor = file === undefined ? undefined : files.get(file);
 
-          return descriptor === undefined ? '' : namespaceOfFile(descriptor);
-        },
-        packageOf: (file) => {
-          return (file === undefined ? undefined : files.get(file))?.package ?? '';
-        },
-      }),
-      ...(output.server === undefined ? {} : { server: output.server }),
-      ...(output.client === undefined ? {} : { client: output.client }),
-      own,
-      proto: checked.blueprint.services.some((service) => {
-        return service.procedures.some((procedure) => {
-          return [procedure.request, procedure.result, procedure.notification].some((binding) => {
-            return binding?.encoding === 'proto';
+            return descriptor === undefined ? '' : namespaceOfFile(descriptor);
+          },
+          packageOf: (file) => {
+            return (file === undefined ? undefined : files.get(file))?.package ?? '';
+          },
+        }),
+        ...(chosen.server === undefined ? {} : { server: chosen.server }),
+        ...(chosen.client === undefined ? {} : { client: chosen.client }),
+        gateway: chosen.gateway && chosen.server !== undefined,
+        own,
+        proto: blueprint.services.some((service) => {
+          return service.procedures.some((procedure) => {
+            return [procedure.request, procedure.result, procedure.notification].some((binding) => {
+              return binding?.encoding === 'proto';
+            });
           });
-        });
-      }),
-      csharpTypeOf: (fullName) => {
-        return csharpTypes.get(fullName) ?? fullName;
-      },
-      rustPathOf: (fullName) => {
-        const path = rustPaths.get(fullName);
+        }),
+        csharpTypeOf: (fullName) => {
+          return csharpTypes.get(fullName) ?? fullName;
+        },
+        rustPathOf: (fullName) => {
+          const path = rustPaths.get(fullName);
 
-        return path === undefined || path.startsWith('::')
-          ? (path ?? fullName)
-          : `crate::generated::${path}`;
-      },
+          return path === undefined || path.startsWith('::')
+            ? (path ?? fullName)
+            : `crate::generated::${path}`;
+        },
+      };
     };
+    const project = projectOf(firstOutput, output);
     const printer =
       language === 'typescript'
         ? (await import('./typescript.ts')).typescriptProject
@@ -866,22 +1012,70 @@ export const initProject = async (
           ? (await import('./csharp.ts')).csharpProject
           : (await import('./rust.ts')).rustProject;
 
-    for (const [path, text] of printer(project)) {
-      planned.set(path, { text, replaces: false });
+    // * init's own files: the printer's and the brokers', each a path of its own
+    const ownOf = (of: IProject): ReadonlyMap<string, string> => {
+      return new Map([...printer(of), ...brokerFilesOf(of)]);
+    };
+    const mine = ownOf(project);
+    // ! a second init writes the files its choices plan that the held ones did not: a file both
+    // plan is the project's now, and BEADC-TODO.md gives each line the choices added to it
+    const previous =
+      before === undefined || heldOutput === undefined
+        ? new Map<string, string>()
+        : ownOf(projectOf(heldOutput, outputOf(before)));
+    const additions = [...mine].flatMap(([path, text]) => {
+      const was = previous.get(path);
+
+      if (was === undefined) {
+        return [];
+      }
+
+      const lines = linesAddedOf(was, text);
+
+      return lines.length === 0 ? [] : [{ path, lines }];
+    });
+
+    for (const [path, text] of mine) {
+      if (!previous.has(path)) {
+        planned.set(path, { text, replaces: false });
+      }
     }
 
-    const variables = [
-      ...(output.server ?? []).flatMap((transport) => {
-        const { host, port } = serverVariablesOf(transport.key, transport.kind);
+    // * .env: each password the service's brokers need, drawn where it holds none yet
+    const envPath = join(folder, ENV_FILE);
+    const envBefore = existsSync(envPath) ? readFileSync(envPath, 'utf8') : undefined;
+    const envHeld = new Set(
+      (envBefore ?? '').split('\n').map((line) => {
+        return line.split('=')[0]?.trim() ?? '';
+      })
+    );
+    const drawn = envLinesOf(
+      passwordsOf(project).filter((variable) => {
+        return !envHeld.has(variable.name);
+      })
+    );
+    const appends: string[] = [];
 
-        return [host, port];
-      }),
-      ...(output.client ?? []).flatMap((transport) => {
-        const { host, port } = clientVariablesOf(transport.key, transport.kind);
+    if (drawn.length > 0) {
+      const separator =
+        envBefore === undefined || envBefore === '' || envBefore.endsWith('\n') ? '' : '\n';
 
-        return [host, port];
-      }),
-    ];
+      planned.set(ENV_FILE, {
+        text: `${
+          envBefore === undefined
+            ? `${ENV_HEAD.join('\n')}
+`
+            : `${envBefore}${separator}`
+        }${drawn.join('\n')}
+`,
+        replaces: true,
+      });
+
+      if (envBefore !== undefined) {
+        appends.push(ENV_FILE);
+      }
+    }
+
     const todo = todoText({
       language,
       name,
@@ -890,7 +1084,13 @@ export const initProject = async (
       ...(choices.contract === undefined
         ? {}
         : { contract: { path: choices.contract, version: contractVersion } }),
-      variables,
+      variables: variablesOf(project),
+      kinds: [...(project.server ?? []), ...(project.client ?? [])].map((transport) => {
+        return transport.kind;
+      }),
+      gateway: project.gateway,
+      brokers: brokerKindsOf(project),
+      additions,
     });
 
     planned.set(TODO_FILE, { text: todo, replaces: true });
@@ -905,8 +1105,15 @@ export const initProject = async (
       ]);
     }
 
+    if (brokerKindsOf(project).length > 0) {
+      gitLines.set('.gitattributes', [
+        ...(gitLines.get('.gitattributes') ?? []),
+        BROKER_SCRIPTS_ATTRIBUTES,
+      ]);
+    }
+
     return {
-      ...commit(folder, { planned, kept, gitLines, notes, version, stage, rename }),
+      ...commit(folder, { planned, kept, gitLines, appends, notes, version, stage, rename }),
       todo,
     };
   } finally {
@@ -929,6 +1136,8 @@ const commit = (
     readonly planned: Map<string, IPlanned>;
     readonly kept: readonly string[];
     readonly gitLines: ReadonlyMap<string, readonly string[]>;
+    /** The files planned whole that only add lines to one there, `.env` among them. */
+    readonly appends?: readonly string[];
     readonly notes: readonly string[];
     readonly version: string;
     readonly stage?: string;
@@ -937,7 +1146,7 @@ const commit = (
 ): IInitialized => {
   const { rename } = details;
   const { planned } = details;
-  const appended: string[] = [];
+  const appended: string[] = [...(details.appends ?? [])];
 
   for (const [file, lines] of details.gitLines) {
     const path = join(folder, file);

@@ -19,6 +19,33 @@ public static class ServedProcedures
         new(1, 1),
         new(1, 2),
     ];
+
+    /// <summary>The procedures the transport <c>http</c> takes: <c>Station/report</c>, <c>Station/watch</c>.</summary>
+    public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> Http { get; } =
+    [
+        new(1, 1),
+        new(1, 2),
+    ];
+
+    /// <summary>The procedures the transport <c>mqtt</c> takes: <c>Station/report</c>, <c>Station/watch</c>.</summary>
+    public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> Mqtt { get; } =
+    [
+        new(1, 1),
+        new(1, 2),
+    ];
+
+    /// <summary>The procedures the transport <c>mqttReport</c> takes: <c>Station/report</c>.</summary>
+    public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> MqttReport { get; } =
+    [
+        new(1, 1),
+    ];
+
+    /// <summary>The procedures the transport <c>amqp</c> takes: <c>Station/report</c>, <c>Station/watch</c>.</summary>
+    public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> Amqp { get; } =
+    [
+        new(1, 1),
+        new(1, 2),
+    ];
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

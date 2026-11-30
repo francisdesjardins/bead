@@ -26,7 +26,7 @@ import {
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf } from '../../model/selection.ts';
+import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
 import { lowerFirst } from '../names.ts';
 import {
@@ -110,6 +110,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
   name: 'typescript',
   features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
+  wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt', 'amqp']),
   generate: (input: ITargetInput, options: ITypeScriptOptions): readonly IGeneratedFile[] => {
     // * what the output holds: every procedure, both classes whole, where no cut is given
     const cut = input.cut ?? cutOf(input.blueprint, {});
@@ -220,6 +221,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
             wiring: cut.wiring,
             runtime,
             servedModule: `./${SERVED_FILE.replace(/\.ts$/u, '.js')}`,
+            httpModule: `./${HTTP_FILE.replace(/\.ts$/u, '.js')}`,
             serviceModuleOf: (service) => {
               return `./${fileNameOf(service).replace(/\.ts$/u, '.js')}`;
             },
