@@ -222,8 +222,8 @@ describe('what a run shows', () => {
 // ── Resolution ────────────────────────────────────────────────────────────────
 
 describe('the resolution', () => {
-  test('npm takes no version published past the commit’s date less 7 days', () => {
-    assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-20T15:00:00.000Z');
+  test('npm takes no version published past the commit’s date less 3 days', () => {
+    assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-24T15:00:00.000Z');
   });
 
   test('the lock’s Bead crate is read at its commit, in either line ending', () => {

@@ -19,7 +19,7 @@
 //
 // The first resolution is unlocked and dated:
 //
-// - npm takes no version published past the commit's date less 7 days;
+// - npm takes no version published past the commit's date less 3 days;
 // - Cargo's lock is seeded from the Rust side's, and `cargo fetch` keeps each locked version the
 //   manifest allows;
 // - NuGet's references are exact.
@@ -278,9 +278,10 @@ export const variablesOf = (row, ports) => {
 
 // ── Resolution ─────────────────────────────────────────────────────────────────
 
-// a date less 7 days, as npm's --before reads one
+// a date less 3 days, as npm's --before reads one: Dependabot's shortest cooldown, so every floor
+// init writes, each a side's own, is past it
 export const cooledOf = (date) => {
-  return new Date(Date.parse(date) - 7 * 24 * 60 * 60 * 1000).toISOString();
+  return new Date(Date.parse(date) - 3 * 24 * 60 * 60 * 1000).toISOString();
 };
 
 // the `#<commit>` the lock's Bead crate is resolved at, or undefined where the lock holds none
