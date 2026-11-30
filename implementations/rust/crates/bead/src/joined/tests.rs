@@ -9,6 +9,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
@@ -70,6 +71,7 @@ struct Paired {
     kind: &'static str,
     handle: ConnectionHandle,
     clock: SharedClock,
+    read_clock: Option<Box<dyn Fn() -> SharedClock + Send + Sync>>,
     is_secured: bool,
     is_carrying: bool,
     is_both_ways: bool,
@@ -95,6 +97,7 @@ impl Default for Paired {
             kind: "WS",
             handle: Arc::from(SOCKET),
             clock: Arc::new(platform_clock().expect("a platform clock")),
+            read_clock: None,
             is_secured: true,
             is_carrying: false,
             is_both_ways: true,
@@ -188,7 +191,9 @@ impl ServerTransport for Paired {
     }
 
     fn clock(&self) -> SharedClock {
-        Arc::clone(&self.clock)
+        self.read_clock
+            .as_ref()
+            .map_or_else(|| Arc::clone(&self.clock), |read_clock| read_clock())
     }
 
     fn is_two_way(&self, _connection_handle: &ConnectionHandle) -> bool {
@@ -714,6 +719,59 @@ async fn asks_each_connection_s_flags_of_the_transport_that_drew_it_and_sends_an
     );
     brokered.client_participant.stop().await;
     brokered.server_participant.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_the_clock_its_first_transport_named_as_it_was_joined() {
+    let clock: SharedClock = SteppingClock::new(january_first());
+    let other: SharedClock = SteppingClock::new(january_first());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let first = Arc::new(Paired {
+        read_clock: Some(Box::new({
+            let reads = Arc::clone(&reads);
+            let clock = Arc::clone(&clock);
+            let other = Arc::clone(&other);
+
+            move || {
+                let count = reads.fetch_add(1, Ordering::Relaxed);
+
+                Arc::clone(if count == 0 { &clock } else { &other })
+            }
+        })),
+        ..Paired::default()
+    });
+    let second = Arc::new(Paired {
+        kind: "HTTP",
+        clock: Arc::clone(&clock),
+        ..Paired::default()
+    });
+    let joined =
+        JoinedServerTransport::new(vec![Arc::<Paired>::clone(&first), second]).expect("a join");
+
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "read once as it is joined"
+    );
+    assert!(Arc::ptr_eq(&joined.clock(), &clock), "its first clock");
+    assert!(
+        Arc::ptr_eq(&joined.clock(), &clock),
+        "its first clock again"
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "no further read through the join"
+    );
+    assert!(
+        Arc::ptr_eq(&first.clock(), &other),
+        "another clock on a later read"
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        2,
+        "the transport read directly"
+    );
 }
 
 // spec 15.14
