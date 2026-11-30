@@ -85,6 +85,7 @@ You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You impl
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - Parity: a test on one side has its twin on the other, named by the same sentence (\`Underscored_sentence\` in C#, \`snake_case_sentence\` in Rust); a difference that remains is a row of \`docs/support.md\` with the test that shows it.
 - A test that asserts something does not happen waits past the bound, the spec's window for its effect and every platform's granularity (Node's one-second check, Kestrel's heartbeat), so that it can fail on every side; a wait under one of them is a finding, raised in your report.
+- A test that reads a file outside its own project (another project's \`node_modules\`, \`examples/\`, \`spec/\`) holds only where its CI job has that file: read what that job installs in \`.github/workflows/ci.yml\`, and what the Dockerfile's \`test\` stage copies where the image runs the tests. A clone with every project installed hides the gap. Take the file from the project's own dependencies, or have the job and the stage carry it.
 ${args.notes ? `${args.notes}\n` : ''}`;
 
 const GENERATE = `regenerate every conformance file with \`${VENV}\` and each script of \`spec/generators/\` the README lists (never edit a generated file by hand)`;
