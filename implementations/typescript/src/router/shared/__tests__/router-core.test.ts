@@ -2599,13 +2599,13 @@ test.describe('createRouterCore', () => {
       };
 
       // @ts-expect-error a resolver is handed no transport's credential
-      void props.transportCredential;
+      const _propsCredential: unknown = props.transportCredential;
       // @ts-expect-error an admission is handed no transport's credential
-      void request.transportCredential;
+      const _admissionCredential: unknown = request.transportCredential;
       // @ts-expect-error what sessionOf is asked carries no transport's credential, but the core's
-      void sessionRequest.transportCredential;
+      const _sessionCredential: unknown = sessionRequest.transportCredential;
       // @ts-expect-error a resolver forwards nothing: a destination's handler does
-      void resolver.forwardsCredentials;
+      const _forwardsCredentials: unknown = resolver.forwardsCredentials;
       expect(
         [props, request, sessionRequest].some((handed) => {
           return 'transportCredential' in handed;

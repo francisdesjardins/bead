@@ -403,7 +403,7 @@ test.describe('createServiceServer', () => {
     }).toThrow(TypeError);
 
     // @ts-expect-error a procedure that does not notify has no notifier
-    void greeter.notify.sayHello;
+    const _sayHelloNotifier: unknown = greeter.notify.sayHello;
   });
 
   test('lists the procedures without a resolver, which the router answers PROCEDURE_UNKNOWN', async () => {
