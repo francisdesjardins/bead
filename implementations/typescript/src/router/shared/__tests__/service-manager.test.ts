@@ -1287,17 +1287,17 @@ test.describe('createServiceManager', () => {
     const server: IServiceManagerServer = createServiceManager(createFakeRouter('server').router);
 
     // @ts-expect-error a client's services make no command
-    void client.getCommand;
+    const _clientGetCommand: unknown = client.getCommand;
     // @ts-expect-error nor answer a request
-    void client.getRequestResolver;
+    const _clientGetRequestResolver: unknown = client.getRequestResolver;
     // @ts-expect-error nor a notification
-    void client.getNotificationResolver;
+    const _clientGetNotificationResolver: unknown = client.getNotificationResolver;
     // @ts-expect-error a server's services make no request
-    void server.getRequest;
+    const _serverGetRequest: unknown = server.getRequest;
     // @ts-expect-error nor a notification
-    void server.getNotification;
+    const _serverGetNotification: unknown = server.getNotification;
     // @ts-expect-error nor answer a command
-    void server.getCommandResolver;
+    const _serverGetCommandResolver: unknown = server.getCommandResolver;
     // @ts-expect-error nor hear a notification of its own dropped
     void server.on('dropped', () => {});
 

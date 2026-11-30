@@ -184,7 +184,7 @@ test.describe('readEnvelope and writeEnvelope', () => {
         case EnvelopeKind.FAILURE:
           expect('payload' in envelope).toBe(false);
           // @ts-expect-error a failure carries its record, not a payload
-          void envelope.payload;
+          const _failurePayload: unknown = envelope.payload;
 
           return envelope.failure.detail;
         case EnvelopeKind.CHUNK:
@@ -195,13 +195,13 @@ test.describe('readEnvelope and writeEnvelope', () => {
         case EnvelopeKind.CREDIT:
           expect('payload' in envelope).toBe(false);
           // @ts-expect-error a credit carries nothing
-          void envelope.payload;
+          const _creditPayload: unknown = envelope.payload;
 
           return String(envelope.header.creditEnd);
         case EnvelopeKind.CANCEL:
           expect('payload' in envelope).toBe(false);
           // @ts-expect-error a cancel carries nothing
-          void envelope.payload;
+          const _cancelPayload: unknown = envelope.payload;
 
           return 'cancel';
         default: {

@@ -1007,8 +1007,8 @@ const gatewayTrials = (gateway: () => string): void => {
     try {
       expect(first).toMatchObject({ done: false, value: { kind: 'result' } });
       await expect(async () => {
-        for await (const event of client.subscribeWatch({})) {
-          void event;
+        for await (const _event of client.subscribeWatch({})) {
+          // * consume the stream until it rejects
         }
       }).rejects.toMatchObject({
         code: ProtocolCode.CAPACITY_EXCEEDED,
