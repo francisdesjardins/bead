@@ -17,6 +17,7 @@ import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.t
 import { csharpTarget, GENERATED_MARKER } from '../csharp.ts';
 import type { ICSharpOptions } from '../options.ts';
 import { SUBSETS_GOLDEN, SUBSETS_NAMESPACE, subsetsOf } from '../../__tests__/subsets.ts';
+import { WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -164,6 +165,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           name.endsWith('.cs') &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
       })
@@ -283,6 +285,48 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
       )
     );
   }
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
+  const { input } = wiredOf();
+  const written = csharpTarget.generate(input, {
+    namespace: WIRING_NAMESPACE,
+    messages: Messages.GENERATE,
+  });
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(GOLDEN, WIRING_GOLDEN, file.name)), { recursive: true });
+      writeFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), file.content);
+    }
+  }
+
+  expect(
+    written
+      .map((file) => {
+        return file.name;
+      })
+      .sort()
+  ).toEqual(['BeadServed.cs', 'BeadWiring.cs', 'StationBead.cs']);
+  expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'BeadServed.cs',
+    'BeadWiring.cs',
+    'StationBead.cs',
+  ]);
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(
+        readFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), 'utf8'),
+        input.blueprint.specVersion
+      )
+    );
+  }
+
+  // * the wiring names the runtime's contract 9; the service's file, whose records stand on the
+  // callbacks of contract 7, keeps 7
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion9;');
+  expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion7;');
 });
 
 test("the goldens' .editorconfig is implementations/dotnet's, byte for byte", () => {

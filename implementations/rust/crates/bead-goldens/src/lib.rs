@@ -26,3 +26,6 @@ pub mod transcoding;
 
 #[path = "../../../../../builder/test/golden/rust/validations/mod.rs"]
 pub mod validations;
+
+#[path = "../../../../../builder/test/golden/rust/wiring/mod.rs"]
+pub mod wiring;

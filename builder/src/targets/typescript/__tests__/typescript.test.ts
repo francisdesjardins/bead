@@ -22,6 +22,7 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
+import { WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -42,6 +43,10 @@ const CONSUMER = fileURLToPath(
 // a consumer of the split output's server and client, which `yarn type-check` compiles
 const SUBSETS_CONSUMER = fileURLToPath(
   new URL('../../../../test/consumer/use-subsets.ts', import.meta.url)
+);
+// a consumer of the wired output's records and options, which `yarn type-check` compiles
+const WIRING_CONSUMER = fileURLToPath(
+  new URL('../../../../test/consumer/use-wiring.ts', import.meta.url)
 );
 const CONSUMER_CONFIG = fileURLToPath(
   new URL('../../../../test/consumer/tsconfig.json', import.meta.url)
@@ -188,7 +193,8 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
         return (
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
-          !name.startsWith(SUBSETS_GOLDEN)
+          !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith(WIRING_GOLDEN)
         );
       })
       .sort()
@@ -298,6 +304,46 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
+  const { input } = wiredOf();
+  const written = typescriptTarget.generate(input, DEFAULTS);
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(GOLDEN, WIRING_GOLDEN, file.name)), { recursive: true });
+      writeFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), file.content);
+    }
+  }
+
+  expect(
+    written
+      .map((file) => {
+        return file.name;
+      })
+      .sort()
+  ).toEqual(['bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
+  expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'bead_served.ts',
+    'bead_wiring.ts',
+    'station_bead.ts',
+  ]);
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(
+        readFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), 'utf8'),
+        input.blueprint.specVersion
+      )
+    );
+  }
+
+  // * the wiring and a file that prints a command's record name the runtime's contract 9
+  expect(contentOf(written, 'bead_wiring.ts')).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  expect(contentOf(written, 'station_bead.ts')).toContain(
+    'void GENERATED_CODE_SUPPORTS_VERSION_9;'
+  );
+});
+
 test('a server class refuses a resolver of a procedure it does not serve', () => {
   const tsc = fileURLToPath(
     new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
@@ -348,6 +394,56 @@ test('a server class refuses a resolver of a procedure it does not serve', () =>
   expect(refused.stdout).toMatch(
     /use-subsets\.ts\(\d+,\d+\): error TS2345: Argument of type '"listOrders"' is not assignable/u
   );
+});
+
+test('a wiring refuses a record missing a resolver and options missing a transport', () => {
+  const tsc = fileURLToPath(
+    new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
+  );
+  const consumer = readFileSync(WIRING_CONSUMER, 'utf8');
+  const directives = [
+    "    // @ts-expect-error watch's resolver is missing\n",
+    "    // @ts-expect-error the client's transports are missing\n",
+  ];
+
+  for (const directive of directives) {
+    expect(consumer).toContain(directive);
+  }
+
+  // * the same uses without their directives, beside them: each is refused, by its missing member
+  const folder = test.info().outputPath('consumer');
+  const probe = join(folder, 'use-wiring.ts');
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    probe,
+    directives
+      .reduce((text, directive) => {
+        return text.replace(directive, '');
+      }, consumer)
+      .replaceAll(
+        "'../golden/typescript/wiring/",
+        `'${relative(folder, join(GOLDEN, WIRING_GOLDEN)).split(sep).join('/')}/`
+      )
+  );
+  writeFileSync(
+    join(folder, 'tsconfig.json'),
+    JSON.stringify({
+      extends: relative(folder, CONSUMER_CONFIG).split(sep).join('/'),
+      include: ['use-wiring.ts'],
+    })
+  );
+
+  const refused = spawnSync(
+    process.execPath,
+    [tsc, '-p', join(folder, 'tsconfig.json'), '--noEmit', '--pretty', 'false'],
+    { encoding: 'utf8' }
+  );
+
+  expect(refused.status).not.toBe(0);
+  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(2);
+  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
+  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
 });
 
 test("an accepted case's output differs from the interop's by its patch alone: SPEC_VERSION_NEWER's header, NOTIFICATION_RESULT's codec", () => {

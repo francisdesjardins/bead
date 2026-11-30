@@ -49,6 +49,7 @@ import type { ICSharpOptions } from './options.ts';
 import { printCSharpServed, SERVED_FILE } from './served.ts';
 import { printService } from './templates.ts';
 import { printCSharpValidators } from './validators.ts';
+import { printCSharpWiring, WIRING_FILE } from './wiring.ts';
 
 // constants
 
@@ -227,8 +228,35 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
             },
           ];
 
+    const namespaceOfService = (service: IServiceEntry): string => {
+      const protoFile =
+        service.proto === undefined ? undefined : protoFiles.get(service.proto.file);
+
+      return protoFile === undefined ? (options.namespace ?? '') : namespaceOf(protoFile);
+    };
+    // * the wiring beside the procedures served, in the first service's namespace
+    const wired =
+      cut.wiring === undefined
+        ? []
+        : [
+            {
+              name: `${folder}${WIRING_FILE}`,
+              content: `${headerOf(blueprint, {
+                source: sourceNameOf(input.sources, first.proto?.file),
+                marker: GENERATED_MARKER,
+              })}${printCSharpWiring({
+                services: blueprint.services,
+                served: cut.served,
+                called: cut.called,
+                wiring: cut.wiring,
+                namespace: firstFile.namespace,
+                namespaceOf: namespaceOfService,
+              }).join('\n')}`,
+            },
+          ];
+
     if (options.http === undefined) {
-      return [...written, ...served];
+      return [...written, ...served, ...wired];
     }
 
     const header = headerOf(blueprint, {
@@ -240,12 +268,6 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
         : {}),
       marker: GENERATED_MARKER,
     });
-    const namespaceOfService = (service: IServiceEntry): string => {
-      const protoFile =
-        service.proto === undefined ? undefined : protoFiles.get(service.proto.file);
-
-      return protoFile === undefined ? (options.namespace ?? '') : namespaceOf(protoFile);
-    };
     const lines = printCSharpHttp({
       blueprint: gateway,
       http: options.http,
@@ -258,6 +280,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
       ...written,
       { name: `${folder}${HTTP_FILE}`, content: `${header}${lines.join('\n')}` },
       ...served,
+      ...wired,
     ];
   },
 });

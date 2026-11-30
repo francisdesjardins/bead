@@ -14,6 +14,7 @@ import { cutOf, type ISides } from '../../../model/selection.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { beadcVersion } from '../../../version.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
+import { WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
 import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.ts';
 import {
   buffaPin,
@@ -367,6 +368,31 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
   );
   expect(table).toContain(
     'pub const HTTP_PROBLEM_TYPES: ::core::option::Option<&str> = ::core::option::Option::Some("https://example.com/problems/");'
+  );
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over one WebSocket transport, the procedures it takes and the service's records", () => {
+  const { input } = wiredOf();
+  const written = rustTarget.generate(input, DEFAULTS);
+
+  expect(
+    written
+      .map((file) => {
+        return file.name;
+      })
+      .toSorted()
+  ).toEqual(['bead_served.rs', 'bead_wiring.rs', 'mod.rs', 'services/__buffa.rs']);
+
+  holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
+
+  // * the wiring names the runtime's contract 9, mounted beside the procedures served; the
+  // service's file, whose records stand on the callbacks of contract 7, keeps 7
+  expect(contentOf(written, 'bead_wiring.rs')).toContain(
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_9;'
+  );
+  expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
+  expect(contentOf(written, 'services/__buffa.rs')).toContain(
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;'
   );
 });
 

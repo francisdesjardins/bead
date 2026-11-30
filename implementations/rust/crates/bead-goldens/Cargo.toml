@@ -19,8 +19,9 @@ name = "bead_goldens"
 
 [dependencies]
 # an output with a gateway, `subsets` and `transcoding`, mounts `bead_http.rs`, which names the
-# core's gateway and bead-protobuf's JSON form
-bead = { workspace = true, features = ["gateway"] }
+# core's gateway and bead-protobuf's JSON form; the wired output, `wiring`, mounts `bead_wiring.rs`,
+# which names the WebSocket transports
+bead = { workspace = true, features = ["gateway", "websocket"] }
 bead-protobuf = { workspace = true, features = ["transcoding"] }
 buffa = { workspace = true }
 buffa-descriptor = { workspace = true }

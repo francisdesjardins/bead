@@ -10,7 +10,9 @@
 // class printed over its own (decision 0048), and a service none selects is not written. An output
 // with a `gateway` writes `bead_http.ts` besides, at its root, its route table and the document of
 // what the gateway selects (`http.ts`, decision 0037); one whose server names its transports,
-// `bead_served.ts`, the procedures each takes (`served.ts`).
+// `bead_served.ts`, the procedures each takes (`served.ts`); and one with `wiring`,
+// `bead_wiring.ts`, `createWiring` over its transports, server and clients (`wiring.ts`, decision
+// 0058).
 
 // dependencies
 
@@ -42,6 +44,7 @@ import type { ITypeScriptOptions } from './options.ts';
 import { printServed, SERVED_FILE } from './served.ts';
 import { printService } from './templates.ts';
 import { printValidators } from './validators.ts';
+import { printWiring, WIRING_FILE } from './wiring.ts';
 
 // constants
 
@@ -206,6 +209,21 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
           });
         }
 
+        // * an output with wiring: createWiring, over the services and the procedures served
+        if (cut.wiring !== undefined && blueprint.services.length > 0) {
+          printWiring(schema.generateFile(WIRING_FILE), {
+            services: blueprint.services,
+            served: cut.served,
+            called: cut.called,
+            wiring: cut.wiring,
+            runtime,
+            servedModule: `./${SERVED_FILE.replace(/\.ts$/u, '.js')}`,
+            serviceModuleOf: (service) => {
+              return `./${fileNameOf(service).replace(/\.ts$/u, '.js')}`;
+            },
+          });
+        }
+
         // * an output with a gateway: its route table and the document, of what it selects
         if (options.http !== undefined) {
           const f = schema.generateFile(HTTP_FILE);
@@ -262,13 +280,10 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
     return response.file.map((file) => {
       // * the route table is its gateway's services', its header the first's; the procedures
       // served are the first service's, and bind no message
+      const own = file.name === SERVED_FILE || file.name === WIRING_FILE;
       const held =
-        file.name === HTTP_FILE
-          ? gateway.services
-          : file.name === SERVED_FILE
-            ? []
-            : (files.get(file.name) ?? []);
-      const [service] = file.name === SERVED_FILE ? blueprint.services : held;
+        file.name === HTTP_FILE ? gateway.services : own ? [] : (files.get(file.name) ?? []);
+      const [service] = own ? blueprint.services : held;
       const header = headerOf(blueprint, {
         source: sourceNameOf(input.sources, service?.proto?.file),
         ...(options.messages === Messages.GENERATE && held.some(bindsMessages)

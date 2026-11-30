@@ -19,6 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
+  its contract's `contract.version`.
 - `beadc check` refuses, in a C# namespace, a message or an enum named as a service's
   `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring`.
 - The Rust test kit's compiler-backed surface checks find the core's libraries from Cargo's JSON

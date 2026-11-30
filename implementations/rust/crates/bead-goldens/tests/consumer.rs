@@ -253,6 +253,39 @@ fn refuses_options_without_admissions_where_a_procedure_names_a_hook() {
 }
 
 #[test]
+fn a_wiring_refuses_a_record_missing_a_resolver_and_options_missing_a_transport() {
+    let consumer = consumer().expect("a consumer of the goldens");
+    let resolvers = "use bead::{JsonCodec, ResolverCallback};\nuse bead_goldens::wiring::services::StationResolvers;\npub fn check(report: ResolverCallback<JsonCodec, JsonCodec>, watch: ResolverCallback<JsonCodec, JsonCodec>) -> StationResolvers { StationResolvers { report, watch } }";
+    let transports = "use bead_goldens::wiring::bead_wiring::{WiringClientTransports, WiringServerTransports, WiringTransports};\npub fn check(server: WiringServerTransports, client: WiringClientTransports) -> WiringTransports { WiringTransports { server, client } }";
+
+    // * the whole record and every transport compile; each left out is refused, by its field
+    assert_eq!(consumer.takes(resolvers), Ok(()), "the record whole");
+    assert_eq!(consumer.takes(transports), Ok(()), "every transport");
+    assert_eq!(
+        consumer.refusal(
+            &resolvers.replace("{ report, watch }", "{ report }"),
+            &Refusal {
+                code: "E0063",
+                detail: "watch",
+            }
+        ),
+        Ok(()),
+        "a resolver missing"
+    );
+    assert_eq!(
+        consumer.refusal(
+            &transports.replace("{ server, client }", "{ server }"),
+            &Refusal {
+                code: "E0063",
+                detail: "client",
+            }
+        ),
+        Ok(()),
+        "a transport missing"
+    );
+}
+
+#[test]
 fn takes_an_async_fn_as_a_resolver_by_its_name() {
     let server = ShopServer::new(&ShopServerOptions::default()).expect("its server");
 
