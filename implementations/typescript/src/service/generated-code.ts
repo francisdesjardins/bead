@@ -20,6 +20,7 @@
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_6 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_6;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_6 = true;
@@ -31,6 +32,7 @@ export const GENERATED_CODE_SUPPORTS_VERSION_6 = true;
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_7 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_7;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
@@ -43,6 +45,7 @@ export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_8 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_8;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
@@ -54,6 +57,7 @@ export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_9 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_9;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_9 = true;

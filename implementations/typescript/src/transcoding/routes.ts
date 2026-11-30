@@ -57,6 +57,7 @@ export interface IHttpRouteInit {
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_5 } from '@francisdesjardins/bead/transcoding';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_5;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_5 = true;
