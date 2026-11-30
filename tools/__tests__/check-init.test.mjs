@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
   answersOf,
   argumentsOf,
+  COOLED_DAYS,
   cooledOf,
   flagsOf,
   listeningOf,
@@ -224,6 +227,24 @@ describe('what a run shows', () => {
 describe('the resolution', () => {
   test('npm takes no version published past the commit’s date less 3 days', () => {
     assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-24T15:00:00.000Z');
+  });
+
+  test('holds its window to the npmMinimalAgeGate each side’s .yarnrc.yml sets', () => {
+    // Yarn's duration: minutes alone, or a count and its unit
+    const minutes = { m: 1, h: 60, d: 24 * 60, w: 7 * 24 * 60 };
+    const sides = ['implementations/typescript', 'builder', 'examples/hello/typescript', 'site'];
+
+    for (const side of sides) {
+      const text = readFileSync(join(ROOT, side, '.yarnrc.yml'), 'utf8');
+      const gate = /^npmMinimalAgeGate: *(\d+)([mhdw]?) *\r?$/mu.exec(text);
+
+      assert.ok(gate, `${side}/.yarnrc.yml sets no npmMinimalAgeGate`);
+      assert.equal(
+        Number(gate[1]) * minutes[gate[2] === '' ? 'm' : gate[2]],
+        COOLED_DAYS * 24 * 60,
+        side
+      );
+    }
   });
 
   test('the lock’s Bead crate is read at its commit, in either line ending', () => {
