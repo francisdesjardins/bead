@@ -304,9 +304,12 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
-test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
-  const { input } = wiredOf();
-  const written = typescriptTarget.generate(input, DEFAULTS);
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(typescriptTarget.wiring);
+  const written = typescriptTarget.generate(input, {
+    ...DEFAULTS,
+    http: { ...http, runtime: DEFAULT_HTTP_RUNTIME },
+  });
 
   if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
     for (const file of written) {
@@ -321,8 +324,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
         return file.name;
       })
       .sort()
-  ).toEqual(['bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
+  ).toEqual(['bead_http.ts', 'bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
   expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'bead_http.ts',
     'bead_served.ts',
     'bead_wiring.ts',
     'station_bead.ts',

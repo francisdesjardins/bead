@@ -79,9 +79,10 @@ import { typescriptTarget } from './targets/typescript/typescript.ts';
 
 // constants
 
-// each language's official target, by the name `beadc.yaml` gives it
-const TARGETS: Readonly<Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http'>>> =
-  Object.freeze({ typescript: typescriptTarget, csharp: csharpTarget, rust: rustTarget });
+/** Each language's official target, by the name `beadc.yaml` gives it. */
+export const TARGETS: Readonly<
+  Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http' | 'wiring'>>
+> = Object.freeze({ typescript: typescriptTarget, csharp: csharpTarget, rust: rustTarget });
 
 // types
 
@@ -667,7 +668,9 @@ const routeFindingsOf = (
  * What `generate` holds `checked`'s blueprint to before a file is written: each feature it requires
  * that an output's target does not generate, a FEATURE_UNGENERATED, since a rule declared and played
  * by one side alone is never written (decision 0035); each output with a `gateway` whose target
- * writes no route table, an HTTP_UNGENERATED; the routes one gateway serves, HTTP_ROUTE_OVERLAP's
+ * writes no route table, an HTTP_UNGENERATED; each key of an output with `wiring` whose kind its
+ * target does not wire, a WIRING_UNGENERATED, placed at the key (decision 0058); the routes one
+ * gateway serves, HTTP_ROUTE_OVERLAP's
  * and HTTP_ROUTE_RESERVED's, held over the whole blueprint, as `openapi.out`'s document serves
  * every route (decision 0037); and what each output's sides select, SELECTOR_UNMATCHED,
  * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048).
@@ -677,7 +680,7 @@ export const ungeneratedOf = (
   options: {
     readonly checked: IChecked;
     readonly targets?: Readonly<
-      Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http'>>
+      Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http' | 'wiring'>>
     >;
   }
 ): IDiagnostic[] => {
@@ -714,6 +717,29 @@ export const ungeneratedOf = (
           }),
         ];
   });
+  const wired = (config.outputs ?? []).flatMap((output, at) => {
+    const target = targets[output.language];
+
+    if (output.wiring !== true || target === undefined) {
+      return [];
+    }
+
+    return (['server', 'client'] as const).flatMap((side) => {
+      return (output[side]?.transports ?? []).flatMap((transport) => {
+        return transport.kind === undefined || target.wiring.has(transport.kind)
+          ? []
+          : [
+              diagnosticOf('WIRING_UNGENERATED', {
+                message: `outputs[${String(at)}].${side}.transports.${transport.key}: the ${target.name} target wires no ${transport.kind}, which the support matrix's row names (docs/support.md): take the key out, or give it to an output whose target wires it`,
+                place: {
+                  file: CONFIG_FILE,
+                  pointer: `/outputs/${String(at)}/${side}/transports/${transport.key}`,
+                },
+              }),
+            ];
+      });
+    });
+  });
   const routes = routeFindingsOf(blueprint, {
     prefix: config.http?.prefix ?? DEFAULT_PREFIX,
     placeOf: (pointer) => {
@@ -732,7 +758,7 @@ export const ungeneratedOf = (
     );
   });
 
-  return [...features, ...http, ...routes, ...selections];
+  return [...features, ...http, ...wired, ...routes, ...selections];
 };
 
 /**

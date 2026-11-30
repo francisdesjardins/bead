@@ -100,8 +100,10 @@ const typeCheck = (folder: string): { status: number | null; stdout: string } =>
         // them; the tarball's are Node's own
         module: 'preserve',
         moduleResolution: 'bundler',
-        // and its source checks against the DOM's types, as its own configuration does
+        // and its source checks against the DOM's types and its own exact optional members, as
+        // its own configuration does: an AMQP adapter's options are rhea's only so
         lib: ['ES2024', 'ESNext.Disposable', 'ESNext.Iterator', 'DOM'],
+        exactOptionalPropertyTypes: true,
         typeRoots: [from(join(BUILDER, 'node_modules', '@types'))],
         paths: {
           ...Object.fromEntries(
@@ -114,6 +116,8 @@ const typeCheck = (folder: string): { status: number | null; stdout: string } =>
               })
           ),
           ws: [from(join(BUILDER, 'node_modules', '@types', 'ws', 'index.d.mts'))],
+          mqtt: [from(join(BUILDER, 'node_modules', 'mqtt', 'build', 'index.d.ts'))],
+          rhea: [from(join(BUILDER, 'node_modules', 'rhea', 'typings', 'index.d.ts'))],
           '@bufbuild/protobuf': [
             from(
               join(BUILDER, 'node_modules', '@bufbuild', 'protobuf', 'dist', 'esm', 'index.d.ts')
@@ -224,10 +228,19 @@ test('writes a service that compiles and whose generate --check passes, in each 
   expect(checked.stdout).toBe('');
   expect(checked.status).toBe(0);
 
-  // * and each shape of a TypeScript service: a server alone, a client alone, and procedures
-  // selected, on init's own contract and on hello's
+  // * and each shape of a TypeScript service: a server alone, a client alone, procedures
+  // selected, every kind with a gateway, and brokers alone, with a gateway and without, on init's
+  // own contract and on hello's
   for (const [shape, args, hello] of [
     ['server', ['--server', 'websocket'], false],
+    [
+      'every-kind',
+      ['--server', 'websocket,http,mqtt,amqp', '--client', 'websocket,http,mqtt,amqp', '--gateway'],
+      false,
+    ],
+    ['broker-server', ['--server', 'mqtt', '--gateway'], false],
+    ['broker-alone', ['--server', 'amqp'], false],
+    ['broker-client', ['--client', 'http,amqp', '--procedure', 'Demo/echo'], false],
     ['client', ['--client', 'websocket', '--procedure', 'Demo/echo'], false],
     [
       'hello-client',
@@ -609,25 +622,31 @@ test("replaces beadc's own files and puts every one back when a move fails", asy
   expect(readdirSync(join(folder, '.beadc'))).toEqual(['include']);
 });
 
-test("refuses Rust with AMQP, naming the support matrix's row", () => {
+test("refuses Rust with AMQP, naming WIRING_UNGENERATED and the support matrix's row, a gateway with no server and a name past 57 characters", () => {
   const folder = folderOf();
-  const run = beadc(['init', 'demo', '--language', 'rust', '--server', 'websocket,amqp'], folder);
 
-  expect(run.status).toBe(2);
-  expect(run.stderr).toContain("Rust's AMQP 1.0 binding");
+  for (const flags of [
+    ['--server', 'websocket,amqp'],
+    ['--client', 'amqp'],
+  ]) {
+    const run = beadc(['init', 'demo', '--language', 'rust', ...flags], folder);
+
+    expect(run.status, flags.join(' ')).toBe(2);
+    expect(run.stderr, flags.join(' ')).toContain(
+      "--language rust takes no amqp: the rust target wires no amqp (WIRING_UNGENERATED; docs/support.md, Rust's AMQP 1.0 binding)"
+    );
+  }
+
   expect(readdirSync(folder)).toEqual([]);
 
-  // * every other kind but websocket is ahead, and a gateway with it
-  for (const args of [
-    ['--language', 'typescript', '--server', 'http'],
-    ['--language', 'csharp', '--client', 'mqtt'],
-    ['--language', 'typescript', '--server', 'websocket', '--gateway'],
-  ]) {
-    const ahead = beadc(['init', 'demo', ...args], folder);
+  // * its bound: 57 characters, so `<name>-server` and `<name>-client` fit spec 15.16's 64
+  const long = beadc(
+    ['init', 'a'.repeat(58), '--language', 'typescript', '--server', 'websocket'],
+    folder
+  );
 
-    expect(ahead.status, args.join(' ')).toBe(2);
-    expect(ahead.stderr, args.join(' ')).toContain('(WIRING_KIND_AHEAD)');
-  }
+  expect(long.status).toBe(2);
+  expect(long.stderr).toContain('at most 57 characters');
 
   for (const [args, refusal] of [
     [['--language', 'typescript'], 'a service has a --server, a --client or both'],
@@ -846,4 +865,313 @@ test('writes beadc.sh executable, both wrappers filled and in LF', async () => {
   if (!WINDOWS) {
     expect(statSync(join(folder, 'beadc.sh')).mode & 0o777).toBe(0o755);
   }
+});
+
+// ── The brokers ───────────────────────────────────────────────────────────────
+
+test("writes a broker's compose.yaml, its scripts LF, .env drawing each password and .env.example naming each variable, for the sides a service holds", () => {
+  needsProtoc();
+
+  const folder = folderOf();
+
+  expect(
+    beadc(
+      ['init', 'demo', '--language', 'typescript', '--server', 'mqtt,amqp', '--client', 'mqtt'],
+      folder
+    ).status
+  ).toBe(0);
+
+  const compose = readFileSync(join(folder, 'compose.yaml'), 'utf8');
+  const env = readFileSync(join(folder, '.env'), 'utf8');
+  const example = readFileSync(join(folder, '.env.example'), 'utf8');
+
+  // * one broker a kind, its users from main's variables with main's defaults; a side the service
+  // holds no link of takes another process's users alone
+  expect(compose).toContain(
+    "BEAD_BROKER_SERVERS: ${BEAD_MQTT_SERVER_USER:-demo-server}:${BEAD_MQTT_SERVER_PASSWORD:?the server's password, in .env} ${BEAD_MQTT_MORE_SERVERS:-}"
+  );
+  expect(compose).toContain(
+    "BEAD_BROKER_CLIENTS: ${BEAD_MQTT_CLIENT_USER:-demo-client}:${BEAD_MQTT_CLIENT_PASSWORD:?the client's password, in .env} ${BEAD_MQTT_MORE_CLIENTS:-}"
+  );
+  expect(compose).toContain('BEAD_BROKER_CLIENTS: ${BEAD_AMQP_MORE_CLIENTS:-}');
+  expect(compose).toContain('BEAD_BROKER_NAMES: ${BEAD_MQTT_NAME:-demo}');
+  expect(compose).toContain('ports: ["127.0.0.1:1883:1883"]');
+  expect(compose).toContain('ports: ["127.0.0.1:5672:5672"]');
+  expect(compose).toContain('entrypoint: ["sh", "/bead/start.sh"]');
+
+  // * each password the service's sides need, 18 random bytes in base64url
+  expect(
+    env
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('BEAD_');
+      })
+      .map((line) => {
+        return line.replace(/=[A-Za-z0-9_-]{24}$/u, '=');
+      })
+  ).toEqual([
+    'BEAD_MQTT_SERVER_PASSWORD=',
+    'BEAD_MQTT_CLIENT_PASSWORD=',
+    'BEAD_AMQP_SERVER_PASSWORD=',
+  ]);
+  expect(example).toContain('BEAD_MQTT_SERVER_USER=\n');
+  expect(example).toContain('# BEAD_AMQP_MORE_CLIENTS=\n');
+  expect(readFileSync(join(folder, '.gitattributes'), 'utf8')).toContain('broker/*.sh text eol=lf');
+  expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toContain('.env');
+
+  for (const script of ['broker/mosquitto-start.sh', 'broker/rabbitmq-start.sh']) {
+    expect(readFileSync(join(folder, script), 'utf8'), script).not.toContain('\r');
+  }
+});
+
+test("the broker scripts grant what the tools' brokers grant", async () => {
+  const tools = new URL('../../../../tools/', import.meta.url);
+  const mqtt = (await import(new URL('mqtt-broker.mjs', tools).href)) as {
+    readonly IMAGE: string;
+    readonly aclOf: (broker: unknown) => string;
+  };
+  const amqp = (await import(new URL('amqp-broker.mjs', tools).href)) as {
+    readonly IMAGE: string;
+    readonly grantsOf: (broker: unknown) => readonly {
+      readonly user: string;
+      readonly configure: string;
+      readonly write: string;
+      readonly read: string;
+      readonly topic?: { readonly write: string; readonly read: string };
+    }[];
+  };
+  const { BROKER_IMAGES, MOSQUITTO_START, RABBITMQ_START } = await import('../broker.ts');
+
+  // * each image by the digest the tools pin
+  expect(BROKER_IMAGES).toEqual({ mqtt: mqtt.IMAGE, amqp: amqp.IMAGE });
+
+  // * Mosquitto's four pattern lines, byte for byte, as printf writes them
+  const printed = /printf '(pattern [^']+)'/u.exec(MOSQUITTO_START)?.[1] ?? '';
+
+  expect(printed.replaceAll('%%', '%').split('\\n').filter(Boolean)).toEqual(
+    mqtt
+      .aclOf({ users: [] })
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('pattern ');
+      })
+  );
+
+  // * a server user reads each name, a client user writes each name, as the interop's do
+  expect(MOSQUITTO_START).toContain("printf 'topic read bead/s/%s\\n'");
+  expect(MOSQUITTO_START).toContain("printf 'topic write bead/s/%s\\n'");
+
+  // * RabbitMQ's patterns: grantsOf's for a server user and a client user, each dot written [.],
+  // each list the script builds in its place
+  const formOf = (pattern: string, user: string): string => {
+    return pattern
+      .replaceAll('$', '\\$')
+      .replace(/bead\\\.i\\\.[\w-]+(?:\|bead\\\.i\\\.[\w-]+)+/u, () => {
+        return '$inboxes';
+      })
+      .replace(/bead\\\.s\\\.[\w-]+(?:\|bead\\\.s\\\.[\w-]+)*/u, () => {
+        return '$queues';
+      })
+      .replaceAll(`bead\\.i\\.${user}`, () => {
+        return 'bead\\.i\\.$user';
+      })
+      .replaceAll('\\.', '[.]');
+  };
+  const grants = amqp.grantsOf({
+    exchange: 'bead',
+    users: [],
+    names: [],
+    maximumMessageSize: 4096,
+  });
+
+  for (const user of ['ts-server', 'ts-client']) {
+    const grant = grants.find((each) => {
+      return each.user === user;
+    });
+
+    for (const pattern of [
+      grant?.configure,
+      grant?.write,
+      grant?.read,
+      grant?.topic?.write,
+      grant?.topic?.read,
+    ]) {
+      expect(RABBITMQ_START, `${user}: ${String(pattern)}`).toContain(
+        formOf(pattern ?? 'none', user)
+      );
+    }
+  }
+});
+
+// ── A second init ─────────────────────────────────────────────────────────────
+
+test("a second init adds a choice's files alone, to beadc.yaml and .env, and gives in BEADC-TODO.md each line it adds to a file the first wrote", () => {
+  needsProtoc();
+
+  const folder = folderOf();
+
+  expect(
+    beadc(['init', 'demo', '--language', 'typescript', '--server', 'websocket'], folder).status
+  ).toBe(0);
+  writeFileSync(join(folder, 'src', 'main.ts'), '// main, as its team wrote it\n');
+
+  const before = filesOf(folder);
+  const added = beadc(
+    ['init', 'demo', '--language', 'typescript', '--server', 'mqtt', '--gateway'],
+    folder
+  );
+
+  expect(added.stderr).toBe('');
+  expect(added.status).toBe(0);
+
+  const after = filesOf(folder);
+
+  // * main and the manifest are the project's now: no second init writes over them
+  expect(after.get('src/main.ts')).toBe('// main, as its team wrote it\n');
+  expect(after.get('package.json')).toBe(before.get('package.json'));
+
+  // * its choices' own files, written: the broker's, its passwords, the gateway's route table
+  for (const path of [
+    'compose.yaml',
+    'broker/mosquitto-start.sh',
+    '.env',
+    '.env.example',
+    'gen/bead_http.ts',
+  ]) {
+    expect(before.has(path), path).toBe(false);
+    expect(after.has(path), path).toBe(true);
+  }
+
+  // * beadc.yaml holds both, every line it held kept
+  const record = after.get('beadc.yaml') ?? '';
+
+  expect(record).toContain('        webSocket: { kind: websocket }');
+  expect(record).toContain('        mqtt: { kind: mqtt }');
+  expect(record).toContain('    gateway: {}');
+
+  for (const line of (before.get('beadc.yaml') ?? '').split('\n')) {
+    expect(record, line).toContain(line);
+  }
+
+  // * BEADC-TODO.md gives what the choices add to main and to the manifest
+  const todo = after.get('BEADC-TODO.md') ?? '';
+
+  expect(todo).toContain('## What this init adds to the files the first one wrote');
+  expect(todo).toContain('`src/main.ts`:');
+  expect(todo).toContain("      mqtt: { name: env['BEAD_MQTT_NAME'] ?? 'demo' },");
+  expect(todo).toContain('`package.json`:');
+  expect(todo).toContain('"mqtt": "^5.16.1"');
+
+  // * the same choices again: nothing to add
+  expect(
+    beadc(
+      ['init', 'demo', '--language', 'typescript', '--server', 'websocket,mqtt', '--gateway'],
+      folder
+    )
+  ).toEqual({ status: 0, stdout: 'nothing to add\n', stderr: '' });
+});
+
+test('a second init that names no --procedure keeps the selectors it held, and one that names more adds them', () => {
+  needsProtoc();
+
+  const folder = helloService('selected');
+  const contract = ['--contract', 'contract'];
+
+  expect(
+    beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--server',
+        'websocket',
+        '--procedure',
+        'Hello/sayHello',
+        ...contract,
+      ],
+      folder
+    ).status
+  ).toBe(0);
+
+  // * a transport added, no --procedure: the selector held stays
+  expect(
+    beadc(['init', 'hello', '--language', 'typescript', '--server', 'http', ...contract], folder)
+      .status
+  ).toBe(0);
+
+  const held = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+  expect(held).toContain('      procedures: { include: [Hello/sayHello] } # --procedure');
+  expect(held).toContain('        http: { kind: http }');
+
+  // * one more selector: both held
+  expect(
+    beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--server',
+        'http',
+        '--procedure',
+        'Hello/countDown',
+        ...contract,
+      ],
+      folder
+    ).status
+  ).toBe(0);
+  expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toContain(
+    '      procedures: { include: [Hello/sayHello, Hello/countDown] } # --procedure'
+  );
+});
+
+test('a second init keeps a key renamed by hand and a selection init does not write, adding a kind its side lacks', () => {
+  needsProtoc();
+
+  const folder = helloService('hand');
+  const contract = ['--contract', 'contract'];
+
+  expect(
+    beadc(
+      ['init', 'hello', '--language', 'typescript', '--server', 'websocket', ...contract],
+      folder
+    ).status
+  ).toBe(0);
+
+  // * its team renames the key and selects by exclude
+  const path = join(folder, 'beadc.yaml');
+
+  writeFileSync(
+    path,
+    readFileSync(path, 'utf8')
+      .replace('        webSocket: { kind: websocket }', '        socket: { kind: websocket }')
+      .replace('    server:\n', '    server:\n      procedures: { exclude: [Hello/countDown] }\n')
+  );
+
+  const added = beadc(
+    [
+      'init',
+      'hello',
+      '--language',
+      'typescript',
+      '--server',
+      'websocket,http',
+      '--procedure',
+      'Hello/sayHello',
+      ...contract,
+    ],
+    folder
+  );
+
+  expect(added.stderr).toBe('');
+  expect(added.status).toBe(0);
+
+  const record = readFileSync(path, 'utf8');
+
+  expect(record).toContain('        socket: { kind: websocket }');
+  expect(record).toContain('        http: { kind: http }');
+  expect(record).not.toContain('webSocket:');
+  expect(record).toContain('      procedures: { exclude: [Hello/countDown] }');
 });

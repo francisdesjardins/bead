@@ -4,13 +4,22 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
+  answeredIn,
   answersOf,
   argumentsOf,
+  connectOf,
   COOLED_DAYS,
   cooledOf,
+  envOf,
   flagsOf,
+  linksOf,
   listeningOf,
+  listensOf,
   lockedCommitOf,
+  moreLinesOf,
+  moreOf,
+  pairsOf,
+  planOf,
   reportsIn,
   reportsOf,
   ROOT,
@@ -31,6 +40,14 @@ const INPUT = readInput();
 const rowOf = (number) => {
   return INPUT.rows[number - 1];
 };
+
+// every row, as a run selects them
+const SELECTED = INPUT.rows.map((row, index) => {
+  return { number: index + 1, row };
+});
+
+// the rows as they stood before steps 5 and 6 landed
+const STEP_4 = { ...INPUT, landed: 4 };
 
 // a lock as Cargo writes one, the workspace's own crate beside the git one, in `eol`
 const lockOf = (eol) => {
@@ -103,9 +120,15 @@ describe('the rows', () => {
   });
 
   test('runs the rows landed by default, the rows asked otherwise, in order, each once', () => {
-    assert.deepEqual(selectedOf(INPUT, []), [1, 2, 3]);
-    assert.deepEqual(selectedOf(INPUT, [3, 1, 1]), [1, 3]);
+    assert.deepEqual(selectedOf(STEP_4, []), [1, 2, 3]);
+    assert.deepEqual(selectedOf(STEP_4, [3, 1, 1]), [1, 3]);
     assert.deepEqual(selectedOf({ ...INPUT, landed: 5 }, []), [1, 2, 3, 5, 9, 12, 13]);
+    assert.deepEqual(
+      selectedOf(INPUT, []),
+      INPUT.rows.map((_, index) => {
+        return index + 1;
+      })
+    );
   });
 
   test('refuses a row unknown, and a row whose step has not landed', () => {
@@ -113,7 +136,7 @@ describe('the rows', () => {
       return selectedOf(INPUT, [14]);
     }, /tools\/init-rows\.json holds no row 14/u);
     assert.throws(() => {
-      return selectedOf(INPUT, [1, 12]);
+      return selectedOf(STEP_4, [1, 12]);
     }, /row 12 lands at step 5; the rows landed are step 4's and those before/u);
   });
 
@@ -165,11 +188,14 @@ describe('the rows', () => {
 
 describe('what a run shows', () => {
   test('on A, Echo answers the text bead its client sends, the whole line, and a failure is no answer', () => {
-    const answers = answersOf(rowOf(1));
+    const answers = answersOf(rowOf(1), rowOf(1));
 
     assert.ok(showsAll('webSocket listens at 127.0.0.1:8411\necho: bead\n', answers));
     assert.ok(
-      showsAll('webSocket listens at 127.0.0.1:8411\r\necho: bead\r\n', answersOf(rowOf(2)))
+      showsAll(
+        'webSocket listens at 127.0.0.1:8411\r\necho: bead\r\n',
+        answersOf(rowOf(2), rowOf(6))
+      )
     );
     assert.ok(!showsAll('echo: \n', answers));
     assert.ok(!showsAll('echo: beads\n', answers));
@@ -185,9 +211,9 @@ describe('what a run shows', () => {
       '',
     ].join('\n');
 
-    assert.ok(showsAll(answered, answersOf(rowOf(11))));
-    assert.ok(!showsAll(answered.split('\n')[0], answersOf(rowOf(11))));
-    assert.ok(showsAll(answered.split('\n')[0], answersOf(rowOf(7))));
+    assert.ok(showsAll(answered, answersOf(rowOf(11), rowOf(11))));
+    assert.ok(!showsAll(answered.split('\n')[0], answersOf(rowOf(11), rowOf(11))));
+    assert.ok(showsAll(answered.split('\n')[0], answersOf(rowOf(7), rowOf(4))));
     assert.equal(
       reportsIn(
         'type=WS;ip=127.0.0.1;port=50262;ordinal=1: TODO: answer sayHello\r\nother\r\ntype=WS;ip=127.0.0.1;port=50263;ordinal=2: TODO: answer sayHello\r\n',
@@ -197,9 +223,42 @@ describe('what a run shows', () => {
     );
   });
 
+  test('a server of a subset answers countDown as a procedure it does not take (spec 9.11)', () => {
+    const answered = [
+      'sayHello: server protocol failure 64 PROCEDURE_FAILED',
+      'countDown: server protocol failure 16 PROCEDURE_UNKNOWN: no procedure 3 in service 1',
+      '',
+    ].join('\n');
+
+    assert.ok(showsAll(answered, answersOf(rowOf(11), rowOf(4))));
+    assert.ok(!showsAll(answered, answersOf(rowOf(11), rowOf(11))));
+  });
+
+  test('a client answers once for each transport it calls over, so a helper’s answer stands in for none', () => {
+    assert.ok(answeredIn('echo: bead\r\necho: bead\r\n', rowOf(8), rowOf(6)));
+    assert.ok(!answeredIn('echo: bead\r\necho: request timed out\r\n', rowOf(8), rowOf(6)));
+    assert.ok(
+      answeredIn(
+        'sayHello: x PROCEDURE_FAILED\nsayHello: y PROCEDURE_FAILED\naskName: z\n',
+        rowOf(7),
+        rowOf(4)
+      )
+    );
+    assert.ok(!answeredIn('sayHello: x PROCEDURE_FAILED\n', rowOf(7), rowOf(4)));
+  });
+
   test('a server listens once its line names its key', () => {
     assert.ok(listeningOf('websocket').test('webSocket listens at 127.0.0.1:8411'));
     assert.ok(!listeningOf('websocket').test('http listens at 127.0.0.1:8412'));
+  });
+
+  test('a process serves once each transport that listens and its gateway print their lines', () => {
+    assert.deepEqual(listensOf(rowOf(4)).map(String), [
+      String(/^http listens at /u),
+      String(/^gateway listens at /u),
+    ]);
+    assert.deepEqual(listensOf(rowOf(8)).map(String), [String(/^http listens at /u)]);
+    assert.deepEqual(listensOf(rowOf(7)), []);
   });
 
   test('each process takes its ports by the variables init names, on the loopback', () => {
@@ -221,8 +280,134 @@ describe('what a run shows', () => {
     }, /no server port for the websocket client/u);
   });
 
+  test('a broker kind takes no port, and a gateway takes its own', () => {
+    assert.deepEqual(
+      variablesOf(rowOf(4), { listen: { http: 41004 }, connect: {}, gateway: 41005 }),
+      {
+        BEAD_HTTP_LISTEN_HOST: '127.0.0.1',
+        BEAD_HTTP_LISTEN_PORT: '41004',
+        BEAD_GATEWAY_LISTEN_HOST: '127.0.0.1',
+        BEAD_GATEWAY_LISTEN_PORT: '41005',
+      }
+    );
+    assert.deepEqual(variablesOf(rowOf(10), { listen: {}, connect: {} }), {});
+    assert.throws(() => {
+      return variablesOf(rowOf(4), { listen: { http: 41004 }, connect: {} });
+    }, /no port for the gateway/u);
+  });
+
   test('a server stopped by SIGTERM has 15 s to exit', () => {
     assert.equal(STOP_MS, 15_000);
+  });
+});
+
+// ── A run ─────────────────────────────────────────────────────────────────────
+
+describe('a run', () => {
+  test('pairs each row that serves with each client of its contract that shares a transport', () => {
+    assert.deepEqual(
+      pairsOf(SELECTED).filter(({ server }) => {
+        return server === 4 || server === 11;
+      }),
+      [
+        { client: 5, server: 4 },
+        { client: 7, server: 4 },
+        { client: 11, server: 4 },
+        { client: 5, server: 11 },
+        { client: 7, server: 11 },
+        { client: 11, server: 11 },
+      ]
+    );
+  });
+
+  test('a client alone takes each transport its server lacks from the first other row that serves it', () => {
+    const plan = planOf(SELECTED, { client: 7, server: 4 });
+
+    assert.deepEqual(plan.helpers, { websocket: 11 });
+    assert.deepEqual(plan.order, [4, 11, 7]);
+    assert.deepEqual(plan.hosts, { mqtt: 4, amqp: 4 });
+    assert.deepEqual(plan.guests, [
+      { host: 4, kind: 'mqtt', side: 'client', number: 7 },
+      { host: 4, kind: 'amqp', side: 'server', number: 11 },
+      { host: 4, kind: 'amqp', side: 'client', number: 11 },
+    ]);
+    assert.deepEqual(planOf(SELECTED, { client: 7, server: 11 }).hosts, { mqtt: 4, amqp: 11 });
+  });
+
+  test('a row of both sides serves itself each transport its server lacks', () => {
+    const plan = planOf(SELECTED, { client: 11, server: 9 });
+
+    assert.deepEqual(plan.helpers, { websocket: 11, amqp: 11 });
+    assert.deepEqual(plan.order, [9, 11]);
+    assert.deepEqual(plan.hosts, { amqp: 11 });
+    assert.deepEqual(plan.guests, []);
+    assert.deepEqual(planOf(SELECTED, { client: 8, server: 8 }).order, [8]);
+  });
+
+  test('refuses a run whose client calls over a transport no row run serves', () => {
+    const selected = SELECTED.filter(({ number }) => {
+      return number === 4 || number === 7;
+    });
+
+    assert.throws(() => {
+      return planOf(selected, { client: 7, server: 4 });
+    }, /row 7's client calls over websocket, which no row run serves on contract B/u);
+  });
+
+  test('the client connects to its server where it serves, and to the helper elsewhere', () => {
+    const plan = planOf(SELECTED, { client: 11, server: 4 });
+    const listen = { 4: { http: 41004 }, 11: { websocket: 41011, http: 41012 } };
+
+    assert.deepEqual(connectOf(plan, 11, listen), { websocket: 41011, http: 41004 });
+    assert.deepEqual(connectOf(plan, 4, listen), {});
+    assert.deepEqual(
+      connectOf(planOf(SELECTED, { client: 11, server: 11 }), 11, listen),
+      listen[11]
+    );
+  });
+
+  test('each process links as its own user where another row runs the broker, by the server’s name', () => {
+    const plan = planOf(SELECTED, { client: 7, server: 4 });
+
+    assert.deepEqual(linksOf(plan, 4), { BEAD_MQTT_NAME: 'hello', BEAD_AMQP_NAME: 'hello' });
+    assert.deepEqual(linksOf(plan, 11), {
+      BEAD_AMQP_NAME: 'hello',
+      BEAD_AMQP_SERVER_USER: 'r11-server',
+      BEAD_AMQP_CLIENT_USER: 'r11-client',
+    });
+    assert.deepEqual(linksOf(plan, 7), {
+      BEAD_MQTT_NAME: 'hello',
+      BEAD_MQTT_CLIENT_USER: 'r7-client',
+    });
+  });
+
+  test('a host’s .env grants each guest of every run once, by the password the guest’s .env holds', () => {
+    const plans = [
+      planOf(SELECTED, { client: 7, server: 4 }),
+      planOf(SELECTED, { client: 11, server: 4 }),
+    ];
+    const more = moreOf(plans);
+    const envs = new Map([
+      [7, { BEAD_MQTT_CLIENT_PASSWORD: 'p7' }],
+      [11, { BEAD_AMQP_SERVER_PASSWORD: 's11', BEAD_AMQP_CLIENT_PASSWORD: 'c11' }],
+    ]);
+
+    assert.deepEqual([...more.keys()], [4]);
+    assert.deepEqual(moreLinesOf(more.get(4), envs), [
+      'BEAD_MQTT_MORE_CLIENTS=r7-client:p7',
+      'BEAD_AMQP_MORE_SERVERS=r11-server:s11',
+      'BEAD_AMQP_MORE_CLIENTS=r11-client:c11',
+    ]);
+    assert.throws(() => {
+      return moreLinesOf(more.get(4), new Map([[7, {}]]));
+    }, /row 7's .env holds no BEAD_MQTT_CLIENT_PASSWORD/u);
+  });
+
+  test('reads a .env as init writes it, a comment and a blank line skipped', () => {
+    assert.deepEqual(envOf('# a comment\r\nBEAD_MQTT_SERVER_PASSWORD=a-b_c\r\n\r\nBEAD_X=\n'), {
+      BEAD_MQTT_SERVER_PASSWORD: 'a-b_c',
+      BEAD_X: '',
+    });
   });
 });
 

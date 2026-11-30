@@ -14,7 +14,20 @@
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
 import { identifierOf, snakeIdentifierOf, toSnakeCase } from '../targets/rust/names.ts';
-import { clientVariablesOf, serverVariablesOf } from './environment.ts';
+import {
+  type BrokerKind,
+  isBrokerKind,
+  type IWiredTransport,
+  type TransportKind,
+} from '../model/selection.ts';
+import { brokerKindsOf } from './broker.ts';
+import {
+  brokerVariablesOf,
+  clientVariablesOf,
+  gatewayVariablesOf,
+  nameVariableOf,
+  serverVariablesOf,
+} from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { BEAD_GIT, RUST_VERSIONS } from './versions.ts';
 
@@ -51,6 +64,18 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const server = project.server ?? [];
   const client = project.client ?? [];
   const tag = `v${project.version}`;
+  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
+    return side.some((transport) => {
+      return transport.kind === kind;
+    });
+  };
+  // * each feature of bead the choices need: a transport's kind, and the gateway's
+  const features = [
+    ...(project.gateway ? ['gateway'] : []),
+    ...(holds([...server, ...client], 'http') ? ['http'] : []),
+    ...(holds([...server, ...client], 'mqtt') ? ['mqtt'] : []),
+    ...(holds([...server, ...client], 'websocket') ? ['websocket'] : []),
+  ];
   const codecOf = (binding: IBinding): string => {
     return binding.encoding === 'proto' && binding.message !== undefined
       ? `bead_protobuf::ProtoCodec<${project.rustPathOf(binding.message)}>`
@@ -128,10 +153,16 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '',
       '[dependencies]',
       "# Bead's crates, by the git tag of the release beadc init wrote this project from",
-      `bead = { package = "francisdesjardins-bead", git = "${BEAD_GIT}", tag = "${tag}", features = ["websocket"] }`,
+      `bead = { package = "francisdesjardins-bead", git = "${BEAD_GIT}", tag = "${tag}", features = [${features
+        .map((feature) => {
+          return `"${feature}"`;
+        })
+        .join(', ')}] }`,
       ...(project.proto
         ? [
-            `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
+            project.gateway
+              ? `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}", features = ["transcoding"] }`
+              : `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "${BEAD_GIT}", tag = "${tag}" }`,
             `buffa = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std"] }`,
             `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
           ]
@@ -484,6 +515,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
   // * main: every decision read from the environment, a loopback default for each
   const first = project.services[0];
+  const sockets = server.filter((transport) => {
+    return !isBrokerKind(transport.kind);
+  });
+  const brokers = brokerKindsOf(project);
+  const listening = sockets.length > 0 || project.gateway;
+  const every = [...server, ...client];
   const wiringUses = [
     'Wiring',
     'WiringOptions',
@@ -492,8 +529,33 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
     ...project.services.map((service) => {
       return `Wiring${service.name}Service`;
     }),
-    ...(server.length > 0 ? ['WiringServerTransports', 'WiringWebSocketServer'] : []),
-    ...(client.length > 0 ? ['WiringClientTransports', 'WiringWebSocketClient'] : []),
+    ...(server.length > 0 ? ['WiringServerTransports'] : []),
+    ...(holds(server, 'websocket') ? ['WiringWebSocketServer'] : []),
+    ...(holds(server, 'http') ? ['WiringHttpServer'] : []),
+    ...(server.some((transport) => {
+      return isBrokerKind(transport.kind);
+    })
+      ? ['WiringBrokerName']
+      : []),
+    ...(client.length > 0 ? ['WiringClientTransports'] : []),
+    ...(holds(client, 'websocket') ? ['WiringWebSocketClient'] : []),
+    ...(holds(client, 'http') ? ['WiringHttpClient'] : []),
+    ...(client.some((transport) => {
+      return isBrokerKind(transport.kind);
+    })
+      ? ['WiringBrokerClient']
+      : []),
+    ...(brokers.length > 0 ? ['WiringBrokers'] : []),
+    ...brokers.flatMap((kind) => {
+      const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
+
+      return [
+        `Wiring${type}`,
+        ...(holds(server, kind) ? [`Wiring${type}Server`] : []),
+        ...(holds(client, kind) ? [`Wiring${type}Client`] : []),
+      ];
+    }),
+    ...(project.gateway ? ['WiringGateway'] : []),
   ].sort();
   const clientOptions = project.services.filter((service) => {
     return service.calling;
@@ -509,18 +571,30 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       );
     });
   const beadUses = [
-    ...(server.length > 0
-      ? [
-          'ConnectionHandle',
-          'RouterError',
-          'TransportServerStartOptions',
-          'WebSocketTransportServerOptions',
-        ]
-      : []),
-    ...(client.length > 0
+    ...(server.length > 0 ? ['ConnectionHandle', 'RouterError'] : []),
+    ...(sockets.length > 0 ? ['TransportServerStartOptions'] : []),
+    ...(holds(server, 'websocket') ? ['WebSocketTransportServerOptions'] : []),
+    ...(holds(server, 'http') ? ['HttpTransportServerOptions'] : []),
+    ...(holds(client, 'websocket')
       ? ['WebSocketClientOptions', 'WebSocketTransportClientConnectOptions']
       : []),
-  ];
+    ...(holds(client, 'http') ? ['HttpClientOptions', 'HttpTransportClientConnectOptions'] : []),
+    ...(brokers.length > 0 ? ['BrokerParticipantOptions'] : []),
+    ...(client.some((transport) => {
+      return isBrokerKind(transport.kind);
+    })
+      ? ['BrokerTransportClientConnectOptions', 'BrokerTransportClientOptions', 'ClientOptions']
+      : []),
+    ...(holds(every, 'mqtt') ? ['MqttBrokerAdapterOptions'] : []),
+    ...(project.gateway ? ['HttpGatewayStartOptions'] : []),
+  ].sort();
+  // a broker kind's side, its adapter's options made by main's `adapter_of`
+  const adapterOf = (kind: BrokerKind, side: 'server' | 'client'): string => {
+    const variables = brokerVariablesOf(kind, project.name);
+    const { user, password } = variables[side];
+
+    return `adapter_of("${variables.broker.name}", "${String(variables.broker.fallback)}", Link { user: ("${user.name}", "${String(user.fallback)}"), password: "${password.name}" })?`;
+  };
 
   files.set(
     'src/main.rs',
@@ -537,8 +611,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       'use std::process::ExitCode;',
       ...(usesArc ? ['use std::sync::Arc;'] : []),
       '',
-      `use bead::{${beadUses.join(', ')}};`,
-      '',
+      ...(beadUses.length === 0 ? [] : [`use bead::{${beadUses.join(', ')}};`, '']),
       `use generated::bead_wiring::{${wiringUses.join(', ')}};`,
       ...(clientOptions.length === 0 || first === undefined
         ? []
@@ -562,17 +635,71 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '    std::env::var(name).unwrap_or_else(|_| fallback.to_owned())',
       '}',
       '',
-      '// a port of the environment, or its default',
-      'fn port_of(name: &str, fallback: u16) -> Result<u16, String> {',
-      '    match std::env::var(name) {',
-      '        Ok(given) => match given.parse::<u16>() {',
-      '            Ok(port) if port > 0 => Ok(port),',
-      '            _ => Err(format!("{name} is a port, from 1 to 65535")),',
-      '        },',
-      '        Err(_) => Ok(fallback),',
-      '    }',
-      '}',
-      '',
+      ...(sockets.length > 0 ||
+      project.gateway ||
+      holds(client, 'websocket') ||
+      holds(client, 'http')
+        ? [
+            '// a port of the environment, or its default',
+            'fn port_of(name: &str, fallback: u16) -> Result<u16, String> {',
+            '    match std::env::var(name) {',
+            '        Ok(given) => match given.parse::<u16>() {',
+            '            Ok(port) if port > 0 => Ok(port),',
+            '            _ => Err(format!("{name} is a port, from 1 to 65535")),',
+            '        },',
+            '        Err(_) => Ok(fallback),',
+            '    }',
+            '}',
+            '',
+          ]
+        : []),
+      ...(sockets.length > 0
+        ? [
+            '// where a server transport listens, of the environment',
+            'fn start_of(host: &str, port: (&str, u16)) -> Result<TransportServerStartOptions, String> {',
+            '    let mut start = TransportServerStartOptions::default();',
+            '',
+            '    start.address = Some(text_of(host, "127.0.0.1"));',
+            '    start.port = Some(port_of(port.0, port.1)?);',
+            '',
+            '    Ok(start)',
+            '}',
+            '',
+          ]
+        : []),
+      ...(brokers.length > 0
+        ? [
+            '// a password has no default: main refuses to start without it, naming the variable',
+            'fn secret_of(name: &str) -> Result<String, String> {',
+            '    match std::env::var(name) {',
+            '        Ok(given) if !given.is_empty() => Ok(given),',
+            '        _ => Err(format!("{name} is not set: the broker\'s password, which .env holds")),',
+            '    }',
+            '}',
+            '',
+            "// a broker link's user and its password, by the variables that name them",
+            'struct Link {',
+            "    user: (&'static str, &'static str),",
+            "    password: &'static str,",
+            '}',
+            '',
+          ]
+        : []),
+      ...brokers.flatMap((kind) => {
+        const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
+
+        return [
+          `// a link's adapter to its ${kind} broker, of the environment`,
+          `fn adapter_of(broker: &str, fallback: &str, link: Link) -> Result<${type}BrokerAdapterOptions, String> {`,
+          `    let mut adapter = ${type}BrokerAdapterOptions::new(text_of(broker, fallback), text_of(link.user.0, link.user.1));`,
+          '',
+          '    adapter.password = Some(secret_of(link.password)?);',
+          '',
+          '    Ok(adapter)',
+          '}',
+          '',
+        ];
+      }),
       ...(server.length > 0
         ? [
             '// until SIGINT, or SIGTERM where the platform sends one',
@@ -601,18 +728,15 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           ]
         : []),
       'async fn run() -> Result<(), String> {',
-      ...server.flatMap((transport) => {
-        const { host, port } = serverVariablesOf(transport.key, transport.kind);
-        const key = toSnakeCase(transport.key);
-
-        return [
-          `    let mut ${key}_start = TransportServerStartOptions::default();`,
-          '',
-          `    ${key}_start.address = Some(text_of("${host.name}", "${host.fallback}"));`,
-          `    ${key}_start.port = Some(port_of("${port.name}", ${port.fallback})?);`,
-          '',
-        ];
-      }),
+      ...(project.gateway
+        ? [
+            '    let mut gateway_start = HttpGatewayStartOptions::default();',
+            '',
+            `    gateway_start.address = Some(text_of("${gatewayVariablesOf().host.name}", "${String(gatewayVariablesOf().host.fallback)}"));`,
+            `    gateway_start.port = Some(port_of("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)})?);`,
+            '',
+          ]
+        : []),
       '    let services = WiringServices {',
       ...project.services.flatMap((service) => {
         const field = snakeIdentifierOf(service.name);
@@ -651,10 +775,28 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       ...(server.length > 0
         ? [
             '        server: WiringServerTransports {',
-            ...server.map((transport) => {
-              const key = toSnakeCase(transport.key);
+            ...server.flatMap((transport) => {
+              const field = snakeIdentifierOf(transport.key);
 
-              return `            ${snakeIdentifierOf(transport.key)}: WiringWebSocketServer { transport: WebSocketTransportServerOptions::default(), start: ${key}_start },`;
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `            ${field}: WiringBrokerName { name: text_of("${named.name}", "${String(named.fallback)}") },`,
+                ];
+              }
+
+              const { host, port } = serverVariablesOf(transport.key, transport.kind);
+              const http = transport.kind === 'http';
+
+              return [
+                `            ${field}: Wiring${http ? 'Http' : 'WebSocket'}Server {`,
+                http
+                  ? '                transport: HttpTransportServerOptions::default(),'
+                  : '                transport: WebSocketTransportServerOptions::default(),',
+                `                start: start_of("${host.name}", ("${port.name}", ${String(port.fallback)}))?,`,
+                '            },',
+              ];
             }),
             '        },',
           ]
@@ -663,17 +805,68 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? [
             '        client: WiringClientTransports {',
             ...client.flatMap((transport) => {
+              const field = snakeIdentifierOf(transport.key);
+
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `            ${field}: WiringBrokerClient {`,
+                  '                client: ClientOptions::default(),',
+                  '                transport: BrokerTransportClientOptions::default(),',
+                  `                connect: BrokerTransportClientConnectOptions::new(text_of("${named.name}", "${String(named.fallback)}")),`,
+                  '            },',
+                ];
+              }
+
               const { host, port } = clientVariablesOf(transport.key, transport.kind);
+              const http = transport.kind === 'http';
 
               return [
-                `            ${snakeIdentifierOf(transport.key)}: WiringWebSocketClient {`,
-                '                client: WebSocketClientOptions::default(),',
-                `                connect: WebSocketTransportClientConnectOptions::new(text_of("${host.name}", "${host.fallback}"), port_of("${port.name}", ${port.fallback})?),`,
+                `            ${field}: Wiring${http ? 'Http' : 'WebSocket'}Client {`,
+                http
+                  ? '                client: HttpClientOptions::default(),'
+                  : '                client: WebSocketClientOptions::default(),',
+                `                connect: ${http ? 'Http' : 'WebSocket'}TransportClientConnectOptions::new(text_of("${host.name}", "${String(host.fallback)}"), port_of("${port.name}", ${String(port.fallback)})?),`,
                 '            },',
               ];
             }),
             '        },',
           ]
+        : []),
+      ...(brokers.length > 0
+        ? [
+            '        brokers: WiringBrokers {',
+            ...brokers.flatMap((kind) => {
+              const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
+
+              return [
+                `            ${kind}: Wiring${type} {`,
+                ...(holds(server, kind)
+                  ? [
+                      `                server: Wiring${type}Server {`,
+                      `                    adapter: ${adapterOf(kind, 'server')},`,
+                      '                    participant: BrokerParticipantOptions::default(),',
+                      '                    transport: None,',
+                      '                },',
+                    ]
+                  : []),
+                ...(holds(client, kind)
+                  ? [
+                      `                client: Wiring${type}Client {`,
+                      `                    adapter: ${adapterOf(kind, 'client')},`,
+                      '                    participant: BrokerParticipantOptions::default(),',
+                      '                },',
+                    ]
+                  : []),
+                '            },',
+              ];
+            }),
+            '        },',
+          ]
+        : []),
+      ...(project.gateway
+        ? ['        gateway: WiringGateway { gateway: None, start: gateway_start },']
         : []),
       '    };',
       '    let wiring = Wiring::new(&WiringOptions::new(services, transports)).map_err(|error| error.to_string())?;',
@@ -681,14 +874,28 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       ...(server.length > 0
         ? [
             '    wiring.server().router().on_error(Arc::new(report));',
+            ...(project.gateway
+              ? [
+                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {error}")));',
+                ]
+              : []),
             '',
+          ]
+        : []),
+      ...(listening
+        ? [
             '    let addresses = wiring.start().await.map_err(|error| error.to_string())?;',
             '',
-            ...server.map((transport) => {
+            ...sockets.map((transport) => {
               const key = snakeIdentifierOf(transport.key);
 
               return `    println!("${transport.key} listens at {}:{}", addresses.server.${key}.address, addresses.server.${key}.port);`;
             }),
+            ...(project.gateway
+              ? [
+                  '    println!("gateway listens at {}:{}", addresses.gateway.address, addresses.gateway.port);',
+                ]
+              : []),
           ]
         : ['    wiring.start().await.map_err(|error| error.to_string())?;']),
       ...client.flatMap((transport) => {

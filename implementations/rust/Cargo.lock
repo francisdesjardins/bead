@@ -598,6 +598,7 @@ dependencies = [
  "francisdesjardins-bead-protobuf",
  "francisdesjardins-bead-protobuf-build",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
