@@ -701,6 +701,25 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             '',
           ]
         : []),
+      ...(server.length > 0
+        ? [
+            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+            '// among them',
+            'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
+            '',
+            'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
+            '{',
+            '    context.Cancel = true;',
+            '    stopping.TrySetResult();',
+            '});',
+            'using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, (context) =>',
+            '{',
+            '    context.Cancel = true;',
+            '    stopping.TrySetResult();',
+            '});',
+            '',
+          ]
+        : []),
       ...(listening
         ? [
             'var addresses = await wiring.Start();',
@@ -720,26 +739,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${service.name});`;
         });
       }),
-      ...(server.length > 0
-        ? [
-            '',
-            '// * served until SIGINT or SIGTERM, then stopped',
-            'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
-            '',
-            'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
-            '{',
-            '    context.Cancel = true;',
-            '    stopping.TrySetResult();',
-            '});',
-            'using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, (context) =>',
-            '{',
-            '    context.Cancel = true;',
-            '    stopping.TrySetResult();',
-            '});',
-            '',
-            'await stopping.Task;',
-          ]
-        : []),
+      ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),
       '',
       '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
       '',

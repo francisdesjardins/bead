@@ -681,6 +681,21 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             '',
           ]
         : []),
+      ...(server.length > 0
+        ? [
+            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+            '// among them',
+            'const stopping = new Promise<void>((resolve) => {',
+            "  process.once('SIGINT', () => {",
+            '    resolve();',
+            '  });',
+            "  process.once('SIGTERM', () => {",
+            '    resolve();',
+            '  });',
+            '});',
+            '',
+          ]
+        : []),
       ...(listening
         ? [
             'const addresses = await wiring.start();',
@@ -700,20 +715,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
         });
       }),
-      ...(server.length > 0
-        ? [
-            '',
-            '// * served until SIGINT or SIGTERM, then stopped',
-            'await new Promise<void>((resolve) => {',
-            "  process.once('SIGINT', () => {",
-            '    resolve();',
-            '  });',
-            "  process.once('SIGTERM', () => {",
-            '    resolve();',
-            '  });',
-            '});',
-          ]
-        : []),
+      ...(server.length > 0 ? ['', 'await stopping;'] : []),
       'await wiring.stop();',
       '',
     ].join('\n')
