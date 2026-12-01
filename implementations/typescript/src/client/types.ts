@@ -38,8 +38,10 @@ export interface IClient<Transport extends IClientTransportLike = IClientTranspo
   /**
    * What `await using` calls: a reconnection under way is aborted, so none reopens a connection
    * nothing owns; then the layers come apart in the reverse of the order they were built in — the
-   * router stops listening to the transport, rejecting what still waits for an answer, then the
-   * transport closes.
+   * router stops listening to the transport, rejecting what still waits for an answer, and once its
+   * own dispose ran, behind a call made before it (spec 9.1), the transport's dispose closes it. It
+   * rejects with what the transport's dispose failed with, its router disposed all the same; a
+   * second settles with the first.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -105,5 +107,11 @@ export interface IClientTransportLike extends IRouterClientTransportLike {
   connect(options?: unknown): Promise<void>;
   disconnect(options?: unknown): Promise<void>;
   reconnect(options?: { signal?: AbortSignal | undefined }): Promise<void>;
+  /**
+   * Ends it for good: a reconnection under way is cancelled, as its signal's abort does; an open
+   * connection is closed cleanly, as its disconnect does, then what it holds is let go, a connect
+   * under way failing. A connect or a reconnect after it is a {@link ProgrammerError}, its state
+   * kept; a later dispose settles with the first (spec 15.15).
+   */
   [Symbol.asyncDispose](): Promise<void>;
 }

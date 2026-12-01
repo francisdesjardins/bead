@@ -751,7 +751,7 @@ struct Faked {
 
 impl Drop for Faked {
     fn drop(&mut self) {
-        self.client.dispose();
+        self.client.inner.drop_all();
     }
 }
 

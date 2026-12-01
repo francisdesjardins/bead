@@ -157,6 +157,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway let an idle pooled socket go after 4 s, as the other sides do, under every server's
   bound at its default; a `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells,
   as Kestrel and hyper send none.
+- A client transport's dispose is final on every side. It cancels a reconnection under way, and a
+  connect or a reconnect after it is refused, `the transport client is disposed`. A later dispose
+  settles with the first (spec 15.15). A client's later dispose settles with its first too, and
+  gives its outcome.
+- A client's router has an awaited dispose: TypeScript's `[Symbol.asyncDispose]`, which a router a
+  client's layers build must have, and C#'s `RouterClient.DisposeAsync`.
+- The Rust side has `ClientTransport`, and `Client` owns its transport's lifetime: `disconnect`,
+  `reconnect`, and a `dispose` that closes its transport after its router and gives its failure as
+  a `RouterError`.
+  - Each transport client's `dispose` is its clean close, then the drop; `close` goes. Its
+    `disconnect`, `reconnect` and `dispose` are reached through `RouterClientTransport` and
+    `ClientTransport`.
+  - `RouterClientTransport::disconnect` takes the disconnect's options and gives its end.
+  - The Rust wiring's `stop` gives a client's failure, under the generated-code contract 10.
+- Each runtime holds the generated-code contract 10, `GENERATED_CODE_SUPPORTS_VERSION_10` and
+  `GeneratedCode.SupportsVersion10`: a client's dispose disposes its transport once its router's own
+  dispose ran. The Rust wiring names it; the TypeScript and C# wirings keep naming 9.
 
 ### Fixed
 
@@ -205,6 +222,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript and C# sides, an AMQP 1.0 adapter gives a name's first receiver no credit when
   an unsubscription met it as it attached. Its broker could send it messages before its DETACH, and
   under at most once such a message was lost.
+- A call made just before a client's dispose, or within a telling of its router, goes before its
+  transport closes (spec 9.1). TypeScript's `createClient` and C#'s `Client<TTransport>`,
+  `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
+  `the transport client is closed, not open`, or rejected as answered after a dispose though it
+  never went.
+
 ## [0.17.0] - 2026-11-24
 
 ### Added

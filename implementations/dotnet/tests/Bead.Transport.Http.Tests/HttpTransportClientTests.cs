@@ -196,6 +196,15 @@ public sealed partial class HttpTransportClientTests
         return told;
     }
 
+    // the method of each call a handler took, in order
+    private static List<HttpMethod> MethodsOf(Fetch fetch)
+    {
+        return [.. fetch.Calls.Select((call) =>
+        {
+            return call.Method;
+        })];
+    }
+
     // what it told so far
     private static string[] Told(List<string> told)
     {
@@ -2137,12 +2146,13 @@ public sealed partial class HttpTransportClientTests
         Task? disposing = null;
         var completions = 0;
 
+        // * the internal drop, which TypeScript's dispose symbol and Rust's drop reach
         (await fetch.CallOf(0)).Answer(DrawnOf(false) with
         {
             OnDisposed = () =>
             {
                 completions += 1;
-                disposing = client.DisposeAsync().AsTask();
+                disposing = client.Drop();
             },
         });
 
@@ -2158,14 +2168,15 @@ public sealed partial class HttpTransportClientTests
         Assert.Empty(told);
         Assert.Equal((HttpMethod.Delete, Token), ((await fetch.CallOf(1)).Method, fetch.Calls[1].ConnectionToken));
 
+        // a connect after it opens, and its close alone is told
         var again = client.Connect(target with { CancellationToken = Cancelled });
 
         (await fetch.CallOf(2)).Answer(DrawnOf(false));
         await again.WaitAsync(Patience, Cancelled);
         Assert.Equal(ReadyState.Open, client.ReadyState);
-        await client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true });
+        await client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
         Assert.Equal(ReadyState.Closed, client.ReadyState);
-        Assert.Equal(["close True True"], told);
+        Assert.Equal(["close True True"], Told(told));
         Assert.Equal((HttpMethod.Delete, Token), ((await fetch.CallOf(3)).Method, fetch.Calls[3].ConnectionToken));
     }
 
@@ -4081,10 +4092,9 @@ public sealed partial class HttpTransportClientTests
         }));
     }
 
-    // the WebSocket transport client's test cancels from a hook as its attempt opens; here the
-    // attempt's answer comes after its token was cancelled, a handler deaf to it handing it on
+    // spec 15.15
     [Fact]
-    public async Task Releases_a_replacement_opened_by_its_close_listener_before_dispose_completes()
+    public async Task Refuses_a_replacement_its_close_listener_asks_for_before_dispose_completes()
     {
         var fetch = new Fetch((call) =>
         {
@@ -4102,14 +4112,180 @@ public sealed partial class HttpTransportClientTests
         await faked.Client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
 
         Assert.NotNull(replacement);
-        await replacement.WaitAsync(Patience, Cancelled);
+
+        // * its dispose final: the replacement refused before anything goes
+        Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return replacement.WaitAsync(Patience, Cancelled);
+        })).Message);
         Assert.Equal(ReadyState.Closed, faked.Client.ReadyState);
         Assert.Equal(["close True False"], told);
         Assert.Empty(faked.Heard);
-        Assert.Equal([HttpMethod.Post, HttpMethod.Delete, HttpMethod.Post, HttpMethod.Delete], fetch.Calls.Select((call) =>
+        Assert.Equal([HttpMethod.Post, HttpMethod.Delete], fetch.Calls.Select((call) =>
         {
             return call.Method;
         }));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    {
+        await using var faked = await ConnectFake(NotListening);
+        var told = EndOf(faked.Client);
+
+        await faked.Client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+        // * closed cleanly: its DELETE, then its close
+        Assert.Equal(ReadyState.Closed, faked.Client.ReadyState);
+        Assert.Equal(["close True False"], Told(told));
+        Assert.Equal([HttpMethod.Post, HttpMethod.Delete], MethodsOf(faked.Fetch));
+
+        // never opened: dropped, nothing told, nothing asked
+        using var fetch = new Fetch();
+        await using var never = new HttpTransportClient(NotListening with { Handler = fetch });
+        var neverTold = EndOf(never);
+
+        await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal((ReadyState.Uninitialized, 0, 0), (never.ReadyState, Told(neverTold).Length, fetch.Count));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told()
+    {
+        var time = new FakeTimeProvider();
+        var timed = new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled };
+
+        {
+            await using var faked = await ConnectFake(NotListening with { Clock = time, Platform = time });
+            var reconnects = 0;
+
+            ((IRouterClientTransport)faked.Client).Reconnect += () =>
+            {
+                Interlocked.Increment(ref reconnects);
+            };
+            await faked.Client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            // * refused ahead of what else it would refuse: a timeout out of bounds
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return faked.Client.Connect(timed with { Timeout = TimeSpan.Zero });
+            })).Message);
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return faked.Client.Connect(timed);
+            })).Message);
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return faked.Client.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(TimeSpan.Zero), CancellationToken = Cancelled });
+            })).Message);
+
+            // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+            time.Advance(TimeSpan.FromMilliseconds(100 + 1_000 + 1));
+
+            Assert.Equal((0, ReadyState.Closed), (Volatile.Read(ref reconnects), faked.Client.ReadyState));
+            Assert.Equal([HttpMethod.Post, HttpMethod.Delete], MethodsOf(faked.Fetch));
+        }
+
+        // never connected: refused as disposed, not as never connected, uninitialized still
+        {
+            using var fetch = new Fetch();
+            await using var never = new HttpTransportClient(NotListening with { Handler = fetch, Clock = time });
+
+            await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return never.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(TimeSpan.Zero), CancellationToken = Cancelled });
+            })).Message);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return never.Connect(timed);
+            });
+            Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, fetch.Count));
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task A_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection()
+    {
+        var time = new FakeTimeProvider();
+        var isServing = false;
+
+        // * a server that draws no connection, until it draws them again
+        using var fetch = new Fetch((call) =>
+        {
+            return Volatile.Read(ref isServing) ? DrawnOf(false) : new Answer { Status = 503 };
+        });
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch, Clock = time, Platform = time });
+        var waits = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled });
+        });
+
+        var reconnecting = client.Reconnect(new TransportClientReconnectOptions
+        {
+            Delay = DelayOf(TimeSpan.FromMilliseconds(50)),
+            MaximumAttempts = 3,
+            CancellationToken = Cancelled,
+            Tap = (_, attempt) =>
+            {
+                waits.TrySetResult(attempt);
+            },
+        });
+
+        // * the dispose between two attempts, once the wait has begun; then the server draws
+        // connections again
+        Assert.Equal(1, await waits.Task.WaitAsync(Patience, Cancelled));
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        Volatile.Write(ref isServing, true);
+
+        // past the attempts left, each its delay and its connect's timeout, and 1 s
+        time.Advance(TimeSpan.FromMilliseconds(1_500));
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return reconnecting.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(TransportReconnection.Cancelled, cancelled.Message);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.Equal([HttpMethod.Post, HttpMethod.Post], MethodsOf(fetch));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task A_later_dispose_settles_with_the_first_telling_no_second_close()
+    {
+        var time = new FakeTimeProvider();
+        var fetch = new Fetch { IsDeleteHeld = true };
+        await using var faked = await ConnectFake(NotListening with { Platform = time }, fetch);
+        var told = EndOf(faked.Client);
+
+        // * the second made while the first's clean close waits on its server, its DELETE held
+        var first = faked.Client.DisposeAsync().AsTask();
+        var deleting = await fetch.CallOf(1);
+        var second = faked.Client.DisposeAsync().AsTask();
+
+        Assert.Same(first, second);
+        Assert.False(first.IsCompleted);
+        deleting.Answer(new Answer { Status = 204 });
+        await first.WaitAsync(Patience, Cancelled);
+
+        // past its close timeout, 5 s, and 1 s, on the test's clock
+        time.Advance(TimeSpan.FromSeconds(5 + 1));
+
+        Assert.Equal(["close True False"], Told(told));
+        Assert.Equal([HttpMethod.Post, HttpMethod.Delete], MethodsOf(fetch));
+
+        // a third, after both, settles with them
+        Assert.True(faked.Client.DisposeAsync().AsTask().IsCompletedSuccessfully);
+        Assert.Equal(ReadyState.Closed, faked.Client.ReadyState);
     }
 
     [Fact]

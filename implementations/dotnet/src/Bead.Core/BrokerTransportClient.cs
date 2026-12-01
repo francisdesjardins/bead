@@ -108,6 +108,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     private readonly BrokerParticipant _participant;
     private readonly long _maximumUnsentBytes;
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
     private readonly Lock _gate = new();
     private volatile ReadyState _readyState = ReadyState.Uninitialized;
     // the options of the last connect its guard let through, which a reconnection connects with
@@ -239,7 +241,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// <summary>
     /// Connects through a server's name; settles once the first ACCEPT naming its half came, its
     /// third leg sent, its participant linked first where it is not, anew once its stop settled.
-    /// Refused with an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// Refused with an <see cref="ObjectDisposedException"/> once disposed, its state kept, before
+    /// anything else (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="BrokerTransportClientConnectOptions.Timeout"/> does not take, and an <see cref="ArgumentException"/>
     /// for a name that is no token, each leaving its state as it was; with an
     /// <see cref="ObjectDisposedException"/> once its participant is disposed, its state and its
@@ -399,11 +402,18 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// once, in a wait or once its attempt under way failed, no wait told after it, an
     /// <see cref="OperationCanceledException"/> as any cancel, an <see cref="IOException"/> naming
     /// the stop inside (spec 15.15, 15.21); one called once that stop settled links its participant
-    /// anew.
+    /// anew. Refused with an <see cref="ObjectDisposedException"/> once this client is disposed,
+    /// before anything else, no reconnect raised; its dispose cancels it, as its token does (spec
+    /// 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         BrokerTransportClientConnectOptions target;
         BrokerConnection? replaced;
@@ -524,10 +534,21 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     }
 
     /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// lets go of what it holds, telling nothing: a connect under way fails with a <see cref="ConnectException"/>.
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise lets go of what it holds, telling nothing: a connect under way fails with a
+    /// <see cref="ConnectException"/>. It is final (spec 15.15): a reconnection under way is
+    /// cancelled first, as its token does, ending Closed with an
+    /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
+    /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
     /// </summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, or
+    // what it holds let go of
+    private async Task Disposing()
     {
         if (_readyState == ReadyState.Open)
         {
@@ -639,6 +660,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     // its guard alone tells apart
     private async Task Connecting(BrokerTransportClientConnectOptions given, (CancellationToken Token, BrokerStopRecord? Reconnection) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses, its
+        // participant's dispose among it (spec 15.15)
+        if (call.Reconnection is null)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
 
         if (!BrokerParcels.IsToken(given.Server))
@@ -668,6 +696,14 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                connecting.Dispose();
+
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 connecting.Dispose();

@@ -24,9 +24,9 @@ use bead::{
     BrokerParticipant, BrokerParticipantOptions, BrokerPublication, BrokerStart,
     BrokerSubscription, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
     BrokerTransportServer, BrokerTransportServerOptions, Call, CallError, ClientListener,
-    ConnectionHandle, DebugEvent, Descriptor, DescriptorInit, DestinationOptions, DurationRefusal,
-    HttpGateway, HttpGatewayOptions, HttpMethod, HttpPayload, HttpPolicy, HttpPolicyOptions,
-    HttpRoute, HttpRouteInit, HttpRouteTemplate, HttpTransportClient,
+    ClientTransport, ConnectionHandle, DebugEvent, Descriptor, DescriptorInit, DestinationOptions,
+    DurationRefusal, HttpGateway, HttpGatewayOptions, HttpMethod, HttpPayload, HttpPolicy,
+    HttpPolicyOptions, HttpRoute, HttpRouteInit, HttpRouteTemplate, HttpTransportClient,
     HttpTransportClientConnectOptions, HttpTransportClientOptions, HttpTransportServer,
     HttpTransportServerOptions, LIMIT_DEFAULTS, LONGEST_TIMER, MemoryBroker, MemoryBrokerAdapter,
     MemoryBrokerAdapterOptions, MemoryBrokerOptions, MemoryTransportClient,
@@ -204,9 +204,6 @@ impl RouterClientTransport for Recording {
 
     // a pause holds nothing here: it hands nothing
     fn pause(&self) {}
-
-    // it holds no connection to close
-    fn disconnect(&self) {}
 
     fn resume(&self) {}
 
@@ -1120,7 +1117,7 @@ async fn connect_timeout_by_web_socket(given: Option<Duration>) -> Played {
     let connecting = client.connect(&connect);
     let dues = clock.dues();
 
-    client.dispose();
+    drop(client.dispose());
 
     match connecting.await {
         Err(TransportError::Refused(refused)) => {
@@ -1541,7 +1538,7 @@ async fn connect_timeout_by_broker(given: Option<Duration>) -> Played {
     let dues = clock.dues();
 
     // * no answer comes: let go of it, the connect failing
-    client.dispose();
+    drop(client.dispose());
 
     let observed = match connecting.await {
         Err(TransportError::Refused(refused)) => {
@@ -2293,7 +2290,7 @@ impl ClientDrive {
             closing.await;
         }
 
-        self.client.dispose();
+        drop(self.client.dispose());
     }
 }
 
@@ -2508,7 +2505,7 @@ async fn connect_timeout_by_http(given: Option<Duration>) -> Played {
     let connecting = client.connect(&connect);
     let dues = clock.dues();
 
-    client.dispose();
+    drop(client.dispose());
 
     match connecting.await {
         Err(TransportError::Refused(refused)) => {

@@ -338,7 +338,7 @@ internal static class Program
 
         public async ValueTask DisposeAsync()
         {
-            Router.Dispose();
+            await Router.DisposeAsync();
             await Transport.DisposeAsync();
         }
     }

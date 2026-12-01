@@ -605,6 +605,7 @@
   CommandName	src/service/descriptors.ts
   FailureError	src/router/shared/errors.ts
   FailureNameOf	src/service/descriptors.ts
+  GENERATED_CODE_SUPPORTS_VERSION_10	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_6	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_7	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
@@ -1542,6 +1543,7 @@ src/router/client/types.ts IRouterClient
     removeAllListeners(event?: ROUTER_CLIENT_EVENTS): this
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     [Symbol.dispose](): void
+    [Symbol.asyncDispose](): Promise<void>
     readonly clock: IClock
     readonly failures: IRouterFailures
     answeredOf(request: Pick<IRequestResolverProps<Handle>, 'connectionHandle' | 'header'>): IFailure | undefined
@@ -2722,6 +2724,8 @@ src/service/failures.ts IListedFailureError
     public isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean {return (this.scope === FailureScope.PROTOCOL && (typeof codes === 'number' ? [codes] : codes).includes(this.code as ProtocolCode) && (side === undefined || side === this.side))}
 src/service/failures.ts failuresOf
   const failuresOf<const Name extends string>(serviceId: ServiceId, codes: Readonly<Record<Name, number>>): IFailureCatalogue<Name>
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_10
+  const GENERATED_CODE_SUPPORTS_VERSION_10: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_6
   const GENERATED_CODE_SUPPORTS_VERSION_6: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_7

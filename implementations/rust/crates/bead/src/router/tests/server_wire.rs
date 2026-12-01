@@ -331,7 +331,8 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
 
     patience(PATIENCE, client.dispose())
         .await
-        .expect("disposed in time");
+        .expect("disposed in time")
+        .expect("disposed");
     router.dispose().await;
     patience(PATIENCE, transport.stop())
         .await

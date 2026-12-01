@@ -29,6 +29,7 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
   GENERATED_CODE_SUPPORTS_VERSION_9,
+  GENERATED_CODE_SUPPORTS_VERSION_10,
 } from './generated-code';
 export { createServiceClient } from './service-client';
 export type {

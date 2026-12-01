@@ -85,7 +85,7 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
         "its name kept"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // spec 13.4.2, 15.39
@@ -131,7 +131,7 @@ async fn keeps_a_localhost_name_in_its_host_and_its_tls_server_name_while_it_con
         "its Host"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // spec 13.4.2
@@ -151,7 +151,7 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
         "{failed:?}"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // spec 13.4.2
@@ -173,7 +173,7 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
             "{host}: named 127.0.0.1"
         );
         assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
-        client.dispose();
+        client.inner.drop_all();
     }
 }
 
@@ -194,7 +194,7 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
             "{host}: {failed:?}"
         );
         assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert!(
@@ -246,7 +246,7 @@ async fn negotiates_the_http_version_with_a_localhost_name_that_it_negotiates_wi
         drop(secured);
         drop(listener);
         drop(settled(connecting).await);
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(

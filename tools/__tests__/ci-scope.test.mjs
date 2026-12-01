@@ -252,6 +252,8 @@ const CASES = [
   ['tools/__tests__/check-a11y.test.mjs', ['commits', 'typescript']],
   ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder']],
   ['tools/amqp-broker.mjs', ['commits', 'amqp', 'builder']],
+  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
+  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],

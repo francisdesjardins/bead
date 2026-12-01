@@ -1562,7 +1562,7 @@ public sealed class MemoryTransportClientTests
         };
         Assert.Equal(ReadyState.Open, client.ReadyState);
         // * the internal drop, which Rust's dispose and TypeScript's dispose symbol reach
-        typeof(MemoryTransportClient).GetMethod("Drop", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(client, null);
+        client.Drop();
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
         Assert.Equal(ReadyState.Closed, client.ReadyState);
@@ -1919,4 +1919,199 @@ public sealed class MemoryTransportClientTests
         Assert.Empty(server.Clients);
     }
 
+
+    // spec 15.15
+    [Fact]
+    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    {
+        var scheduler = new SerialScheduler();
+        var (server, client, handle) = await Connected(scheduler);
+        await using var ownedServer = server;
+        var told = new ConcurrentQueue<string>();
+
+        server.Close += (isClean, connection) =>
+        {
+            told.Enqueue($"server {isClean} {connection == handle}");
+        };
+        client.Close += (isClean, isQuick) =>
+        {
+            told.Enqueue($"client {isClean} {isQuick}");
+        };
+
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        // * closed cleanly, told at each end, each in its own turn
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.Equal(["client True False", "server True True"], told.Order(StringComparer.Ordinal));
+        Assert.Empty(server.Clients);
+
+        // never opened: dropped, nothing told
+        await using var never = new MemoryTransportClient();
+        var closes = 0;
+
+        never.Close += (_, _) =>
+        {
+            Interlocked.Increment(ref closes);
+        };
+        await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, closes));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var server = new MemoryTransportServer();
+        var connections = 0;
+
+        server.Connection += (_) =>
+        {
+            Interlocked.Increment(ref connections);
+        };
+        await server.Start();
+
+        var timed = new MemoryTransportClientConnectOptions { Server = server, Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled };
+
+        {
+            await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock });
+            var reconnects = 0;
+
+            ((IRouterClientTransport)client).Reconnect += () =>
+            {
+                Interlocked.Increment(ref reconnects);
+            };
+            await client.Connect(timed);
+            await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            // * refused ahead of what else it would refuse: a timeout out of bounds
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Connect(timed with { Timeout = TimeSpan.Zero });
+            })).Message);
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Connect(timed);
+            })).Message);
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
+            })).Message);
+
+            // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+            await clock.Advance(TimeSpan.FromMilliseconds(100 + 1_000 + 1));
+
+            Assert.Equal((0, 1, ReadyState.Closed), (Volatile.Read(ref reconnects), Volatile.Read(ref connections), client.ReadyState));
+        }
+
+        // never connected: refused as disposed, not as never connected, uninitialized still
+        {
+            await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock });
+
+            await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
+            })).Message);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return client.Connect(timed);
+            });
+            Assert.Equal((ReadyState.Uninitialized, 1), (client.ReadyState, Volatile.Read(ref connections)));
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task A_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var server = new MemoryTransportServer();
+        await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock });
+        var connections = 0;
+        var waits = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        server.Connection += (_) =>
+        {
+            Interlocked.Increment(ref connections);
+        };
+
+        // its first attempt refused: its server not started
+        await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, Timeout = TimeSpan.FromMilliseconds(100), CancellationToken = Cancelled });
+        });
+
+        var reconnecting = client.Reconnect(new TransportClientReconnectOptions
+        {
+            Delay = new TransportClientReconnectDelay(TimeSpan.FromMilliseconds(50)),
+            MaximumAttempts = 3,
+            CancellationToken = Cancelled,
+            Tap = (_, attempt) =>
+            {
+                waits.TrySetResult(attempt);
+            },
+        });
+
+        // * the dispose between two attempts, once the wait has begun; then the server takes
+        // connections again
+        Assert.Equal(1, await waits.Task.WaitAsync(Patience, Cancelled));
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        await server.Start();
+
+        // past the attempts left, each its delay and its connect's timeout, and 1 s
+        await clock.Advance(TimeSpan.FromMilliseconds(1_500));
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return reconnecting.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(TransportReconnection.Cancelled, cancelled.Message);
+        Assert.Equal((0, ReadyState.Closed), (Volatile.Read(ref connections), client.ReadyState));
+        Assert.Empty(server.Clients);
+    }
+
+    // spec 15.15: the second in the turn of the first, before any await, its close handing its end
+    // over and waiting on nothing
+    [Fact]
+    public async Task A_later_dispose_settles_with_the_first_telling_no_second_close()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var scheduler = new SerialScheduler();
+        await using var server = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
+        await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock, Scheduler = scheduler });
+        var closes = new ConcurrentQueue<string>();
+
+        server.Close += (isClean, _) =>
+        {
+            closes.Enqueue($"server {isClean}");
+        };
+        client.Close += (isClean, isQuick) =>
+        {
+            closes.Enqueue($"client {isClean} {isQuick}");
+        };
+        await server.Start();
+        await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+
+        var first = client.DisposeAsync().AsTask();
+        var second = client.DisposeAsync().AsTask();
+
+        // * the same outcome, the first's
+        Assert.Same(first, second);
+        await first.WaitAsync(Patience, Cancelled);
+
+        // past 1 s on the test's clock
+        await clock.Advance(TimeSpan.FromMilliseconds(1_001));
+        await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["client True False", "server True"], closes.Order(StringComparer.Ordinal));
+
+        // a third, after both, settles with them
+        Assert.True(client.DisposeAsync().AsTask().IsCompletedSuccessfully);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+    }
 }

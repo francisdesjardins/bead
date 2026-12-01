@@ -398,7 +398,9 @@ A shaping function a broker kind's transport or the gateway takes, on the C# and
 applied first, and the wiring sets its own members again over what it gives. The wiring decides no
 port, host, TLS, credential, name or limit: each is an option `main` gives. A transport added to
 `beadc.yaml` adds a member its options require, so `main` stops compiling until it gives it. The
-wiring names the generated code's contract 9.
+wiring names the generated code's contract 9. The Rust side's names contract 10, since its `stop`
+gathers each client's failure: it leaves each client's transport to that client's dispose, and
+gives what the dispose fails with.
 
 **A second init** reads the choices `beadc.yaml` holds, never which files are there:
 

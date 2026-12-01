@@ -109,6 +109,12 @@ export interface IRouterClient<
    * a {@link DisconnectError}.
    */
   [Symbol.dispose](): void;
+  /**
+   * What `await using` calls: the dispose `using` makes, settling once what it lets go was let go —
+   * behind a call made before it, in a later turn when made within a telling (spec 9.0, 9.1); a
+   * second settles with the first.
+   */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** What a client's router is built with. */

@@ -790,7 +790,7 @@ test('refuses a connection disposed between its answer and the end of connect', 
   }
 });
 
-test('releases a replacement opened by its close listener before dispose completes', async () => {
+test('refuses a replacement its close listener asks for before dispose completes', async () => {
   const { client, fake } = await connectFake((init) => {
     return responseOf(
       init.method === 'POST'
@@ -818,7 +818,9 @@ test('releases a replacement opened by its close listener before dispose complet
     expect(replacement).toBeDefined();
     const outcome = await replacement;
 
-    expect(outcome === undefined || outcome instanceof ConnectError).toBe(true);
+    // * its dispose final: the replacement refused before anything moves (spec 15.15)
+    expect(outcome).toEqual(new ProgrammerError('the transport client is disposed'));
+    expect(outcome).toBeInstanceOf(ProgrammerError);
     expect([client.isClosed(), client.socket, closes, errors]).toEqual([
       true,
       null,
@@ -829,7 +831,7 @@ test('releases a replacement opened by its close listener before dispose complet
       fake.calls.map(({ init }) => {
         return init.method;
       })
-    ).toEqual(['POST', 'DELETE', 'POST', 'DELETE']);
+    ).toEqual(['POST', 'DELETE']);
   } finally {
     (client as ITransportClientInternal<object, never>)[dispose]();
   }

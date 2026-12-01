@@ -131,7 +131,7 @@ pub use gateway::host::{
 pub use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8,
-    GENERATED_CODE_SUPPORTS_VERSION_9,
+    GENERATED_CODE_SUPPORTS_VERSION_9, GENERATED_CODE_SUPPORTS_VERSION_10,
 };
 #[cfg(feature = "http")]
 pub use http::client::{
@@ -241,11 +241,11 @@ pub use transcoding::routes::{
     HttpMethod, HttpPayload, HttpRoute, HttpRouteInit, HttpRouteTemplate, route_of,
 };
 pub use transport::{
-    CONNECT_TIMEOUT, ClientListener, Connect, ListenerId, RECONNECT_DEFAULTS, ReadyState,
-    RouterClientTransport, Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
-    TransportClientReconnectDelay, TransportClientReconnectDelayResolver,
-    TransportClientReconnectOptions, TransportServerAddress, TransportServerClient,
-    TransportServerRefusal, TransportServerStartOptions, is_field_value,
+    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, ListenerId, RECONNECT_DEFAULTS,
+    ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
+    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    TransportClientReconnectDelayResolver, TransportClientReconnectOptions, TransportServerAddress,
+    TransportServerClient, TransportServerRefusal, TransportServerStartOptions, is_field_value,
 };
 pub use violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,

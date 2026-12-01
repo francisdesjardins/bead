@@ -28,11 +28,13 @@ use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::{NEVER, hold};
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
+use crate::life::ClientLife;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_TIMEOUT, ClientListener, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
-    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    attempting, first_of, hold_reconnection, is_field_value, joined, refused_unless_open,
+    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED,
+    ReadyState, RouterClientTransport, Sent, TransportClientDisconnectOptions,
+    TransportClientReconnectOptions, attempting, first_of, hold_reconnection, is_field_value,
+    joined, refused_unless_open,
 };
 
 /// What may wait on a connection for its broker, by default: a WebSocket's own bound, since a
@@ -119,6 +121,8 @@ pub(crate) struct ClientInner {
     // its router's pause, whole, which outlasts a connection: the flag each connection's
     // participant reads (spec 15.12)
     paused: Arc<AtomicBool>,
+    // its dispose, final (spec 15.15)
+    life: ClientLife,
 }
 
 /// A client's transport over a broker's participant, one connection at a time through a server's
@@ -522,6 +526,11 @@ impl BrokerTransportClient {
 
         Ok(Self {
             inner: Arc::new(ClientInner {
+                life: {
+                    let participant = participant.clone();
+
+                    ClientLife::new(Box::new(move |future| participant.cover(future)))
+                },
                 participant: participant.clone(),
                 maximum_unsent: options.maximum_unsent_bytes.unwrap_or(MAXIMUM_UNSENT_BYTES),
                 state: Mutex::new(ClientState {
@@ -559,6 +568,9 @@ impl BrokerTransportClient {
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
 
+        // * its dispose refuses first, before anything moves
+        inner.life.admit(locked(&inner.state).is_attempting)?;
+
         if !is_token(&options.server) {
             return Err(TransportError::Refused(ProgrammerError::new(format!(
                 "a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{}\"",
@@ -582,6 +594,10 @@ impl BrokerTransportClient {
 
         let (attempt, reply) = {
             let mut state = locked(&inner.state);
+
+            // ! again under its lock: what a connect let through after its dispose opens, nothing
+            // would let go of
+            inner.life.admit(state.is_attempting)?;
             let is_refused = if state.is_attempting {
                 state.ready != ReadyState::Reconnecting
             } else {
@@ -682,58 +698,9 @@ impl BrokerTransportClient {
         Ok(reply)
     }
 
-    /// Closes the connection with a CLOSE of 1000, or by a RESET, at once, where its options say it
-    /// is not clean, and tells its close as they say.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError`] when it is not open.
-    #[expect(
-        clippy::same_name_method,
-        reason = "the router's disconnect, of its own accord, is this one with its default options, named as on the other sides"
-    )]
-    pub fn disconnect(
-        &self,
-        options: &TransportClientDisconnectOptions,
-    ) -> Result<(), TransportError> {
-        let inner = &self.inner;
-        let is_clean = options.is_clean.unwrap_or(true);
-        let is_quick = options.is_quick.unwrap_or(false);
-        let held = {
-            let mut state = locked(&inner.state);
-            let held = state.held.filter(|_| state.ready == ReadyState::Open);
-
-            let Some(held) = held else {
-                return Err(TransportError::ReadyState(ReadyStateError::new(
-                    state.ready,
-                    ReadyState::Open,
-                )));
-            };
-
-            state.held = None;
-            state.ready = ReadyState::Closed;
-
-            held
-        };
-
-        inner.participant.post(move |state: &mut ParticipantState| {
-            if is_clean {
-                state.close(
-                    held.pair,
-                    (crate::broker::parcel::codes::NORMAL_CLOSURE, true),
-                );
-            } else {
-                state.reset(held.pair);
-            }
-        });
-        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
-
-        Ok(())
-    }
-
-    /// Lets go of what it holds, telling nothing: a connect under way fails, and a connection held
-    /// is reset.
-    pub fn dispose(&self) {
+    /// The drop: lets go of what it holds, telling nothing: a connect under way fails, and a
+    /// connection held is reset. Not final: its dispose ends with it.
+    pub(crate) fn drop_all(&self) {
         let inner = &self.inner;
         let (connecting, held) = {
             let mut state = locked(&inner.state);
@@ -758,111 +725,6 @@ impl BrokerTransportClient {
                 .participant
                 .post(move |state: &mut ParticipantState| state.reset(held.pair));
         }
-    }
-
-    /// Closes its connection cleanly when it is open, then lets go of everything.
-    pub fn close(&self) {
-        if self.ready_state() == ReadyState::Open {
-            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
-        }
-
-        self.dispose();
-    }
-
-    /// Connects again through the name of the last connect let through, a pair drawn anew,
-    /// replacing an open connection without a close, started as it is called. Called once its
-    /// participant's stop settled, it links its participant anew.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError`] for a reconnection under way, a client never connected, one connecting
-    /// or closing, its participant disposed (spec 15.21), a fixed delay out of bounds (spec 1.4), or
-    /// a signal cancelled already: each refused before anything moves, in that order. A
-    /// reconnection under way, or called, as its participant stops ends cancelled at once, in a
-    /// wait or once its attempt under way failed, no wait told after it, the stop its source.
-    pub fn reconnect(
-        &self,
-        options: &TransportClientReconnectOptions,
-    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
-        let inner = &self.inner;
-        let (target, replaced) = {
-            let mut state = locked(&inner.state);
-
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * its participant disposed: a misuse, no reconnect told, nothing moved
-            if inner.participant.is_disposed() {
-                return Err(TransportError::Refused(
-                    inner.participant.config().disposed_refusal(),
-                ));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
-
-            let replaced = state.held.take();
-
-            state.ready = ReadyState::Reconnecting;
-            drop(state);
-
-            (target, replaced)
-        };
-        // ! the stop current as it is called: one under way, or one that comes before it ends,
-        // ends it at once, and one called once it is let through stops what it links
-        let record = inner.participant.config().linking_record();
-
-        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
-
-        if let Some(replaced) = replaced {
-            inner
-                .participant
-                .post(move |state: &mut ParticipantState| state.reset(replaced.pair));
-        }
-
-        let (reply, outcome) = oneshot::channel();
-        let client = self.clone();
-        let options = options.clone();
-
-        inner.participant.cover(async move {
-            let reconnected = client.reconnecting((target, options, record)).await;
-
-            if reconnected.is_err() {
-                locked(&client.inner.state).ready = ReadyState::Closed;
-            }
-
-            reply.send(reconnected).ok();
-        });
-
-        Ok(Box::pin(async move {
-            outcome
-                .await
-                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
-        }))
     }
 
     async fn reconnecting(
@@ -1001,12 +863,50 @@ impl RouterClientTransport for BrokerTransportClient {
         self.inner.listeners.remove(listener);
     }
 
-    // not open, nothing
-    fn disconnect(&self) {
-        drop(Self::disconnect(
-            self,
-            &TransportClientDisconnectOptions::default(),
-        ));
+    /// Closes the connection with a CLOSE of 1000, or by a RESET, at once, where its options say it
+    /// is not clean, and tells its close as they say: its future waits on nothing, its CLOSE handed
+    /// to its participant.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError`] when it is not open.
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        let inner = &self.inner;
+        let is_clean = options.is_clean.unwrap_or(true);
+        let is_quick = options.is_quick.unwrap_or(false);
+        let held = {
+            let mut state = locked(&inner.state);
+            let held = state.held.filter(|_| state.ready == ReadyState::Open);
+
+            let Some(held) = held else {
+                return Err(TransportError::ReadyState(ReadyStateError::new(
+                    state.ready,
+                    ReadyState::Open,
+                )));
+            };
+
+            state.held = None;
+            state.ready = ReadyState::Closed;
+
+            held
+        };
+
+        inner.participant.post(move |state: &mut ParticipantState| {
+            if is_clean {
+                state.close(
+                    held.pair,
+                    (crate::broker::parcel::codes::NORMAL_CLOSURE, true),
+                );
+            } else {
+                state.reset(held.pair);
+            }
+        });
+        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
+
+        Ok(Box::pin(async {}))
     }
 
     // ! no lock: the flag its participant reads as each envelope of its connection comes whole,
@@ -1049,5 +949,130 @@ impl RouterClientTransport for BrokerTransportClient {
 
     fn ready_state(&self) -> ReadyState {
         locked(&self.inner.state).ready
+    }
+}
+
+impl ClientTransport for BrokerTransportClient {
+    /// Connects again through the name of the last connect let through, a pair drawn anew,
+    /// replacing an open connection without a close, started as it is called. Called once its
+    /// participant's stop settled, it links its participant anew.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError`] once disposed, for a reconnection under way, a client never connected,
+    /// one connecting or closing, its participant disposed (spec 15.21), a fixed delay out of bounds (spec 1.4), or
+    /// a signal cancelled already: each refused before anything moves, in that order. A
+    /// reconnection under way, or called, as its participant stops ends cancelled at once, in a
+    /// wait or once its attempt under way failed, no wait told after it, the stop its source. Its dispose cancels it, as its signal does.
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        let inner = &self.inner;
+        let (target, replaced) = {
+            let mut state = locked(&inner.state);
+
+            if inner.life.is_disposed() {
+                return Err(ClientLife::refused());
+            }
+
+            if state.ready == ReadyState::Reconnecting {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client is already reconnecting",
+                )));
+            }
+
+            let Some(target) = state.last_connect.clone() else {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client was never connected",
+                )));
+            };
+
+            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
+                return Err(TransportError::Refused(ProgrammerError::new(format!(
+                    "the transport client cannot reconnect while {}",
+                    state.ready.said()
+                ))));
+            }
+
+            // * its participant disposed: a misuse, no reconnect told, nothing moved
+            if inner.participant.is_disposed() {
+                return Err(TransportError::Refused(
+                    inner.participant.config().disposed_refusal(),
+                ));
+            }
+
+            // * a fixed delay out of bounds refused as it is given, before anything moves
+            hold_reconnection(options)?;
+
+            if options
+                .signal
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+            }
+
+            let replaced = state.held.take();
+
+            state.ready = ReadyState::Reconnecting;
+            drop(state);
+
+            (target, replaced)
+        };
+        // ! the stop current as it is called: one under way, or one that comes before it ends,
+        // ends it at once, and one called once it is let through stops what it links
+        let record = inner.participant.config().linking_record();
+
+        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
+
+        if let Some(replaced) = replaced {
+            inner
+                .participant
+                .post(move |state: &mut ParticipantState| state.reset(replaced.pair));
+        }
+
+        let (reply, outcome) = oneshot::channel();
+        let client = self.clone();
+        // * its own signal joined with its dispose, which ends it as that signal does
+        let signal = inner.life.signal_of(options.signal.as_ref());
+        let options = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
+
+        inner.participant.cover(async move {
+            // ! cancelled as it ends, which lets its life forget it
+            let _ended = signal.drop_guard();
+            let reconnected = client.reconnecting((target, options, record)).await;
+
+            if reconnected.is_err() {
+                locked(&client.inner.state).ready = ReadyState::Closed;
+            }
+
+            reply.send(reconnected).ok();
+        });
+
+        Ok(Box::pin(async move {
+            outcome
+                .await
+                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
+        }))
+    }
+
+    // * its connection closed cleanly with a CLOSE of 1000 when open, then everything let go: its
+    // close waits on nothing, handed to its participant (spec 15.21)
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let client = self.clone();
+
+        self.inner.life.dispose(move || {
+            drop(RouterClientTransport::disconnect(
+                &client,
+                &TransportClientDisconnectOptions::default(),
+            ));
+            client.drop_all();
+
+            Box::pin(async { Ok(()) })
+        })
     }
 }

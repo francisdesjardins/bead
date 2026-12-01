@@ -268,6 +268,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'amqp', 'builder'],
   },
   {
+    why: "the loopback ports the MQTT broker's native fixture and init's projects listen on",
+    patterns: tool('free-port'),
+    areas: ['commits', 'mqtt', 'builder', 'init'],
+  },
+  {
     why: 'what beadc generates for the spec, held in the builder job',
     patterns: tool('check-validations', 'check-transcoding'),
     areas: ['commits', 'builder'],

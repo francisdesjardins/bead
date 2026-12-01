@@ -46,14 +46,15 @@ use bead::{
     BrokerListener, BrokerMessage, BrokerParticipant, BrokerParticipantOptions, BrokerPublication,
     BrokerPublished, BrokerStart, BrokerSubscription, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, CallError, Client,
-    ClientListener, ClientOptions, CodecRefusal, Failure, FailureOrigin, FailureScope,
-    HttpCallOptions, HttpCallerOptions, HttpEvent, HttpSubscription, HttpTransportClient,
-    HttpTransportClientConnectOptions, HttpTransportClientOptions, JsonCodec, MqttBrokerAdapter,
-    MqttBrokerAdapterOptions, NotificationCallback, NotificationDependencies, PayloadCodec,
-    Procedure, ProtocolCode, RawCodec, ReadyState, RegistrationOptions, RequestCredential,
-    RequestDependencies, RequestOptions, RouterClientTransport, RouterError, RouterSide, Sent,
-    SharedClock, TransportMessage, WebSocketClient, WebSocketClientOptions,
-    WebSocketTransportClientConnectOptions,
+    ClientListener, ClientOptions, ClientTransport, CodecRefusal, Failure, FailureOrigin,
+    FailureScope, HttpCallOptions, HttpCallerOptions, HttpEvent, HttpSubscription,
+    HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions, JsonCodec,
+    MqttBrokerAdapter, MqttBrokerAdapterOptions, NotificationCallback, NotificationDependencies,
+    PayloadCodec, Procedure, ProtocolCode, RawCodec, ReadyState, RegistrationOptions,
+    RequestCredential, RequestDependencies, RequestOptions, RouterClientTransport, RouterError,
+    RouterSide, Sent, SharedClock, TransportClientDisconnectOptions,
+    TransportClientReconnectOptions, TransportError, TransportMessage, WebSocketClient,
+    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
 };
 use bead_interop::transcoding::generated::bead_http::TranscodingHttpClient;
 use bead_interop::transcoding::generated::messages::bead::transcoding::v1::{
@@ -624,14 +625,12 @@ async fn brokered(server: &str) -> Result<(Client, BrokerTransportClient), Strin
     match connected {
         Ok(Ok(())) => Ok((client, transport)),
         Ok(Err(error)) => {
-            client.dispose().await;
-            transport.dispose();
+            client.dispose().await.ok();
 
             Err(format!("not connected to {server}: {error}"))
         }
         Err(_elapsed) => {
-            client.dispose().await;
-            transport.dispose();
+            client.dispose().await.ok();
 
             Err(format!("not connected to {server} in time"))
         }
@@ -689,8 +688,11 @@ impl RouterClientTransport for InOrder {
         self.inner.pause();
     }
 
-    fn disconnect(&self) {
-        RouterClientTransport::disconnect(&*self.inner);
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        RouterClientTransport::disconnect(&*self.inner, options)
     }
 
     fn resume(&self) {
@@ -718,11 +720,23 @@ impl RouterClientTransport for InOrder {
     }
 }
 
+impl ClientTransport for InOrder {
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        self.inner.reconnect(options)
+    }
+
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        ClientTransport::dispose(&*self.inner)
+    }
+}
+
 // a client connected over one transport or another, over HTTP its envelopes in order
 enum Connected {
     WebSocket(WebSocketClient),
     Http {
-        transport: Arc<HttpTransportClient>,
         client: Client,
     },
     Broker {
@@ -771,7 +785,7 @@ impl Connected {
                     ports.http_port,
                 ));
 
-                (Self::Http { transport, client }, connect)
+                (Self::Http { client }, connect)
             }
         };
         let (client, connect) = connected;
@@ -779,12 +793,12 @@ impl Connected {
         match patience(PATIENCE, connect).await {
             Ok(Ok(())) => Ok(client),
             Ok(Err(error)) => {
-                client.dispose().await;
+                client.dispose().await.ok();
 
                 Err(format!("not connected: {error}"))
             }
             Err(_) => {
-                client.dispose().await;
+                client.dispose().await.ok();
 
                 Err("not connected in time".to_owned())
             }
@@ -798,18 +812,14 @@ impl Connected {
         }
     }
 
-    async fn dispose(&self) {
-        match self {
+    // * each client's dispose closes its transport, once its router's own dispose ran
+    async fn dispose(&self) -> Result<(), String> {
+        let disposed = match self {
             Self::WebSocket(client) => client.dispose().await,
-            Self::Http { transport, client } => {
-                client.dispose().await;
-                transport.dispose();
-            }
-            Self::Broker { transport, client } => {
-                client.dispose().await;
-                transport.dispose();
-            }
-        }
+            Self::Http { client, .. } | Self::Broker { client, .. } => client.dispose().await,
+        };
+
+        disposed.map_err(|error| error.to_string())
     }
 }
 
@@ -1739,7 +1749,7 @@ async fn elsewhere(case: &mut Case) -> Result<(), String> {
         )?;
 
         // given the credential at its connect, which writes it on the upgrade
-        case.connected.dispose().await;
+        case.connected.dispose().await?;
         case.connected = Connected::new(
             (case.over, case.side),
             (case.ports, Some("Interop sub=ada")),
@@ -1887,7 +1897,7 @@ async fn group(case: &Case) -> Result<(), String> {
     let interop = &case.procedures;
 
     for index in 0..16 {
-        let (client, transport) = brokered(BOTH).await?;
+        let (client, _) = brokered(BOTH).await?;
         let called = client
             .services()
             .get_request(
@@ -1899,8 +1909,7 @@ async fn group(case: &Case) -> Result<(), String> {
             });
         let outcome = outcome_of(called).await;
 
-        client.dispose().await;
-        transport.dispose();
+        client.dispose().await.map_err(|error| error.to_string())?;
         equal(&answer_of(outcome?)?, &json!({ "index": index }))?;
     }
 
@@ -1999,7 +2008,7 @@ async fn lost(case: &Case) -> Result<(), String> {
         || "its participant not linked anew".to_owned(),
     )?;
 
-    let (client, transport) = brokered(case.side.served()).await?;
+    let (client, _) = brokered(case.side.served()).await?;
     let called = client
         .services()
         .get_request(
@@ -2009,8 +2018,7 @@ async fn lost(case: &Case) -> Result<(), String> {
         .and_then(|requester| requester.call(json!("after"), &RequestOptions::default()));
     let outcome = outcome_of(called).await;
 
-    client.dispose().await;
-    transport.dispose();
+    client.dispose().await.map_err(|error| error.to_string())?;
     equal(&answer_of(outcome?)?, &json!("after"))
 }
 
@@ -2482,10 +2490,9 @@ impl Played {
                 procedures: InteropProcedures::get().map_err(|error| error.to_string())?,
             };
             let outcome = self.which.play(&mut case).await;
+            let disposed = case.connected.dispose().await;
 
-            case.connected.dispose().await;
-
-            outcome
+            outcome.and(disposed)
         };
 
         if self.over == Over::Mqtt {

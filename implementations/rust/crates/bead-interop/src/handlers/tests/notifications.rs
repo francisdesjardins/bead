@@ -7,8 +7,8 @@ use bead::testing::pair::{Pair, PairOptions};
 use bead::{
     DebugDirection, EnvelopeHeader, Failure, JsonCodec, Notification, NotificationCallback,
     NotificationDependencies, NotificationHeader, PacingLimitsOptions, ProtocolCode,
-    RegistrationOptions, RequestDependencies, RequestOptions, Sent, ServerOptions, ServerTransport,
-    TransportMessage,
+    RegistrationOptions, RequestDependencies, RequestOptions, RouterClientTransport, Sent,
+    ServerOptions, ServerTransport, TransportMessage,
 };
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -99,7 +99,7 @@ impl Fixture {
     }
 
     async fn dispose(self) {
-        self.pair.client.dispose().await;
+        self.pair.client.dispose().await.expect("disposed");
         self.pair
             .server
             .dispose()
@@ -393,11 +393,13 @@ async fn a_connection_that_closes_drops_its_notifications() {
         )
         .await
         .expect("registered");
-    fixture
-        .pair
-        .transport
-        .disconnect(&bead::TransportClientDisconnectOptions::default())
-        .expect("the link closed");
+    drop(
+        fixture
+            .pair
+            .transport
+            .disconnect(&bead::TransportClientDisconnectOptions::default())
+            .expect("the link closed"),
+    );
     fixture.pair.settle().await;
     assert_eq!(*locked(&dropped), [None]);
     assert!(

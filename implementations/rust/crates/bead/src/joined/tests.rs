@@ -495,9 +495,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the broker's, its handle drawn at its third leg
@@ -523,9 +525,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    broker_client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        broker_client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the WebSocket-typed one's, its listen, its refusal and its error among them

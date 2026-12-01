@@ -1,7 +1,8 @@
 //! The half of a transport server's life every server shares, whatever its transport, as the other
 //! sides' `TransportServerLife` and `createTransportServer` keep it (decision 0049): its ready
 //! state, and the guards around its start, its stop and its dispose. What starting and stopping do
-//! is the transport's own.
+//! is the transport's own. Beside it, the half of a transport client's life every client shares:
+//! its dispose, final (decision 0059).
 //!
 //! Each takes effect as it is called, and its future only waits: what the transport's start or stop
 //! gives is awaited by its server's cover, so a future dropped leaves the server's life as it goes.
@@ -9,8 +10,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
-use crate::errors::ProgrammerError;
+use crate::errors::{ProgrammerError, TransportError};
 use crate::router::types::{BoxFuture, RouterError};
 use crate::transport::{ReadyState, TransportServerAddress};
 
@@ -214,6 +216,137 @@ impl Life {
 
         (self.cover)(Box::pin(async move {
             settle.send_replace(Some(stopped.await));
+        }));
+
+        shared(settled)
+    }
+}
+
+// what a connect or a reconnect after a transport client's dispose is refused with
+const CLIENT_DISPOSED: &str = "the transport client is disposed";
+
+/// The half of a transport client's life every client shares, whatever its transport, as the
+/// other sides' `TransportClientLife` and `createTransportClient` keep it (decision 0059): its
+/// dispose, final, which cancels the reconnection under way and is shared by every later one. What
+/// disposing does is the transport's own. A [`Client`](crate::Client) keeps its own, alike.
+pub(crate) struct ClientLife {
+    cover: Cover,
+    // * cancelled by its dispose, which it marks
+    lifetime: CancellationToken,
+    state: Mutex<ClientLifeState>,
+}
+
+#[derive(Default)]
+struct ClientLifeState {
+    // its dispose, which every later one shares
+    disposed: Option<Settled>,
+    // the signals of its reconnections under way given one of their own, which its dispose cancels
+    // with its lifetime
+    reconnections: Vec<CancellationToken>,
+}
+
+impl core::fmt::Debug for ClientLife {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("ClientLife")
+            .field("is_disposed", &self.is_disposed())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ClientLife {
+    /// A life whose `cover` awaits what its transport's dispose gives.
+    pub(crate) fn new(cover: Cover) -> Self {
+        Self {
+            cover,
+            lifetime: CancellationToken::new(),
+            state: Mutex::default(),
+        }
+    }
+
+    /// Whether it was disposed: a connect or a reconnect after it is refused.
+    pub(crate) fn is_disposed(&self) -> bool {
+        self.lifetime.is_cancelled()
+    }
+
+    /// What a connect or a reconnect after its dispose is refused with: its application's misuse.
+    pub(crate) fn refused() -> TransportError {
+        TransportError::Refused(ProgrammerError::new(CLIENT_DISPOSED))
+    }
+
+    /// Lets a connect through unless it was disposed: a connect after its dispose is refused, but
+    /// a reconnection's attempt, which its signal, cancelled by the dispose, ends instead.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientLife::refused`]'s, once disposed.
+    pub(crate) fn admit(&self, is_attempting: bool) -> Result<(), TransportError> {
+        if self.is_disposed() && !is_attempting {
+            return Err(Self::refused());
+        }
+
+        Ok(())
+    }
+
+    /// A reconnection's signal: cancelled by its dispose, or as `given` is, in the same call, as a
+    /// child of it; cancelled already once disposed. Its holder cancels it as the reconnection
+    /// ends, which lets the life forget it.
+    pub(crate) fn signal_of(&self, given: Option<&CancellationToken>) -> CancellationToken {
+        // * none given, a child of its lifetime, which its dispose cancels
+        let Some(given) = given else {
+            return self.lifetime.child_token();
+        };
+        // * one given, a child of it, which its dispose cancels from the list it keeps
+        let signal = given.child_token();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // ! under its lock, as its dispose cancels: a signal kept after it is cancelled here
+        if self.lifetime.is_cancelled() {
+            signal.cancel();
+        } else {
+            state.reconnections.retain(|held| !held.is_cancelled());
+            state.reconnections.push(signal.clone());
+        }
+
+        drop(state);
+
+        signal
+    }
+
+    /// Ends it for good, then disposes as `disposing` does, called once, outside its lock. The
+    /// first marks it and cancels its reconnection under way, before `disposing` tells anything; a
+    /// later dispose settles with the first.
+    pub(crate) fn dispose<S>(&self, disposing: S) -> BoxFuture<Result<(), RouterError>>
+    where
+        S: FnOnce() -> BoxFuture<Result<(), RouterError>>,
+    {
+        let settle = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+
+            if let Some(settled) = &state.disposed {
+                return shared(settled.clone());
+            }
+
+            let (settle, settled) = watch::channel(None);
+
+            state.disposed = Some(settled);
+            // ! under its lock, with the mark: a dispose seen is every reconnection's signal
+            // cancelled
+            self.lifetime.cancel();
+
+            for reconnection in state.reconnections.drain(..) {
+                reconnection.cancel();
+            }
+
+            drop(state);
+
+            settle
+        };
+        let settled = settle.subscribe();
+        let ended = disposing();
+
+        (self.cover)(Box::pin(async move {
+            settle.send_replace(Some(ended.await));
         }));
 
         shared(settled)

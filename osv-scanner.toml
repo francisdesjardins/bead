@@ -7,3 +7,12 @@
 id = "GHSA-fc5q-39xc-vjpf"
 ignoreUntil = 2026-12-17T00:00:00Z
 reason = "picomatch matches only globs the build and fuzzing tools write; no fixed release yet"
+
+# cross-spawn's command injection through a batch file on Windows: its fix, 7.1.0, clears the
+# three-day age gate of the package managers on 2026-12-01 at 18:48 UTC. cross-spawn comes in only
+# through c8's foreground-child, which spawns the test command the repository's scripts write, never
+# an argument a request carries.
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+ignoreUntil = 2026-12-02T00:00:00Z
+reason = "c8 spawns only the test commands the repository writes; the fix clears the age gate on 2026-12-01"

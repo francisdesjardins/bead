@@ -44,8 +44,8 @@ use bead::{
     BrokerMessage, BrokerParticipant, BrokerParticipantOptions, BrokerPublication, BrokerPublished,
     BrokerRefusedError, BrokerStart, BrokerSubscription, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, BrokerTransportServer,
-    BrokerTransportServerOptions, ClientListener, ConnectionHandle, FailureHeader, FailureRecord,
-    FailureScope, MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions,
+    BrokerTransportServerOptions, ClientListener, ClientTransport, ConnectionHandle, FailureHeader,
+    FailureRecord, FailureScope, MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions,
     MemoryBrokerOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, RouterClientTransport,
     RouterError, Server, ServerListener, ServerOptions, ServerTransport, SharedClock,
     TransportError, TransportMessage, TransportServerRefusal,
@@ -1336,7 +1336,7 @@ impl Case {
         }
 
         if let Some(client) = &self.client {
-            client.close();
+            drop(client.dispose());
         }
 
         // * its case ends: done with for good

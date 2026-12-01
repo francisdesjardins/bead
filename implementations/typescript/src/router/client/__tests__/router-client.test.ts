@@ -3914,6 +3914,76 @@ test.describe('createRouterClient, within a telling', () => {
       return undefined;
     });
   });
+
+  // spec 9.1; decision 0045, rule 4: its handle's mark at the call, its awaited dispose settled
+  // once its own job ran, behind a call made before it
+  test('an awaited dispose settles once a call made before it went', async () => {
+    const outcomeOf = (settling: Promise<unknown>): Promise<unknown> => {
+      return settling.then(
+        () => {
+          return 'resolved';
+        },
+        (reason: unknown) => {
+          return reason;
+        }
+      );
+    };
+    const payloadsOf = (sent: (Envelope | undefined)[]) => {
+      return sent.flatMap((envelope) => {
+        return envelope?.kind === EnvelopeKind.REQUEST ? [[...envelope.payload]] : [];
+      });
+    };
+
+    // outside a telling: the call goes at once
+    {
+      const { sent, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const calling = outcomeOf(router.request(Uint8Array.of(1), { options, procedure: service }));
+
+      await router[Symbol.asyncDispose]();
+
+      expect(payloadsOf(sent)).toEqual([[1]]);
+      expect(await calling).toEqual(
+        new DisconnectError('the router was disposed before the answer')
+      );
+    }
+
+    // * within a telling: the call and the dispose its listener makes both deferred, the call first
+    {
+      const { deliver, sent, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const made: { calling: Promise<unknown>; disposing: Promise<void>; within: number }[] = [];
+
+      router.on('debug', ({ direction, header }) => {
+        if (direction !== 'rx' || header.callId !== 1 || made.length > 0) {
+          return;
+        }
+
+        made.push({
+          calling: outcomeOf(router.request(Uint8Array.of(2), { options, procedure: service })),
+          disposing: router[Symbol.asyncDispose](),
+          within: payloadsOf(sent).length,
+        });
+      });
+
+      const first = router.request(Uint8Array.of(1), { options, procedure: service });
+
+      deliver(resultOf(1));
+      await first;
+
+      const [{ calling, disposing, within } = { calling: undefined, disposing: undefined }] = made;
+
+      await disposing;
+
+      // sent by the time its dispose settled, none of it within the listener
+      expect([within, payloadsOf(sent)]).toEqual([1, [[1], [2]]]);
+      // a second settles with the first
+      expect(router[Symbol.asyncDispose]()).toBe(disposing);
+      expect(await calling).toEqual(
+        new DisconnectError('the router was disposed before the answer')
+      );
+    }
+  });
 });
 
 test('calls a procedure with a payload then options, and gives its result decoded', async () => {

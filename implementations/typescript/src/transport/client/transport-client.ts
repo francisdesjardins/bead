@@ -5,7 +5,7 @@
 import { assertHeld, PLATFORM_CLOCK } from '../shared/clock';
 import { type ERROR_EVENT, RECONNECT_EVENT } from '../shared/constants';
 import { createEmitter, tellError } from '../shared/emitter';
-import { ProgrammerError, toCancelError, toError } from '../shared/errors';
+import { DisconnectError, ProgrammerError, toCancelError, toError } from '../shared/errors';
 import { createEventMethods, createReadyStateMethods } from '../shared/lifecycle';
 import { noop } from '../shared/noop';
 import {
@@ -178,6 +178,15 @@ export const createTransportClient = <
   // true only while `reconnect` calls `client.connect`, which the state guard then lets through
   let isAttempting = false;
   let lastConnectOptions: ConnectOptions | undefined;
+  // ! its dispose is final (spec 15.15): aborted by it, which ends a reconnection under way as its
+  // signal does; what the dispose gives is kept for a later one
+  const disposal = new AbortController();
+  let disposed: Promise<void> | undefined;
+  const refuseDisposed = (): ProgrammerError | undefined => {
+    return disposal.signal.aborted
+      ? new ProgrammerError('the transport client is disposed')
+      : undefined;
+  };
 
   // each listener within a guard (spec 15.1): what one throws is reported, what a listener of
   // `error` throws dropped, and the transport goes on as if it returned; the transport tells its
@@ -219,6 +228,13 @@ export const createTransportClient = <
       return implementation.carries?.(credential) === true;
     },
     connect: (...[maybe]) => {
+      // * refused once disposed, before anything moves, ahead of what its transport refuses
+      const refusal = refuseDisposed();
+
+      if (refusal !== undefined) {
+        return Promise.reject(refusal);
+      }
+
       // ! none given only where every member is optional, which the type of its parameters holds
       const given = maybe ?? ({} as ConnectOptions);
       // held here, so by every transport, before anything moves or is kept for a reconnection, which
@@ -272,20 +288,36 @@ export const createTransportClient = <
         setReadyStateClosed(client);
       }
     },
-    [Symbol.asyncDispose]: async () => {
+    [Symbol.asyncDispose]: () => {
+      if (disposed !== undefined) {
+        return disposed;
+      }
+
+      // * kept before anything moves, so a dispose made meanwhile settles with this one; then a
+      // reconnection under way cancelled, an open client closed cleanly, and what it holds let go
+      const { promise, reject, resolve } = Promise.withResolvers<void>();
       const wasOpen = client.isOpen();
 
-      try {
-        if (wasOpen) {
-          await client.disconnect();
-        }
-      } finally {
-        client[dispose]();
+      disposed = promise;
+      disposal.abort(new DisconnectError('the transport client was disposed'));
 
-        if (wasOpen) {
-          setReadyStateClosed(client);
+      const closing = async (): Promise<void> => {
+        try {
+          if (wasOpen) {
+            await client.disconnect();
+          }
+        } finally {
+          client[dispose]();
+
+          if (wasOpen) {
+            setReadyStateClosed(client);
+          }
         }
-      }
+      };
+
+      closing().then(resolve, reject);
+
+      return promise;
     },
 
     reconnect: async (options) => {
@@ -295,6 +327,13 @@ export const createTransportClient = <
         signal,
         tap,
       } = options ?? {};
+
+      // * refused once disposed, before anything moves or is told
+      const refusal = refuseDisposed();
+
+      if (refusal !== undefined) {
+        throw refusal;
+      }
 
       if (client.isReconnecting()) {
         throw new ProgrammerError('the transport client is already reconnecting');
@@ -317,14 +356,14 @@ export const createTransportClient = <
       // * held as it is called, before anything moves: a fixed delay out of bounds among it
       assertHeldReconnection({ delay, maximumAttempts });
 
-      // its own signal joined to its transport's lifetime, which ends it as its owner ends
+      // its own signal joined to its dispose and its transport's lifetime, which end it as its
+      // owner ends
       const { lifetime } = implementation;
-      const ending =
-        lifetime === undefined
-          ? signal
-          : signal === undefined
-            ? lifetime
-            : AbortSignal.any([signal, lifetime]);
+      const ending = AbortSignal.any(
+        [signal, disposal.signal, lifetime].filter((given) => {
+          return given !== undefined;
+        })
+      );
 
       // before the dispose below, so its own signal aborted already leaves an open connection alone,
       // told nothing; a lifetime ended already ends it once told, before any attempt, cancelled
@@ -357,7 +396,7 @@ export const createTransportClient = <
           { clock: client.clock, delay, maximumAttempts, signal: ending, tap }
         );
 
-        if (ending?.aborted) {
+        if (ending.aborted) {
           await client.disconnect().catch(noop);
 
           throw reconnectionCancelOf(ending);

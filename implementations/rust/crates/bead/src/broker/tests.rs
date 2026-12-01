@@ -1015,9 +1015,11 @@ mod held {
         );
 
         // * a router's late resume of a connection gone: let be
-        client
-            .disconnect(&TransportClientDisconnectOptions::default())
-            .expect("disconnected");
+        drop(
+            client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("disconnected"),
+        );
         until(|| log_of(&log).len() == 3, "its close told").await;
         pair.server.pause(&handles[0]);
         pair.server.resume(&handles[0]);
@@ -1099,9 +1101,11 @@ mod held {
         }
 
         until_held(&pair.server_participant, &[(2, false), (0, false)]).await;
-        first
-            .disconnect(&TransportClientDisconnectOptions::default())
-            .expect("disconnected");
+        drop(
+            first
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("disconnected"),
+        );
         until_held(&pair.server_participant, &[(2, true), (0, false)]).await;
 
         assert!(log_of(&log).is_empty(), "nothing told, its close among it");
@@ -1119,7 +1123,7 @@ mod held {
         pair.server.pause(&handles[1]);
         second.send(data_of(5, 30)).expect("sent");
         until_held(&pair.server_participant, &[(1, false)]).await;
-        second.dispose();
+        second.drop_all();
         until(
             || log_of(&log).contains(&"2 closed false".to_owned()),
             "ended by its RESET",

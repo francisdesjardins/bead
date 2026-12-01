@@ -339,7 +339,7 @@ async fn keeps_the_default_jwt_a_client_presents_through_a_relay_whose_before_ro
     assert_eq!(leg_a.client.router().credential(), Some(credential));
     assert!(locked(&behind.sent).is_empty());
     assert!(locked(&leg_a.server_reports).is_empty());
-    leg_a.client.dispose().await;
+    leg_a.client.dispose().await.expect("disposed");
     leg_a.server.dispose().await.expect("the server disposed");
     behind.dispose().await;
 }
