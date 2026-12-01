@@ -151,8 +151,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     /// <summary>
     /// What it ends its connection for of its own — a gap, a bound, a parcel that does not read, a
-    /// credential its server's DATA carried — a message to its participant that is no parcel, and
-    /// what a listener of its events threw (spec 15.1).
+    /// credential its server's DATA carried, a parcel its broker refused — a message to its
+    /// participant that is no parcel, and what a listener of its events threw (spec 15.1, 15.21).
     /// </summary>
     public event Action<Exception>? Error;
 
@@ -605,6 +605,20 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
 
         _listeners.Tell(Message, message);
+    }
+
+    void IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
+    {
+        // * a connection's refused parcel told unless another connection took its place since
+        lock (_gate)
+        {
+            if (_connection is not null && _connection != connection)
+            {
+                return;
+            }
+        }
+
+        ListenerGuard.TellError(Error, reason);
     }
 
     void IBrokerConnectionOwner.Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end)

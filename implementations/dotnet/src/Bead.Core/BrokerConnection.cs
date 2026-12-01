@@ -19,6 +19,9 @@ internal interface IBrokerConnectionOwner
     /// nothing; a half-open one ends telling nothing.
     /// </summary>
     void Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end);
+
+    /// <summary>What it is reported for of its own once it ended: a parcel of it its broker refused (spec 15.1, 15.21).</summary>
+    void Reported(BrokerConnection connection, Exception reason);
 }
 
 /// <summary>Where a broker connection stands.</summary>
@@ -527,6 +530,7 @@ internal sealed class BrokerConnection
 
         _unsent += bytes.Length;
 
+        var epoch = _participant.LinkEpoch;
         var published = _participant.Publish(new BrokerPublication { Topic = PeerInbox, Payload = bytes, ExpiresAfter = expiresAfter }, parcel);
 
         _ = published.ContinueWith(
@@ -535,13 +539,7 @@ internal sealed class BrokerConnection
                 _participant.Scheduler.Post(() =>
                 {
                     _unsent -= bytes.Length;
-
-                    // a parcel its broker refused, or no subscriber took: its peer's inbox is gone,
-                    // as a dropped socket
-                    if ((!done.IsCompletedSuccessfully || done.Result == BrokerPublished.NoSubscriber) && State != BrokerConnectionState.Closed)
-                    {
-                        Drop();
-                    }
+                    Published((parcel, done), epoch);
                 });
             },
             CancellationToken.None,
@@ -586,6 +584,38 @@ internal sealed class BrokerConnection
 
         Publish(new BrokerParcel { Kind = BrokerParcelKinds.Reset });
         Ended((false, null));
+    }
+
+    // * in its participant's turn, a parcel's outcome: one its broker refused, or no subscriber
+    // took, ends it as a dropped socket does, its peer's inbox gone; the refusal reported, naming it,
+    // to its owner, unless its stop or its link's loss failed it (spec 15.1, 15.21)
+    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, long epoch)
+    {
+        var (parcel, done) = outcome;
+        var refused = _participant.RefusalOf(parcel, (done, epoch));
+
+        if (State == BrokerConnectionState.Closed)
+        {
+            if (refused is not null)
+            {
+                if (_participant.IsDebugging)
+                {
+                    _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = refused.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
+                }
+                _setup.Owner.Reported(this, refused);
+            }
+
+            return;
+        }
+
+        if (refused is not null)
+        {
+            Ended((false, refused));
+        }
+        else if (!done.IsCompletedSuccessfully || done.Result == BrokerPublished.NoSubscriber)
+        {
+            Drop();
+        }
     }
 
     // its parts' timer, on the clock's thread: judged in its participant's turn, lost when late

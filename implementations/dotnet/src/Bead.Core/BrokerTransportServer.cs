@@ -12,15 +12,24 @@ public sealed record BrokerTransportServerOptions
     /// <summary>
     /// Whether it serves its names in a group, its broker handing each OPEN to one of the
     /// participants serving it, as a name served by several needs (spec 15.18); while it holds
-    /// <see cref="MaximumConnections"/> it then leaves its names, and serves them again once it holds
-    /// fewer. False unless told, a name served by this participant alone.
+    /// <see cref="MaximumConnections"/> open connections, never counting a half-open one, it then
+    /// leaves its names, and serves them again once it holds fewer. False unless told, a name served
+    /// by this participant alone.
     /// </summary>
     public bool IsInGroup { get; init; }
 
-    /// <summary>The connections it holds at once, half-open ones among them, past which an OPEN is refused 503 (spec 15.12): 10,000 unless told.</summary>
+    /// <summary>
+    /// The connections it holds at once, half-open ones among them, past which an OPEN takes the
+    /// place of the oldest half-open one, and is refused 503 where none is (spec 15.12, 15.18):
+    /// 10,000 unless told.
+    /// </summary>
     public int MaximumConnections { get; init; } = 10_000;
 
-    /// <summary>The connections one participant's id holds at once (spec 15.12): 64 unless told.</summary>
+    /// <summary>
+    /// The connections one participant's id holds at once, half-open ones among them, past which an
+    /// OPEN of that id takes the place of its oldest half-open one, and is refused 503 where it holds
+    /// none (spec 15.12, 15.18): 64 unless told.
+    /// </summary>
     public int MaximumConnectionsPerAddress { get; init; } = 64;
 
     /// <summary>
@@ -61,13 +70,17 @@ public sealed record BrokerTransportServerOptions
 
 /// <summary>
 /// A server's transport over a broker's participant (spec 15.18): it serves its names, judges each
-/// OPEN that comes to them in order — a layout to come refused 426, an id that is no token or a
-/// receive bound under 1,024 refused 400, past its bounds or once its stop or its participant's
-/// began 503 — and answers any other with an ACCEPT, its connection then half-open, holding its
-/// place and telling nothing;
-/// it tells its router the connection, drawing its handle
+/// OPEN that comes to them in order — a layout to come refused 426, a receive bound under 1,024
+/// refused 400, a copy of one it holds dropped, once its stop or its participant's began 503; past
+/// <c>maximumConnectionsPerAddress</c> an OPEN takes the place of its id's oldest half-open
+/// connection, and past <c>maximumConnections</c> of the oldest it holds, refused 503 where there is
+/// none — and answers any other with an ACCEPT, its connection then half-open, holding its place
+/// and telling nothing. It tells its router the connection, drawing its handle
 /// <c>type=…;participant=…;ordinal=…</c>, once the client's first parcel naming both halves proves
-/// it reads its inbox, and forgets one whose third leg did not come within its accept timeout. It
+/// it reads its inbox, and forgets one whose third leg did not come within its accept timeout, or
+/// whose place an OPEN takes, telling nothing, the second with a RESET to its peer before that
+/// OPEN's ACCEPT. In a group, it lets its names go while it holds <c>maximumConnections</c> open
+/// connections, never counting a half-open one. It
 /// hands its router each envelope with its peer participant's id as its address and no port, the
 /// credential its DATA carried beside it; it carries none toward its client. A connection its
 /// router paused is held by its participant, in order, its CLOSE behind what it holds, to
@@ -171,9 +184,11 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     public event Action<TransportServerRefusal>? Refusal;
 
     /// <summary>
-    /// What it ends a connection for of its own — a gap, a bound, a parcel that does not read —
-    /// with its handle, and a message to its participant that is no parcel, with none (spec 15.1);
-    /// and what a listener of its events threw.
+    /// What it ends a connection for of its own — a gap, a bound, a parcel that does not read, a
+    /// parcel its broker refused — with its handle, none for a half-open one; what its participant
+    /// reports of no connection — a message that is no parcel, an OPEN that does not read, a parcel
+    /// of no connection its broker refused — with none (spec 15.1, 15.21); and what a listener of
+    /// its events threw.
     /// </summary>
     public event Action<Exception, string>? Error;
 
@@ -529,11 +544,17 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         connection.Open();
         _listeners.Tell(Connection, connection.ConnectionHandle);
+        Leave();
     }
 
     void IBrokerConnectionOwner.Delivered(BrokerConnection connection, TransportMessage message)
     {
         _listeners.Tell(Message, (message, connection.ConnectionHandle!));
+    }
+
+    void IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
+    {
+        ListenerGuard.TellError(Error, (reason, connection.ConnectionHandle ?? ""));
     }
 
     void IBrokerConnectionOwner.Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end)
@@ -604,7 +625,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return;
         }
 
-        if (!BrokerParcels.IsToken(open.Id) || open.Bound < BrokerParcels.LeastBound)
+        // * its id a token, since an OPEN whose id is no token does not read (spec 15.17)
+        if (open.Bound < BrokerParcels.LeastBound)
         {
             Refuse((open, 400, "malformed"));
 
@@ -622,10 +644,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         // * its participant's stop under way: what its broker hands it as it lets its names go is
         // refused, its adapter still up (spec 15.18, 15.21)
-        if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || _held.Count >= _options.MaximumConnections || _held.Count((connection) =>
-        {
-            return connection.PeerId == open.Id;
-        }) >= _options.MaximumConnectionsPerAddress)
+        if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || !IsPlaceFor(open.Id!))
         {
             Refuse((open, 503, "busy"));
 
@@ -678,6 +697,18 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = reason.Message });
         }
         ListenerGuard.TellError(Error, (reason, ""));
+    }
+
+    // the connections its third leg opened, never a half-open one
+    private int OpenCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _connections.Count;
+            }
+        }
     }
 
     // the procedures given for each name, each checked, and each a name it serves (spec 9.12)
@@ -751,7 +782,52 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             Incarnation = _participant.Incarnation,
             Bound = _participant.ReceiveBound,
         });
-        Leave();
+    }
+
+    // * in its participant's turn: past a bound, the oldest half-open connection's place taken, of
+    // the OPEN's id first, then of every id; whether a place is left to the OPEN (spec 15.18)
+    private bool IsPlaceFor(string id)
+    {
+        var ofId = _held.Count((connection) =>
+        {
+            return connection.PeerId == id;
+        });
+
+        // ! each bound read as it is reached: a place its id's bound took leaves the second
+        if (ofId >= _options.MaximumConnectionsPerAddress && !TakePlaceOf(id))
+        {
+            return false;
+        }
+
+        return _held.Count < _options.MaximumConnections || TakePlaceOf(null);
+    }
+
+    // * in its participant's turn: the place of the oldest half-open connection it holds, of `id`
+    // where given, taken: the first its ACCEPTs drew, by its ordinal. Forgotten, telling nothing,
+    // its accept timeout stopped, then a RESET of its pair to the inbox its OPEN named, before the
+    // ACCEPT of the OPEN that takes it, so that its client learns at once (spec 15.18, after RFC
+    // 4987 §3.4); whether there was one
+    private bool TakePlaceOf(string? id)
+    {
+        var oldest = _held
+            .Where((connection) =>
+            {
+                return connection.State == BrokerConnectionState.HalfOpen && (id is null || connection.PeerId == id);
+            })
+            .MinBy((connection) =>
+            {
+                return connection.Ordinal;
+            });
+
+        if (oldest is null)
+        {
+            return false;
+        }
+
+        oldest.Drop();
+        _participant.Reset((oldest.PeerId, oldest.Pair));
+
+        return true;
     }
 
     // in its participant's turn: an OPEN refused, to the inbox it names, and told (spec 15.1)
@@ -759,7 +835,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     {
         var (open, status, reason) = refusal;
 
-        // what names no inbox, nor a half, is answered nowhere; an empty id names one, as its id
+        // what names no inbox, nor a half, is answered nowhere
         if (open.Id is not { } id || open.Opener == 0)
         {
             return;
@@ -773,7 +849,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             Status = status,
             Layouts = status == 426 ? Layouts : null,
         };
-        _ = _participant.Publish(new BrokerPublication
+        _participant.Send(new BrokerPublication
         {
             Topic = _participant.InboxOf(id),
             Payload = BrokerParcels.Write(parcel),
@@ -926,11 +1002,11 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         return _participant.IsStopping ? !_participant.IsDownAsItStops : _participant.IsLinked;
     }
 
-    // * served in a group: its names left while it holds its bound, so its capacity is its broker's
-    // placement (spec 15.18)
+    // * served in a group: its names left while it holds its bound of open connections, so its
+    // capacity is its broker's placement, and a flood of OPENs never lets them go (spec 15.18)
     private void Leave()
     {
-        if (!_options.IsInGroup || _isFull || _held.Count < _options.MaximumConnections)
+        if (!_options.IsInGroup || _isFull || OpenCount < _options.MaximumConnections)
         {
             return;
         }
@@ -980,10 +1056,10 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
     }
 
-    // served in a group: its names served again once it holds fewer than its bound
+    // served in a group: its names served again once it holds fewer open connections than its bound
     private void Rejoin()
     {
-        if (!_isFull || _held.Count >= _options.MaximumConnections)
+        if (!_isFull || OpenCount >= _options.MaximumConnections)
         {
             return;
         }

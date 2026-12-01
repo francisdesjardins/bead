@@ -733,7 +733,7 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
-    public async Task Ends_a_connection_unclean_reporting_nothing_once_its_broker_refuses_a_parcel_to_its_peer_s_inbox_or_says_no_subscriber_takes_it()
+    public async Task Ends_a_connection_unclean_once_its_broker_refuses_a_parcel_to_its_peer_s_inbox_reporting_the_refusal_or_says_no_subscriber_takes_it_reporting_nothing()
     {
         foreach (var isRefused in new[] { false, true })
         {
@@ -756,7 +756,7 @@ public sealed class BrokerParticipantTests
             var (acceptor, _, _) = await AcceptedOf((broker, client), 65_536);
 
             // * its own link refused by its broker under it, or its peer's inbox gone, as a dropped
-            // socket's peer
+            // socket's peer: the refusal alone reported, naming it (spec 15.1, 15.21)
             await (isRefused ? adapter.Stop() : acceptor.Stop());
             await client.Send(new TransportMessage((byte[])[0xA1, 0x16, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01], false));
             // ! its close is told once its state is Closed: awaited by the close, never the state
@@ -768,8 +768,57 @@ public sealed class BrokerParticipantTests
                 $"its connection ends: {isRefused}");
             Assert.Equal(ReadyState.Closed, client.ReadyState);
             Assert.Equal([false], closes);
-            Assert.Empty(reported);
+            Assert.Equal(isRefused ? ["its broker refused a DATA: the link of ada is not up"] : (string[])[], reported);
         }
+    }
+
+    [Fact]
+    public async Task Reports_a_parcel_its_broker_refuses_naming_the_refusal_and_reports_nothing_of_one_no_subscriber_takes()
+    {
+        var broker = new MemoryBroker();
+
+        // * the ACCEPT to ada refused, the one to bob taken by no subscriber
+        var refusing = new RefusingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(refusing);
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
+        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+
+        server.Error += (reason, connectionHandle) =>
+        {
+            reported.Enqueue((reason.Message, connectionHandle));
+        };
+        await peer.Start();
+        await server.Start();
+
+        string[] ids = ["ada", "bob"];
+
+        foreach (var (index, id) in ids.Index())
+        {
+            await peer.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "s", "interop"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = 0xB0_00_00_00_00_00_00_01UL + (uint)index, Sequence = 1, Id = id, Incarnation = 0, Bound = 65_536 }),
+            });
+        }
+
+        // * both ACCEPTs' outcomes taken once each half-open connection ended, unclean, its handle none
+        await BrokerPair.Until(
+            () =>
+            {
+                return refusing.Inboxes.Count == 2;
+            },
+            "both ACCEPTs published");
+        await BrokerPair.Until(
+            () =>
+            {
+                return server.Gauges().Counts["connections"] == 0 && server.Gauges().Counts["halfOpen"] == 0;
+            },
+            "both half-open connections ended");
+
+        Assert.Equal(["ada", "bob"], refusing.Inboxes);
+        Assert.Equal([("its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized", "")], reported);
+        await peer.Stop();
     }
 
     [Fact]
@@ -3039,6 +3088,123 @@ public sealed class BrokerParticipantTests
         public Task<BrokerPublished> Publish(BrokerPublication publication)
         {
             return inner.Publish(publication);
+        }
+
+        public long MaximumPayloadBytes(IReadOnlyList<string> topic)
+        {
+            return inner.MaximumPayloadBytes(topic);
+        }
+
+        public Task Stop()
+        {
+            return inner.Stop();
+        }
+    }
+
+    // an adapter whose publications to an inbox are written down and answered as the test says, the
+    // one to ada refused and every other taken by no subscriber, and which passes every other call on
+    private sealed class RefusingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
+    {
+        public ConcurrentQueue<string> Inboxes { get; } = new();
+
+        public event Action<BrokerMessage>? Message
+        {
+            add
+            {
+                inner.Message += value;
+            }
+
+            remove
+            {
+                inner.Message -= value;
+            }
+        }
+
+        public event Action<BrokerDown>? Down
+        {
+            add
+            {
+                inner.Down += value;
+            }
+
+            remove
+            {
+                inner.Down -= value;
+            }
+        }
+
+        public string Type
+        {
+            get
+            {
+                return inner.Type;
+            }
+        }
+
+        public string Id
+        {
+            get
+            {
+                return inner.Id;
+            }
+        }
+
+        public BrokerCapabilities Capabilities
+        {
+            get
+            {
+                return inner.Capabilities;
+            }
+        }
+
+        public BrokerDelivery Delivery
+        {
+            get
+            {
+                return inner.Delivery;
+            }
+        }
+
+        public bool IsSecure
+        {
+            get
+            {
+                return inner.IsSecure;
+            }
+        }
+
+        public long ReceiveBound(IReadOnlyList<string> topic)
+        {
+            return inner.ReceiveBound(topic);
+        }
+
+        public Task Start(BrokerStart? start = null)
+        {
+            return inner.Start(start);
+        }
+
+        public Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
+        {
+            return inner.Subscribe(topic, subscription);
+        }
+
+        public Task Unsubscribe(IReadOnlyList<string> topic)
+        {
+            return inner.Unsubscribe(topic);
+        }
+
+        public Task<BrokerPublished> Publish(BrokerPublication publication)
+        {
+            if (publication.Topic is not [_, "i", var id])
+            {
+                return inner.Publish(publication);
+            }
+
+            Inboxes.Enqueue(id);
+
+            return id == "ada"
+                ? Task.FromException<BrokerPublished>(new IOException("a PUBACK of 0x87, Not authorized"))
+                : Task.FromResult(BrokerPublished.NoSubscriber);
         }
 
         public long MaximumPayloadBytes(IReadOnlyList<string> topic)
