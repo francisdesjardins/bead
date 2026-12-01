@@ -23,6 +23,7 @@ Bead.ClientOptions.MetricsRegistry.get -> Bead.MetricsRegistry?
 Bead.ClientOptions.MetricsRegistry.init -> void
 Bead.IClientTransport
 Bead.IClientTransport.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.RouterClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
 const Bead.GeneratedCode.SupportsVersion9 = true -> bool
 override Bead.ClientOptions.Equals(object? obj) -> bool
 override Bead.ClientOptions.GetHashCode() -> int

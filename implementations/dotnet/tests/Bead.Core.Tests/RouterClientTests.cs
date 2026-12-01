@@ -188,6 +188,10 @@ public sealed partial class RouterClientTests
     // definition
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "its dispose's mark, set at once before its job runs, is what it reads")]
     public async Task A_command_its_transport_tells_once_its_router_is_disposed_reaches_no_resolver()
     {
         using var scripted = new ScriptedRouter();
@@ -1348,7 +1352,7 @@ public sealed partial class RouterClientTests
         Assert.False(router.HasNotification(replaced));
 
         await router.RegisterNotification(disposed).WaitAsync(Patience, Cancelled);
-        router.Dispose();
+        await router.DisposeAsync();
         await scripted.Settle();
         Assert.Single(closed.Dropped);
         Assert.Single(replaced.Dropped);
@@ -2258,6 +2262,10 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "its dispose's mark, set at once before its job runs, is what it reads")]
     public async Task Dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_nothing_more()
     {
         using var scripted = new ScriptedRouter();
@@ -2288,6 +2296,76 @@ public sealed partial class RouterClientTests
         Assert.Single(transport.Sent);
         Assert.Empty(scripted.Errors);
         Assert.Equal(0, transport.Listeners);
+    }
+
+    // spec 9.1; decision 0045, rule 4: its handle's mark at the call, its awaited dispose settled
+    // once its own job ran, behind a call made before it
+    [Fact]
+    public async Task An_awaited_dispose_settles_once_a_call_made_before_it_went()
+    {
+        static List<byte[]> PayloadsOf(ScriptedTransport transport)
+        {
+            return [.. transport.Envelopes.Where((envelope) =>
+            {
+                return envelope.Header.Kind == EnvelopeKind.Request;
+            }).Select((envelope) =>
+            {
+                return envelope.Payload.ToArray();
+            })];
+        }
+
+        // outside a telling: the call goes at once
+        {
+            using var scripted = new ScriptedRouter();
+            var (router, transport) = (scripted.Router, scripted.Transport);
+            var calling = router.Request(new byte[] { 1 }, RequestOf());
+
+            await router.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal([[1]], PayloadsOf(transport));
+            Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return calling.WaitAsync(Patience, Cancelled);
+            })).Message);
+        }
+
+        // * within a telling: the call and the dispose its listener makes both deferred, the call first
+        {
+            using var scripted = new ScriptedRouter();
+            var (router, transport) = (scripted.Router, scripted.Transport);
+            var made = new List<(Task<RouterResult> Calling, Task Disposing, int Within)>();
+
+            router.Debug += (direction, envelope) =>
+            {
+                if (direction != DebugDirection.Rx || envelope.Header.CallId != 1 || made.Count > 0)
+                {
+                    return;
+                }
+
+                made.Add((router.Request(new byte[] { 2 }, RequestOf()), router.DisposeAsync().AsTask(), PayloadsOf(transport).Count));
+            };
+
+            var first = router.Request(new byte[] { 1 }, RequestOf());
+
+            await scripted.Settle();
+            transport.Deliver(ResultOf(1));
+            await first.WaitAsync(Patience, Cancelled);
+
+            var (calling, disposing, within) = Assert.Single(made);
+
+            await disposing.WaitAsync(Patience, Cancelled);
+
+            // sent by the time its dispose settled, none of it within the listener
+            Assert.Equal(1, within);
+            Assert.Equal([[1], [2]], PayloadsOf(transport));
+
+            // a second settles with the first
+            Assert.True(router.DisposeAsync().AsTask().IsCompletedSuccessfully);
+            Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return calling.WaitAsync(Patience, Cancelled);
+            })).Message);
+        }
     }
 
     // spec 9.0, 15.1; decision 0045: the client's side of the conversation of a call made as a

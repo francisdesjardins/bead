@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bead.Tests;
 
@@ -24,6 +25,54 @@ public sealed class ClientTests
         get
         {
             return TestContext.Current.CancellationToken;
+        }
+    }
+
+    // a memory server, and a client connected to it over a memory transport, both telling on one
+    // scheduler, the client on `clock`: what the server heard of it, in order, each envelope's kind,
+    // then its close
+    private static async Task<Served> Serve(TimeProvider? clock = null)
+    {
+        var scheduler = new SerialScheduler();
+        var server = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
+        var served = new Served
+        {
+            Scheduler = scheduler,
+            Server = server,
+            Client = new Client<MemoryTransportClient>(new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock, Scheduler = scheduler })),
+        };
+        var connections = new List<string>();
+
+        server.Connection += connections.Add;
+        server.Message += (message, _) =>
+        {
+            var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server });
+
+            served.Hear(envelope?.Kind == EnvelopeKind.Request ? "request" : $"kind {envelope?.Kind}");
+        };
+        server.Close += (_, _) =>
+        {
+            served.Hear("close");
+        };
+        await server.Start();
+        await served.Client.Transport.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+        served.ConnectionHandle = Assert.Single(connections);
+
+        return served;
+    }
+
+    // how a call settled: "resolved", or the message of what it failed with
+    private static async Task<string> OutcomeOf(Task settling)
+    {
+        try
+        {
+            await settling.WaitAsync(Patience, Cancelled);
+
+            return "resolved";
+        }
+        catch (Exception reason) when (reason is not TimeoutException)
+        {
+            return $"{reason.GetType().Name}: {reason.Message}";
         }
     }
 
@@ -93,7 +142,7 @@ public sealed class ClientTests
     }
 
     [Fact]
-    public async Task Await_using_takes_the_layers_apart_in_reverse_the_router_lets_go_then_the_transport_closes()
+    public async Task A_dispose_takes_the_layers_apart_in_reverse_the_router_lets_go_then_the_transport_closes()
     {
         var transport = new EchoTransport();
         var errors = new ConcurrentQueue<Exception>();
@@ -109,7 +158,161 @@ public sealed class ClientTests
         Assert.Empty(errors);
     }
 
+    // spec 9.1
+    [Fact]
+    public async Task A_call_made_just_before_a_client_s_dispose_goes_then_its_transport_closes()
+    {
+        await using var served = await Serve();
+        var calling = OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made")());
+
+        await served.Client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        await served.Closed.Task.WaitAsync(Patience, Cancelled);
+        await served.Scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["request", "close"], served.Heard);
+        Assert.Equal("DisconnectException: the router was disposed before the answer", await calling);
+    }
+
+    // spec 9.0, 9.1: what its router's error listener makes is taken in a later turn, the call
+    // before the dispose, whose transport closes once the call went
+    [Fact]
+    public async Task A_call_made_just_before_a_client_s_dispose_within_a_telling_goes_then_its_transport_closes()
+    {
+        foreach (var isDisposed in new[] { false, true })
+        {
+            await using var served = await Serve();
+            var made = new TaskCompletionSource<(Task<string> Calling, Task Disposing)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tellings = 0;
+
+            served.Client.Router.Error += (_) =>
+            {
+                if (Interlocked.Increment(ref tellings) == 1)
+                {
+                    made.SetResult((
+                        OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made")()),
+                        isDisposed ? served.Client.DisposeAsync().AsTask() : Task.CompletedTask));
+                }
+            };
+
+            // * bytes that are no envelope, which its router reports within a telling
+            await served.Server.Send(new TransportMessage(new byte[] { 0xff, 0xff, 0xff }, false), served.ConnectionHandle);
+
+            var (calling, disposing) = await made.Task.WaitAsync(Patience, Cancelled);
+
+            await disposing.WaitAsync(Patience, Cancelled);
+            await served.Client.Router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+            await served.Scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+            Assert.Equal(1, tellings);
+
+            if (!isDisposed)
+            {
+                // * the control: the trigger tells within a telling, the call goes, and the
+                // connection stays open
+                Assert.Equal(["request"], served.Heard);
+                Assert.Equal(ReadyState.Open, served.Client.Transport.ReadyState);
+
+                continue;
+            }
+
+            await served.Closed.Task.WaitAsync(Patience, Cancelled);
+            await served.Scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+            Assert.Equal(["request", "close"], served.Heard);
+            Assert.Equal("DisconnectException: the router was disposed before the answer", await calling);
+        }
+    }
+
+    // spec 15.15: the second in the turn of the first, before any await, its memory transport's
+    // close waiting on nothing
+    [Fact]
+    public async Task A_client_s_second_dispose_settles_with_the_first_its_transport_closing_once()
+    {
+        var clock = new FakeTimeProvider();
+        await using var served = await Serve(clock);
+        var closes = new ConcurrentQueue<(bool, bool)>();
+
+        served.Client.Transport.Close += (isClean, isQuick) =>
+        {
+            closes.Enqueue((isClean, isQuick));
+        };
+
+        var first = OutcomeOf(served.Client.DisposeAsync().AsTask());
+        var second = OutcomeOf(served.Client.DisposeAsync().AsTask());
+
+        Assert.Equal(["resolved", "resolved"], await Task.WhenAll(first, second));
+
+        // past 1 s on the test's clock, then what the server is handed
+        clock.Advance(TimeSpan.FromMilliseconds(1_001));
+        await served.Closed.Task.WaitAsync(Patience, Cancelled);
+        await served.Scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["close"], served.Heard);
+        Assert.Equal([(true, false)], closes);
+    }
+
+    [Fact]
+    public async Task A_client_s_dispose_gives_what_its_transport_s_dispose_failed_with_its_router_disposed_all_the_same()
+    {
+        var failed = new InvalidOperationException("its transport failed to close");
+        var transport = new EchoTransport { DisposeFailure = failed };
+        var client = new Client<EchoTransport>(transport);
+        var echo = client.Services.GetRequest(Echo, Text);
+
+        Assert.Same(failed, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        }));
+
+        // * a later dispose settles with the first, its transport's not called again
+        Assert.Same(failed, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        }));
+        Assert.Equal([("DisposeAsync", (object?)false)], transport.Calls);
+        Assert.Equal("DisconnectException: the router was disposed", await OutcomeOf(echo("after")()));
+    }
+
     // stand-ins
+
+    // a memory server, a client connected to it and what the server heard of it, in order
+    private sealed class Served : IAsyncDisposable
+    {
+        private readonly ConcurrentQueue<string> _heard = new();
+
+        public required SerialScheduler Scheduler { get; init; }
+
+        public required MemoryTransportServer Server { get; init; }
+
+        public required Client<MemoryTransportClient> Client { get; init; }
+
+        public string ConnectionHandle { get; set; } = "";
+
+        // settled once the server heard its client's close
+        public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<string> Heard
+        {
+            get
+            {
+                return [.. _heard];
+            }
+        }
+
+        public void Hear(string what)
+        {
+            _heard.Enqueue(what);
+
+            if (what == "close")
+            {
+                Closed.TrySetResult();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Client.DisposeAsync();
+            await Server.DisposeAsync();
+        }
+    }
 
     private sealed record EchoConnectOptions
     {
@@ -164,6 +367,9 @@ public sealed class ClientTests
                 return [.. _calls];
             }
         }
+
+        // what its dispose fails with, when anything
+        public Exception? DisposeFailure { get; init; }
 
         // whether a router hears it
         public bool IsHeard
@@ -245,7 +451,7 @@ public sealed class ClientTests
             // a message nobody may hear any more
             Message?.Invoke(new TransportMessage(Array.Empty<byte>(), false));
 
-            return ValueTask.CompletedTask;
+            return DisposeFailure is null ? ValueTask.CompletedTask : ValueTask.FromException(DisposeFailure);
         }
     }
 }
