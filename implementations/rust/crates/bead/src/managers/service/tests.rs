@@ -262,9 +262,13 @@ async fn requester_diagnostics_name_their_procedure_without_sending_a_second_cal
             fixture.manager.router()
         )
     );
+    fixture.clock.settle().await;
+    assert_eq!(fixture.transport.envelopes().len(), 1);
     fixture.router.dispose().await;
+    let refused = call.await.expect_err("the in-flight call is disposed");
     assert!(
-        matches!(call.await, Err(CallError::Disconnected(reason)) if reason == "the router was disposed")
+        matches!(&refused, CallError::Disconnected(reason) if reason == "the router was disposed before the answer"),
+        "{refused:?}"
     );
 }
 
