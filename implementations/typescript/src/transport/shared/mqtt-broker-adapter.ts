@@ -221,6 +221,26 @@ const encoder = new TextEncoder();
 
 // helpers
 
+// MQTT.js names each interval by a number; the platform keeps its own opaque handle.
+const timerVariantOf = (platform: IClock) => {
+  let next = 0;
+  const timers = new Map<number, TimeoutId>();
+
+  return {
+    clear: (id: number) => {
+      platform.clearInterval(timers.get(id));
+      timers.delete(id);
+    },
+    set: (callback: () => void, delay: number) => {
+      const id = ++next;
+
+      timers.set(id, platform.setInterval(callback, delay));
+
+      return id;
+    },
+  };
+};
+
 // whether a library's callback came with a failure: MQTT.js gives `null`, or nothing, for none
 const isFailure = (error: unknown): error is Error => {
   return error instanceof Error;
@@ -1002,6 +1022,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         });
       },
       keepalive: Math.ceil(keepAlive / 1_000),
+      ...(platform === PLATFORM_CLOCK ? {} : { timerVariant: timerVariantOf(platform) }),
       manualConnect: true,
       properties: {
         maximumPacketSize,

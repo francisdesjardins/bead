@@ -18,7 +18,7 @@ import { ParcelKind, readParcel, writeParcel } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../constants';
 import { CancelError, GenericError, ProgrammerError } from '../errors';
-import { PLATFORM } from '../clock';
+import { PLATFORM, PLATFORM_CLOCK } from '../clock';
 import {
   createMqttBrokerAdapter,
   type IMqttBrokerAdapter,
@@ -635,8 +635,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('loses its link once its PINGREQ has no PINGRESP within half its Keep Alive in force (spec 15.26)', async () => {
-    // * a broker that answers nothing after its CONNACK, each case an adapter and a scripted link of
-    // its own, at once
+    // * each silent broker has its own adapter and test clock
     const isLostUnder = async ({
       keepAlive,
       properties,
@@ -645,31 +644,30 @@ test.describe('createMqttBrokerAdapter', () => {
       properties: Record<string, unknown>;
     }): Promise<void> => {
       const silent = await createMqttScript();
+      const clock = createTestClock();
+      const adapter = adapterOf(silent, { keepAlive, [PLATFORM]: clock });
 
       try {
-        const adapter = adapterOf(silent, { keepAlive });
         const { downs } = heardOf(adapter);
         const link = await linkUp({ adapter, script: silent }, { properties });
-        const upAt = Date.now();
 
-        await link.next('pingreq', { within: 3_000 });
-
-        const pingedAt = Date.now();
-
-        expect(pingedAt - upAt).toBeLessThan(2_600);
-        await sleep(700);
+        await clock.tickAsync(2_000);
+        await link.next('pingreq');
+        await clock.tickAsync(999);
         expect(downs).toEqual([]);
+        expect(adapter.isLinked).toBe(true);
+        await clock.tickAsync(1);
         await until(() => {
           return downs.length > 0;
         });
-        expect(Date.now() - pingedAt).toBeLessThan(1_700);
-        expect(await closedWithin(link)).toBe(true);
-        // * told once, its link lost, not taken over, and no DISCONNECT sent
-        await sleep(50);
         expect(downs).toEqual([{ isTakenOver: false }]);
         expect(adapter.isLinked).toBe(false);
+        expect(await closedWithin(link)).toBe(true);
+        // * told once, its link lost, not taken over, and no DISCONNECT sent
+        expect(downs).toEqual([{ isTakenOver: false }]);
         expect(cmdsOf(link)).toEqual(['connect', 'pingreq']);
       } finally {
+        await adapter.stop();
         await silent[Symbol.asyncDispose]();
       }
     };
@@ -685,18 +683,19 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('runs a Keep Alive under a second as its CONNECT announces it, a whole second rounded up (spec 15.26)', async () => {
-    const adapter = adapterOf(script, { keepAlive: 200 });
+    const clock = createTestClock();
+    const adapter = adapterOf(script, { keepAlive: 200, [PLATFORM]: clock });
     const { downs } = heardOf(adapter);
     const link = await linkUp({ adapter, script });
-    const upAt = Date.now();
 
     expect(link.connect).toMatchObject({ keepalive: 1 });
-    await expect(link.next('pingreq', { within: 700 })).rejects.toThrow('no pingreq came');
-    await link.next('pingreq', { within: 2_000 - (Date.now() - upAt) });
-    expect(Date.now() - upAt).toBeGreaterThanOrEqual(900);
+    await clock.tickAsync(999);
+    await expect(link.next('pingreq', { within: 100 })).rejects.toThrow('no pingreq came');
+    await clock.tickAsync(1);
+    await link.next('pingreq');
 
     // * its PINGRESP awaited half of the second it runs, not half of 200 ms
-    await sleep(300);
+    await clock.tickAsync(499);
     expect([adapter.isLinked, downs]).toEqual([true, []]);
     link.send({ cmd: 'pingresp' });
     await adapter.stop();
@@ -705,6 +704,18 @@ test.describe('createMqttBrokerAdapter', () => {
         return cmd === 'pingreq';
       })
     ).toHaveLength(1);
+  });
+
+  test('leaves MQTT.js’s default timer variant on the platform clock', async () => {
+    await withClients(async (clients) => {
+      for (const platform of [undefined, PLATFORM_CLOCK]) {
+        const adapter = adapterOf(script, { [PLATFORM]: platform });
+
+        await linkUp({ adapter, script });
+        expect(clients.at(-1)?.options.timerVariant).toBe('auto');
+        await adapter.stop();
+      }
+    });
   });
 
   test('leaves a will of its GONE, QoS 1, RETAIN 0 and a Will Delay Interval of 0, and stops with a DISCONNECT of 0x00 (spec 15.26)', async () => {
