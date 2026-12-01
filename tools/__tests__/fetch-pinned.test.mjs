@@ -85,8 +85,8 @@ describe('a pinned download', () => {
     }
   });
 
-  test('a status RFC 9110 does not define, as 618 from an expired redirect, is tried again', async () => {
-    const server = await serve([{ status: 618 }, OK]);
+  test('a status RFC 9110 does not define, as 618 from an expired redirect, is tried again after its own pause', async () => {
+    const server = await serve([{ status: 618, headers: { 'Retry-After': '0' } }, OK]);
     const { pauses, pause } = recorder();
 
     try {

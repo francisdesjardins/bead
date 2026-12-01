@@ -7,10 +7,12 @@
 // A try that may pass later is made again: a network error, a body cut short, the statuses 408,
 // 429 and each 5xx (RFC 9110, 15.5.9 and 15.6; RFC 6585, 4), and a status outside the 100 to 599
 // RFC 9110 defines (15), which a server along the way gives, not the file's: GitHub's release
-// storage answers 618 to a redirect whose token expired, and a new try is given a new one. Each pause doubles the one before,
-// from 2 s, unless the response's `Retry-After` gives one, in seconds or as an HTTP date (RFC 9110,
-// 10.2.3); either is 60 s at most. Any other status that is no success is refused at once. The
-// bytes are held to the pin before they are returned, and a mismatch is refused, never tried again.
+// storage answers 618 to a redirect whose token expired, and a new try is given a new one.
+//
+// Each pause doubles the one before, from 2 s, unless a 429 or a 503 gives one by its `Retry-After`,
+// in seconds or as an HTTP date (RFC 9110, 10.2.3; RFC 6585, 4), 60 s at most. Another status's
+// `Retry-After` is not read. Any other status that is no success is refused at once. The bytes are
+// held to the pin before they are returned, and a mismatch is refused, never tried again.
 
 import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -51,6 +53,11 @@ const shownOf = (pin, digest) => {
 
 const isTransient = (status) => {
   return status === 408 || status === 429 || status >= 500 || status < 100;
+};
+
+// the statuses whose `Retry-After` a try waits
+const isPaced = (status) => {
+  return status === 429 || status === 503;
 };
 
 // `fetch`'s own error says little ("fetch failed"): its cause says why
@@ -102,7 +109,9 @@ const tryOnce = async (url, signal) => {
     return {
       transient: isTransient(response.status),
       reason: `${String(response.status)} ${response.statusText}`.trim(),
-      wait: retryAfterOf(response.headers.get('retry-after')),
+      wait: isPaced(response.status)
+        ? retryAfterOf(response.headers.get('retry-after'))
+        : undefined,
     };
   }
 
