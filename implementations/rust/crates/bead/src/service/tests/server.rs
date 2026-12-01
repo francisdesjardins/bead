@@ -60,8 +60,7 @@ async fn a_notifying_resolver_answers_an_admission_failure_with_its_code_and_det
             &RegistrationOptions::default(),
         )
         .await
-        .err()
-        .expect("the subscription is refused");
+        .expect_err("the subscription is refused");
 
     assert!(matches!(refused, CallError::Failure(failure)
         if failure.protocol_code() == Some(ProtocolCode::ACCESS_DENIED)
