@@ -17,7 +17,8 @@ namespace Bead.Tests;
 /// where <see cref="HoldsNames"/> says so; each unsubscription of a server's name held, unmade,
 /// until the test settles it, made then or failed as it says, where
 /// <see cref="HoldsUnsubscribes"/> says so; each stop held, until the test releases it, where
-/// <see cref="HoldsStops"/> says so.
+/// <see cref="HoldsStops"/> says so; and the CLOSE of the opener <see cref="HoldsClose"/> names, when
+/// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber.
 /// </summary>
 internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 {
@@ -32,6 +33,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     // the unsubscriptions of a server's name it holds, unsettled, the first asked first
     private readonly ConcurrentQueue<TaskCompletionSource> _unsubscribing = new();
+
+    // the CLOSEs it holds, unsettled, the first asked first
+    private readonly ConcurrentQueue<TaskCompletionSource<BrokerPublished>> _closes = new();
+
+    // the opener whose CLOSE it holds, set by the test from its own thread
+    private readonly Lock _closing = new();
+
+    private ulong? _holdsClose;
 
     // whether a start is refused as a misuse, set by the test from its own thread
     private volatile bool _refusing;
@@ -84,6 +93,35 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         get
         {
             return _stops.Count;
+        }
+    }
+
+    /// <summary>The opener whose CLOSE it holds, never handed on, until the test settles it; none when null.</summary>
+    public ulong? HoldsClose
+    {
+        get
+        {
+            lock (_closing)
+            {
+                return _holdsClose;
+            }
+        }
+
+        set
+        {
+            lock (_closing)
+            {
+                _holdsClose = value;
+            }
+        }
+    }
+
+    /// <summary>The CLOSEs it holds, unsettled.</summary>
+    public int Closing
+    {
+        get
+        {
+            return _closes.Count;
         }
     }
 
@@ -275,6 +313,20 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         return failure is null ? settle.TrySetResult() : settle.TrySetException(failure);
     }
 
+    /// <summary>
+    /// Settles the CLOSE its participant published first of those it holds: refused with
+    /// <paramref name="failure"/> where one is given, taken by no subscriber otherwise.
+    /// </summary>
+    public bool SettleClose(Exception? failure = null)
+    {
+        if (!_closes.TryDequeue(out var settle))
+        {
+            return false;
+        }
+
+        return failure is null ? settle.TrySetResult(BrokerPublished.NoSubscriber) : settle.TrySetException(failure);
+    }
+
     // * it waits for its stop's token, then fails, saying so
     private static async Task GivingUp(BrokerStart? start)
     {
@@ -347,6 +399,16 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         Calls.Enqueue($"publish {string.Join('/', publication.Topic)}");
+
+        // * a CLOSE its broker has not answered yet: held until the test settles it
+        if (HoldsClose is { } opener && BrokerParcels.Read(publication.Payload).Parcel is { } parcel && parcel.Kind == BrokerParcelKinds.Close && parcel.Opener == opener)
+        {
+            var settle = new TaskCompletionSource<BrokerPublished>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            _closes.Enqueue(settle);
+
+            return settle.Task;
+        }
 
         return inner.Publish(publication);
     }

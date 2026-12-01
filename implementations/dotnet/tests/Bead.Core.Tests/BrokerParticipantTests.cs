@@ -822,6 +822,228 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public async Task Reports_a_CLOSE_its_broker_refuses_once_its_client_let_its_connection_go_and_nothing_where_no_subscriber_takes_it_its_stop_or_its_link_s_loss_fails_it_or_another_connection_took_its_place()
+    {
+        foreach (var outcome in new[] { "refused", "no subscriber", "stopped", "link lost", "connected again" })
+        {
+            var broker = new MemoryBroker();
+            var memory = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+            var holding = new CallingAdapter(memory);
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Reconnects = false });
+            await using var client = participant.Client();
+            var reported = new ConcurrentQueue<string>();
+            var lost = new ConcurrentQueue<string>();
+
+            participant.Error += (reason) =>
+            {
+                lost.Enqueue(reason.Message);
+            };
+            client.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var (acceptor, heard, opener) = await AcceptedOf((broker, client), 65_536);
+
+            // * its CLOSE held as its client lets its connection go, or as its participant stops
+            holding.HoldsClose = opener;
+
+            var closing = outcome == "stopped" ? participant.Stop() : client.CloseConnection();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return holding.Closing == 1;
+                },
+                $"its CLOSE held: {outcome}");
+
+            if (outcome == "link lost")
+            {
+                memory.Lose();
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return !lost.IsEmpty;
+                    },
+                    "its link lost");
+            }
+            else if (outcome == "connected again")
+            {
+                // * its client connected anew, another connection in the place of the one let go
+                var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heard.Count == 1;
+                    },
+                    "its second OPEN");
+                await acceptor.Publish(new BrokerPublication
+                {
+                    Topic = ["bead", "i", "ada"],
+                    Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = heard.Single().Opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+                });
+                await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            }
+
+            Assert.True(holding.SettleClose(outcome == "no subscriber" ? null : new IOException("a PUBACK of 0x87, Not authorized")));
+            await closing.WaitAsync(BrokerPair.Patience, Cancelled);
+
+            // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
+            // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
+            if (outcome == "refused")
+            {
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return !reported.IsEmpty;
+                    },
+                    "its refusal reported");
+            }
+            else
+            {
+                await Task.Delay(50, Cancelled);
+            }
+
+            Assert.Equal(outcome == "refused" ? ["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized"] : (string[])[], reported);
+            await acceptor.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Reports_a_CLOSE_its_broker_refuses_once_its_server_let_its_connection_go_with_its_handle()
+    {
+        const ulong Opener = 0xB0_00_00_00_00_00_00_01UL;
+        var broker = new MemoryBroker();
+        var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(holding);
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
+        var heard = new ConcurrentQueue<BrokerParcel>();
+        var opened = new ConcurrentQueue<string>();
+        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var traced = new ConcurrentQueue<(string? Report, string? ConnectionHandle)>();
+
+        participant.Debug += (traceEvent) =>
+        {
+            if (traceEvent.Event == "report")
+            {
+                traced.Enqueue((traceEvent.Report, traceEvent.ConnectionHandle));
+            }
+        };
+        peer.Message += (message) =>
+        {
+            heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+            message.Settle();
+        };
+        server.Connection += (connectionHandle) =>
+        {
+            opened.Enqueue(connectionHandle);
+        };
+        server.Error += (reason, connectionHandle) =>
+        {
+            reported.Enqueue((reason.Message, connectionHandle));
+        };
+        await peer.Start();
+        await peer.Subscribe(["bead", "i", "peer"]);
+        await server.Start();
+        await peer.Publish(new BrokerPublication
+        {
+            Topic = ["bead", "s", "interop"],
+            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = Opener, Sequence = 1, Id = "peer", Incarnation = 0xC0, Bound = 65_536 }),
+        });
+        await BrokerPair.Until(
+            () =>
+            {
+                return heard.Count == 1;
+            },
+            "its ACCEPT");
+        await peer.Publish(new BrokerPublication
+        {
+            Topic = ["bead", "i", "server"],
+            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Ping, Opener = Opener, Acceptor = heard.Single().Acceptor, Sequence = 2 }),
+        });
+        await BrokerPair.Until(
+            () =>
+            {
+                return opened.Count == 1;
+            },
+            "its connection open");
+
+        // * its CLOSE held as its server lets the connection go, then refused: reported with its handle
+        holding.HoldsClose = Opener;
+        Assert.True(await server.CloseConnection(opened.Single()));
+        await BrokerPair.Until(
+            () =>
+            {
+                return holding.Closing == 1;
+            },
+            "its CLOSE held");
+        Assert.True(holding.SettleClose(new IOException("a PUBACK of 0x87, Not authorized")));
+        await BrokerPair.Until(
+            () =>
+            {
+                return !reported.IsEmpty;
+            },
+            "its refusal reported");
+        Assert.Equal([("its broker refused a CLOSE: a PUBACK of 0x87, Not authorized", "type=BROKER;participant=peer;ordinal=1")], reported);
+
+        // and its trace tells the same report, of the same connection (debugging 13.6)
+        Assert.Equal([((string?)"its broker refused a CLOSE: a PUBACK of 0x87, Not authorized", (string?)"type=BROKER;participant=peer;ordinal=1")], traced);
+        await peer.Stop();
+    }
+
+    [Fact]
+    public async Task Reports_a_RESET_of_no_connection_its_broker_refuses_on_its_participant_and_on_its_server_with_no_handle_and_nothing_of_one_no_subscriber_takes()
+    {
+        var broker = new MemoryBroker();
+
+        // * the RESET to ada refused, the one to bob taken by no subscriber
+        var refusing = new RefusingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(refusing);
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
+        var told = new ConcurrentQueue<string>();
+        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+
+        participant.Error += (reason) =>
+        {
+            told.Enqueue(reason.Message);
+        };
+        server.Error += (reason, connectionHandle) =>
+        {
+            reported.Enqueue((reason.Message, connectionHandle));
+        };
+        await peer.Start();
+        await server.Start();
+
+        string[] ids = ["ada", "bob"];
+
+        // * an ACCEPT of a connect it never made, answered by a RESET to the inbox it names (spec 15.18)
+        foreach (var (index, id) in ids.Index())
+        {
+            await peer.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "i", "server"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = 0xB0_00_00_00_00_00_00_01UL + (uint)index, Acceptor = AcceptorHalf, Sequence = 1, Id = id, Incarnation = 0xC0, Bound = 65_536 }),
+            });
+        }
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return refusing.Inboxes.Count == 2 && !told.IsEmpty && !reported.IsEmpty;
+            },
+            "both RESETs published, the refused one reported");
+        await Task.Delay(50, Cancelled);
+
+        Assert.Equal(["ada", "bob"], refusing.Inboxes);
+        Assert.Equal(["its broker refused a RESET: a PUBACK of 0x87, Not authorized"], told);
+        Assert.Equal([("its broker refused a RESET: a PUBACK of 0x87, Not authorized", "")], reported);
+        await peer.Stop();
+    }
+
+    [Fact]
     public async Task Keeps_a_connection_whose_parts_come_at_their_rate_past_the_grace_and_hands_their_envelope_on_whole()
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
