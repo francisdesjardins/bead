@@ -4,8 +4,10 @@
 // an integrity as Subresource Integrity writes it, `sha512-<base64>`, the form of npm's
 // `dist.integrity`.
 //
-// A try that may pass later is made again: a network error, a body cut short, and the statuses 408,
-// 429 and each 5xx (RFC 9110, 15.5.9 and 15.6; RFC 6585, 4). Each pause doubles the one before,
+// A try that may pass later is made again: a network error, a body cut short, the statuses 408,
+// 429 and each 5xx (RFC 9110, 15.5.9 and 15.6; RFC 6585, 4), and a status outside the 100 to 599
+// RFC 9110 defines (15), which a server along the way gives, not the file's: GitHub's release
+// storage answers 618 to a redirect whose token expired, and a new try is given a new one. Each pause doubles the one before,
 // from 2 s, unless the response's `Retry-After` gives one, in seconds or as an HTTP date (RFC 9110,
 // 10.2.3); either is 60 s at most. Any other status that is no success is refused at once. The
 // bytes are held to the pin before they are returned, and a mismatch is refused, never tried again.
@@ -48,7 +50,7 @@ const shownOf = (pin, digest) => {
 // ── A try ─────────────────────────────────────────────────────────────────────
 
 const isTransient = (status) => {
-  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  return status === 408 || status === 429 || status >= 500 || status < 100;
 };
 
 // `fetch`'s own error says little ("fetch failed"): its cause says why
