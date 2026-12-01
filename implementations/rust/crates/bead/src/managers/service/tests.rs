@@ -193,3 +193,235 @@ impl ClientFixture {
         }
     }
 }
+
+#[test]
+fn service_dependency_diagnostics_name_their_codecs_and_options_without_their_callbacks() {
+    use super::{
+        NotificationDependencies, NotifyOptions, RequestDependencies, RequestResolverDependencies,
+    };
+    use crate::payloads::TextCodec;
+    let options = ServiceManagerOptions::default();
+    assert_eq!(
+        format!("{options:?}"),
+        "ServiceManagerOptions { defaults: None, .. }"
+    );
+    let dependencies = RequestDependencies::new(TextCodec, TextCodec);
+    assert_eq!(
+        format!("{dependencies:?}"),
+        "RequestDependencies { request: TextCodec, result: TextCodec, .. }"
+    );
+    let resolver = RequestResolverDependencies::new(TextCodec, TextCodec);
+    assert_eq!(
+        format!("{resolver:?}"),
+        "RequestResolverDependencies { request: TextCodec, result: TextCodec, .. }"
+    );
+    let mut notification = NotificationDependencies::new(dependencies, TextCodec);
+    assert_eq!(
+        format!("{notification:?}"),
+        "NotificationDependencies { window: None, .. }"
+    );
+    notification.window = Some(7);
+    assert_eq!(
+        format!("{notification:?}"),
+        "NotificationDependencies { window: Some(7), .. }"
+    );
+    let mut notify = NotifyOptions::default();
+    assert_eq!(
+        format!("{notify:?}"),
+        "NotifyOptions { exclude: None, key: None, .. }"
+    );
+    notify.exclude = Some(Arc::from("a"));
+    assert_eq!(
+        format!("{notify:?}"),
+        "NotifyOptions { exclude: Some(\"a\"), key: None, .. }"
+    );
+}
+
+#[tokio::test]
+async fn requester_diagnostics_name_their_procedure_without_sending_a_second_call() {
+    use super::{RequestDependencies, RequestOptions};
+    use crate::payloads::TextCodec;
+    let fixture = ClientFixture::new();
+    let procedure = crate::testing::pair::echo();
+    let request = fixture
+        .manager
+        .get_request(&procedure, RequestDependencies::new(TextCodec, TextCodec))
+        .expect("a request");
+    assert_eq!(
+        format!("{request:?}"),
+        format!("Request {{ procedure: {procedure:?}, .. }}")
+    );
+    let call = request
+        .call("hi".to_owned(), &RequestOptions::default())
+        .expect("a call");
+    assert_eq!(format!("{call:?}"), "ServiceCall { .. }");
+    assert_eq!(
+        format!("{:?}", fixture.manager),
+        format!(
+            "ServiceManager {{ router: {:?}, .. }}",
+            fixture.manager.router()
+        )
+    );
+    fixture.router.dispose().await;
+    assert!(
+        matches!(call.await, Err(CallError::Disconnected(reason)) if reason == "the router was disposed")
+    );
+}
+
+#[tokio::test]
+async fn resolver_and_command_diagnostics_name_their_procedure_without_registering_them() {
+    use super::{RequestDependencies, RequestResolverDependencies};
+    use crate::payloads::TextCodec;
+    let fixture = Fixture::new();
+    let procedure = crate::testing::pair::echo();
+    let mut command_procedure = procedure.clone();
+    command_procedure.procedure_kind = Some(crate::constants::ProcedureKind::Command);
+    let command = fixture
+        .manager
+        .get_command(
+            &command_procedure,
+            RequestDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("a command");
+    assert_eq!(
+        format!("{command:?}"),
+        format!("Command {{ procedure: {command_procedure:?}, .. }}")
+    );
+    let resolver = fixture
+        .manager
+        .get_request_resolver(
+            &procedure,
+            RequestResolverDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("a resolver");
+    assert_eq!(
+        format!("{resolver:?}"),
+        format!("ResolverOf {{ procedure: {procedure:?}, .. }}")
+    );
+    fixture.router.dispose().await;
+}
+
+#[tokio::test]
+async fn notification_diagnostics_name_their_procedure_and_registration_without_their_callbacks() {
+    use super::RegistrationOptions;
+    let fixture = ClientFixture::new();
+    let notification = notifications::notification(&fixture);
+    let procedure = notifications::procedure();
+    assert_eq!(notification.procedure(), &procedure);
+    let written = format!("Notification {{ procedure: {procedure:?}, .. }}");
+    assert_eq!(format!("{notification:?}"), written);
+    assert_eq!(format!("{:?}", notification.as_like()), written);
+    let mut registering = notification.register(
+        "subscribe".to_owned(),
+        Arc::new(|_| Box::pin(async { Ok(()) })),
+        &RegistrationOptions::default(),
+    );
+    notifications::pending(&mut registering).await;
+    fixture.clock.settle().await;
+    fixture
+        .transport
+        .deliver(&notifications::result(1, b"subscribed"));
+    let registration = registering.await.expect("subscribed");
+    assert_eq!(
+        format!("{registration:?}"),
+        "NotificationRegistration { id: 1, .. }"
+    );
+    registration.unregister().await.expect("unregistered");
+    fixture.router.dispose().await;
+}
+
+#[tokio::test]
+async fn a_server_service_port_holds_no_notification_and_refuses_its_registration() {
+    let server = Fixture::new();
+    let client = ClientFixture::new();
+    let notification = notifications::notification(&client).as_like();
+    let port = &server.manager.inner.port;
+    assert!(!port.has_notification(&notification));
+    let Err(refused) = port.register_notification(Arc::clone(&notification)) else {
+        panic!("a server hears no notification");
+    };
+    assert_eq!(
+        refused.message(),
+        "only a client hears notifications; a server notifies them"
+    );
+    port.unregister_notification(
+        &notification,
+        &crate::router::client::UnregisterNotificationOptions::default(),
+    )
+    .await;
+    assert!(!port.has_notification(&notification));
+    server.router.dispose().await;
+    client.router.dispose().await;
+}
+
+#[tokio::test]
+async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_sends_nothing() {
+    use crate::constants::{ProtocolCode, RouterSide};
+    use crate::errors::ResolverError;
+    use crate::failure::Failure;
+    let fixture = Fixture::new();
+    let recording = Arc::new(Recording::default());
+    let resolver = resolver::resolving(
+        &fixture,
+        Arc::new(|request, response| {
+            assert_eq!(format!("{response:?}"), "Response { call_id: 7, .. }");
+            Box::pin(async move {
+                response.result(request.payload.clone()).await?;
+                let second = response
+                    .result(request.payload)
+                    .await
+                    .expect_err("a second result");
+                let third = response
+                    .failure(&Failure::protocol(
+                        ProtocolCode::ACCESS_DENIED,
+                        RouterSide::Server,
+                    ))
+                    .await
+                    .expect_err("a second failure");
+                for error in [second, third] {
+                    let ResolverError::Other(error) = error;
+                    assert!(error.is::<crate::errors::ProgrammerError>());
+                    assert_eq!(error.to_string(), "echo has answered this request already");
+                }
+                Ok(())
+            })
+        }),
+    );
+    resolver
+        .resolve(props(&recording, b"hi"))
+        .await
+        .expect("the first answer");
+    assert_eq!(
+        recording.answers(),
+        [RouterAnswer::Result(Bytes::from_static(b"hi"))]
+    );
+    fixture.router.dispose().await;
+}
+
+#[tokio::test]
+async fn notification_resolver_diagnostics_name_its_codecs_and_procedure_without_its_callbacks() {
+    use super::NotificationResolverDependencies;
+    use crate::payloads::TextCodec;
+    let fixture = Fixture::new();
+    let mut procedure = crate::testing::pair::echo();
+    procedure.procedure_kind = Some(crate::constants::ProcedureKind::Notifies);
+    let dependencies = NotificationResolverDependencies::new(
+        super::RequestResolverDependencies::new(TextCodec, TextCodec),
+        TextCodec,
+    );
+    assert_eq!(
+        format!("{dependencies:?}"),
+        "NotificationResolverDependencies { request: TextCodec, result: TextCodec, notification: TextCodec, .. }"
+    );
+    let resolver = fixture
+        .manager
+        .get_notification_resolver(&procedure, dependencies)
+        .expect("a notifying resolver");
+    assert_eq!(
+        format!("{resolver:?}"),
+        format!(
+            "NotificationResolverOf {{ resolver: ResolverOf {{ procedure: {procedure:?}, .. }}, .. }}"
+        )
+    );
+    fixture.router.dispose().await;
+}
