@@ -1542,6 +1542,7 @@ src/router/client/types.ts IRouterClient
     removeAllListeners(event?: ROUTER_CLIENT_EVENTS): this
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     [Symbol.dispose](): void
+    [Symbol.asyncDispose](): Promise<void>
     readonly clock: IClock
     readonly failures: IRouterFailures
     answeredOf(request: Pick<IRequestResolverProps<Handle>, 'connectionHandle' | 'header'>): IFailure | undefined
