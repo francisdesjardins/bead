@@ -829,12 +829,24 @@ async fn carries_a_transfer_under_its_routers_credit() {
     );
 }
 
-// its clock's end before its server drew it: the way memory of transportClient.connectTimeout,
-// which tests/durations.rs plays
 // spec 15.15
 #[tokio::test]
 async fn gives_up_a_connect_its_dispose_its_token_or_its_clock_ends_before_its_server_drew_it() {
     let ends = Ends::started().await;
+
+    let (timed, _) = ends.client();
+    let timeout = Duration::from_secs(1);
+    let connecting = timed.connect(&MemoryTransportClientConnectOptions {
+        timeout: Some(timeout),
+        ..MemoryTransportClientConnectOptions::new(ends.server.clone())
+    });
+    ends.clock.tick(timeout);
+    ends.clock.settle().await;
+    assert!(
+        matches!(connecting.await, Err(TransportError::TimedOut(duration)) if duration == timeout)
+    );
+    assert_eq!(timed.ready_state(), ReadyState::Closed);
+    assert!(ends.server.clients().is_empty(), "no connection is held");
 
     // its token cancelled before its server drew it
     let (cancelled, _) = ends.client();
@@ -2484,4 +2496,14 @@ async fn gives_a_takes_procedure_by_its_one_list_whatever_the_connection_and_non
         ],
         [true, true, false]
     );
+}
+
+#[tokio::test]
+async fn memory_transport_diagnostics_hide_their_connections_and_held_payloads() {
+    let ends = Ends::started().await;
+    let (client, _) = ends.client();
+    assert_eq!(format!("{:?}", ends.server), "MemoryTransportServer { .. }");
+    assert_eq!(format!("{client:?}"), "MemoryTransportClient { .. }");
+    client.dispose().await.expect("disposed");
+    ends.server.stop().await.expect("stopped");
 }
