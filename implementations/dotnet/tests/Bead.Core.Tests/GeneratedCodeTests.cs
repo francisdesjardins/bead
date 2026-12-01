@@ -23,18 +23,22 @@ public sealed class GeneratedCodeTests
     // the route table's, which calls no codec, beside them
     private const bool SupportsRoutes = GeneratedCode.SupportsVersion5;
 
+    // a client's dispose that closes its transport once its router's own dispose ran, beside them
+    private const bool SupportsClientDispose = GeneratedCode.SupportsVersion10;
+
     [Fact]
-    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_6_7_8_and_9_and_no_other()
+    public void Holds_the_constants_of_the_contracts_this_runtime_supports_5_6_7_8_9_and_10_and_no_other()
     {
         Assert.True(Supports);
         Assert.True(SupportsServed);
         Assert.True(SupportsWiring);
+        Assert.True(SupportsClientDispose);
         Assert.True(SupportsWithoutCommands);
         Assert.True(SupportsRoutes);
 
         // * 4 goes: code that names it reads a required field unset, which no longer conforms
         Assert.Equal(
-            ["SupportsVersion5", "SupportsVersion6", "SupportsVersion7", "SupportsVersion8", "SupportsVersion9"],
+            ["SupportsVersion10", "SupportsVersion5", "SupportsVersion6", "SupportsVersion7", "SupportsVersion8", "SupportsVersion9"],
             typeof(GeneratedCode).GetFields(BindingFlags.Public | BindingFlags.Static).Select((field) =>
             {
                 return field.Name;

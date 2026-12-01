@@ -51,4 +51,10 @@ public static class GeneratedCode
     /// <c>BeadWiring.cs</c> calls.
     /// </summary>
     public const bool SupportsVersion9 = true;
+
+    /// <summary>
+    /// Beside the contract 9, a client's dispose disposes its transport once its router's own
+    /// dispose ran.
+    /// </summary>
+    public const bool SupportsVersion10 = true;
 }

@@ -131,7 +131,7 @@ pub use gateway::host::{
 pub use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
 pub use generated_code::{
     GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8,
-    GENERATED_CODE_SUPPORTS_VERSION_9,
+    GENERATED_CODE_SUPPORTS_VERSION_9, GENERATED_CODE_SUPPORTS_VERSION_10,
 };
 #[cfg(feature = "http")]
 pub use http::client::{
