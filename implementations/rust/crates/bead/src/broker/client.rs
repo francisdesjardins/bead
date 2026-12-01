@@ -332,6 +332,18 @@ impl ConnectionOwner for ClientInner {
 
         self.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
     }
+
+    // * told unless another connection took its place since
+    fn reported(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), error: &RouterError) {
+        if locked(&self.state)
+            .held
+            .is_some_and(|held| held.pair != pair)
+        {
+            return;
+        }
+
+        self.report(error);
+    }
 }
 
 // its OPEN, once its link is up, to the server's name, living in its broker the connect's time

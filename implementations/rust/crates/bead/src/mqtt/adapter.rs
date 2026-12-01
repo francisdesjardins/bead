@@ -35,7 +35,7 @@
 //! of their own, each gated by the incarnation it came on.
 
 use core::fmt;
-use core::future::Future;
+use core::future::{Future, ready};
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
@@ -50,8 +50,9 @@ use tokio_util::sync::CancellationToken;
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
-    BrokerSubscription, Settle,
+    BrokerSubscription, Settle, publication_not_of_tokens, subscription_not_of_tokens,
 };
+use crate::broker::parcel::is_of_tokens;
 use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
@@ -564,6 +565,11 @@ impl BrokerAdapter for MqttBrokerAdapter {
         topic: &[String],
         options: BrokerSubscription,
     ) -> BoxFuture<Result<(), BrokerError>> {
+        // ! refused as it is asked: no SUBSCRIBE goes (spec 15.24)
+        if !is_of_tokens(topic) {
+            return Box::pin(ready(Err(subscription_not_of_tokens())));
+        }
+
         let topic = topic.to_vec();
 
         Box::pin(self.asked((
@@ -585,6 +591,11 @@ impl BrokerAdapter for MqttBrokerAdapter {
         &self,
         publication: BrokerPublication,
     ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
+        // ! refused as it is asked: no PUBLISH goes (spec 15.24)
+        if !is_of_tokens(&publication.topic) {
+            return Box::pin(ready(Err(publication_not_of_tokens())));
+        }
+
         Box::pin(self.asked((
             move |state: &mut State, reply| state.publish(publication, reply),
             Err(gone()),
@@ -1791,7 +1802,7 @@ impl State {
         if bytes > u64::from(link.maximum_packet_size) {
             reply
                 .send(Err(BrokerError::failed(format!(
-                    "a PUBLISH of {} to {name}, past its broker's Maximum Packet Size, {}",
+                    "a PUBLISH of {}, past its broker's Maximum Packet Size, {}",
                     byte_count_of(bytes),
                     byte_count_of(link.maximum_packet_size)
                 ))))
@@ -1941,8 +1952,7 @@ impl State {
         let code = acknowledgement.reason_code();
         let outcome = if code >= FIRST_FAILURE {
             Err(BrokerError::failed(format!(
-                "the broker of {id} refused a publication to {}: {}",
-                publication.publish.topic,
+                "the broker of {id} refused a publication, PUBACK {}",
                 code_of(code)
             )))
         } else if code == NO_MATCHING_SUBSCRIBERS {
@@ -2612,8 +2622,8 @@ impl State {
         ));
     }
 
-    // * an incarnation ended: what it awaits failed, what it holds let go, its connection closed;
-    // its down told once, where it was up, its stops told they settled
+    // * an incarnation ended: its down told once, where it was up, then what it awaits failed,
+    // what it holds let go, its connection closed, its stops told they settled
     fn retire(&mut self, (serial, end): (u64, End)) {
         if self.link.as_ref().is_none_or(|link| link.serial != serial) {
             return;
@@ -2633,6 +2643,17 @@ impl State {
 
         if let Some(timer) = link.keep_alive_timer.take() {
             timer.cancel();
+        }
+
+        // ! told before what it awaits fails with it: a listener hears the loss first, so that a
+        // publication failed by it is never taken for its broker's refusal (spec 15.21)
+        if was_linked {
+            let down = BrokerDown::new(link.is_taken_over);
+
+            shared.listeners.each((
+                |listener: &(dyn BrokerListener + 'static)| listener.on_down(down),
+                |_panicked| {},
+            ));
         }
 
         match core::mem::replace(&mut link.phase, Phase::Linked) {
@@ -2695,18 +2716,5 @@ impl State {
         }
 
         link.ended.cancel();
-
-        let is_taken_over = link.is_taken_over;
-
-        drop(link);
-
-        if was_linked {
-            let down = BrokerDown::new(is_taken_over);
-
-            shared.listeners.each((
-                |listener: &(dyn BrokerListener + 'static)| listener.on_down(down),
-                |_panicked| {},
-            ));
-        }
     }
 }

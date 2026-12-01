@@ -5,10 +5,12 @@
 //! once; or, as a test asks, again, behind the next, never, or to another member of its group. It
 //! lets a subscription go once what it queued to it before was handed on. It holds a queue for each
 //! subscriber, bounded as it is given, past which it drops a message, and publishes a link's will
-//! as the link is lost or taken over, never at a stop. Its handles' type is `BROKER`, and it never
-//! leaves the process, so its legs are secure.
+//! as the link is lost or taken over, never at a stop. Its adapters, as every adapter does, refuse
+//! as they are asked a publication or a subscription to a topic that is not of tokens. Its handles'
+//! type is `BROKER`, and it never leaves the process, so its legs are secure.
 
 use core::fmt;
+use core::future::ready;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -19,9 +21,9 @@ use tokio::runtime::Handle;
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
-    BrokerSubscription,
+    BrokerSubscription, publication_not_of_tokens, subscription_not_of_tokens,
 };
-use crate::broker::parcel::LARGEST_BOUND;
+use crate::broker::parcel::{LARGEST_BOUND, is_of_tokens};
 use crate::clock::{SharedClock, SystemClock};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
@@ -564,6 +566,11 @@ impl AdapterInner {
         self: &Arc<Self>,
         (publication, is_retained): (BrokerPublication, bool),
     ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
+        // ! refused as it is asked, before its broker hears of it (spec 15.24)
+        if !is_of_tokens(&publication.topic) {
+            return Box::pin(ready(Err(publication_not_of_tokens())));
+        }
+
         let adapter = Arc::clone(self);
         // * its life from its publish, on its broker's clock
         let expires = publication
@@ -769,6 +776,11 @@ impl BrokerAdapter for MemoryBrokerAdapter {
         topic: &[String],
         options: BrokerSubscription,
     ) -> BoxFuture<Result<(), BrokerError>> {
+        // ! refused as it is asked, before its broker hears of it (spec 15.24)
+        if !is_of_tokens(topic) {
+            return Box::pin(ready(Err(subscription_not_of_tokens())));
+        }
+
         let adapter = Arc::clone(&self.inner);
         let key = key_of(topic);
 

@@ -124,14 +124,6 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    /// The messages heard, each its topic joined and its payload.
-    pub(super) fn messages(&self) -> Vec<(String, Bytes)> {
-        locked(&self.messages)
-            .iter()
-            .map(|(topic, payload, _)| (topic.join("/"), payload.clone()))
-            .collect()
-    }
-
     /// The parcels heard, in order.
     pub(super) fn parcels(&self) -> Vec<Parcel> {
         locked(&self.messages)
@@ -202,9 +194,11 @@ pub(super) async fn peer_of(
 /// subscription to a server's name made at once, its broker's word held until a test grants it;
 /// when `holds_unsubscribes` is, each unsubscription of a server's name held, unmade, until a test
 /// settles it, made then or failed as it says; when `holds_stops` is, each stop held until a test
-/// releases it; and the CLOSE of the opener `drops_close` names, when it names one, answered no
-/// subscriber and never handed on, as its broker would leave one it did not take. It writes down
-/// each listener it is asked to let go of, and counts those it holds.
+/// releases it; the CLOSE of the opener `drops_close` names, when it names one, answered no
+/// subscriber and never handed on, as its broker would leave one it did not take; and when
+/// `scripts_inboxes` is, each publication to an inbox never handed on, the one to `ada` refused and
+/// any other answered no subscriber. It writes down each listener it is asked to let go of, and
+/// counts those it holds.
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -224,6 +218,7 @@ pub(super) struct Calling {
     pub(super) holds_names: bool,
     pub(super) holds_unsubscribes: bool,
     pub(super) holds_stops: bool,
+    pub(super) scripts_inboxes: bool,
     pub(super) drops_close: Mutex<Option<u64>>,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
@@ -249,6 +244,7 @@ impl Calling {
             holds_names: false,
             holds_unsubscribes: false,
             holds_stops: false,
+            scripts_inboxes: false,
             drops_close: Mutex::new(None),
             calls: Mutex::default(),
             lives: Mutex::default(),
@@ -532,6 +528,19 @@ impl BrokerAdapter for Calling {
         // * a CLOSE its broker did not take: answered, never handed on
         if is_dropped {
             return Box::pin(async { Ok(super::adapter::BrokerPublished::NoSubscriber) });
+        }
+
+        // * its broker's refusal, or no subscriber, by the inbox it goes to
+        if self.scripts_inboxes && publication.topic.get(1).is_some_and(|place| place == "i") {
+            let is_refused = publication.topic.get(2).is_some_and(|id| id == "ada");
+
+            return Box::pin(async move {
+                if is_refused {
+                    Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
+                } else {
+                    Ok(super::adapter::BrokerPublished::NoSubscriber)
+                }
+            });
         }
 
         self.inner.publish(publication)

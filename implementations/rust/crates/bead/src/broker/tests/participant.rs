@@ -1419,7 +1419,7 @@ async fn closes_a_connection_with_1002_for_a_parcel_of_a_layout_to_come_an_accep
 }
 
 #[tokio::test]
-async fn ends_a_connection_unclean_reporting_nothing_once_its_broker_refuses_a_parcel_to_its_peer_s_inbox_or_says_no_subscriber_takes_it()
+async fn ends_a_connection_unclean_once_its_broker_refuses_a_parcel_to_its_peer_s_inbox_reporting_the_refusal_or_says_no_subscriber_takes_it_reporting_nothing()
  {
     for is_refused in [false, true] {
         let broker = broker();
@@ -1453,9 +1453,87 @@ async fn ends_a_connection_unclean_reporting_nothing_once_its_broker_refuses_a_p
         .await;
         assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
         assert_eq!(*locked(&told.closes), [(false, false)], "unclean");
-        assert!(locked(&told.errors).is_empty(), "nothing reported");
+
+        // * its broker's refusal reported, naming it; no subscriber taking it, nothing (spec 15.21)
+        let reported: Vec<String> = if is_refused {
+            vec!["its broker refused a DATA: the link of ada is not up".to_owned()]
+        } else {
+            Vec::new()
+        };
+
+        assert_eq!(*locked(&told.errors), reported, "{is_refused}");
         participant.stop().await;
     }
+}
+
+#[tokio::test]
+async fn reports_a_parcel_its_broker_refuses_naming_the_refusal_and_reports_nothing_of_one_no_subscriber_takes()
+ {
+    let broker = broker();
+    // * the ACCEPT to ada refused, the one to bob taken by no subscriber
+    let scripted = Arc::new(Calling {
+        scripts_inboxes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&scripted);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let (peer, _) = peer_of(&broker, ("peer", &[])).await;
+    let told = Arc::new(ServerTold::default());
+    let counted = |name: &str| {
+        server
+            .gauges()
+            .and_then(|gauges| gauges.counts.get(name).copied())
+    };
+    let inboxes = || {
+        scripted
+            .calls()
+            .into_iter()
+            .filter_map(|call| call.strip_prefix("publish bead/i/").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+
+    for (opener, id) in [
+        (0xB000_0000_0000_0001_u64, "ada"),
+        (0xB000_0000_0000_0002, "bob"),
+    ] {
+        let open = write_parcel(&Parcel {
+            opener,
+            sequence: 1,
+            id: Some(id.to_owned()),
+            incarnation: Some(7),
+            bound: Some(65_536),
+            ..Parcel::of(kinds::OPEN)
+        })
+        .expect("written");
+
+        publish_to(&peer, (["bead", "s", "interop"], open.to_vec())).await;
+    }
+
+    // * both ACCEPTs' outcomes taken once each half-open connection ended, unclean, its handle none
+    until(|| inboxes().len() == 2, "both ACCEPTs published").await;
+    until(
+        || counted("connections") == Some(0) && counted("halfOpen") == Some(0),
+        "both half-open connections ended",
+    )
+    .await;
+    assert_eq!(inboxes(), ["ada", "bob"], "both published");
+    assert_eq!(
+        *locked(&told.errors),
+        [(
+            "its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized".to_owned(),
+            None
+        )],
+        "the refused one alone, reported"
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
 }
 
 #[tokio::test]

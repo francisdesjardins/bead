@@ -200,6 +200,10 @@ pub(crate) trait ConnectionOwner: Send + Sync {
     /// The connection ended: clean or not, and what it is reported for of its own; a half-open one
     /// ends telling nothing.
     fn ended(&self, connection: (Pair, Option<ConnectionHandle>), end: End);
+
+    /// A parcel of the connection, once it ended, that its adapter or its broker refused: reported
+    /// with its handle where it had one (spec 15.1, 15.21).
+    fn reported(&self, connection: (Pair, Option<ConnectionHandle>), error: &RouterError);
 }
 
 /// What a connection holds, read from any thread: its gauges' counts.
@@ -697,9 +701,24 @@ impl Config {
         self.adapter.publish(publication)
     }
 
+    /// What a publication of `kind` that failed with `error` is reported as, naming the refusal of
+    /// its adapter or its broker; none once its stop is under way, its link is down or its link
+    /// connected again since `incarnation`, which it was asked under: the stop or the loss is
+    /// reported instead (spec 15.1, 15.21).
+    pub(crate) fn refusal_of(
+        &self,
+        (kind, error): (u8, &BrokerError),
+        incarnation: u128,
+    ) -> Option<RouterError> {
+        let is_reported =
+            !self.is_stopping() && self.is_linked() && self.incarnation() == incarnation;
+
+        is_reported.then(|| reported(format!("its broker refused {}: {error}", kind_named(kind))))
+    }
+
     /// What it ends no connection for, reported on its own and by each of its server's transports
-    /// with no handle: a message that is no parcel, or an OPEN that does not read, which it drops
-    /// (spec 15.1, 15.17).
+    /// with no handle: a message that is no parcel, an OPEN that does not read, which it drops, or
+    /// a parcel of no connection its adapter or its broker refused (spec 15.1, 15.17, 15.21).
     pub(crate) fn report(&self, error: &RouterError) {
         self.trace_report(error, || None);
         self.tell_error(error);
@@ -876,13 +895,15 @@ pub(crate) struct ParticipantState {
     unreset: Vec<(String, Pair)>,
 }
 
-// a parcel of a connection handed to its adapter: what its broker says of it, and what it counts
-// until then
+// a parcel of a connection handed to its adapter: what its broker says of it, what it counts until
+// then, and who a refusal of it is reported to once its connection ended
 struct Handed {
     published: BoxFuture<Result<BrokerPublished, BrokerError>>,
     counters: Arc<Counters>,
     length: u64,
     serial: u64,
+    owner: Arc<dyn ConnectionOwner>,
+    handle: Option<ConnectionHandle>,
 }
 
 // what a stop's CLOSE to a peer settles to, its peer and its pair beside it
@@ -1001,7 +1022,7 @@ impl ParticipantState {
         )
     }
 
-    /// A RESET of a pair, to its peer's inbox, whatever its broker says of it.
+    /// A RESET of a pair, to its peer's inbox, as [`Self::quietly`] publishes it.
     pub(crate) fn reset_peer(&self, (peer, pair): (&str, Pair)) {
         let mut reset = Parcel::of(kinds::RESET);
 
@@ -1009,16 +1030,27 @@ impl ParticipantState {
         self.quietly((self.config.inbox_of(peer), &reset));
     }
 
-    /// A parcel published to `topic`, whatever its broker says of it.
+    /// A parcel of no connection published to `topic`, awaited by nobody: one its adapter or its
+    /// broker refuses is reported by the participant, naming the refusal, one no subscriber takes
+    /// is not (spec 15.1, 15.21).
     pub(crate) fn quietly(&self, (topic, parcel): (Vec<String>, &Parcel)) {
         let Ok(payload) = write_parcel(parcel) else {
             return;
         };
         self.config.trace_tx((&topic, &payload, parcel), || None);
         let published = self.config.publish((topic, payload, None));
+        let owner = self.owner.clone();
+        let kind = parcel.kind;
+        let incarnation = self.config.incarnation();
 
         self.owner.cover(async move {
-            published.await.ok();
+            if let Err(error) = published.await {
+                owner.offer(Box::new(move |state: &mut Self| {
+                    if let Some(refusal) = state.config.refusal_of((kind, &error), incarnation) {
+                        state.config.report(&refusal);
+                    }
+                }));
+            }
         });
     }
 
@@ -1185,22 +1217,28 @@ impl ParticipantState {
     /// goes: the next of its sequence, a RESET unnumbered, what waits for its broker counted until
     /// it is taken. A parcel but a CLOSE that would take that past `maximumUnsentBytes` loses the
     /// connection instead, a CLOSE of 4000, reported naming the bound (spec 15.23); once it ended,
-    /// or its peer's CLOSE came, held behind what it holds, none goes.
+    /// or its peer's CLOSE came, held behind what it holds, none goes. One its adapter or its
+    /// broker refuses is reported naming the refusal, unless its stop or its link's loss failed it
+    /// (spec 15.1, 15.21).
     pub(crate) fn publish_on(
         &mut self,
         pair: Pair,
         (parcel, expires_after): (Parcel, Option<Duration>),
     ) {
+        let kind = parcel.kind;
         let Some(Handed {
             published,
             counters,
             length,
             serial,
+            owner: connection_owner,
+            handle,
         }) = self.handed(pair, (parcel, expires_after))
         else {
             return;
         };
         let owner = self.owner.clone();
+        let incarnation = self.config.incarnation();
 
         self.owner.cover(async move {
             let published = published.await;
@@ -1213,12 +1251,34 @@ impl ParticipantState {
                     })
                     .ok();
 
+                let refusal = published
+                    .as_ref()
+                    .err()
+                    .and_then(|error| state.config.refusal_of((kind, error), incarnation));
+
                 // a parcel its broker refused, or no subscriber took: its peer's inbox is gone, as a
                 // dropped socket's
                 if !matches!(published, Ok(BrokerPublished::Taken))
                     && state.is_serial((pair, serial))
                 {
-                    state.ended(pair, (false, None));
+                    state.ended(pair, (false, refusal));
+
+                    return;
+                }
+
+                // * its connection ended already, by a CLOSE or a RESET: its refusal reported to
+                // its end all the same
+                if let Some(refusal) = refusal {
+                    let trace_handle = if connection_owner.is_opener() {
+                        Some(Arc::from("server"))
+                    } else {
+                        handle.clone()
+                    };
+
+                    state
+                        .config
+                        .trace_report(&refusal, || Some((serial, trace_handle)));
+                    connection_owner.reported((pair, handle), &refusal);
                 }
             }));
         });
@@ -1282,11 +1342,16 @@ impl ParticipantState {
             Some((serial, connection.trace_handle()))
         });
 
+        let owner = Arc::clone(&connection.owner);
+        let handle = connection.handle.clone();
+
         Some(Handed {
             published: self.config.publish((topic, bytes, expires_after)),
             counters,
             length,
             serial,
+            owner,
+            handle,
         })
     }
 
