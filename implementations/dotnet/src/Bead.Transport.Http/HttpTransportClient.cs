@@ -619,10 +619,24 @@ public sealed class HttpTransportClient : IClientTransport
             }
         }
 
+        await LettingGo(true);
+    }
+
+    // lets go of what it holds without a close, and tells nothing of it: a connect under way fails,
+    // an open client ends Closed
+    internal Task Drop()
+    {
+        return LettingGo(false);
+    }
+
+    // what a drop lets go of, and its HTTP client with it when it is final, taken in one lock: a
+    // connection it lets go of after that goes through a client of its own
+    private async Task LettingGo(bool isFinal)
+    {
         CancellationTokenSource? connecting;
         Drawn? connection;
-        HttpClient? http;
-        TlsCredentials? tls;
+        HttpClient? http = null;
+        TlsCredentials? tls = null;
 
         lock (_gate)
         {
@@ -637,10 +651,13 @@ public sealed class HttpTransportClient : IClientTransport
             }
 
             // * for good: no connect builds it anew
-            http = _http;
-            tls = _httpTls;
-            _http = null;
-            _httpTls = null;
+            if (isFinal)
+            {
+                http = _http;
+                tls = _httpTls;
+                _http = null;
+                _httpTls = null;
+            }
         }
 
         if (connecting is not null)
@@ -653,6 +670,9 @@ public sealed class HttpTransportClient : IClientTransport
             await connection.Exchanges.CancelAsync();
             Release(connection);
         }
+
+        // what it held goes with what it lets go of; a pause outlasts it
+        _hold.Drop();
 
         http?.Dispose();
         tls?.Dispose();

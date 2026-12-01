@@ -1562,7 +1562,7 @@ public sealed class MemoryTransportClientTests
         };
         Assert.Equal(ReadyState.Open, client.ReadyState);
         // * the internal drop, which Rust's dispose and TypeScript's dispose symbol reach
-        typeof(MemoryTransportClient).GetMethod("Drop", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(client, null);
+        client.Drop();
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
         Assert.Equal(ReadyState.Closed, client.ReadyState);

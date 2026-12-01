@@ -1194,7 +1194,7 @@ public sealed class WebSocketTransportClient : IClientTransport
 
     // drops the socket without waiting on a handshake, and tells nothing of it: a connect under way
     // fails, a close under way settles; an open client ends Closed
-    private void Drop()
+    internal void Drop()
     {
         ClientWebSocket? connecting;
         WebSocketConnection? connection;

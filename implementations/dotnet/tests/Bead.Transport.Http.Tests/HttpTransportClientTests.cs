@@ -2146,12 +2146,13 @@ public sealed partial class HttpTransportClientTests
         Task? disposing = null;
         var completions = 0;
 
+        // * the internal drop, which TypeScript's dispose symbol and Rust's drop reach
         (await fetch.CallOf(0)).Answer(DrawnOf(false) with
         {
             OnDisposed = () =>
             {
                 completions += 1;
-                disposing = client.DisposeAsync().AsTask();
+                disposing = client.Drop();
             },
         });
 
@@ -2167,13 +2168,16 @@ public sealed partial class HttpTransportClientTests
         Assert.Empty(told);
         Assert.Equal((HttpMethod.Delete, Token), ((await fetch.CallOf(1)).Method, fetch.Calls[1].ConnectionToken));
 
-        // * its dispose final: a connect after it refused before anything goes (spec 15.15)
-        Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-        {
-            return client.Connect(target with { CancellationToken = Cancelled });
-        })).Message);
-        Assert.Equal((ReadyState.Closed, 2), (client.ReadyState, fetch.Calls.Count));
-        Assert.Empty(told);
+        // a connect after it opens, and its close alone is told
+        var again = client.Connect(target with { CancellationToken = Cancelled });
+
+        (await fetch.CallOf(2)).Answer(DrawnOf(false));
+        await again.WaitAsync(Patience, Cancelled);
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+        await client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.Equal(["close True True"], Told(told));
+        Assert.Equal((HttpMethod.Delete, Token), ((await fetch.CallOf(3)).Method, fetch.Calls[3].ConnectionToken));
     }
 
     // spec 15.15

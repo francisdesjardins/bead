@@ -1520,7 +1520,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                     Assert.Equal(1, calls);
                     if (ending == "cancel") { await waiting.CancelAsync(); }
                     else if (ending == "timeout") { time.Advance(TimeSpan.FromMilliseconds(100)); }
-                    else { await client.DisposeAsync(); }
+                    else { client.Drop(); }
                     var failure = await outcome.AsTask().WaitAsync(Patience, Cancelled);
                     if (ending == "cancel") { Assert.IsAssignableFrom<OperationCanceledException>(failure); }
                     else if (ending == "timeout") { Assert.Equal("timed out after 100ms", Assert.IsType<TimeoutException>(failure).Message); }
@@ -1529,14 +1529,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                     if (late == "failure") { answer.TrySetException(new InvalidOperationException("abandoned provider failure")); }
                     else { answer.TrySetResult(Bearer); }
 
-                    // * a dispose is final: a connect after it refused, its late outcome serving none
-                    if (ending == "dispose")
-                    {
-                        await Assert.ThrowsAsync<ObjectDisposedException>(() => { return client.Connect(Target with { CancellationToken = Cancelled }); });
-                        Assert.Equal((ReadyState.Closed, false, 1), (client.ReadyState, client.Carries(Bearer), calls));
-                        continue;
-                    }
-
+                    // * its late outcome serves none: a connect after it opens without it
                     await client.Connect(Target with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
                     Assert.Equal(ReadyState.Open, client.ReadyState);
                     Assert.False(client.Carries(Bearer));
@@ -2192,7 +2185,8 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             // its socket open, the end of its connect held
             var resume = await held.Posted.Task.WaitAsync(Patience, Cancelled);
 
-            await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+            // * the internal drop, which TypeScript's dispose symbol and Rust's drop reach
+            client.Drop();
             resume();
 
             var failure = await Assert.ThrowsAsync<WebSocketException>(() =>
@@ -2207,12 +2201,25 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             Assert.False(closes.Reader.TryRead(out _));
         }
 
-        // * its dispose final: a connect after it refused, its state kept (spec 15.15)
-        Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        // a connect after it, its server gone before its end ran
+        var (again, heldAgain) = ConnectHeld(client, target);
+        var (next, nextHead) = await listener.Next();
+
+        using (next)
+        using (await Listener.Answer(next, nextHead))
         {
-            return client.Connect(target);
-        })).Message);
+            var resumeAgain = await heldAgain.Posted.Task.WaitAsync(Patience, Cancelled);
+
+            next.Dispose();
+            resumeAgain();
+        }
+
+        // * it opened all the same (RFC 6455 §4.1): its connect resolves, its client closed
+        await again.WaitAsync(Patience, Cancelled);
+        // the close of a connection that did open, once
+        Assert.Equal((false, false), await Next(closes));
         Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.False(closes.Reader.TryRead(out _));
     }
 
     // spec 15.15; RFC 6455 §4.1: a WebSocket opens with its 101, whatever its server wrote after it
@@ -2372,7 +2379,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             {
                 return _client.CloseConnection();
             })).Got);
-            await _client.DisposeAsync();
+
+            // * the internal drop, which TypeScript's dispose symbol and Rust's drop reach
+            _client.Drop();
 
             // well within the close timeout, 5 s, which only a close nothing settled waits out
             await first.WaitAsync(TimeSpan.FromSeconds(2), Cancelled);
@@ -2382,12 +2391,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             Assert.True(closes.Reader.Count == 0);
         }
 
-        // * its dispose final: a connect after it refused (spec 15.15)
-        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-        {
-            return _client.Connect(Target with { CancellationToken = Cancelled });
-        });
-        Assert.Equal(ReadyState.Closed, _client.ReadyState);
+        // a connect after it opens again
+        await _client.Connect(Target with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        Assert.Equal(ReadyState.Open, _client.ReadyState);
     }
 
     // spec 15.15

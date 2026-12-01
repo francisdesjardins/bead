@@ -770,7 +770,7 @@ public sealed class MemoryTransportClient : IClientTransport
     }
 
     // lets go of what it holds, telling nothing: a connect under way fails, an open client ends Closed
-    private void Drop()
+    internal void Drop()
     {
         CancellationTokenSource? connecting;
         MemoryConnection? connection;
