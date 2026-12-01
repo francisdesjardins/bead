@@ -9,8 +9,10 @@ use super::{
     TransportClientReconnectDelay, TransportServerRefusal, is_field_value, tell_server,
 };
 use crate::clock::SharedClock;
+use crate::errors::TransportError;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::testing::scripted::{ScriptedClient, ScriptedServer};
+use crate::transport::TransportClientDisconnectOptions;
 
 mod reconnection;
 
@@ -36,8 +38,11 @@ impl super::RouterClientTransport for Bare<ScriptedClient> {
         self.0.pause();
     }
 
-    fn disconnect(&self) {
-        self.0.disconnect();
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        self.0.disconnect(options)
     }
 
     fn resume(&self) {

@@ -3,10 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{
-    Ends, FIRST, MemoryTransportClient, MemoryTransportServer, MemoryTransportServerOptions,
-    message_of, taken,
-};
+use super::{Ends, FIRST, MemoryTransportServer, MemoryTransportServerOptions, message_of, taken};
 use crate::router::types::{ConnectionHandle, Gauges};
 use crate::server::{Server, ServerOptions};
 use crate::transport::{ReadyState, ServerTransport, TransportServerClient};
@@ -61,7 +58,7 @@ async fn clients_is_a_copy_without_the_sockets() {
     ends.server.stop().await.expect("stopped");
     ends.clock.settle().await;
     for client in [first, second, third, fourth, fifth] {
-        client.dispose();
+        client.drop_all();
     }
 }
 
@@ -76,7 +73,7 @@ async fn close_resolves_false_for_an_unknown_handle_without_reaching_the_transpo
     assert!(ends.server.close(&Arc::from(FIRST)).await);
     assert_eq!(ends.server_told(), [format!("closed {FIRST} true")]);
     assert_eq!(ends.server.clients(), []);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -95,7 +92,7 @@ async fn send_to_an_unknown_handle_resolves_without_reaching_the_transport() {
     ends.clock.settle().await;
     assert_eq!(taken(&told), ["heard 78 carrying None"]);
     assert_eq!(handles(&ends.server.clients()), [Arc::from(FIRST)]);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -107,7 +104,7 @@ async fn stop_forgets_every_connection() {
     ends.server.stop().await.expect("stopped");
     assert_eq!(ends.server.clients(), []);
     assert_eq!(ends.server.ready_state(), ReadyState::Closed);
-    client.dispose();
+    client.drop_all();
 }
 
 #[tokio::test]
@@ -125,7 +122,7 @@ async fn counts_the_connections_it_holds_and_gives_their_handles_for_no_one_outs
     );
     ends.server.stop().await.expect("stopped");
     for client in [first, second] {
-        MemoryTransportClient::dispose(&client);
+        client.drop_all();
     }
 }
 

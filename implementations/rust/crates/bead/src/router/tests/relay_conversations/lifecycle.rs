@@ -71,7 +71,9 @@ async fn answers_unreachable_when_the_target_never_had_the_request_and_lost_when
     .await;
     relayed.deliver(&request((1, 7), (&procedure((3, "held")), "")));
     relayed.served.settle().await;
-    relayed.device.transport.close();
+    drop(crate::transport::ClientTransport::dispose(
+        &relayed.device.transport,
+    ));
     relayed.served.settle().await;
     relayed.deliver(&request((3, 7), (&echo(), "")));
     relayed.served.settle().await;

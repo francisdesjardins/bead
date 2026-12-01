@@ -22,7 +22,7 @@ use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{CallAddress, ConnectionHandle};
 use crate::testing::{SteppingClock, instants};
-use crate::transport::{ServerTransport, TransportClientDisconnectOptions};
+use crate::transport::{RouterClientTransport, ServerTransport, TransportClientDisconnectOptions};
 
 fn procedure(id: u16, name: &str) -> Procedure {
     Procedure {
@@ -329,9 +329,11 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         })
         .await
         .expect("the next subscription uses call 7");
-    link.transport
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("the link closes");
+    drop(
+        link.transport
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("the link closes"),
+    );
     link.clock.settle().await;
     assert_eq!(*locked(&dropped), [procedure(5, "news")]);
     link.server

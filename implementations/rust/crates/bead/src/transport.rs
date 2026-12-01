@@ -374,11 +374,22 @@ pub trait RouterClientTransport: Send + Sync + fmt::Debug {
     /// transport holds while it tells a listener.
     fn pause(&self);
 
-    /// Closes its connection of its router's own accord, its server refused past the resolvers
-    /// that outlive its calls (spec 9.2, step 3): cleanly, as its own disconnect does by default,
-    /// telling its close as that does; nothing when it is not open. Its router calls it in its own
-    /// turn, so it never blocks, the close starting as it is called.
-    fn disconnect(&self);
+    /// Closes its connection as `options` say, telling its close: cleanly by default. Its router
+    /// calls it with the defaults, of its own accord, its server refused past the resolvers that
+    /// outlive its calls (spec 9.2, step 3), in its own turn and dropping the future: the close
+    /// starts as it is called, the future only waiting for its end. One that closes none stays
+    /// connected, as this default.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError::ReadyState`] when it is not open, refused as it is called, nothing
+    /// changed.
+    fn disconnect(
+        &self,
+        _options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        Ok(Box::pin(async {}))
+    }
 
     /// Resumes it: what it holds it hands on, in order, from a later step of its own, never within
     /// this call, asking before each hand whether it was paused again. As
@@ -407,6 +418,39 @@ pub trait RouterClientTransport: Send + Sync + fmt::Debug {
 
     /// Where it stands.
     fn ready_state(&self) -> ReadyState;
+}
+
+/// A client's transport, whatever it runs over: what its router takes, a reconnection with the
+/// options of its last connect, and a dispose that closes it.
+///
+/// Its connect is its own, with its own options, so a [`Client`](crate::Client) leaves it to its
+/// transport. Its dispose is final (spec 15.15): it cancels a reconnection under way, as that
+/// reconnection's signal does, closes an open connection cleanly, as
+/// [`RouterClientTransport::disconnect`] does, and lets go of what it holds, a connect under way
+/// failing; a connect or a reconnect after it is refused with a [`TransportError::Refused`], and a
+/// later dispose settles with the first.
+pub trait ClientTransport: RouterClientTransport {
+    /// Connects anew with the options of its last connect, as the transport's own reconnection
+    /// says, started as it is called, its future only waiting for its end.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError`] for what refuses it before anything moves: its dispose first, as a
+    /// [`TransportError::Refused`]; then what the transport's own reconnection refuses.
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>;
+
+    /// Ends it for good: cancels a reconnection under way, closes an open connection cleanly,
+    /// telling its close, then lets go of what it holds, a connect under way failing as disposed.
+    /// It starts as it is called, the future only waiting for its end; a later dispose, during it
+    /// or after it, settles with it.
+    ///
+    /// # Errors
+    ///
+    /// What its close failed with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>;
 }
 
 /// How a transport client's connection closes.

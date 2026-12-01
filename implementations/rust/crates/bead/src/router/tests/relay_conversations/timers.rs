@@ -11,12 +11,15 @@ use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::constants::ProtocolCode;
 use crate::envelope::Envelope;
 use crate::errors::ProgrammerError;
+use crate::errors::TransportError;
 use crate::memory::MemoryTransportClient;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::relay::DestinationOptions;
 use crate::router::server::RouterServerOptions;
+use crate::router::types::BoxFuture;
 use crate::router::types::{RouterError, SignalReason, TransportMessage};
 use crate::testing::{Activity, SteppingClock};
+use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};
 
 #[derive(Debug)]
@@ -71,8 +74,11 @@ impl RouterClientTransport for RecordedClient {
         self.memory.pause();
     }
 
-    fn disconnect(&self) {
-        RouterClientTransport::disconnect(&self.memory);
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        RouterClientTransport::disconnect(&self.memory, options)
     }
 
     fn resume(&self) {

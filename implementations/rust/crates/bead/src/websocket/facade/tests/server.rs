@@ -182,12 +182,12 @@ struct Ends {
 
 impl Ends {
     async fn end(self) {
-        self.client.dispose().await;
+        self.client.dispose().await.expect("disposed");
         at_rest(&self.server).await;
         self.server.dispose().await.expect("stopped");
 
         if let Some(to_device) = &self.to_device {
-            to_device.dispose().await;
+            to_device.dispose().await.expect("disposed");
         }
 
         if let Some(device) = &self.device {
@@ -2292,7 +2292,7 @@ async fn answers_leg_a_destination_lost_when_its_leg_b_over_websocket_is_dropped
         "naming its bound, {:?}",
         reported[0].0
     );
-    requester.dispose().await;
-    device.dispose().await;
+    requester.dispose().await.expect("disposed");
+    device.dispose().await.expect("disposed");
     hub.dispose().await.expect("stopped");
 }

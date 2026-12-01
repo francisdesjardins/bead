@@ -42,7 +42,8 @@ use crate::router::types::{
 };
 use crate::session_token::SessionToken;
 use crate::transport::{
-    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent, caught,
+    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent,
+    TransportClientDisconnectOptions, caught,
 };
 
 /// A notification a client's router hears: its procedure, its window, and what hears each payload
@@ -545,7 +546,10 @@ impl Side for ClientState {
             return;
         };
 
-        if let Err(panicked) = caught(("a transport", || transport.disconnect())) {
+        // * its close starts as it is called, the future only waiting for its end; not open, nothing
+        if let Err(panicked) = caught(("a transport", || {
+            drop(transport.disconnect(&TransportClientDisconnectOptions::default()));
+        })) {
             self.report_error(&panicked.into());
         }
     }

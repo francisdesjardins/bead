@@ -1014,10 +1014,9 @@ impl Admitted {
     }
 }
 
-// an exchange's connection: its client and its transport, closed once
+// an exchange's connection: its client, which owns its transport, closed once
 struct Connection {
     client: Client,
-    transport: MemoryTransportClient,
     ended: CancellationToken,
     is_closed: AtomicBool,
     runtime: Handle,
@@ -1030,8 +1029,8 @@ impl Connection {
         }
 
         self.ended.cancel();
+        // * its transport closed once its router's own dispose ran, as the client's dispose does
         drop(self.client.dispose());
-        self.transport.close();
     }
 
     // closed from a turn of its own: what a stream's response tells runs under its stream's lock
@@ -2021,7 +2020,6 @@ impl Inner {
             .map_err(|error| failed(&error))?;
         let connection = Arc::new(Connection {
             client,
-            transport: transport.clone(),
             ended: exchange.ended.child_token(),
             is_closed: AtomicBool::new(false),
             runtime: self.runtime.clone(),

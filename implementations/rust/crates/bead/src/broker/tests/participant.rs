@@ -40,7 +40,7 @@ use crate::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
-    ReadyState, RouterClientTransport, ServerListener, ServerTransport,
+    ClientTransport, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
     TransportClientReconnectDelay, TransportClientReconnectOptions,
 };
 

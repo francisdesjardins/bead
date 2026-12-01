@@ -10,11 +10,14 @@ use crate::clock::SharedClock;
 use crate::constants::{EnvelopeKind, ProtocolCode};
 use crate::envelope::{Envelope, RequestHeader};
 use crate::errors::ResolverError;
+use crate::errors::TransportError;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::{Handler, RequestResolverProps, ResolveFn};
+use crate::router::types::BoxFuture;
 use crate::router::types::{RouterAnswer, RouterError, RouterLimitsOptions, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedClient, Sending};
+use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};
 
 // A scripted transport whose disconnect panics, each one counted; the rest is the script's.
@@ -41,7 +44,10 @@ impl RouterClientTransport for Unclosable {
         self.transport.pause();
     }
 
-    fn disconnect(&self) {
+    fn disconnect(
+        &self,
+        _options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
         self.disconnects.fetch_add(1, Ordering::SeqCst);
 
         panic!("the transport would not disconnect");
@@ -447,7 +453,7 @@ async fn fails_a_command_to_a_connection_not_open() {
             .expect("settled"),
         Err(crate::errors::CallError::Disconnected(_))
     ));
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("disposed");
 }
 

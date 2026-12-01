@@ -149,7 +149,7 @@ async fn connects_presenting_a_client_certificate_under_an_intermediate_to_a_ser
         assert!(client.is_secure(), "{version:?}: secure");
         round_trip(&client, &served).await;
         assert_eq!(front.versions(), vec![version], "{version:?}: its version");
-        client.dispose();
+        client.inner.drop_all();
         patience(PATIENCE, served.server.stop())
             .await
             .unwrap()
@@ -180,7 +180,7 @@ async fn fails_its_connect_presenting_a_client_certificate_its_server_does_not_t
                 !is_state(&client, ReadyState::Open),
                 "{version:?}: not open"
             );
-            client.dispose();
+            client.inner.drop_all();
         }
 
         assert!(
@@ -211,7 +211,7 @@ async fn fails_its_connect_to_a_server_under_no_authority_it_trusts_given_or_of_
     let outcome = settled(client.connect(&secured_to(stranger.port()))).await;
 
     assert!(outcome.is_err(), "given: {outcome:?}");
-    client.dispose();
+    client.inner.drop_all();
 
     // a server under the root, judged by the platform's roots, which know no root of Bead's
     let front = front_of(&served, &PkiServerOptions::default()).await;
@@ -222,7 +222,7 @@ async fn fails_its_connect_to_a_server_under_no_authority_it_trusts_given_or_of_
     let outcome = settled(client.connect(&secured_to(front.port()))).await;
 
     assert!(outcome.is_err(), "of its platform: {outcome:?}");
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, served.server.stop())
         .await
         .unwrap()
@@ -261,7 +261,7 @@ async fn connects_to_a_server_by_a_host_its_certificate_names_and_fails_its_conn
             .await
             .unwrap();
             assert!(taken.is_secure(), "{version:?} {named}: secure");
-            taken.dispose();
+            taken.inner.drop_all();
 
             let refused = tls_client(&trusting);
             let outcome = settled(refused.connect(&WebSocketTransportClientConnectOptions {
@@ -275,7 +275,7 @@ async fn connects_to_a_server_by_a_host_its_certificate_names_and_fails_its_conn
                 !is_state(&refused, ReadyState::Open),
                 "{version:?} {other}: not open"
             );
-            refused.dispose();
+            refused.inner.drop_all();
             patience(PATIENCE, served.server.stop())
                 .await
                 .unwrap()
@@ -293,7 +293,7 @@ async fn connects_in_the_clear_with_tls_given_which_a_secured_connect_alone_uses
     settled(client.connect(&to(served.port))).await.unwrap();
     assert!(is_state(&client, ReadyState::Open), "open");
     round_trip(&client, &served).await;
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, served.server.stop())
         .await
         .unwrap()

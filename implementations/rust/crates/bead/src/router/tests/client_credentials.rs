@@ -20,6 +20,9 @@ use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedClient, bytes_of, envelope_of};
 use crate::testing::surface::Consumer;
 
+use crate::errors::TransportError;
+use crate::router::types::BoxFuture;
+use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};
 
 const CARRIED: &str = "Bearer mF_9.B5f-4.1JqM";
@@ -93,8 +96,11 @@ impl RouterClientTransport for Upgraded {
         self.transport.pause();
     }
 
-    fn disconnect(&self) {
-        RouterClientTransport::disconnect(&*self.transport);
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        RouterClientTransport::disconnect(&*self.transport, options)
     }
 
     fn resume(&self) {

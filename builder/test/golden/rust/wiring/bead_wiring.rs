@@ -587,15 +587,13 @@ impl Wiring {
     ///
     /// # Errors
     ///
-    /// A [`RouterError`](::bead::RouterError) where the gateway's stop or the server's fails: the first, once every part was asked.
+    /// A [`RouterError`](::bead::RouterError) where a client's dispose, the gateway's stop or the server's fails: the first, once every part was asked.
     pub async fn stop(&self) -> Result<(), ::bead::RouterError> {
         // ! every part is asked, whatever an earlier one did: a part that fails leaves none running
-        self.clients.mqtt_report.client.dispose().await;
-        self.clients.mqtt_report.transport.close();
-        self.clients.mqtt.client.dispose().await;
-        self.clients.mqtt.transport.close();
-        self.clients.http.client.dispose().await;
-        self.clients.web_socket.client.dispose().await;
+        let mqtt_report_disposed = self.clients.mqtt_report.client.dispose().await;
+        let mqtt_disposed = self.clients.mqtt.client.dispose().await;
+        let http_disposed = self.clients.http.client.dispose().await;
+        let web_socket_disposed = self.clients.web_socket.client.dispose().await;
         self.participants.mqtt.client.dispose().await;
 
         let gateway = self.gateway.dispose().await;
@@ -603,9 +601,9 @@ impl Wiring {
 
         self.participants.mqtt.server.dispose().await;
 
-        gateway.and(server)
+        mqtt_report_disposed.and(mqtt_disposed).and(http_disposed).and(web_socket_disposed).and(gateway).and(server)
     }
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_9;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;

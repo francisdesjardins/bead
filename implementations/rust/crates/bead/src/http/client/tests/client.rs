@@ -1,12 +1,13 @@
 //! What it carries, and the client: its connect, its exchanges, its close and its reconnection.
 
 use std::net::Ipv6Addr;
+use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::http::server::HttpTransportServer;
 use crate::router::types::ConnectionHandle;
 use crate::testing::closed_port::closed_port;
-use crate::transport::ServerTransport;
+use crate::transport::{ServerTransport, TransportClientReconnectDelay};
 
 // whether this machine has the IPv6 loopback
 async fn has_ipv6_loopback() -> bool {
@@ -157,7 +158,7 @@ async fn carries_a_credential_beside_an_envelope_in_its_post_s_authorization_and
             ..HttpTransportClientConnectOptions::new(host, port)
         }));
         judged.push((client.carries(BEARER), client.is_secure()));
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(
@@ -588,7 +589,7 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
         ],
         "each state's"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -899,7 +900,7 @@ async fn lets_go_of_a_connection_drawn_as_its_connect_gave_up_and_closes_even_wh
     let connecting = client.connect(&to(drawing.port));
     let connect = drawing.call_of(0).await;
 
-    client.dispose();
+    client.inner.drop_all();
     connect.answer(&drawn(false));
 
     let disposed = settled(connecting).await;
@@ -1187,7 +1188,7 @@ async fn a_drop_aborts_what_is_in_flight_tells_the_server_and_a_dispose_while_co
     let in_flight = sending(&faked.client, request(1));
     let call = faked.fake.call_of(1).await;
 
-    faked.client.dispose();
+    faked.client.inner.drop_all();
 
     assert!(within(in_flight).await.is_ok(), "settled");
     assert!(call.is_aborted().await, "aborted");
@@ -1209,7 +1210,7 @@ async fn a_drop_aborts_what_is_in_flight_tells_the_server_and_a_dispose_while_co
     let attempt = disposed.connect(&to(connecting.port));
 
     connecting.call_of(0).await;
-    disposed.dispose();
+    disposed.inner.drop_all();
 
     let outcome = settled(attempt).await;
 
@@ -1394,4 +1395,226 @@ fn marks_its_refusals_as_the_server_does() {
         ("bead-refusal", "connection-unknown"),
         "its marks"
     );
+}
+
+// ── Its dispose, final (spec 15.15, decision 0059) ────────────────────────────────────────────
+
+// what a connect or a reconnect after a dispose is refused with
+fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
+    matches!(outcome, Err(TransportError::Refused(refusal)) if refusal.message() == "the transport client is disposed")
+}
+
+// a server of the tests' own that draws a connection not listening, and takes its `DELETE`
+fn drawing() -> ScriptOptions {
+    ScriptOptions {
+        responder: Some(Arc::new(|call: &Call| {
+            Some(if call.method == "POST" {
+                drawn(false)
+            } else {
+                Answer::of(204)
+            })
+        })),
+        ..ScriptOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+    let faked = connected(fake_of(&drawing()).await, &not_listening()).await;
+
+    within(faked.client.dispose()).await.expect("disposed");
+
+    assert_eq!(faked.told.events(), ["close true false"], "its clean close");
+    assert_eq!(faked.fake.methods(), ["POST", "DELETE"], "its DELETE");
+    assert_eq!(faked.client.ready_state(), ReadyState::Closed, "closed");
+
+    let fresh = client_of(&not_listening());
+    let at_fresh = recorded(&fresh);
+
+    within(fresh.dispose()).await.expect("disposed");
+
+    assert!(at_fresh.events().is_empty(), "nothing told");
+    assert_eq!(fresh.ready_state(), ReadyState::Uninitialized, "dropped");
+}
+
+#[tokio::test]
+async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told() {
+    let faked = connected(fake_of(&drawing()).await, &not_listening()).await;
+    let timed = HttpTransportClientConnectOptions {
+        timeout: Some(Duration::from_millis(100)),
+        ..to(faked.fake.port)
+    };
+
+    within(faked.client.dispose()).await.expect("disposed");
+
+    let calls = faked.fake.count();
+
+    // * refused ahead of what else it would refuse: a timeout out of bounds, a client closed
+    assert!(
+        is_refused_as_disposed(
+            &settled(faked.client.connect(&HttpTransportClientConnectOptions {
+                timeout: Some(Duration::ZERO),
+                ..timed.clone()
+            }))
+            .await
+        ),
+        "a timeout out of bounds"
+    );
+    assert!(
+        is_refused_as_disposed(&settled(faked.client.connect(&timed)).await),
+        "a connect"
+    );
+    assert!(
+        is_refused_as_disposed(
+            &faked
+                .client
+                .reconnect(&TransportClientReconnectOptions {
+                    delay: Some(TransportClientReconnectDelay::Fixed(Duration::ZERO)),
+                    ..TransportClientReconnectOptions::default()
+                })
+                .map(drop)
+        ),
+        "a reconnect"
+    );
+
+    // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+    rest(Duration::from_millis(100 + 1_000 + 1)).await;
+
+    assert_eq!(faked.told.reconnects(), 0, "no reconnect told");
+    assert_eq!(faked.fake.count(), calls, "no connection");
+    assert_eq!(
+        faked.client.ready_state(),
+        ReadyState::Closed,
+        "closed still"
+    );
+
+    // never connected: refused as disposed, not as never connected, uninitialized still
+    let never = client_of(&not_listening());
+
+    within(never.dispose()).await.expect("disposed");
+    assert!(
+        is_refused_as_disposed(
+            &never
+                .reconnect(&TransportClientReconnectOptions::default())
+                .map(drop)
+        ),
+        "a reconnect, never connected"
+    );
+    assert!(
+        is_refused_as_disposed(&settled(never.connect(&timed)).await),
+        "a connect, never connected"
+    );
+    assert_eq!(
+        never.ready_state(),
+        ReadyState::Uninitialized,
+        "uninitialized"
+    );
+}
+
+#[tokio::test]
+async fn a_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection() {
+    // its server refuses each connect until the dispose, then draws one
+    let accepting = Arc::new(AtomicBool::new(false));
+    let drawing = Arc::clone(&accepting);
+    let fake = fake_of(&ScriptOptions {
+        responder: Some(Arc::new(move |call: &Call| {
+            Some(match call.method.as_str() {
+                "POST" if drawing.load(Ordering::SeqCst) => drawn(false),
+                "POST" => Answer::of(503),
+                _ => Answer::of(204),
+            })
+        })),
+        ..ScriptOptions::default()
+    })
+    .await;
+    let client = client_of(&not_listening());
+    let (waited, mut waits) = mpsc::unbounded_channel();
+
+    // its first attempt refused
+    assert!(
+        settled(client.connect(&HttpTransportClientConnectOptions {
+            timeout: Some(Duration::from_millis(100)),
+            ..to(fake.port)
+        }))
+        .await
+        .is_err(),
+        "refused"
+    );
+
+    let reconnection = client
+        .reconnect(&TransportClientReconnectOptions {
+            delay: Some(TransportClientReconnectDelay::Fixed(Duration::from_millis(
+                50,
+            ))),
+            maximum_attempts: Some(3),
+            tap: Some(Arc::new(move |delay, attempt| {
+                waited.send((delay, attempt)).ok();
+            })),
+            ..TransportClientReconnectOptions::default()
+        })
+        .unwrap();
+
+    assert_eq!(
+        within(waits.recv()).await,
+        Some((Duration::from_millis(50), 1)),
+        "waiting after its first attempt"
+    );
+
+    // * the dispose between two attempts; its server draws connections again after it
+    within(client.dispose()).await.expect("disposed");
+    accepting.store(true, Ordering::SeqCst);
+    // past the attempts left, each its delay and its connect's timeout, and 1 s
+    rest(Duration::from_millis(1_500)).await;
+
+    let refused = within(reconnection).await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Cancelled { .. })),
+        "cancelled: {refused:?}"
+    );
+    assert_eq!(fake.methods(), ["POST", "POST"], "no connection after it");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+}
+
+// its close's `DELETE` held, its bound the platform's, which a stepping clock stands for
+#[tokio::test]
+async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
+    let platform = stepping();
+    let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
+    let held = fake_of(&ScriptOptions {
+        is_delete_held: true,
+        ..ScriptOptions::default()
+    })
+    .await;
+    let on_platform: SharedClock = Arc::<SteppingClock>::clone(&platform);
+    let client =
+        HttpTransportClient::on_platform((runtime, on_platform), &not_listening()).unwrap();
+    let told = recorded(&client);
+    let connecting = client.connect(&to(held.port));
+
+    held.call_of(0).await.answer(&drawn(false));
+    settled(connecting).await.unwrap();
+
+    // * the second made while the first's clean close waits on its server
+    let first = client.dispose();
+    let delete = held.call_of(1).await;
+    let second = client.dispose();
+
+    assert_eq!(client.ready_state(), ReadyState::Closing, "its close waits");
+    delete.answer(&Answer::of(204));
+    within(first).await.expect("the first disposed");
+    within(second).await.expect("the second disposed, alike");
+    // past its close's bound, and a second beside, on the platform's clock it was given
+    platform
+        .advance(DISCONNECT_TIMEOUT + Duration::from_secs(1))
+        .await;
+    platform.settle().await;
+
+    assert_eq!(told.events(), ["close true false"], "one close told");
+    assert_eq!(held.methods(), ["POST", "DELETE"], "one DELETE");
+
+    // a third, after both, settles with them
+    within(client.dispose()).await.expect("disposed");
+    assert_eq!(told.events(), ["close true false"], "no other close");
+    client.inner.drop_all();
 }

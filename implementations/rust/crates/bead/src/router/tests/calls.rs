@@ -35,6 +35,7 @@ use crate::router::types::{
 };
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
+use crate::transport::RouterClientTransport;
 
 // echo as a command, which a server's router makes
 fn command(maximum_payload_bytes: Option<u64>) -> Procedure {
@@ -904,9 +905,11 @@ async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoin
         "echo answering, hold waiting"
     );
 
-    pair.transport
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("disconnected");
+    drop(
+        pair.transport
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("disconnected"),
+    );
     pair.settle().await;
 
     assert!(

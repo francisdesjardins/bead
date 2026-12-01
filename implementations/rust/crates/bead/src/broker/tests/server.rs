@@ -1147,9 +1147,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
 
     // a connection that closes meanwhile asks nothing of a name its broker still holds, and asks it
     // anew once its broker let it go
-    first
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        first
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(|| !locked(&told.closed).is_empty(), "the connection closed").await;
     super::settle().await;
     assert!(locked(&holding.subscribing).is_empty(), "nothing asked");
@@ -1185,9 +1187,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
     );
     until(|| !reported().is_empty(), "the refusal reported").await;
     assert_eq!(names_of(&server), Some(1), "held still");
-    second
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        second
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(|| locked(&told.closed).len() == 2, "the connection closed").await;
     super::settle().await;
     assert!(locked(&holding.subscribing).is_empty(), "nothing asked");
@@ -1208,9 +1212,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
     .await;
     Holding::settle(&holding.unsubscribing, Ok(()));
     until(|| names_of(&server) == Some(0), "its name let go").await;
-    third
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        third
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(
         || locked(&holding.subscribing).len() == 1,
         "its name asked anew once it holds fewer",

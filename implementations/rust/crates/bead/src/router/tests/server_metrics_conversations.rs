@@ -155,7 +155,7 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
     assert_eq!(actual, expected_calls(2));
     assert!(locked(&pair.server_reports).is_empty());
     assert!(locked(&pair.client_reports).is_empty());
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("the server disposed");
 }
 
