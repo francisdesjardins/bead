@@ -19,7 +19,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `beadc init` writes a contract, or one service that compiles, starts and answers: its language,
   its server, its client or both over WebSocket, HTTP, MQTT 5 or AMQP 1.0, a gateway beside its
   server, its resolvers in one file or a file each, each failing until it is written, and its
-  contract its own or a folder under it at a version `beadc.yaml` names. `beadc generate` writes
+  contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
+  calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
   the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
   member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
   key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.

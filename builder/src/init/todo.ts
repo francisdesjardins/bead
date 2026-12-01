@@ -29,6 +29,8 @@ export interface ITodo {
   readonly contract?: { readonly path: string; readonly version: string };
   /** The variables `main` reads, each with its default; a password with none. */
   readonly variables: readonly IVariable[];
+  /** Where its clients connect, where it also serves: each defaults to its own server. */
+  readonly ownServer?: readonly IVariable[];
   /** The kinds of its transports, on either side. */
   readonly kinds?: readonly TransportKind[];
   /** Whether a gateway stands beside its server. */
@@ -163,6 +165,27 @@ const brokersOf = (todo: ITodo): string[] => {
   ];
 };
 
+// * a service of both sides calls itself by default, so that it runs alone: the lines say so, and
+// name what points its client at another service
+const ownServerOf = (todo: ITodo): string[] => {
+  const names = (todo.ownServer ?? []).map((variable) => {
+    return `\`${variable.name}\``;
+  });
+
+  if (names.length === 0) {
+    return [];
+  }
+
+  const listed =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+
+  return [
+    "Its client connects to this service's own server by default, so that it runs alone. To call",
+    `another service, point ${listed} at it.`,
+    '',
+  ];
+};
+
 // what a second init's choices add to each file the first wrote, which init writes over no more
 const additionsOf = (todo: ITodo): string[] => {
   const additions = todo.additions ?? [];
@@ -225,6 +248,7 @@ export const todoText = (todo: ITodo): string => {
         : `- \`${variable.name}\`, \`${variable.fallback}\` by default`;
     }),
     '',
+    ...ownServerOf(todo),
     ...(todo.language === 'typescript'
       ? [`\`${start}\` loads a \`.env\`, where there is one.`]
       : [

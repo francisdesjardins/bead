@@ -305,6 +305,26 @@ export const variablesOf = (project: IBrokerProject): IVariable[] => {
   ];
 };
 
+/**
+ * Where a service of both sides points each client that connects by host and port: each defaults
+ * to its own server. None for a service of one side.
+ */
+export const ownServerVariablesOf = (project: IBrokerProject): IVariable[] => {
+  if ((project.server ?? []).length === 0) {
+    return [];
+  }
+
+  return (project.client ?? [])
+    .filter((transport) => {
+      return !isBrokerKind(transport.kind);
+    })
+    .flatMap((transport) => {
+      const { host, port } = clientVariablesOf(transport.key, transport.kind);
+
+      return [host, port];
+    });
+};
+
 /** The passwords `.env` holds, one a side and broker kind the service holds, each drawn anew. */
 export const passwordsOf = (project: IBrokerProject): readonly IVariable[] => {
   return variablesOf(project).filter((variable) => {

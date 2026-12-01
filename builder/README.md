@@ -358,6 +358,9 @@ TypeScript tarball, or the C# packages, downloaded into `bead-release/` and chec
 - The calls call each request, and each procedure that notifies, once, with its request's default,
   init's own contract's `Echo` with the text `bead`, and print what each answered. They then print
   each notification until the client stops.
+- A service of both sides connects its client to its own server by default, so that it runs alone.
+  `BEADC-TODO.md` says so, and names the `BEAD_<KEY>_HOST` and `BEAD_<KEY>_PORT` that point it at
+  another service. A broker's client calls by `BEAD_<KEY>_NAME` instead.
 - `main` reads each setting from the environment, a loopback default for each, as twelve-factor
   III and VII ask: `BEAD_<KEY>_LISTEN_HOST` and `BEAD_<KEY>_LISTEN_PORT` for a server's transport,
   `BEAD_<KEY>_HOST` and `BEAD_<KEY>_PORT` for a client's, `<KEY>` its key in upper snake case,
