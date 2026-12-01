@@ -16,6 +16,28 @@ const PATIENCE: core::time::Duration = core::time::Duration::from_secs(10);
 
 const MASKING_KEY: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
 
+#[cfg(feature = "testing")]
+#[test]
+fn stands_between_frames_only_after_the_whole_head_and_payload_including_between_fragments() {
+    let mut meter = server_meter();
+    let frames = [
+        masked(BINARY, (&[1, 2], false)),
+        masked(PING, (&[], true)),
+        masked(CONTINUATION, (&[3], true)),
+    ];
+
+    assert!(meter.is_between_frames());
+    for frame in frames {
+        for (index, byte) in frame.iter().enumerate() {
+            let (_, verdict) = handed_of(&mut meter, &[&[*byte]]);
+
+            assert!(verdict.is_none());
+            assert_eq!(meter.is_between_frames(), index == frame.len() - 1);
+        }
+    }
+    assert!(meter.message.is_none());
+}
+
 // a frame as a client writes it: `fin` and `opcode`, its length in 7, 16 or 64 bits as it needs,
 // masked by MASKING_KEY
 fn masked(opcode: u8, (payload, fin): (&[u8], bool)) -> Vec<u8> {
