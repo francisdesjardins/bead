@@ -1,1 +1,9 @@
 # Advisories CI's scan leaves out, each with its reason and the date it is read again.
+
+# tar's synchronous stream extraction hangs after a failing entry, fixed only in tar 8: tar comes in
+# only through node-gyp (fsevents, macOS alone) and cmake-js (the fuzzers' native build), which
+# extract Node's own header archives asynchronously, never by the synchronous stream.
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract asynchronously; read again once they move to tar 8"
