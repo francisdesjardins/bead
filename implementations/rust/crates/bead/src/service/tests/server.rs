@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use super::locked;
 use crate::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
 use crate::errors::{CallError, ResolverError};
+use crate::failure::Failure;
 use crate::failure::FailureOrigin;
 use crate::managers::service::{
     CommandOptions, NotificationDependencies, NotifyOptions, RegistrationOptions,
@@ -22,6 +23,50 @@ use crate::testing::surface::Consumer;
 use crate::violations::{Judged, ReadViolations, Violation, violations_of};
 
 pub(super) type TextDescriptor = Descriptor<TextCodec, TextCodec>;
+
+#[tokio::test]
+async fn a_notifying_resolver_answers_an_admission_failure_with_its_code_and_detail() {
+    let pair = pair().await;
+    let greeter = Greeter::new();
+    let service = greeter.service(loud());
+
+    service
+        .on_notifying(
+            &greeter.news,
+            Arc::new(|_, response| {
+                response.failure(
+                    &Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server)
+                        .saying("news refused"),
+                )
+            }),
+        )
+        .expect("news registered");
+    service.offer(&pair.server).expect("offered");
+    let notification = pair
+        .client
+        .services()
+        .get_notification(
+            greeter.news.descriptor().procedure(),
+            NotificationDependencies::new(
+                RequestDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("a notification");
+    let refused = notification
+        .register(
+            "subscribe".to_owned(),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+            &RegistrationOptions::default(),
+        )
+        .await
+        .err()
+        .expect("the subscription is refused");
+
+    assert!(matches!(refused, CallError::Failure(failure)
+        if failure.protocol_code() == Some(ProtocolCode::ACCESS_DENIED)
+            && failure.detail() == "news refused"));
+}
 
 pub(super) fn init(
     (id, name): (u16, &str),
