@@ -22,6 +22,17 @@ public sealed class TlsOptionsTests
         }
     }
 
+    [Fact]
+    public void Refuses_TLS_certificates_with_unreadable_PEM_or_DER()
+    {
+        foreach (var contents in new[] { "not-base64!", "nope", "AAAA" })
+        {
+            var pem = $"-----BEGIN CERTIFICATE-----\n{contents}\n-----END CERTIFICATE-----\n";
+            Assert.Equal("authorities reads as no certificate", Refusal(new TlsOptions { Authorities = pem }));
+            Assert.Equal("certificate reads as no certificate", Refusal(new TlsOptions { Certificate = pem, Key = Pki.Read("client.key") }));
+        }
+    }
+
     // helpers
 
     // what a client takes it as, or the words it is refused with, its parameter checked
