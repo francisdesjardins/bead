@@ -15,6 +15,18 @@ use crate::base64url;
 
 mod twins;
 
+#[test]
+fn prints_a_verification_key_s_issuer_and_algorithm_without_its_key_material() {
+    let key = key_of(&json!({
+        "kty": "oct", "k": "private-key-material", "kid": "private-key-id"
+    }));
+
+    assert_eq!(
+        format!("{key:?}"),
+        "JwtKey { issuer: \"https://issuer.example\", algorithm: Hs256, .. }"
+    );
+}
+
 fn part_of(value: &Value) -> String {
     base64url::encode(value.to_string().as_bytes())
 }
