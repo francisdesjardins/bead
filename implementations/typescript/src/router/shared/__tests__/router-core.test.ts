@@ -86,6 +86,53 @@ const PACKAGE = JSON.parse(
 // definition
 
 test.describe('createRouterCore', () => {
+  test('a core port without a close policy keeps processing after its capacity refusal run', async () => {
+    const { port, reported, sent } = createPort();
+    const seen: IRequestResolverProps<Handle>[] = [];
+    const held = Promise.withResolvers<void>();
+    delete port.close;
+    using core = createRouterCore(port, {
+      limits: { maximumAnsweringCalls: 1 },
+    });
+
+    core.registerResolver(
+      Object.assign((props: IRequestResolverProps<Handle>) => {
+        seen.push(props);
+        return held.promise;
+      }, echo)
+    );
+    const deliver = async (bytes: Uint8Array) => {
+      core.receive(bytes, 'a');
+      await sleep(0);
+    };
+
+    try {
+      await deliver(requestOf(1));
+      await deliver(cancelOf(1));
+      await deliver(requestOf(3));
+      await deliver(requestOf(5));
+      await deliver(requestOf(7));
+      expect(seen).toHaveLength(2);
+      expect(answersOf(sent)).toEqual([
+        ['a', 'failure', 5, ProtocolCode.CAPACITY_EXCEEDED],
+        ['a', 'failure', 7, ProtocolCode.CAPACITY_EXCEEDED],
+      ]);
+      expect(reported).toHaveLength(1);
+      expect(reported[0]?.[0].message).toContain('the connection is closed');
+    } finally {
+      held.resolve();
+    }
+
+    await sleep(0);
+    await core.respond({ payload: Uint8Array.of(1) }, seen[1]!);
+    await deliver(requestOf(9));
+    expect(
+      seen.map(({ header }) => {
+        return header.callId;
+      })
+    ).toEqual([1, 3, 9]);
+  });
+
   test('answers a resolver that panics PROCEDURE_FAILED with no detail and reported', async () => {
     const { port, sent, reported } = createPort();
     using core = createRouterCore(port);
