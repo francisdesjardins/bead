@@ -26,7 +26,7 @@ import {
 } from '../memory-broker';
 import { createMqttBrokerAdapter } from '../mqtt-broker-adapter';
 import { noop } from '../noop';
-import type { BrokerTopic, IBrokerAdapter, IBrokerMessage } from '../types';
+import type { BrokerPublished, BrokerTopic, IBrokerAdapter, IBrokerMessage } from '../types';
 import { createTestClock, trapUncaught } from './fixtures';
 import { createMqttScript, type IScriptedLink } from './mqtt-script';
 
@@ -160,6 +160,44 @@ const heldOf = (adapter: IBrokerAdapter) => {
   });
 
   return { held, holding, releases };
+};
+
+/**
+ * An adapter whose CLOSE of the opener `holding.opener` names, when it names one, is held, never
+ * handed on, until the test settles it, refused by an error or answered as given; every other
+ * publication as `adapter` does it.
+ */
+const holdingCloseOf = (adapter: IBrokerAdapter) => {
+  const closes: ((outcome: BrokerPublished | Error) => void)[] = [];
+  const holding: { opener: Uint8Array | undefined } = { opener: undefined };
+  const held = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+    publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      const read = readParcel(publication.payload);
+      const { opener } = holding;
+
+      if (
+        opener === undefined ||
+        !('parcel' in read) ||
+        read.parcel.kind !== ParcelKind.CLOSE ||
+        hexadecimalOf(read.parcel.opener) !== hexadecimalOf(opener)
+      ) {
+        return adapter.publish(publication);
+      }
+
+      // * a CLOSE its broker has not answered yet: held until the test settles it
+      return new Promise<BrokerPublished>((resolve, reject) => {
+        closes.push((outcome) => {
+          if (outcome instanceof Error) {
+            reject(outcome);
+          } else {
+            resolve(outcome);
+          }
+        });
+      });
+    },
+  });
+
+  return { closes, held, holding };
 };
 
 /** What a peer's publication to the inbox of `id` meets over `broker`: a subscriber, or none. */
@@ -1956,6 +1994,231 @@ test.describe('broker participant', () => {
     expect(inboxes).toEqual(['ada', 'bob']);
     expect(reported).toEqual([
       ['its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized', ''],
+    ]);
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
+  });
+
+  // spec 15.1, 15.21
+  test('reports a CLOSE its broker refuses once its client let its connection go, and nothing where no subscriber takes it, its stop or its link’s loss fails it, or another connection took its place', async () => {
+    for (const outcome of ['refused', 'no subscriber', 'stopped', 'link lost', 'connected again']) {
+      const broker = createMemoryBroker();
+      const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+      const adapter = broker.adapter({ id: 'ada' });
+      const { closes, held, holding } = holdingCloseOf(adapter);
+      const participant = createBrokerParticipant({ adapter: held, reconnects: false });
+      const lost = hearing(participant);
+      const client = participant.transportClient();
+      const reported: string[] = [];
+
+      client.on('error', ({ message }) => {
+        reported.push(message);
+      });
+
+      // its connect answered by the peer's ACCEPT, its third leg heard: the opener's half
+      const accepted = async (): Promise<Uint8Array> => {
+        const connecting = client.connect({ server: 'interop' });
+
+        await until(() => {
+          return peer.heard.length === 1;
+        }, 'its OPEN');
+
+        const open = peer.heard[0]?.parcel ?? ({ opener: new Uint8Array(8) } as IParcel);
+
+        await peer.adapter.publish({
+          payload: acceptOf(open, { acceptor: HALF, id: 'acceptor' }),
+          topic: ['bead', 'i', 'ada'],
+        });
+        await connecting;
+        await until(() => {
+          return peer.heard.length === 2;
+        }, 'its third leg');
+        peer.heard.length = 0;
+
+        return open.opener;
+      };
+
+      // * its CLOSE held as its client lets its connection go, or as its participant stops
+      holding.opener = await accepted();
+
+      const closing = outcome === 'stopped' ? participant.stop() : client.disconnect();
+
+      await until(() => {
+        return closes.length === 1;
+      }, `its CLOSE held: ${outcome}`);
+
+      if (outcome === 'link lost') {
+        adapter.lose();
+        await until(() => {
+          return lost.length > 0;
+        }, 'its link lost');
+      } else if (outcome === 'connected again') {
+        // * its client connected anew, another connection in the place of the one let go
+        await accepted();
+      }
+
+      closes.shift()?.(
+        outcome === 'no subscriber'
+          ? BROKER_PUBLISHED.NO_SUBSCRIBER
+          : new GenericError('a PUBACK of 0x87, Not authorized')
+      );
+      await closing;
+
+      // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
+      // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
+      if (outcome === 'refused') {
+        await until(() => {
+          return reported.length > 0;
+        }, 'its refusal reported');
+      } else {
+        await settled();
+      }
+
+      expect(reported, outcome).toEqual(
+        outcome === 'refused'
+          ? ['its broker refused a CLOSE: a PUBACK of 0x87, Not authorized']
+          : []
+      );
+
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
+  });
+
+  test('reports a CLOSE its broker refuses once its server let its connection go, with its handle', async () => {
+    const broker = createMemoryBroker();
+    const { closes, held, holding } = holdingCloseOf(broker.adapter({ id: 'server' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const server = participant.transportServer({ names: ['interop'] });
+    const peer = await peerOf(broker, { id: 'peer' });
+    const opener = Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, 1);
+    const reported: [string, string][] = [];
+    const traced: [string | undefined, string | undefined][] = [];
+
+    participant.on('debug', (event) => {
+      if (event.event === 'report') {
+        traced.push([event.report, event.connectionHandle]);
+      }
+    });
+    server.on('error', ({ message }, connectionHandle) => {
+      reported.push([message, connectionHandle]);
+    });
+    await server.start();
+    await peer.adapter.publish({
+      payload: writeParcel({
+        acceptor: new Uint8Array(8),
+        bound: 65_536,
+        id: 'peer',
+        incarnation: INCARNATION,
+        kind: ParcelKind.OPEN,
+        opener,
+        sequence: 1,
+      }),
+      topic: NAME,
+    });
+    await until(() => {
+      return peer.heard.length === 1;
+    }, 'its ACCEPT');
+    await peer.adapter.publish({
+      payload: writeParcel({
+        acceptor: peer.heard[0]?.parcel?.acceptor ?? new Uint8Array(8),
+        kind: ParcelKind.PING,
+        opener,
+        sequence: 2,
+      }),
+      topic: ['bead', 'i', 'server'],
+    });
+    await until(() => {
+      return server.clients.length === 1;
+    }, 'its connection open');
+
+    const [{ connectionHandle } = { connectionHandle: undefined }] = server.clients;
+
+    if (connectionHandle === undefined) {
+      throw new Error('the server holds no connection');
+    }
+
+    // * its CLOSE held as its server lets the connection go, then refused: reported with its handle
+    holding.opener = opener;
+
+    const closing = server.close(connectionHandle);
+
+    await until(() => {
+      return closes.length === 1;
+    }, 'its CLOSE held');
+    closes.shift()?.(new GenericError('a PUBACK of 0x87, Not authorized'));
+    await closing;
+    await until(() => {
+      return reported.length > 0;
+    }, 'its refusal reported');
+
+    expect(reported).toEqual([
+      [
+        'its broker refused a CLOSE: a PUBACK of 0x87, Not authorized',
+        'type=BROKER;participant=peer;ordinal=1',
+      ],
+    ]);
+    // and its trace tells the same report, of the same connection (debugging 13.6)
+    expect(traced).toEqual(reported);
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
+  });
+
+  // spec 15.1, 15.18
+  test('reports a RESET of no connection its broker refuses on its participant and on its server with no handle, and nothing of one no subscriber takes', async () => {
+    const broker = createMemoryBroker();
+    const adapter = broker.adapter({ id: 'server' });
+    const inboxes: string[] = [];
+    // * the RESET to ada refused, the one to bob taken by no subscriber
+    const scripted = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+      publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+        const [, kind, id] = publication.topic;
+
+        if (kind !== 'i') {
+          return adapter.publish(publication);
+        }
+
+        inboxes.push(id ?? '');
+
+        return id === 'ada'
+          ? Promise.reject(new GenericError('a PUBACK of 0x87, Not authorized'))
+          : Promise.resolve(BROKER_PUBLISHED.NO_SUBSCRIBER);
+      },
+    });
+    const participant = createBrokerParticipant({ adapter: scripted });
+    const told = hearing(participant);
+    const server = participant.transportServer({ names: ['interop'] });
+    const peer = await peerOf(broker, { id: 'peer' });
+    const reported: [string, string][] = [];
+
+    server.on('error', ({ message }, connectionHandle) => {
+      reported.push([message, connectionHandle]);
+    });
+    await server.start();
+
+    // * an ACCEPT of a connect it never made, answered by a RESET to the inbox it names
+    for (const [index, id] of ['ada', 'bob'].entries()) {
+      await peer.adapter.publish({
+        payload: acceptOf({ opener: Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, index + 1) } as IParcel, {
+          acceptor: HALF,
+          id,
+        }),
+        topic: ['bead', 'i', 'server'],
+      });
+    }
+
+    await until(() => {
+      return inboxes.length === 2 && told.length > 0 && reported.length > 0;
+    }, 'both RESETs published, the refused one reported');
+    await settled();
+
+    expect(inboxes).toEqual(['ada', 'bob']);
+    expect(
+      told.map(({ message }) => {
+        return message;
+      })
+    ).toEqual(['its broker refused a RESET: a PUBACK of 0x87, Not authorized']);
+    expect(reported).toEqual([
+      ['its broker refused a RESET: a PUBACK of 0x87, Not authorized', ''],
     ]);
 
     await Promise.all([participant.stop(), peer.adapter.stop()]);

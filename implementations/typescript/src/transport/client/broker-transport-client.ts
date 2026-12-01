@@ -214,8 +214,10 @@ export const createBrokerTransportClient = (
                   tell(CLOSE_EVENT, [wasClean, false]);
                 }
               },
+              // * told unless another connection took its place, or its connect has not opened,
+              // which fails instead
               report: (error) => {
-                if (current === attempt) {
+                if (current === attempt || (current === undefined && attempt.isOpen)) {
                   report(error);
                 }
               },
