@@ -707,3 +707,23 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
     );
     other.dispose().await.expect("disposed");
 }
+
+#[tokio::test]
+async fn client_diagnostics_name_its_limits_without_its_credentials_or_transport() {
+    let mut options = ClientOptions {
+        credential: Some(crate::router::types::RequestCredential::Elsewhere(
+            "private bearer".to_owned(),
+        )),
+        ..ClientOptions::default()
+    };
+    assert_eq!(format!("{options:?}"), "ClientOptions { limits: None, .. }");
+    options.limits = Some(crate::router::types::RouterLimitsOptions::default());
+    assert_eq!(
+        format!("{options:?}"),
+        format!("ClientOptions {{ limits: {:?}, .. }}", options.limits)
+    );
+    let clock: SharedClock = SteppingClock::new(crate::testing::instants::new_year());
+    let client = Client::new(ScriptedClient::new(clock), &options).expect("a client");
+    assert_eq!(format!("{client:?}"), "Client { .. }");
+    client.dispose().await.expect("disposed");
+}
