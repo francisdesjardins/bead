@@ -276,7 +276,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       await allClosed();
     });
 
-    test('releases a replacement opened by its close listener before dispose completes', async () => {
+    test('refuses a replacement its close listener asks for before dispose completes', async () => {
       const closes: boolean[][] = [];
       const errors: Error[] = [];
       let replacement: Promise<unknown> | undefined;
@@ -298,7 +298,9 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         expect(replacement).toBeDefined();
         const outcome = await replacement;
 
-        expect(outcome === undefined || outcome instanceof ConnectError).toBe(true);
+        // * its dispose final: the replacement refused before anything moves (spec 15.15)
+        expect(outcome).toEqual(new ProgrammerError('the transport client is disposed'));
+        expect(outcome).toBeInstanceOf(ProgrammerError);
         expect([client.isClosed(), client.socket, closes, errors]).toEqual([
           true,
           null,
@@ -1280,7 +1282,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         );
       });
 
-      test('a dispose during a close settles it without a close, a second close refused meanwhile, and it can connect again', async () => {
+      test('a drop during a close settles it without a close, a second close refused meanwhile, and it can connect again', async () => {
         const closes: unknown[] = [];
 
         client.on('close', (...params) => {
@@ -1296,6 +1298,8 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         drop(client);
 
         await disconnecting;
+        // * past Node's one-second check of its connections, so a close told late is seen
+        await sleep(1_100);
         // dropped, not closed by a handshake
         expect(closes).toEqual([]);
         expect(client.isClosed()).toBe(true);
@@ -1313,14 +1317,20 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         expect(await closed).toEqual([true, false]);
       });
 
-      test('a dispose on a client never connected does nothing', () => {
+      test('a drop on a client never connected does nothing', () => {
         expect(() => {
           drop(client);
         }).not.toThrow();
         expect(client.isUninitialized()).toBe(true);
       });
 
-      test('a dispose on an open client leaves it closed, refusing a send, and ready to connect again', async () => {
+      test('a dispose on a client never connected does nothing', async () => {
+        await client[Symbol.asyncDispose]();
+
+        expect(client.isUninitialized()).toBe(true);
+      });
+
+      test('a drop on an open client leaves it closed, refusing a send, and ready to connect again', async () => {
         await client.connect({ host, port });
         drop(client);
 
@@ -1329,6 +1339,49 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
 
         await client.connect({ host, port });
         expect(client.isOpen()).toBe(true);
+      });
+
+      // spec 15.15
+      test('a dispose on an open client leaves it closed, refusing a send and a connect', async () => {
+        await client.connect({ host, port });
+        await client[Symbol.asyncDispose]();
+
+        expect(client.isClosed()).toBe(true);
+        await expect(client.send({ data: 'x' })).rejects.toBeInstanceOf(DisconnectError);
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is disposed')
+        );
+        expect(client.isClosed()).toBe(true);
+      });
+
+      // spec 15.15
+      test('a dispose during a close settles it without a close, a second close refused meanwhile, and a connect after it refused', async () => {
+        const closes: unknown[] = [];
+
+        client.on('close', (...params) => {
+          closes.push(params);
+        });
+
+        await client.connect({ host, port });
+        const disconnecting = client.disconnect();
+        await expect(client.disconnect()).rejects.toMatchObject({
+          name: 'ReadyStateError',
+          got: ReadyState.CLOSING,
+        });
+        const disposing = client[Symbol.asyncDispose]();
+
+        await disconnecting;
+        await disposing;
+        // * past Node's one-second check of its connections, so a close told late is seen
+        await sleep(1_100);
+        // dropped, not closed by a handshake
+        expect(closes).toEqual([]);
+        expect(client.isClosed()).toBe(true);
+
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is disposed')
+        );
+        expect(client.isClosed()).toBe(true);
       });
     });
 

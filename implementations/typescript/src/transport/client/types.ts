@@ -167,7 +167,8 @@ export interface ITransportClient<
    * attempt disconnects, which emits one; a misuse, a fixed `delay` out of bounds among them, or an
    * already aborted signal leaves the state as it was, no `reconnect` emitted. Rejects with a
    * {@link ProgrammerError}, a {@link ReconnectError} or a {@link CancelError}, `the reconnection
-   * was cancelled`, its signal's reason its `cause`; an error thrown by `tap` passes through, and so
+   * was cancelled`, its signal's reason its `cause`, or its client's dispose's, a
+   * {@link DisconnectError}; an error thrown by `tap` passes through, and so
    * does a {@link ProgrammerError} an attempt rejects with, which the next would meet again.
    */
   reconnect(options?: ITransportClientReconnectOptions): Promise<void>;
@@ -189,8 +190,10 @@ export interface ITransportClient<
    */
   send(message: ITransportMessage): Promise<void>;
   /**
-   * What `await using` calls: disconnects an open client, and drops a connecting one. A reconnection
-   * in progress is not stopped by it; abort its signal.
+   * What `await using` calls: ends it for good. A reconnection under way is cancelled, as its
+   * signal's abort does. An open client disconnects, and a connecting one is dropped. A connect or a
+   * reconnect after it is a {@link ProgrammerError}, `the transport client is disposed`, its state
+   * kept; a later dispose settles with the first (spec 15.15).
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -205,8 +208,9 @@ export interface ITransportClientInternal<
   ConnectOptions extends ITransportClientConnectOptions = ITransportClientAddressOptions,
 > extends ITransportClient<Socket, ConnectOptions> {
   /**
-   * Drops the socket without a handshake and without a `close`: a connect in flight rejects, a
-   * disconnect in flight resolves.
+   * The drop: the socket let go without a handshake and without a `close`, a connect in flight
+   * rejecting, a disconnect in flight resolving. It is not final: a reconnection replaces a
+   * connection by it, and a connect may follow it.
    */
   [dispose](): void;
 }
