@@ -6,6 +6,40 @@ namespace Bead.Tests;
 /// <summary>A broker's server transport (spec 15.18, 15.22): its handles, drawn at the third leg, and the credential it never carries.</summary>
 public sealed class BrokerTransportServerTests
 {
+    [Fact]
+    public async Task Lets_be_a_pause_and_a_resume_its_router_asks_of_a_connection_gone_its_participant_holding_a_paused_one_in_order()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = await pair.Connect();
+        var handle = Assert.Single(pair.Opened);
+        var heard = new ConcurrentQueue<byte>();
+
+        pair.Server.Message += (message, _) =>
+        {
+            heard.Enqueue(message.Bytes.Span[0]);
+        };
+        pair.Server.Pause(handle);
+        foreach (var value in new byte[] { 1, 2 })
+        {
+            await client.Send(new TransportMessage(new byte[] { value }, false));
+        }
+
+        await pair.Scheduler.WhenIdle();
+        Assert.Empty(heard);
+        pair.Server.Resume(handle);
+        await BrokerPair.Until(() =>
+        {
+            return heard.Count == 2;
+        }, "the held envelopes arrive");
+        Assert.Equal(new byte[] { 1, 2 }, heard);
+
+        await client.CloseConnection();
+        await pair.Scheduler.WhenIdle();
+        pair.Server.Pause(handle);
+        pair.Server.Resume(handle);
+        Assert.Empty(pair.Server.Clients);
+    }
+
     private static CancellationToken Cancelled
     {
         get
