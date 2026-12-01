@@ -195,10 +195,11 @@ pub(super) async fn peer_of(
 /// when `holds_unsubscribes` is, each unsubscription of a server's name held, unmade, until a test
 /// settles it, made then or failed as it says; when `holds_stops` is, each stop held until a test
 /// releases it; the CLOSE of the opener `drops_close` names, when it names one, answered no
-/// subscriber and never handed on, as its broker would leave one it did not take; and when
-/// `scripts_inboxes` is, each publication to an inbox never handed on, the one to `ada` refused and
-/// any other answered no subscriber. It writes down each listener it is asked to let go of, and
-/// counts those it holds.
+/// subscriber and never handed on, as its broker would leave one it did not take; the CLOSE of the
+/// opener `holds_close` names, when it names one, held, never handed on, until a test settles it,
+/// refused or taken by no subscriber; and when `scripts_inboxes` is, each publication to an inbox
+/// never handed on, the one to `ada` refused and any other answered no subscriber. It writes down
+/// each listener it is asked to let go of, and counts those it holds.
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -220,6 +221,10 @@ pub(super) struct Calling {
     pub(super) holds_stops: bool,
     pub(super) scripts_inboxes: bool,
     pub(super) drops_close: Mutex<Option<u64>>,
+    pub(super) holds_close: Mutex<Option<u64>>,
+    pub(super) closes: Mutex<
+        Vec<tokio::sync::oneshot::Sender<Result<super::adapter::BrokerPublished, BrokerError>>>,
+    >,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
@@ -246,6 +251,8 @@ impl Calling {
             holds_stops: false,
             scripts_inboxes: false,
             drops_close: Mutex::new(None),
+            holds_close: Mutex::new(None),
+            closes: Mutex::default(),
             calls: Mutex::default(),
             lives: Mutex::default(),
             held: Mutex::default(),
@@ -344,6 +351,26 @@ impl Calling {
     /// The unsubscriptions it holds, unsettled.
     pub(super) fn unsubscribing(&self) -> usize {
         locked(&self.unsubscribing).len()
+    }
+
+    /// Settles the CLOSE its participant published first of those it holds, as `outcome` says:
+    /// refused, or taken by no subscriber.
+    pub(super) fn settle_close(
+        &self,
+        outcome: Result<super::adapter::BrokerPublished, BrokerError>,
+    ) -> bool {
+        let settle = {
+            let mut closes = locked(&self.closes);
+
+            (!closes.is_empty()).then(|| closes.remove(0))
+        };
+
+        settle.is_some_and(|settle| settle.send(outcome).is_ok())
+    }
+
+    /// The CLOSEs it holds, unsettled.
+    pub(super) fn closing(&self) -> usize {
+        locked(&self.closes).len()
     }
 }
 
@@ -528,6 +555,24 @@ impl BrokerAdapter for Calling {
         // * a CLOSE its broker did not take: answered, never handed on
         if is_dropped {
             return Box::pin(async { Ok(super::adapter::BrokerPublished::NoSubscriber) });
+        }
+
+        let is_held = parcel_of(&publication.payload).is_some_and(|parcel| {
+            parcel.kind == super::parcel::kinds::CLOSE
+                && *locked(&self.holds_close) == Some(parcel.opener)
+        });
+
+        // * a CLOSE its broker has not answered yet: held until the test settles it
+        if is_held {
+            let (settle, settled) = tokio::sync::oneshot::channel();
+
+            locked(&self.closes).push(settle);
+
+            return Box::pin(async move {
+                settled
+                    .await
+                    .unwrap_or_else(|_dropped| Err(BrokerError::failed("let go")))
+            });
         }
 
         // * its broker's refusal, or no subscriber, by the inbox it goes to

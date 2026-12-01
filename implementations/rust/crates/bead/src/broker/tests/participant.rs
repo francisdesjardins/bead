@@ -41,7 +41,8 @@ use crate::router::types::{RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientTransport, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
-    TransportClientReconnectDelay, TransportClientReconnectOptions,
+    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    TransportClientReconnectOptions,
 };
 
 // what a case's acceptor publishes to its opener's inbox, each parcel's bytes, given the opener's
@@ -1534,6 +1535,277 @@ async fn reports_a_parcel_its_broker_refuses_naming_the_refusal_and_reports_noth
     );
     server.stop().await.expect("stopped");
     participant.stop().await;
+}
+
+#[tokio::test]
+async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_go_and_nothing_where_no_subscriber_takes_it_its_stop_or_its_link_s_loss_fails_it_or_another_connection_took_its_place()
+ {
+    for outcome in [
+        "refused",
+        "no subscriber",
+        "stopped",
+        "link lost",
+        "connected again",
+    ] {
+        let broker = broker();
+        let holding = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+        let participant = BrokerParticipant::new(
+            adapter,
+            &BrokerParticipantOptions {
+                reconnects: Some(false),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .expect("a participant");
+        let lost = reporting(&participant);
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let told = Arc::new(ClientTold::default());
+
+        client.listen(Arc::new(AtClient(Arc::clone(&told))));
+
+        let (acceptor, heard, opener) = accepted_of((&broker, &client), 65_536).await;
+
+        // * its CLOSE held as its client lets its connection go, or as its participant stops
+        *locked(&holding.holds_close) = Some(opener);
+
+        let stopping = if outcome == "stopped" {
+            Some(crate::testing::spawn(participant.stop()))
+        } else {
+            client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("let go")
+                .await;
+            None
+        };
+
+        until(
+            || holding.closing() == 1,
+            &format!("its CLOSE held: {outcome}"),
+        )
+        .await;
+
+        if outcome == "link lost" {
+            holding.inner.lose();
+            until(|| !locked(&lost).is_empty(), "its link lost").await;
+        } else if outcome == "connected again" {
+            // * its client connected anew, another connection in the place of the one let go
+            let connecting = crate::testing::spawn(
+                client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+            );
+
+            until(|| heard.parcels().len() == 1, "its second OPEN").await;
+
+            let accept = write_parcel(&Parcel {
+                opener: heard.parcels()[0].opener,
+                acceptor: ACCEPTOR_HALF,
+                sequence: 1,
+                id: Some("acceptor".to_owned()),
+                incarnation: Some(0xC0),
+                bound: Some(65_536),
+                ..Parcel::of(kinds::ACCEPT)
+            })
+            .expect("written");
+
+            publish_to(&acceptor, (["bead", "i", "ada"], accept.to_vec())).await;
+            connecting.await.expect("joined").expect("connected");
+        }
+
+        let settled = if outcome == "no subscriber" {
+            Ok(BrokerPublished::NoSubscriber)
+        } else {
+            Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
+        };
+
+        assert!(holding.settle_close(settled), "settled: {outcome}");
+
+        if let Some(stopping) = stopping {
+            stopping.await.expect("joined");
+        }
+
+        // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
+        // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
+        let reported: Vec<String> = if outcome == "refused" {
+            until(|| !locked(&told.errors).is_empty(), "its refusal reported").await;
+            vec!["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized".to_owned()]
+        } else {
+            settle().await;
+            Vec::new()
+        };
+
+        assert_eq!(*locked(&told.errors), reported, "{outcome}");
+        acceptor.stop().await;
+        participant.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn reports_a_close_its_broker_refuses_once_its_server_let_its_connection_go_with_its_handle()
+{
+    const OPENER: u64 = 0xB000_0000_0000_0001;
+
+    let broker = broker();
+    let holding = Arc::new(Calling::of(adapter_of(&broker, "server")));
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
+    let told = Arc::new(ServerTold::default());
+    let traced: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let tracing = Arc::clone(&traced);
+
+    participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        if event.event == "report" {
+            locked(&tracing).push((
+                event.report.clone().unwrap_or_default(),
+                event
+                    .connection_handle
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ));
+        }
+    }));
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+
+    let open = write_parcel(&Parcel {
+        opener: OPENER,
+        sequence: 1,
+        id: Some("peer".to_owned()),
+        incarnation: Some(0xC0),
+        bound: Some(65_536),
+        ..Parcel::of(kinds::OPEN)
+    })
+    .expect("written");
+
+    publish_to(&peer, (["bead", "s", "interop"], open.to_vec())).await;
+    until(|| heard.parcels().len() == 1, "its ACCEPT").await;
+
+    let ping = write_parcel(&Parcel {
+        opener: OPENER,
+        acceptor: heard.parcels()[0].acceptor,
+        sequence: 2,
+        ..Parcel::of(kinds::PING)
+    })
+    .expect("written");
+
+    publish_to(&peer, (["bead", "i", "server"], ping.to_vec())).await;
+    until(|| locked(&told.opened).len() == 1, "its connection open").await;
+
+    // * its CLOSE held as its server lets the connection go, then refused: reported with its handle
+    let handle = Arc::clone(&locked(&told.opened)[0]);
+
+    *locked(&holding.holds_close) = Some(OPENER);
+    assert!(server.close(&handle).await, "closed");
+    until(|| holding.closing() == 1, "its CLOSE held").await;
+    assert!(
+        holding.settle_close(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))),
+        "refused"
+    );
+    until(|| !locked(&told.errors).is_empty(), "its refusal reported").await;
+    assert_eq!(
+        *locked(&told.errors),
+        [(
+            "its broker refused a CLOSE: a PUBACK of 0x87, Not authorized".to_owned(),
+            Some(Arc::from("type=BROKER;participant=peer;ordinal=1"))
+        )],
+        "reported with its handle"
+    );
+    // and its trace tells the same report, of the same connection (debugging 13.6)
+    assert_eq!(
+        *locked(&traced),
+        [(
+            "its broker refused a CLOSE: a PUBACK of 0x87, Not authorized".to_owned(),
+            "type=BROKER;participant=peer;ordinal=1".to_owned()
+        )],
+        "traced"
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+    peer.stop().await;
+}
+
+#[tokio::test]
+async fn reports_a_reset_of_no_connection_its_broker_refuses_on_its_participant_and_on_its_server_with_no_handle_and_nothing_of_one_no_subscriber_takes()
+ {
+    let broker = broker();
+    // * the RESET to ada refused, the one to bob taken by no subscriber
+    let scripted = Arc::new(Calling {
+        scripts_inboxes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&scripted);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let reported = reporting(&participant);
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let (peer, _) = peer_of(&broker, ("peer", &[])).await;
+    let told = Arc::new(ServerTold::default());
+    let inboxes = || {
+        scripted
+            .calls()
+            .into_iter()
+            .filter_map(|call| call.strip_prefix("publish bead/i/").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+
+    // * an ACCEPT of a connect it never made, answered by a RESET to the inbox it names (spec 15.18)
+    for (opener, id) in [
+        (0xB000_0000_0000_0001_u64, "ada"),
+        (0xB000_0000_0000_0002, "bob"),
+    ] {
+        let accept = write_parcel(&Parcel {
+            opener,
+            acceptor: ACCEPTOR_HALF,
+            sequence: 1,
+            id: Some(id.to_owned()),
+            incarnation: Some(0xC0),
+            bound: Some(65_536),
+            ..Parcel::of(kinds::ACCEPT)
+        })
+        .expect("written");
+
+        publish_to(&peer, (["bead", "i", "server"], accept.to_vec())).await;
+    }
+
+    until(
+        || {
+            inboxes().len() == 2
+                && !locked(&reported).is_empty()
+                && !locked(&told.errors).is_empty()
+        },
+        "both RESETs published, the refused one reported",
+    )
+    .await;
+    settle().await;
+    assert_eq!(inboxes(), ["ada", "bob"], "both published");
+    assert_eq!(
+        *locked(&reported),
+        ["its broker refused a RESET: a PUBACK of 0x87, Not authorized"],
+        "the refused one alone, reported by its participant"
+    );
+    assert_eq!(
+        *locked(&told.errors),
+        [(
+            "its broker refused a RESET: a PUBACK of 0x87, Not authorized".to_owned(),
+            None
+        )],
+        "and by its server, with no handle"
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+    peer.stop().await;
 }
 
 #[tokio::test]
