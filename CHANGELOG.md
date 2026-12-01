@@ -50,6 +50,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
+- A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
+  AMQP 1.0, a sending session its broker ends reads alike on every side:
+  `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+- An adapter's refusal of a publication names no topic, and reads alike on every side: an MQTT 5
+  PUBACK's, `the broker of {id} refused a publication, PUBACK 0x87`, where the C# side named the
+  topic in words of its own; a PUBLISH or a message past its bound; an AMQP 1.0 `modified` outcome.
+  An adapter tells its link's loss before it fails what that link held, so a loss is never reported
+  as a refusal.
 - The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
   once all were asked; its addresses nest under `server`, beside `gateway`.
 - On the TypeScript side, a gateway's `start` is typed `ITransportServerAddress`, the shape it
@@ -208,6 +216,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   later than the acknowledgements read after it, so a group member that stopped could see its name
   let go before an OPEN that came first. It then refused that OPEN 503 once its link was stopping,
   the REFUSE never went, and the client waited out its connect.
+- `beadc init`'s broker start scripts refuse a token past 64 characters, as spec 15.16 bounds one.
 - The C# AMQP 1.0 adapter holds a name while it attaches the name's receiver again, after its
   broker ended it. A subscription meanwhile is held at once, with no second receiver. An
   unsubscription or a stop meanwhile lets the name go at once and ends that receiver's session,
@@ -228,6 +237,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
   `the transport client is closed, not open`, or rejected as answered after a dispose though it
   never went.
+
+### Security
+
+- An OPEN whose id is no token does not read, at every layout: its acceptor drops and reports it,
+  answering nothing, so no client of a name makes a server publish to a topic MQTT 5 forbids and
+  lose its broker link with every connection it held. The id no longer reaches a refusal's listener
+  raw. Every adapter refuses a topic that is not of tokens (spec 15.17, 15.24).
+- Over AMQP 1.0, a deployment grants write on every token's inbox by one pattern, never a list,
+  since a refused write ends the server's sending session with each publication it held. `beadc
+  init`'s RabbitMQ script and the fixture write it (spec 15.38).
+- Past `maximumConnections` or `maximumConnectionsPerAddress`, an OPEN takes the place of the
+  oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
+  every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
+  §3.4).
 
 ## [0.17.0] - 2026-11-24
 

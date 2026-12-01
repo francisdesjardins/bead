@@ -1339,8 +1339,10 @@ connection a server drops behind a bound, each naming the bound and its value (s
 15.12); a batch that does not read, saying what of it does not (section 15.9); a Web Worker client's
 worker that errs, an exception its script did not catch, which ends no worker, named by its message
 and where its script threw it, its server told the close unclean; a broker connection lost to a gap,
-a bound or a parcel that does not read, naming it, and a message a broker's participant takes that
-is no parcel, which it drops and which ends no connection (sections 15.17, 15.19, 15.20) — and what
+a bound, a parcel that does not read or a parcel its adapter or its broker refused, naming it; a
+message a broker's participant takes that is no parcel, and an OPEN to a server's name that does not
+read, which it drops and which end no connection; and a parcel of no connection its broker refused,
+naming the refusal (sections 15.17, 15.19, 15.20, 15.21) — and what
 a listener throws, as it throws: a connection's own once, as it ends, its close or its drop begun,
 so that no listener's throw keeps it open, and before its close, which is then unclean. A drop
 always ends its connection. What a connection's socket throws as its transport drops it, or as it
@@ -2305,10 +2307,12 @@ and their body. A side drops in silence, and reports, a message that is no parce
 or whose first byte is outside 0xB1–0xBF — and closes with 1002, reporting it, a connection whose
 parcel does not read: a kind to come, a parcel of a layout to come on a connection open, a flag its
 kind does not take, a byte kept that is not 0, a half zero where it may not be or not zero where it
-must be, a body not its kind's, an ACCEPT's or a GONE's id that is no token, an ACCEPT's receive
-bound under 1,024, a GONE or a RESET with a sequence, any other with none; an OPEN's id that is no
-token, or its receive bound under 1,024, is its acceptor's to refuse (section 15.18). No parcel is
-written that a side refuses. An envelope is no parcel, and a parcel no envelope: their first bytes
+must be, a body not its kind's, an OPEN's, an ACCEPT's or a GONE's id that is no token, whatever
+its layout, an ACCEPT's receive bound under 1,024, a GONE or a RESET with a sequence, any other with
+none. An OPEN that does not read names no connection: the participant it reaches drops it,
+answering nothing, and reports it, naming nothing of its id, as it reports a message that is no
+parcel. An OPEN's receive bound under 1,024 is its acceptor's to refuse (section 15.18). No parcel
+is written that a side refuses. An envelope is no parcel, and a parcel no envelope: their first bytes
 never meet.
 
 15.18. A client opens a connection by an OPEN to a server's name, its sequence 1, naming its half,
@@ -2316,15 +2320,21 @@ its id, its incarnation (section 15.21) and its receive bound — the largest pa
 whole, 1,024 bytes at least — marked `SECURE` when its own leg is (section 15.22). It sends nothing
 else on that connection until it is answered. A participant serving the name that takes an OPEN
 answers it from its own inbox to the one the OPEN names, its sequence 1, judging in this order: an
-OPEN of a layout to come is refused 426 `layout-refused`, naming the layouts it reads; one whose id
-is no token or whose receive bound is under 1,024, 400 `malformed`; past `maximumConnections`, or
-past `maximumConnectionsPerAddress` (section 15.12), counting the connections of the OPEN's id, or
-once its stop or its participant's began, 503 `busy`. A refusal is told as section 15.1 tells one,
-the client's id its address and no port, and ends the connection at both ends. Any other OPEN it
-answers with an ACCEPT, naming its own half, id, incarnation and receive bound, marked `SECURE` when
-its own leg is: the connection is then half-open, takes its place in those bounds, and carries
-nothing else from it. An OPEN whose id and half name a connection it holds is a copy, dropped in
-silence. The client's connect takes the first ACCEPT or REFUSE naming its half, within its time
+OPEN of a layout to come is refused 426 `layout-refused`, naming the layouts it reads; one whose
+receive bound is under 1,024, 400 `malformed`; once its stop or its participant's began, 503 `busy`.
+Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of the OPEN's id, an
+OPEN takes the place of that id's oldest half-open connection; past `maximumConnections`, it takes
+the place of the oldest half-open connection it holds; where there is none to take, it is refused
+503 `busy`. A refusal is told as section 15.1 tells one, the client's id its address and no port,
+and ends the connection at both ends. Any other OPEN it answers with an ACCEPT, naming its own half, id, incarnation and
+receive bound, marked `SECURE` when its own leg is: the connection is then half-open, takes its
+place in those bounds, and carries nothing else from it. The oldest half-open connection is the one
+whose ACCEPT went first. A half-open connection whose place an OPEN takes is forgotten, telling
+nothing, and a RESET of its pair goes to the inbox its OPEN named before that OPEN's ACCEPT, so that
+its client learns at once. This is how TCP recycles its oldest half-open connection under a SYN
+flood ([RFC 4987 §3.4](https://www.rfc-editor.org/rfc/rfc4987#section-3.4)). An OPEN whose id and
+half name a connection it holds is a copy, dropped in silence. The client's connect takes the first
+ACCEPT or REFUSE naming its half, within its time
 (section 15.15): on a REFUSE it fails naming its status and reason (section 15.6); on an ACCEPT it
 opens, its connection named by both halves, and its client sends at once a PING of sequence 2 naming
 them. A broker that says nothing serves the name fails it at once. Where its adapter offers a
@@ -2337,7 +2347,12 @@ names it. An ACCEPT of a connect that took another, ended or never was — a sec
 which its broker handed the OPEN again, one past its connect's end, each of several serving a name
 with no group — is answered with a RESET of its pair, to the inbox it names. A name served by
 several participants is served in a group; a participant serving one in a group unsubscribes it
-while it holds `maximumConnections`, and subscribes it again once it holds fewer.
+while it holds `maximumConnections` connections whose client's first parcel came, never counting a
+half-open one, and subscribes it again once it holds fewer. What an OPEN claims of its id is its
+own: a flood of OPENs that takes each place faster than a client's first parcel comes, or that
+takes `maximumConnectionsPerAddress` places of its id, still holds that client off. A first parcel
+that carries what its OPEN claimed, so that its acceptor holds nothing before it
+([RFC 4987 §3.6](https://www.rfc-editor.org/rfc/rfc4987#section-3.6)), is ahead.
 
 15.19. Each end numbers the parcels it sends on a connection, from 1, one more each, but a RESET
 and a GONE, and its receiver hands them on in that order, each once. A parcel below the next one
@@ -2379,7 +2394,9 @@ code is 1000 and unclean otherwise, its sender forgetting the connection as it s
 RESET, at once, unclean, whatever its order. A parcel of a pair its receiver does not hold is
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
-is gone. Each end PINGs a connection once
+is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). Each end
+PINGs a connection once
 nothing of it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001
 when nothing of it has come by `heartbeat` after that PING; any parcel answers, and a PING waits
 behind what was sent before it. The heartbeat runs on the platform's clock, as a WebSocket's does
@@ -2491,6 +2508,9 @@ nothing of it handed on yet (section 15.33); each message it receives, with the 
 to, and its acknowledgement; its link lost, and whether another link of its identity took it over;
 the largest payload a message to a topic carries, its inbox among them; the delivery it gives, at
 least once or at most once; whether its leg is secure.
+A publication or a subscription to a topic that is not of tokens (section 15.16) is its caller's
+misuse: every adapter, the in-memory one among them, refuses it as it is asked, naming no topic, and
+sends nothing of it.
 It may offer besides a subscription in a group, its broker handing each message to one member; a
 will; a publication refused when no subscriber takes it; a message's life in its broker. A name
 served by several participants needs groups. Each side's core holds an in-memory broker that offers
@@ -2670,7 +2690,11 @@ only the participants its server's application runs, granted on the name's own t
 `<root>/s/<name>`, through which its broker delivers the name's shared subscription; and lets write
 it only its clients. A publication to a topic whose every subscriber its access control forbids is
 taken all the same, its PUBACK 0x00, so a connect to a name no participant may read waits its time
-(section 15.15). A server's participant's queues in its broker are lifted, or hold
+(section 15.15). Such a broker installs a subscription its subscriber may not read: a client that
+subscribes `<root>/i/#` makes every publication to an inbox taken, so a "no subscriber" from it
+proves no inbox gone, and a half-open connection to an id nobody reads waits for its place to be
+taken (section 15.18) or for its `acceptTimeout`. A server's participant's queues in its broker are
+lifted, or hold
 `maximumConnections` × `maximumUnsentBytes` at least: a queue that overruns drops, and loses
 connections by their gaps (section 15.19). Its receive maximum toward a server's participant bounds
 what that participant publishes a round trip (section 15.28), and is sized for it. It keeps in
@@ -2818,7 +2842,10 @@ participant declares either. Its permissions, by user: a participant alone confi
 bindings of and reads its inbox; every participant writes its root's exchange and, by its topic
 permissions, any inbox; a server's participants alone read its name's queue, and its clients alone
 write its name; no participant writes the default exchange, configures another queue or binds
-another key. A publication to a name that no participant consumes waits in its queue for its life,
+another key. Its topic permissions grant every token's inbox by one pattern,
+`^<root>[.]i[.][A-Za-z0-9_-]+$`, never a list of ids, since a write its permissions refuse ends the
+session that sent it and refuses each publication that session held (section 15.33). A publication
+to a name that no participant consumes waits in its queue for its life,
 so a connect to it waits its time (section 15.15). Its queues hold `maximumConnections` ×
 `maximumUnsentBytes` at least, or are unbounded: one that drops loses connections by their gaps
 (section 15.19), one that rejects ends them (section 15.21). Its max_message_size bounds the largest

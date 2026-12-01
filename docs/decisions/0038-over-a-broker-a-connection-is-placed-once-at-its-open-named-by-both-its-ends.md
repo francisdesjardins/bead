@@ -2,8 +2,9 @@
 
 - **Status**: accepted
 - **Scope**: the protocol, and every implementation's core: in [`spec/spec.md`](../../spec/spec.md),
-  the participant, its inbox, its id and a server's names, in 15.16; the open in three legs, its
-  refusals, a half-open connection, a second acceptor and a name served in a group, in 15.18; a
+  the participant, its inbox, its id and a server's names, in 15.16; an OPEN whose id is no token,
+  which does not read, in 15.17; the open in three legs, its refusals, a half-open connection and
+  its place taken past a bound, a second acceptor and a name served in a group, in 15.18; a
   connection's end, a link that keeps no broker session, its incarnation, its will, a stop in place
   and a dispose, in 15.21; the address 15.1 hands over a broker; the broker cases of
   [`spec/transports.json`](../../spec/transports.json) of the open and the end, in both roles; the
@@ -97,20 +98,36 @@ REFUSE, and the opener's first parcel naming both halves, a PING of sequence 2 i
 (spec 15.18). The acceptor tells its router nothing, and draws no handle, before that third leg: the
 connection is half-open, holds its place in `maximumConnections` and in its id's count, and is
 forgotten, nothing told and nothing sent, once `acceptTimeout` passes, 30 s on the clock given, or a
-RESET names it. The acceptor's half reaches only the inbox the OPEN named, which only its
+RESET names it, or an OPEN past a bound takes its place. The acceptor's half reaches only the inbox the OPEN named, which only its
 participant reads, so the third leg proves the id the OPEN claims, as TCP's handshake proves a
 source address and QUIC's token validates one
 ([RFC 9000 §8.1](https://www.rfc-editor.org/rfc/rfc9000#section-8.1)): the router is handed that id
 as the address of every envelope, with no port, `maximumConnectionsPerAddress` counts it, and the
 handle names it (15.1, 13.12).
 
+**An OPEN whose id is no token does not read**, at every layout, as an ACCEPT's and a GONE's do not
+(spec 15.17): its reader judges the id, the reader of a layout to come among them, which reads an
+OPEN's id already, so it is judged before 426. Such an OPEN names no connection and no inbox a
+participant reads: the participant it reaches drops it, answers nothing, and reports it, naming
+nothing of its id, `an OPEN to the name {name} does not read, dropped: an id that is no token`. So
+no client of a name makes its server publish to a topic its broker forbids, and lose its link with
+every connection it held, and no raw id reaches a refusal's listener.
+
 **An OPEN is judged as it comes**, in 15.18's order: an OPEN of a layout to come is refused 426
 `layout-refused`, naming the layouts read, as 15.2's step 5 answers a WebSocket version it does not
-read ([RFC 9110 §15.5.22](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22)); an id that is
-no token or a receive bound under 1,024, 400 `malformed`; past the server's bounds, or once its stop
-began, 503 `busy`. A refusal goes to the inbox the OPEN names and is told as 15.1 tells one, the id
-the OPEN claims its address, no port. An OPEN whose id and half name a connection held already is a
-copy, dropped in silence.
+read ([RFC 9110 §15.5.22](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22)); a receive bound
+under 1,024, 400 `malformed`; a copy, an OPEN whose id and half name a connection held already,
+dropped in silence; once its stop or its participant's began, 503 `busy`. Past
+`maximumConnectionsPerAddress`, counting the connections of the OPEN's id, an OPEN takes the place
+of that id's oldest half-open connection; past `maximumConnections`, of the oldest half-open one it
+holds; where there is none to take, it is refused 503 `busy`. The oldest is the one whose ACCEPT went first. A
+half-open connection whose place is taken is forgotten, telling nothing, its `acceptTimeout`
+cancelled, and a RESET of its pair goes to the inbox its OPEN named before the new OPEN's ACCEPT, so
+that its client learns at once rather than at its heartbeat. This is how TCP recycles its oldest
+half-open connection under a SYN flood
+([RFC 4987 §3.4](https://www.rfc-editor.org/rfc/rfc4987#section-3.4)), and it fits the wire as it
+is: no bound, no option and no kind is added. A refusal goes to the inbox the OPEN names and is told
+as 15.1 tells one, the id the OPEN claims its address, no port.
 
 **A second acceptor is reset.** An ACCEPT naming the opener's half for a connect that took another,
 ended or never was — a second member the broker handed the OPEN again, a member of a name served by
@@ -121,9 +138,12 @@ REFUSE that comes after an ACCEPT names no pair the opener holds, and is dropped
 **A name served by several participants is served in a group**: without one, each member takes
 every OPEN, and a busy member's REFUSE can end a connect another would take. It is the deployment's
 rule, stated in 15.24 and in each binding, since no participant sees another process subscribe. A
-member served in a group that holds `maximumConnections` unsubscribes its names, and subscribes them
-again once it holds fewer, so its capacity is its broker's placement; an OPEN that crossed its
-unsubscribe is refused 503. A participant serving a name alone stays subscribed at its bound and
+member served in a group that holds `maximumConnections` connections whose client's first parcel
+came unsubscribes its names, never counting a half-open one, and subscribes them again once it holds
+fewer, so its capacity is its broker's placement and a flood of OPENs never makes it let its names
+go; an OPEN that crossed its unsubscribe is refused 503. A member with one place left takes the next
+OPEN in that place, rather than letting its broker place it elsewhere, and an honest client whose
+half-open place it takes is reset at once. A participant serving a name alone stays subscribed at its bound and
 refuses 503, which tells its client more than an OPEN no one takes.
 
 **No connection outlives its participant's link.** Each time its link connects, a participant draws
@@ -251,9 +271,21 @@ for them.
 
 **A claimed id costs one exchange**: an OPEN naming another's id draws one ACCEPT to that inbox and
 one RESET back, no amplification; a refusal judged at the OPEN names the id it claims, one a
-refusal; and OPENs naming ids no one reads hold half-open places until `acceptTimeout`, which the
-broker's control of who publishes to a name and its rate limits bound, as a SYN flood's are its
-network's.
+refusal; and OPENs naming ids no one reads hold half-open places until `acceptTimeout`, or until
+an OPEN past a bound takes the oldest. What an OPEN claims of its id is its own: a flood that takes
+each place faster than a client's third leg comes, or that takes an id's
+`maximumConnectionsPerAddress` places, still holds that client off, which the broker's control of
+who publishes to a name and its rate limits bound, as a SYN flood's are its network's. A third leg
+that carries what its OPEN claimed, so that an acceptor holds nothing before it
+([RFC 4987 §3.6](https://www.rfc-editor.org/rfc/rfc4987#section-3.6)), is ahead.
+
+**A parcel its broker refuses is reported**, naming the refusal: a PUBACK of 0x80 or more over
+MQTT 5, a `rejected` outcome or a sending session its broker ended over AMQP 1.0, and an adapter's
+refusal as it is asked, a topic that is not of tokens among them (spec 15.21, 15.24). One that no
+subscriber takes, or that fails while its participant's stop is under way or its link is down, is
+reported nothing: its peer's inbox is gone, or the stop or the loss is reported. A deployment's
+grant that names its users' inboxes alone is then seen, since a valid OPEN naming a token no user
+holds ends the server's inbox-sending session; 15.38 grants every token's inbox by one pattern.
 
 **A link's outage ends its connections**: calls fail as over a dropped socket, and clients
 reconnect, a new pair, possibly to another member. A will makes a crashed participant's end known
@@ -272,9 +304,11 @@ its certificate place a socket's server. An acceptor that proves itself to its o
 
 **Its gates**: the broker cases of `spec/transports.json`, both roles — an OPEN accepted and its
 third leg, a half-open connection past `acceptTimeout`, each refusal and what it tells, an OPEN
-copied, a second acceptor's ACCEPT reset and one past its connect, a RESET, a GONE of each
-incarnation, a stop, a participant's stop in place and its next link in both roles, a group at its
-bound, a participant's stop that refuses 503 an OPEN crossing it — played by every side's players over each side's in-memory broker; the place
+whose id is no token dropped at each layout, the server keeping its link, an ACCEPT to an id nobody
+reads, the oldest half-open place taken past each bound, an OPEN copied, a second acceptor's ACCEPT
+reset and one past its connect, a RESET, a GONE of each incarnation, a stop, a participant's stop in
+place and its next link in both roles, a group at its bound that counts its open connections alone,
+a participant's stop that refuses 503 an OPEN crossing it — played by every side's players over each side's in-memory broker; the place
 `brokerTransportServer.acceptTimeout` of `spec/durations.json`; and what no case plays, a
 participant's link lost and its incarnation anew, a turn between two attempts at a delay of 0, a
 stop that meets its link as it connects, a stop in place, its next link and a dispose, a stop that
@@ -282,8 +316,9 @@ lets each name go and closes each connection at its call, then stops its adapter
 each go, an OPEN refused 503 during that let-go, a name under way let go, a name refused reported and
 kept held, a name its link lost told nothing, a server's transport's stop that hands its
 unsubscriptions before its CLOSEs, an adapter's stop that sends what waits on its broker's quota or
-credit, and a call after a participant's
-dispose, by twins named by one sentence on every side ([`docs/support.md`](../support.md)).
+credit, a parcel its broker refuses reported and one no subscriber takes not, a publication or a
+subscription to a topic that is not of tokens refused by each adapter, a sending session its broker
+ended reported for each publication it held, and a call after a participant's dispose, by twins named by one sentence on every side ([`docs/support.md`](../support.md)).
 
 ## The Tenth Man
 
@@ -399,3 +434,28 @@ place beside a final dispose, resting on its one gain, the routers and their ses
 | Of the gains claimed over rebuilding the participant, one survives: its routers and their sessions kept                                                                                                                                       | Accepted: a credential is asked anew at every link's start, a rebuild's too; a clean end is a rebuild's first stop; the announcement is cosmetic. The decision rests on the routers and their sessions, which a rebuild loses since a server router binds its transport as it is built, and its cost is named: a stop record on three sides, the peers kept to RESET, two cases and about twenty twins.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | The stop's cause reaches a client's reconnection alone: the participant's own report carries it on the TypeScript side only, on the C# side it names a start the stop met, and on the Rust side `RouterError` hides it                        | Accepted: verified. A cancel Bead makes for its participant's stop carries the stop on every side, the participant's own report among them; the C# reconnection no longer meets the adapter's start's token; `RouterError` and `TransportError::Connect` forward their inner error's source, transparent, as the Rust API Guidelines (C-GOOD-ERR) and `thiserror`'s `transparent` do.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Under the final stop, the TypeScript participant's stop withdrew its DevTools announcement and refused a later start; under the stop in place, an application that ends with `stop()` keeps both its announcement and its listeners, silently | Accepted: verified against the final stop. The changelog says it in its "where it was" form, and [0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md) and each side's doc of `stop()` say that a participant no longer in use is disposed. The demo, the interop server and the browser page dispose it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+### On an OPEN whose id is no token, a refused parcel, and a flood of half-open connections
+
+Three faults met the Tenth Man at xhigh effort:
+
+- an OPEN whose id is no token made each side's REFUSE a publication to a topic MQTT 5
+  forbids, and its server's broker link was lost;
+- forged OPENs held every half-open place;
+- init's start scripts bounded no token's length.
+
+The claims were played against the fixture's Mosquitto 2.1.2 and RabbitMQ 4.4.0, with raw clients
+and the interop servers. Six objections: five accepted, one in part. No choice went to the user. An
+OPEN whose id is no token does not read, wherever it comes and at every layout. Every adapter
+refuses a topic that is not of tokens. A parcel its broker refuses is reported. A deployment's AMQP
+grant covers every token's inbox by one pattern. Past a bound, an OPEN takes the place of the oldest
+half-open connection, as RFC 4987 §3.4 recycles one.
+
+| Objection                                                                                                                                                                                                                                                                                                               | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Over AMQP the change leaves the first fault open. RabbitMQ refuses by the deployment's topic permissions, and the fixture and init grant a list of users' inboxes, not 15.38's "any inbox". So a valid OPEN naming a token no user holds still ends the server's inbox-sending session, and each publication it held    | Accepted: verified by a raw client and end to end on the TypeScript and C# interop servers, `amqp:unauthorized-access` on a 64-character token too. 15.38 states the grant as one pattern of every token's inbox, never a list, and why. Its pattern is `^<root>[.]i[.][A-Za-z0-9_-]+$`, clear of braces, since RabbitMQ's topic authorisation expands `{username}`, `{vhost}` and `{client_id}` in a pattern and a quantifier's braces there are not probed; the participant holds the length, and the grant is probed against the fixture's RabbitMQ. The fixture's `grantsOf` and init's RabbitMQ script write it. A case over every broker sends an OPEN naming a token nobody reads before a valid one: its ACCEPT finds no subscriber, its half-open connection ends alone, and the server reports nothing. To make "reported nothing" fail on a regression, a parcel its broker refuses is now reported, naming the refusal (15.21), and both sides word the session's end alike |
+| The proposed case cannot fail as described: every player reconnects the server's participant, so a valid OPEN after a dropped link is accepted all the same. Its ids are MQTT's alone, and it leaves `peer.1` and two comments behind                                                                                   | Accepted: verified at the three players' lines. The case opens a live connection first. It publishes each bad OPEN as bytes, expects the drop's report, then a PING on the live connection whose PONG is the peer's next parcel: a server that lost its link RESETs its peer first (15.21). It runs over the in-memory broker, MQTT 5 and AMQP 1.0, with `+`, `#`, `a+b`, U+0000, U+0001, `a/b`, `a.b`, `%`, `a b`, `a?b`, the empty id, 65 characters, a byte past ASCII, and one OPEN of a layout to come. The bound's 400 is a case of its own. `peer.1` and both comments leave through the generator                                                                                                                                                                                                                                                                                                                                                                               |
+| Judge an OPEN's id in the reader, as an ACCEPT's and a GONE's are, not in the acceptor with a new outcome. Every side already drops and reports an OPEN that does not read, two REFUSE sites never meet the acceptor, and the raw id reaches the refusal's listener                                                     | Accepted: verified on every side, the readers, the drops and their report, the two 503 sites, and the raw address (CWE-117). An OPEN's id that is no token does not read, at every layout, so it is judged before 426. An OPEN that does not read names no connection: it is dropped and reported, naming nothing of its id (15.17), and 15.1 lists it. The vector moves to `parcelRefusals`, beside an empty id, one past the longest token, a byte past ASCII and one of a layout to come. The writers' test labels already read "an OPEN whose id is no token", so they stay. The "an empty id names one" comments go                                                                                                                                                                                                                                                                                                                                                                |
+| The defence in depth rests on a false premise and sits on the wrong layer: no real broker refuses a topic that is not of tokens, and a guard in the participant is out of reach of the public adapters and the harness's peers                                                                                          | Accepted: verified, Mosquitto takes `bead/i/a/b` and `bead/i/`, and RabbitMQ refuses by permission. 15.24: a publication or a subscription to a topic that is not of tokens is its caller's misuse. Every adapter, the in-memory one among them, refuses it as it is asked, as 15.28 refuses a PUBLISH past its bound, naming no topic and sending nothing. Each adapter has its test through its public API. "As a real broker does" is dropped. The TypeScript side percent-encodes its AMQP addresses by RFC 3986, as the C# side does, so the two write one form                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| The flood of forged OPENs needs no adapter at most once: over MQTT 5 any client that subscribes `bead/i/#` makes every forged ACCEPT taken. Neither option weighed closes it: the cookie needs a third leg that carries state, and a bound of its own still answers 503. And the group lets its name go under the flood | In part. Accepted: the forgery is verified (PUBACK 0x10, then 0x00 once a client subscribed `bead/i/#`), so the flood needs only a client of the name. Past `maximumConnectionsPerAddress` within an id, or past `maximumConnections`, an OPEN takes the place of the oldest half-open connection by the order of their ACCEPTs (RFC 4987 §3.4). That one is forgotten with a RESET of its pair to the inbox its OPEN named, so its client learns at once. 503 answers only where no half-open place is left. A group lets its name go for its open connections alone. 15.18 states the residue: a flood faster than a third leg, and an id's own places. The stateless first parcel of §3.6 is ahead. 15.31 says a "no subscriber" is no proof on such a broker. Refused: §3.5's keyed table with the id in place of the addresses, since the attacker names the id and the per-id bound is already its bucket                                                                         |
+| The length check as written, a bare `[ ${#1} -le 64 ]`, stops a 65-character user under `set -eu` with exit 1 and no message, and in the template literal it is `\${#1}`                                                                                                                                                | Accepted: rerun, 64 characters accepted, 65 exit 1 with nothing on stderr. Both scripts' `token()` refuse past 64 characters with exit 2 and a message naming 15.16, written `\${#1}` in `broker.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
