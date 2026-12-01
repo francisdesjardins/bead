@@ -276,6 +276,34 @@ test('writes a service that compiles and whose generate --check passes, in each 
   }
 });
 
+test("tells, in BEADC-TODO.md, that a service of both sides calls its own server until its client's host and port point elsewhere", () => {
+  needsProtoc();
+
+  const sentence =
+    "Its client connects to this service's own server by default, so that it runs alone. To call\nanother service, point `BEAD_WEB_SOCKET_HOST` and `BEAD_WEB_SOCKET_PORT` at it.";
+
+  for (const language of LANGUAGES) {
+    const both = folderOf(`own-server-${language}`);
+
+    expect(beadc(['init', 'demo', '--language', language, ...BOTH], both).status, language).toBe(0);
+    expect(filesOf(both).get('BEADC-TODO.md'), language).toContain(sentence);
+  }
+
+  // * a side alone calls no server of its own, and a broker's client calls by name, not by port
+  for (const [shape, args] of [
+    ['server', ['--server', 'websocket']],
+    ['client', ['--client', 'websocket']],
+    ['broker', ['--server', 'mqtt', '--client', 'mqtt']],
+  ] as const) {
+    const folder = folderOf(`own-server-${shape}`);
+
+    expect(beadc(['init', 'demo', '--language', 'typescript', ...args], folder).status, shape).toBe(
+      0
+    );
+    expect(filesOf(folder).get('BEADC-TODO.md'), shape).not.toContain('own server by default');
+  }
+});
+
 test("writes each resolver failing until it is written, but its own contract's Echo", () => {
   needsProtoc();
 

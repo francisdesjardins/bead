@@ -70,6 +70,7 @@ import {
   ENV_FILE,
   ENV_HEAD,
   envLinesOf,
+  ownServerVariablesOf,
   passwordsOf,
   variablesOf,
 } from './broker.ts';
@@ -1085,6 +1086,7 @@ export const initProject = async (
         ? {}
         : { contract: { path: choices.contract, version: contractVersion } }),
       variables: variablesOf(project),
+      ownServer: ownServerVariablesOf(project),
       kinds: [...(project.server ?? []), ...(project.client ?? [])].map((transport) => {
         return transport.kind;
       }),
