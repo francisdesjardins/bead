@@ -363,6 +363,11 @@ export interface IBrokerParticipantPort {
   /** Refuses an OPEN with `status`, to the inbox it names. */
   refuse(open: IParcel, status: number): void;
   report(error: Error): void;
+  /**
+   * A RESET of `connection`'s pair to its peer's inbox, once it was forgotten: held to no
+   * `maximumUnsentBytes` of its own, as a REFUSE is not.
+   */
+  reset(connection: IBrokerConnection): void;
   /** Holds `names` for one server's transport of it; one another holds already is a {@link ProgrammerError}. */
   reserve(names: readonly string[]): void;
   serve(name: string, serving: IBrokerServing): void;
@@ -656,28 +661,47 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       : { payload, topic };
   };
 
-  // a publication on the link, whatever its broker says of it; a link down tells itself by `down`
+  // * a parcel on the link: none where it was refused, reported naming the refusal, to its
+  // connection where it has one, unless its stop or its link's loss failed it (spec 15.1, 15.21)
   const publish = (
     topic: BrokerTopic,
     payload: Uint8Array,
-    options?: {
+    {
+      expiresAfter,
+      parcel,
+      record,
+    }: {
       expiresAfter?: number | undefined;
-      parcel?: IParcel | undefined;
+      parcel: IParcelPrefix;
       record?: IConnectionRecord | undefined;
     }
   ): Promise<BrokerPublished | undefined> => {
-    if (options?.parcel !== undefined) {
-      traceParcel(options.parcel, {
+    const asked = epoch;
+
+    if (isDebugging()) {
+      traceParcel(parcel, {
         bytes: payload.length,
         direction: 'tx',
         topic,
-        connection: options.record?.ordinal,
-        connectionHandle: options.record?.handle(),
+        connection: record?.ordinal,
+        connectionHandle: record?.handle(),
       });
     }
     return adapter
-      .publish(publicationOf(topic, { expiresAfter: options?.expiresAfter, payload }))
-      .catch(() => {
+      .publish(publicationOf(topic, { expiresAfter, payload }))
+      .catch((reason: unknown) => {
+        if (isLinked && asked === epoch) {
+          const refused = new GenericError(
+            `its broker refused ${kindNamed(parcel.kind)}: ${toError(reason).message}`
+          );
+
+          if (record === undefined) {
+            report(refused);
+          } else {
+            record.report(refused);
+          }
+        }
+
         return undefined;
       });
   };
@@ -805,6 +829,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     closeWith(code: number): Promise<boolean>;
     /** Dropped as its link went down: unclean, unreported, nothing sent. */
     drop(): void;
+    /** What befell it of its own, given to its owner. */
+    report(error: Error): void;
     take(parcel: IParcel, bytes: number, options?: { flags?: number | undefined }): void;
     violate(
       read: { prefix: IParcelPrefix; reason: string },
@@ -899,11 +925,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       unsentBytes += bytes.length;
 
-      const publishing = publish(
-        peerInbox,
-        bytes,
-        isDebugging() ? { ...options, parcel, record } : options
-      );
+      const publishing = publish(peerInbox, bytes, { ...options, parcel, record });
 
       void publishing.then((outcome) => {
         unsentBytes -= bytes.length;
@@ -949,18 +971,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       sendParcel({ code, kind: ParcelKind.CLOSE });
       forget();
-      const error = new GenericError(
-        `${owner.subject()} is closed with ${String(code)}: ${reason}`
+      record.report(
+        new GenericError(`${owner.subject()} is closed with ${String(code)}: ${reason}`)
       );
-      if (isDebugging()) {
-        debug({
-          event: 'report',
-          report: error.message,
-          connection: record.ordinal,
-          connectionHandle: record.handle(),
-        });
-      }
-      owner.report(error);
       owner.end(false);
     };
 
@@ -1157,6 +1170,17 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       drop: () => {
         end(false);
       },
+      report: (error) => {
+        if (isDebugging()) {
+          debug({
+            event: 'report',
+            report: error.message,
+            connection: record.ordinal,
+            connectionHandle: record.handle(),
+          });
+        }
+        owner.report(error);
+      },
       take: (parcel, bytes, incoming: { flags?: number | undefined } | undefined) => {
         incomingOptions = incoming;
         incomingBytes = bytes;
@@ -1339,7 +1363,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       opener,
       sequence: 0,
     };
-    void publish(topicOf('i', peerId), writeParcel(parcel), isDebugging() ? { parcel } : undefined);
+    void publish(topicOf('i', peerId), writeParcel(parcel), { parcel });
   };
 
   const refuse = (open: IParcel, status: number): void => {
@@ -1357,11 +1381,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       sequence: 1,
       status,
     };
-    void publish(
-      topicOf('i', open.id),
-      writeParcel(parcel),
-      isDebugging() ? { parcel } : undefined
-    );
+    void publish(topicOf('i', open.id), writeParcel(parcel), { parcel });
   };
 
   const takeAtInbox = (payload: Uint8Array): void => {
@@ -1606,7 +1626,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         opener,
         sequence: 0,
       };
-      void publish(topicOf('i', peer), writeParcel(parcel), isDebugging() ? { parcel } : undefined);
+      void publish(topicOf('i', peer), writeParcel(parcel), { parcel });
     }
   };
 
@@ -2118,6 +2138,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     },
     refuse,
     report,
+    reset: ({ acceptor, opener, peer }) => {
+      resetEach([{ acceptor, opener, peer: peer.id }]);
+    },
     reserve: (given) => {
       for (const name of given) {
         if (reserved.has(name)) {

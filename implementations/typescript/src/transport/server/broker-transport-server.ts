@@ -123,14 +123,17 @@ const takenByNameOf = (
 
 /**
  * A server's transport over a broker participant (spec 15.18 to 15.23), serving `names`: each OPEN
- * to one of them judged, in its order — a layout to come refused 426, an id that is no token or a
- * receive bound under 1,024 refused 400, past `maximumConnections` or `maximumConnectionsPerAddress`
- * or once its stop or its participant's began 503, each told, its address the id the OPEN claims —
- * and any other answered
- * by an ACCEPT, half-open until the opener's first parcel naming both halves, which draws its handle,
- * its adapter's type first, `type=MQTT;participant=<id>;ordinal=n`, and tells its router; one whose third leg does not come
- * within `acceptTimeout` is forgotten, telling nothing. In a group, it lets its names go while it
- * holds `maximumConnections`. It carries no credential toward its client, and a connection is secure
+ * to one of them judged, in its order — a layout to come refused 426, a receive bound under 1,024
+ * refused 400, a copy of one it holds dropped, once its stop or its participant's began 503, each
+ * refusal told, its address the id the OPEN claims; past `maximumConnectionsPerAddress`, an OPEN
+ * takes the place of its id's oldest half-open connection, and past `maximumConnections` of the
+ * oldest it holds, refused 503 where there is none — and any other answered by an ACCEPT, half-open
+ * until the opener's first parcel naming both halves, which draws its handle, its adapter's type
+ * first, `type=MQTT;participant=<id>;ordinal=n`, and tells its router. A half-open connection whose
+ * third leg does not come within `acceptTimeout`, or whose place an OPEN takes, is forgotten,
+ * telling nothing, the second with a RESET to its peer before that OPEN's ACCEPT. In a group, it
+ * lets its names go while it holds `maximumConnections` open connections, never counting a
+ * half-open one. It carries no credential toward its client, and a connection is secure
  * while its own leg and its peer's are, its own as `secure` says where given, its ACCEPT marked so.
  * Its stop takes no OPEN, lets go of its names and closes each connection with 1001, its names'
  * unsubscriptions handed first, and settles once its broker let each go; its participant's link is
@@ -237,12 +240,24 @@ export const createBrokerTransportServer = (
         return count;
       };
 
-      // * in a group, its capacity is its broker's placement: its names let go while it is full;
-      // settles once its broker holds each, or let each go
+      // the connections its third leg opened, never a half-open one
+      const openCount = (): number => {
+        let count = 0;
+
+        for (const { handle } of held.values()) {
+          count += handle === undefined ? 0 : 1;
+        }
+
+        return count;
+      };
+
+      // * in a group, its capacity is its broker's placement: its names let go while it holds
+      // `maximumConnections` open, so that a flood of OPENs never lets them go (spec 15.18); settles
+      // once its broker holds each, or let each go
       const wantOf = (name: string): Promise<void> => {
         return port.want(name, {
           group: group ? name : undefined,
-          isWanted: isServing && (!group || held.size < maximumConnections),
+          isWanted: isServing && (!group || openCount() < maximumConnections),
         });
       };
 
@@ -315,6 +330,7 @@ export const createBrokerTransportServer = (
                   Object.freeze({ request: undefined, socket: peer }),
                   handle,
                 ]);
+                replace();
               },
               envelope: ({ credential, data }) => {
                 const { handle } = entry;
@@ -356,14 +372,73 @@ export const createBrokerTransportServer = (
         }, acceptTimeout);
         // a browser's timer has no `unref`
         (entry.timer as { unref?: () => unknown }).unref?.();
-        replace();
       };
 
-      // * an OPEN to `name` judged in its order (spec 15.18): its layout, its id and bound, then its
-      // place
+      // the oldest half-open connection it holds, of `id` where given: the first its order of
+      // ACCEPTs meets
+      const oldestHalfOpenOf = (id: string | undefined): IHeld | undefined => {
+        return held.values().find((entry) => {
+          return (
+            entry.connection?.isHalfOpen === true && (id === undefined || entry.peer.id === id)
+          );
+        });
+      };
+
+      // * a place taken: the half-open connection forgotten, telling nothing, then a RESET of its
+      // pair to the inbox its OPEN named, before the ACCEPT of the OPEN that takes it, so that its
+      // client learns at once (spec 15.18, after RFC 4987 §3.4)
+      const takePlaceOf = ({ connection }: IHeld): void => {
+        if (connection !== undefined) {
+          connection.forget();
+          port.reset(connection);
+        }
+      };
+
+      // * past a bound, the oldest half-open connection's place taken, of the OPEN's id first, then
+      // of every id: whether a place is left to the OPEN
+      const placeFor = (id: string): boolean => {
+        // ! each bound read as it is reached: a place its id's bound took leaves the second
+        const bounds = [
+          {
+            isPast: () => {
+              return countOf(id) >= maximumConnectionsPerAddress;
+            },
+            of: id,
+          },
+          {
+            isPast: () => {
+              return held.size >= maximumConnections;
+            },
+            of: undefined,
+          },
+        ];
+
+        for (const { isPast, of } of bounds) {
+          if (isPast()) {
+            const oldest = oldestHalfOpenOf(of);
+
+            if (oldest === undefined) {
+              return false;
+            }
+
+            takePlaceOf(oldest);
+          }
+        }
+
+        return true;
+      };
+
+      // * an OPEN to `name` judged in its order (spec 15.18): its layout, its bound, a copy, its
+      // stop, then its place; its id a token, since one that is no token does not read (15.17)
       const offer = (open: IParcel, name: string): void => {
         if (open.layout !== PARCEL_LAYOUT) {
           refuse(open, 426);
+
+          return;
+        }
+
+        if ((open.bound ?? 0) < LEAST_RECEIVE_BOUND) {
+          refuse(open, 400);
 
           return;
         }
@@ -375,21 +450,9 @@ export const createBrokerTransportServer = (
           return undefined;
         }
 
-        if (!isToken(id) || (open.bound ?? 0) < LEAST_RECEIVE_BOUND) {
-          refuse(open, 400);
-
-          return;
-        }
-
         // * its participant's stop under way: what its broker hands it as it lets its names go is
         // refused, its adapter still up (spec 15.18, 15.21)
-        if (
-          !isServing ||
-          !server.isOpen() ||
-          port.stopped.aborted ||
-          held.size >= maximumConnections ||
-          countOf(id) >= maximumConnectionsPerAddress
-        ) {
+        if (!isServing || !server.isOpen() || port.stopped.aborted || !placeFor(id)) {
           refuse(open, 503);
 
           return;

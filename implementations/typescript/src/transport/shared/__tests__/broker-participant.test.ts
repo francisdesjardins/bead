@@ -1851,7 +1851,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('ends a connection unclean, reporting nothing, once its broker refuses a parcel to its peer’s inbox or says no subscriber takes it', async () => {
+  test('ends a connection unclean once its broker refuses a parcel to its peer’s inbox, reporting the refusal, or says no subscriber takes it, reporting nothing', async () => {
     for (const isRefused of [false, true]) {
       const broker = createMemoryBroker();
       const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
@@ -1882,15 +1882,83 @@ test.describe('broker participant', () => {
       await settled();
 
       // * its own link refused by its broker under it, or its peer's inbox gone, as a dropped
-      // socket's peer
+      // socket's peer: the refusal alone reported, naming it (spec 15.1, 15.21)
       await (isRefused ? adapter.stop() : peer.adapter.stop());
       await client.send({ data: Uint8Array.of(0xa1, 0x16, 0x00, 0x02, 0, 0, 0, 1) });
       await settled();
 
-      expect([client.isClosed(), closes, reported], String(isRefused)).toEqual([true, [false], []]);
+      expect([client.isClosed(), closes, reported], String(isRefused)).toEqual([
+        true,
+        [false],
+        isRefused ? ['its broker refused a DATA: the link of ada is not up'] : [],
+      ]);
 
       await participant.stop();
     }
+  });
+
+  // spec 15.1, 15.21
+  test('reports a parcel its broker refuses, naming the refusal, and reports nothing of one no subscriber takes', async () => {
+    const broker = createMemoryBroker();
+    const adapter = broker.adapter({ id: 'server' });
+    const inboxes: string[] = [];
+    // * the ACCEPT to ada refused, the one to bob taken by no subscriber
+    const scripted = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+      publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+        const [, kind, id] = publication.topic;
+
+        if (kind !== 'i') {
+          return adapter.publish(publication);
+        }
+
+        inboxes.push(id ?? '');
+
+        return id === 'ada'
+          ? Promise.reject(new GenericError('a PUBACK of 0x87, Not authorized'))
+          : Promise.resolve(BROKER_PUBLISHED.NO_SUBSCRIBER);
+      },
+    });
+    const participant = createBrokerParticipant({ adapter: scripted });
+    const server = participant.transportServer({ names: ['interop'] });
+    const peer = await peerOf(broker, { id: 'peer' });
+    const reported: [string, string][] = [];
+
+    server.on('error', ({ message }, connectionHandle) => {
+      reported.push([message, connectionHandle]);
+    });
+    await server.start();
+
+    for (const [index, id] of ['ada', 'bob'].entries()) {
+      await peer.adapter.publish({
+        payload: writeParcel({
+          acceptor: new Uint8Array(8),
+          bound: 65_536,
+          id,
+          incarnation: INCARNATION,
+          kind: ParcelKind.OPEN,
+          opener: Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, index + 1),
+          sequence: 1,
+        }),
+        topic: NAME,
+      });
+    }
+
+    // * both ACCEPTs' outcomes taken once each half-open connection ended, unclean, its handle none
+    await until(() => {
+      return inboxes.length === 2;
+    }, 'both ACCEPTs published');
+    await until(() => {
+      const { connections, halfOpen } = server.gauges().counts;
+
+      return connections === 0 && halfOpen === 0;
+    }, 'both half-open connections ended');
+
+    expect(inboxes).toEqual(['ada', 'bob']);
+    expect(reported).toEqual([
+      ['its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized', ''],
+    ]);
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
 
   test('keeps a connection whose parts come at their rate past the grace, and hands their envelope on whole', async () => {

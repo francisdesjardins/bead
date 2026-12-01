@@ -3933,6 +3933,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
     refuse(open: IParcel, status: number): void
     report(error: Error): void
+    reset(connection: IBrokerConnection): void
     reserve(names: readonly string[]): void
     serve(name: string, serving: IBrokerServing): void
     want(name: string, {group, isWanted}: {group?: string | undefined; isWanted: boolean}): Promise<void>
