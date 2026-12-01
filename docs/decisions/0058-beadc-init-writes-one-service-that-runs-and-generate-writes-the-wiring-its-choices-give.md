@@ -9,7 +9,8 @@
   `WIRING_KIND_TWICE` and `WIRING_TWICE`, and generate's diagnostic `WIRING_UNGENERATED`; the
   generated `<Name>Resolvers` and `<Name>CommandResolvers` on every side, and the TypeScript side's
   `ServiceCommandResolvers`; the wiring, `bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`,
-  over WebSocket, HTTP, MQTT 5 and AMQP 1.0, with a gateway; the C# side's `Client<TTransport>`;
+  over WebSocket, HTTP, MQTT 5 and AMQP 1.0, with a gateway; the C# side's `Client<TTransport>`, whose lifetime and dispose are
+  [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)'s;
   spec 15.16's refusal of a name a broker's server transport is given twice; the contract with
   generated code 9; CI's `init` job, `tools/check-init.mjs` and `tools/init-rows.json`. The
   builder, its outputs, its targets, the files it owns and the names a target reserves stay
@@ -138,8 +139,6 @@ is. The module is the **wiring**: `createWiring`, `BeadWiring<TData>`, `Wiring`.
 - **A C# `DisposeAsync` that swallows.** TypeScript's `[Symbol.asyncDispose]` is its `stop` and
   rejects, so C#'s `DisposeAsync` calls `Stop`, one behaviour. An application that wants the
   stop's error calls `Stop`.
-- **Rust's broker client `dispose()` in the stop.** It resets the connection, where the other sides
-  close it clean; `close()` is the counterpart.
 - **RabbitMQ's users made at start by `rabbitmqctl`.** The users exist only after port 5672
   listens, it needs `gosu`, an import of the topology before the topic permissions, a deletion of
   `guest`, a marker file and a trap, and its grants and names are literals, so `.env` is not the
@@ -476,11 +475,11 @@ and the caller stops the wiring.
 each client participant in reverse kind order, the gateway, the server, which stops every joined
 transport, and each server participant in reverse kind order. Once every part was asked, it gives
 the first error any part gave: TypeScript rejects with it, C# rethrows it by
-`ExceptionDispatchInfo`, and Rust returns the first `RouterError`, the gateway's then the
-server's, the other parts giving none. A client's dispose closes its connection clean where it is
-open, then lets go: TypeScript's `[Symbol.asyncDispose]()`, C#'s `DisposeAsync()`, and Rust's
-`dispose()` of the WebSocket and HTTP clients, and for a broker key `client.dispose()` then
-`transport.close()`. Never open, a client is let go and refuses nothing. The stop is final, since
+`ExceptionDispatchInfo`, and Rust returns the first `RouterError`, each client's, then the
+gateway's, then the server's, its participants giving none. A client's dispose closes its
+connection clean where it is open, then lets go: TypeScript's `[Symbol.asyncDispose]()`, C#'s
+`DisposeAsync()`, and Rust's `dispose()`, of the `Client` or the facade
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)). Never open, a client is let go and refuses nothing. The stop is final, since
 it disposes the server: TypeScript's `[Symbol.asyncDispose]` is `stop`, and C#'s `DisposeAsync`
 calls `Stop`. The wiring decides no port, host, TLS, credential, name or limit: each is an option.
 
@@ -541,8 +540,10 @@ takes none of them, and the wiring spreads main's options before its own.
 **A transport added to `beadc.yaml` adds a required member**, so `main` stops compiling until it is
 given (TS2741, CS9035, E0063).
 
-**Contract 9.** The wiring names `GENERATED_CODE_SUPPORTS_VERSION_9`,
-`GeneratedCode.SupportsVersion9` or `bead::GENERATED_CODE_SUPPORTS_VERSION_9`. On the TypeScript
+**Contract 9.** The wiring names `GENERATED_CODE_SUPPORTS_VERSION_9` or
+`GeneratedCode.SupportsVersion9`. The Rust wiring names `bead::GENERATED_CODE_SUPPORTS_VERSION_10`,
+since its stop gathers each client's failure
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)). On the TypeScript
 side, every `_bead.ts` that prints a `<Name>CommandResolvers` names 9 too, since it imports
 `ServiceCommandResolvers`, which a runtime of contract 8 lacks. The C# and Rust records stand on
 callback types every runtime of contract 7 holds, so a C# or Rust service file keeps 7

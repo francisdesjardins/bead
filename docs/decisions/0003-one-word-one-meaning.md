@@ -58,7 +58,10 @@ analyzer that refuses a name ending in `Flags` (CA1711).
 — a server's transport, a broker's adapter, a broker participant — `stop` ends what it runs and a
 later `start` runs it again, and its dispose stops it for good: a call after it is its application's
 misuse, as the Framework Design Guidelines' Dispose pattern and TC39's `Symbol.asyncDispose` say. A
-router's dispose is final alike.
+client's transport, whose disconnect may be followed by a connect, and a router are disposed for
+good alike. A dispose cancels what its object still has under way, a client's reconnection among
+it, and a later dispose settles with the first
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
 ## Consequences
 

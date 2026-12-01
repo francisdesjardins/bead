@@ -2231,20 +2231,24 @@ own: one port for two transports comes from a proxy in front of them.
 
 ### A connect
 
-15.15. A client's connect ends in one of four ways: its connection opens; it is cancelled; its
-time, `transportClient.connectTimeout`, runs out; or its application disposes of its client,
-ending the attempt under way. Each of the last three ends what it awaits at once: its credential,
-its server's answer, what sends its requests or its upgrade, its own or one its application
-supplies. The connect fails, told apart as cancelled, timed out or disposed, and its client is
-closed; a reconnection's attempt so ended leaves the reconnection to go on, unless the
-reconnection's own signal ends it. The attempt's end is told to what it awaits: its credential's
-ask hears it by the signal it is asked with, whether the attempt opened or not, and what that
-telling throws or holds reaches neither the connect nor its refusal. What the connect draws as it
-ends, or after it ends, is let go, and its server told where the transport can tell it: over HTTP a
-`DELETE` of the connection drawn (section 15.4), over a WebSocket a close of the socket, in memory
-the close of its connection, over a Web Worker its `bead-close`. A credential that settles after
-the attempt ends is never written, and a late failure is dropped. These bounds hold what the
-connect awaits; work its application's code does before it returns is its platform's.
+15.15. A client's connect ends in one of four ways: its connection opens; it is cancelled; its time,
+`transportClient.connectTimeout`, runs out; or its application disposes of its client, ending the
+attempt under way. Each of the last three ends what it awaits at once: its credential, its server's
+answer, what sends its requests or its upgrade, its own or one its application supplies. The connect
+fails, told apart as cancelled, timed out or disposed, and its client is closed. A reconnection's
+attempt so ended leaves the reconnection to go on, unless the reconnection's own signal ends it, or
+its client's dispose, which ends it as that signal does. The attempt's end is told to what it
+awaits: its credential's ask hears it by the signal it is asked with, whether the attempt opened or
+not, and what that telling throws or holds reaches neither the connect nor its refusal. What the
+connect draws as it ends, or after it ends, is let go, and its server told where the transport can
+tell it: over HTTP a `DELETE` of the connection drawn (section 15.4), over a WebSocket a close of
+the socket, in memory the close of its connection, over a Web Worker its `bead-close`. A credential
+that settles after the attempt ends is never written, and a late failure is dropped. These bounds
+hold what the connect awaits; work its application's code does before it returns is its platform's.
+A client's dispose closes its open connection cleanly, as its disconnect does, then lets go of what
+it holds. It is final: a connect or a reconnection made after it is its application's misuse,
+refused before anything of the client moves, and a dispose after it settles with it, as a
+participant's does (section 15.21).
 
 ### Broker
 

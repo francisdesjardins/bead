@@ -243,7 +243,7 @@ a client calls a method by its name in snake case and each that notifies `subscr
 beside `new`. The target refuses, for such an output, a procedure that renders as a method its
 client holds, `new`, `clone` or `fmt`, as 0051 refuses what would be one name of one module. The
 file needs the contract 5, `GENERATED_CODE_SUPPORTS_VERSION_5`, which the Rust runtime holds under
-`gateway` beside 7, 8 and 9. Such an output depends on `bead` with `gateway` and `bead-protobuf` with
+`gateway` beside 7, 8, 9 and 10. Such an output depends on `bead` with `gateway` and `bead-protobuf` with
 `transcoding`. `examples/hello`'s Rust half serves its gateway on its own listener.
 
 ### On every side
