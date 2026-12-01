@@ -658,3 +658,18 @@ fn gives_each_jwt_its_verdict_name() {
 fn gives_each_jwt_its_verdict() {
     all_verdicts();
 }
+
+#[test]
+fn jwt_verification_diagnostics_name_the_audiences_and_key_count_without_reading_the_clock() {
+    let audiences = vec!["a client".to_owned(), "a relay".to_owned()];
+    let keys = vec![key_of(&json!({"kty":"oct", "k":"private key"}))];
+    let against = JwtAgainst {
+        audiences: &audiences,
+        keys: &keys,
+        now: &|| panic!("formatting reads no clock"),
+    };
+    assert_eq!(
+        format!("{against:?}"),
+        "JwtAgainst { audiences: [\"a client\", \"a relay\"], keys: 1, .. }"
+    );
+}
