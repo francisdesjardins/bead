@@ -399,6 +399,59 @@ async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_se
         recording.answers(),
         [RouterAnswer::Result(Bytes::from_static(b"hi"))]
     );
+
+    // * native callers may answer from different threads: each attempt returns a future that
+    // waits for its own outcome, and exactly one answer reaches the router
+    let resolver = resolver::resolving(
+        &fixture,
+        Arc::new(|_request, response| {
+            let gate = std::sync::Barrier::new(8);
+            let responses = std::thread::scope(|scope| {
+                let attempts = (0..8)
+                    .map(|_| {
+                        let response = &response;
+                        let gate = &gate;
+                        scope.spawn(move || {
+                            gate.wait();
+                            response.result("hi".to_owned())
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                attempts
+                    .into_iter()
+                    .map(|attempt| attempt.join().expect("an answer attempt"))
+                    .collect::<Vec<_>>()
+            });
+            Box::pin(async move {
+                let mut answered = 0;
+                let mut refused = 0;
+                for response in responses {
+                    match response.await {
+                        Ok(()) => answered += 1,
+                        Err(ResolverError::Other(error)) => {
+                            assert!(error.is::<crate::errors::ProgrammerError>());
+                            assert_eq!(error.to_string(), "echo has answered this request already");
+                            refused += 1;
+                        }
+                    }
+                }
+                assert_eq!((answered, refused), (1, 7));
+                Ok(())
+            })
+        }),
+    );
+    for _ in 0..128 {
+        let recording = Arc::new(Recording::default());
+        resolver
+            .resolve(props(&recording, b"hi"))
+            .await
+            .expect("one concurrent answer");
+        assert_eq!(
+            recording.answers(),
+            [RouterAnswer::Result(Bytes::from_static(b"hi"))]
+        );
+        assert_eq!(recording.attempts.lock().expect("attempts").len(), 1);
+    }
     fixture.router.dispose().await;
 }
 
