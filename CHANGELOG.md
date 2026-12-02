@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and
+  Compose in effect; a setting is uncommented with its value filled in.
 - `beadc init` writes `.env` with owner-only permissions, including when a second init adds a
   broker password.
 - `beadc init` writes a contract's path relative to its project, with slashes, and accepts its

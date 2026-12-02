@@ -932,6 +932,25 @@ test('writes beadc.sh executable, both wrappers filled and in LF', async () => {
 
 // ── The brokers ───────────────────────────────────────────────────────────────
 
+test('comments every environment example value so a copy keeps main and compose defaults', async () => {
+  for (const language of LANGUAGES) {
+    const folder = folderOf(language);
+
+    await initProject('demo', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: [language], server: ['mqtt'], client: ['mqtt'] },
+    });
+
+    const example = readFileSync(join(folder, '.env.example'), 'utf8');
+
+    expect(example, language).not.toMatch(/^BEAD_/mu);
+    expect(example, language).toContain('# BEAD_MQTT_SERVER_USER=');
+    expect(example, language).toContain('# BEAD_MQTT_SERVER_PASSWORD=');
+    expect(example, language).toContain('# BEAD_MQTT_CLIENT_USER=');
+  }
+});
+
 test('writes broker passwords readable by their owner alone on each init', async () => {
   test.skip(WINDOWS, 'Windows does not expose POSIX permission bits');
 
