@@ -192,6 +192,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- beadc's wiring and init templates escape each language's reserved identifiers and keep service
+  bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
+
 - `beadc` refuses a `blueprint` or `openapi.out` destination that overwrites a source or a project's
   own file, or whose name does not end in `.json`, before writing.
 - `beadc generate` checks real output paths before writing, refusing a junction or symbolic link

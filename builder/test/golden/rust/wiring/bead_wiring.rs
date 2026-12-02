@@ -394,16 +394,16 @@ impl Wiring {
         let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
         let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
         let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;
-        let station = super::services::StationServer::new(&options.services.station.server)?;
-        let station_resolvers = (options.services.station.resolvers)(&station);
+        let station_service = super::services::StationServer::new(&options.services.station.server)?;
+        let station_service_resolvers = (options.services.station.resolvers)(&station_service);
 
         // * one line a procedure: the compiler holds the record whole
-        let station_report = station_resolvers.report;
-        let station_watch = station_resolvers.watch;
+        let station_service_report = station_service_resolvers.report;
+        let station_service_watch = station_service_resolvers.watch;
 
-        station.on_report(move |request, response| station_report(request, response))?;
-        station.on_watch(move |request, response| station_watch(request, response))?;
-        station.offer(&server)?;
+        station_service.on_report(move |request, response| station_service_report(request, response))?;
+        station_service.on_watch(move |request, response| station_service_watch(request, response))?;
+        station_service.offer(&server)?;
 
         let routes = super::bead_http::HttpRoutes::get()?;
         let mut gateway_options = ::bead::HttpGatewayOptions::new(memory.clone(), routes.all.clone());
@@ -424,39 +424,39 @@ impl Wiring {
         let mqtt_client_participant = ::bead::BrokerParticipant::new(::std::sync::Arc::new(::bead::MqttBrokerAdapter::new(&transports.brokers.mqtt.client.adapter)?), &transports.brokers.mqtt.client.participant)?;
 
         let web_socket_client = ::bead::WebSocketClient::new(&transports.client.web_socket.client)?;
-        let web_socket_station = super::services::StationClient::new(web_socket_client.client(), &options.services.station.client)?;
-        let web_socket_station_commands = (options.services.station.commands)(&web_socket_station);
-        let web_socket_station_ask_name = web_socket_station_commands.ask_name;
+        let web_socket_station_service = super::services::StationClient::new(web_socket_client.client(), &options.services.station.client)?;
+        let web_socket_station_service_commands = (options.services.station.commands)(&web_socket_station_service);
+        let web_socket_station_service_ask_name = web_socket_station_service_commands.ask_name;
 
-        web_socket_station.on_ask_name(move |request, response| web_socket_station_ask_name(request, response))?;
+        web_socket_station_service.on_ask_name(move |request, response| web_socket_station_service_ask_name(request, response))?;
 
         let http_client = ::bead::HttpClient::new(&transports.client.http.client)?;
-        let http_station = super::services::StationClient::new(http_client.client(), &options.services.station.client)?;
-        let http_station_commands = (options.services.station.commands)(&http_station);
-        let http_station_ask_name = http_station_commands.ask_name;
+        let http_station_service = super::services::StationClient::new(http_client.client(), &options.services.station.client)?;
+        let http_station_service_commands = (options.services.station.commands)(&http_station_service);
+        let http_station_service_ask_name = http_station_service_commands.ask_name;
 
-        http_station.on_ask_name(move |request, response| http_station_ask_name(request, response))?;
+        http_station_service.on_ask_name(move |request, response| http_station_service_ask_name(request, response))?;
 
         let mqtt_transport_client = mqtt_client_participant.client(&transports.client.mqtt.transport)?;
         let mqtt_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_transport_client.clone()), &transports.client.mqtt.client)?;
-        let mqtt_station = super::services::StationClient::new(&mqtt_client, &options.services.station.client)?;
-        let mqtt_station_commands = (options.services.station.commands)(&mqtt_station);
-        let mqtt_station_ask_name = mqtt_station_commands.ask_name;
+        let mqtt_station_service = super::services::StationClient::new(&mqtt_client, &options.services.station.client)?;
+        let mqtt_station_service_commands = (options.services.station.commands)(&mqtt_station_service);
+        let mqtt_station_service_ask_name = mqtt_station_service_commands.ask_name;
 
-        mqtt_station.on_ask_name(move |request, response| mqtt_station_ask_name(request, response))?;
+        mqtt_station_service.on_ask_name(move |request, response| mqtt_station_service_ask_name(request, response))?;
 
         let mqtt_report_transport_client = mqtt_client_participant.client(&transports.client.mqtt_report.transport)?;
         let mqtt_report_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_report_transport_client.clone()), &transports.client.mqtt_report.client)?;
-        let mqtt_report_station = super::services::StationClient::new(&mqtt_report_client, &options.services.station.client)?;
-        let mqtt_report_station_commands = (options.services.station.commands)(&mqtt_report_station);
-        let mqtt_report_station_ask_name = mqtt_report_station_commands.ask_name;
+        let mqtt_report_station_service = super::services::StationClient::new(&mqtt_report_client, &options.services.station.client)?;
+        let mqtt_report_station_service_commands = (options.services.station.commands)(&mqtt_report_station_service);
+        let mqtt_report_station_service_ask_name = mqtt_report_station_service_commands.ask_name;
 
-        mqtt_report_station.on_ask_name(move |request, response| mqtt_report_station_ask_name(request, response))?;
+        mqtt_report_station_service.on_ask_name(move |request, response| mqtt_report_station_service_ask_name(request, response))?;
 
         Ok(Self {
             server,
             services: WiringServers {
-                station,
+                station: station_service,
             },
             gateway,
             participants: WiringParticipants {
@@ -465,21 +465,21 @@ impl Wiring {
             clients: WiringClients {
                 web_socket: WiringWebSocketServices {
                     client: web_socket_client,
-                    station: web_socket_station,
+                    station: web_socket_station_service,
                 },
                 http: WiringHttpServices {
                     client: http_client,
-                    station: http_station,
+                    station: http_station_service,
                 },
                 mqtt: WiringMqttServices {
                     transport: mqtt_transport_client,
                     client: mqtt_client,
-                    station: mqtt_station,
+                    station: mqtt_station_service,
                 },
                 mqtt_report: WiringMqttReportServices {
                     transport: mqtt_report_transport_client,
                     client: mqtt_report_client,
-                    station: mqtt_report_station,
+                    station: mqtt_report_station_service,
                 },
             },
             web_socket_transport,

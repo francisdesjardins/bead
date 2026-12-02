@@ -368,7 +368,7 @@ test("writes each resolver failing until it is written, but its own contract's E
     expect(text, language).toContain(
       {
         typescript: 'by hello.notify.countDown',
-        csharp: 'by hello.Notify.CountDown',
+        csharp: 'by @hello.Notify.CountDown',
         rust: 'by hello.notify().count_down',
       }[language]
     );
@@ -473,6 +473,97 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
 });
 
 // ── The contract ──────────────────────────────────────────────────────────────
+
+test('builds TypeScript services whose names are keywords or wiring locals in each layout', async () => {
+  test.setTimeout(120_000);
+
+  for (const layout of ['file', 'procedure']) {
+    for (const name of [
+      'class',
+      'client',
+      'options',
+      'async',
+      'default',
+      'server',
+      'transports',
+      'memory',
+      'gateway',
+    ]) {
+      const folder = folderOf(`${layout}-${name}`);
+
+      await initProject(name, {
+        folder,
+        version: beadcVersion(),
+        flags: {
+          language: ['typescript'],
+          server: ['websocket'],
+          client: ['websocket'],
+          gateway: true,
+          layout,
+        },
+      });
+
+      const checked = typeCheck(folder);
+
+      expect(checked.stdout, `${layout}: ${name}`).toBe('');
+      expect(checked.status, `${layout}: ${name}`).toBe(0);
+    }
+  }
+});
+
+test('builds a TypeScript procedure layout with a reserved procedure name', async () => {
+  const folder = folderOf();
+
+  await initProject('keyword', { folder, version: beadcVersion(), flags: {} });
+
+  const proto = join(folder, 'proto', 'keyword', 'v1', 'keyword.proto');
+
+  writeFileSync(proto, readFileSync(proto, 'utf8').replace('rpc Echo', 'rpc Delete'));
+  await initProject('keyword', {
+    folder,
+    version: beadcVersion(),
+    flags: {
+      language: ['typescript'],
+      server: ['websocket'],
+      client: ['websocket'],
+      layout: 'procedure',
+    },
+  });
+
+  const checked = typeCheck(folder);
+
+  expect(checked.stdout).toBe('');
+  expect(checked.status).toBe(0);
+});
+
+test('writes Rust procedure modules at the paths their identifiers name', async () => {
+  for (const name of ['self', 'crate', 'type', 'async']) {
+    const folder = folderOf(name);
+
+    await initProject(name, { folder, version: beadcVersion(), flags: {} });
+
+    const proto = join(folder, 'proto', name, 'v1', `${name}.proto`);
+
+    writeFileSync(proto, readFileSync(proto, 'utf8').replace('rpc Echo', 'rpc Self'));
+    await initProject(name, {
+      folder,
+      version: beadcVersion(),
+      flags: { language: ['rust'], server: ['websocket'], layout: 'procedure' },
+    });
+
+    for (const [path, text] of filesOf(folder)) {
+      if (!path.startsWith('src/resolvers') || !path.endsWith('.rs')) {
+        continue;
+      }
+
+      for (const match of text.matchAll(/^(?:pub )?mod (?:r#)?(\w+);$/gmu)) {
+        expect(existsSync(join(folder, path.slice(0, -3), `${String(match[1])}.rs`)), path).toBe(
+          true
+        );
+      }
+    }
+  }
+});
 
 test('normalizes a contract path before writing it and comparing a second init', async () => {
   const folder = helloService('normalized');

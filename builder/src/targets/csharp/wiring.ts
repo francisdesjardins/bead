@@ -27,7 +27,12 @@ import {
   wiringPlanOf,
 } from '../../model/selection.ts';
 import { INDENT } from '../lines.ts';
-import { C_SHARP_WIRING_PREFIX, upperFirst } from '../names.ts';
+import {
+  csharpClientMemberOf,
+  csharpIdentifierOf,
+  C_SHARP_WIRING_PREFIX,
+  upperFirst,
+} from '../names.ts';
 import { DEPRECATION_ID } from '../target.ts';
 
 // types
@@ -188,7 +193,7 @@ const socketOf = (transport: IWiredTransport): ISocketKind => {
 
 // a local of the constructor's, by a key: its first letter lowered
 const localOf = (key: string): string => {
-  return `${key.slice(0, 1).toLowerCase()}${key.slice(1)}`;
+  return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
 };
 
 // definition
@@ -746,7 +751,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               .map(({ name, qualified }) => {
                 return {
                   summary: `The client side of <c>${name}</c>, over it.`,
-                  declaration: `public required ${qualified('Client')} ${name} { get; init; }`,
+                  declaration: `public required ${qualified('Client')} ${csharpClientMemberOf(name)} { get; init; }`,
                 };
               }),
           ]
@@ -933,7 +938,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const held = `${transport.key}${name}`;
+      const held = `${transport.key}${name}Service`;
 
       constructor.push(
         `var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
@@ -969,7 +974,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               return called;
             })
             .map(({ name }) => {
-              return `${INDENT}${INDENT}${name} = ${transport.key}${name},`;
+              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${transport.key}${name}Service,`;
             }),
           `${INDENT}},`,
         ];
