@@ -17,8 +17,12 @@ namespace Bead.Tests;
 /// where <see cref="HoldsNames"/> says so; each unsubscription of a server's name held, unmade,
 /// until the test settles it, made then or failed as it says, where
 /// <see cref="HoldsUnsubscribes"/> says so; each stop held, until the test releases it, where
-/// <see cref="HoldsStops"/> says so; and the CLOSE of the opener <see cref="HoldsClose"/> names, when
-/// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber.
+/// <see cref="HoldsStops"/> says so; the CLOSE of the opener <see cref="HoldsClose"/> names, when
+/// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber;
+/// each parcel of a kind <see cref="HoldsKinds"/> names held so too, each of a kind
+/// <see cref="RefusesKinds"/> names refused at once and written down in <see cref="Refused"/>, each
+/// of a kind <see cref="UnheardKinds"/> names taken by no subscriber at once, and
+/// <see cref="AtPing"/> called as a PING goes.
 /// </summary>
 internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 {
@@ -36,6 +40,9 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     // the CLOSEs it holds, unsettled, the first asked first
     private readonly ConcurrentQueue<TaskCompletionSource<BrokerPublished>> _closes = new();
+
+    // the parcels of the kinds it holds, unsettled, the first asked first
+    private readonly ConcurrentQueue<TaskCompletionSource<BrokerPublished>> _parcels = new();
 
     // the opener whose CLOSE it holds, set by the test from its own thread
     private readonly Lock _closing = new();
@@ -115,6 +122,24 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             }
         }
     }
+
+    /// <summary>The kinds of the parcels it holds, never handed on, until the test settles each.</summary>
+    public IReadOnlySet<byte> HoldsKinds { get; init; } = new HashSet<byte>();
+
+    /// <summary>The kinds of the parcels it refuses at once, as a PUBACK of 0x87 would, read as each goes.</summary>
+    public IReadOnlySet<byte> RefusesKinds { get; init; } = new HashSet<byte>();
+
+    /// <summary>The kinds of the parcels its broker says at once no subscriber takes, never handed on.</summary>
+    public IReadOnlySet<byte> UnheardKinds { get; init; } = new HashSet<byte>();
+
+    /// <summary>Each parcel it refused, in the order it refused them.</summary>
+    public ConcurrentQueue<BrokerParcel> Refused { get; } = new();
+
+    /// <summary>What it calls as a PING goes, before it holds, refuses or hands it on.</summary>
+    public Action? AtPing { get; init; }
+
+    /// <summary>The kind of each parcel it held, in the order it held them.</summary>
+    public ConcurrentQueue<byte> HeldKinds { get; } = new();
 
     /// <summary>The CLOSEs it holds, unsettled.</summary>
     public int Closing
@@ -327,6 +352,20 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         return failure is null ? settle.TrySetResult(BrokerPublished.NoSubscriber) : settle.TrySetException(failure);
     }
 
+    /// <summary>
+    /// Settles the parcel of a kind it holds its participant published first: refused with
+    /// <paramref name="failure"/> where one is given, taken by no subscriber otherwise.
+    /// </summary>
+    public bool SettleParcel(Exception? failure = null)
+    {
+        if (!_parcels.TryDequeue(out var settle))
+        {
+            return false;
+        }
+
+        return failure is null ? settle.TrySetResult(BrokerPublished.NoSubscriber) : settle.TrySetException(failure);
+    }
+
     // * it waits for its stop's token, then fails, saying so
     private static async Task GivingUp(BrokerStart? start)
     {
@@ -400,10 +439,44 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         Calls.Enqueue($"publish {string.Join('/', publication.Topic)}");
 
-        // * a CLOSE its broker has not answered yet: held until the test settles it
-        if (HoldsClose is { } opener && BrokerParcels.Read(publication.Payload).Parcel is { } parcel && parcel.Kind == BrokerParcelKinds.Close && parcel.Opener == opener)
+        var read = BrokerParcels.Read(publication.Payload).Parcel;
+        var kind = read?.Kind;
+
+        if (kind == BrokerParcelKinds.Ping)
         {
-            var settle = new TaskCompletionSource<BrokerPublished>(TaskCreationOptions.RunContinuationsAsynchronously);
+            AtPing?.Invoke();
+        }
+
+        if (kind is { } refused && RefusesKinds.Contains(refused))
+        {
+            Refused.Enqueue(read!);
+
+            return Task.FromException<BrokerPublished>(new IOException("a PUBACK of 0x87, Not authorized"));
+        }
+
+        if (kind is { } unheard && UnheardKinds.Contains(unheard))
+        {
+            return Task.FromResult(BrokerPublished.NoSubscriber);
+        }
+
+        // * a parcel of a kind it holds, its broker's word on it held until the test settles it; its
+        // participant's turn on that word posted before the settle returns, so that the side's
+        // scheduler idle holds it
+        if (kind is { } held && HoldsKinds.Contains(held))
+        {
+            var holding = new TaskCompletionSource<BrokerPublished>();
+
+            HeldKinds.Enqueue(held);
+            _parcels.Enqueue(holding);
+
+            return holding.Task;
+        }
+
+        // * a CLOSE its broker has not answered yet: held until the test settles it, its participant's
+        // turn on that word posted before the settle returns, as a held parcel's is
+        if (HoldsClose is { } opener && read is { Kind: BrokerParcelKinds.Close } && read.Opener == opener)
+        {
+            var settle = new TaskCompletionSource<BrokerPublished>();
 
             _closes.Enqueue(settle);
 

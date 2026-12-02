@@ -557,7 +557,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         ListenerGuard.TellError(Error, (reason, connection.ConnectionHandle ?? ""));
     }
 
-    void IBrokerConnectionOwner.Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end)
+    void IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
     {
         if (_accepting.Remove(connection, out var timer))
         {

@@ -824,14 +824,39 @@ public sealed class BrokerParticipantTests
     [Fact]
     public async Task Reports_a_CLOSE_its_broker_refuses_once_its_client_let_its_connection_go_and_nothing_where_no_subscriber_takes_it_its_stop_or_its_link_s_loss_fails_it_or_another_connection_took_its_place()
     {
-        foreach (var outcome in new[] { "refused", "no subscriber", "stopped", "link lost", "connected again" })
+        foreach (var outcome in new[] { "refused", "no subscriber", "stopped", "link lost", "connected again", "connected again, let go too", "a later connect failed", "a later connect under way behind its ACCEPT" })
         {
-            var broker = new MemoryBroker();
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+            var heard = new ConcurrentQueue<BrokerParcel>();
+
+            acceptor.Message += (message) =>
+            {
+                heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+                message.Settle();
+            };
+            await acceptor.Start();
+            await acceptor.Subscribe(["bead", "i", "acceptor"]);
+            await acceptor.Subscribe(["bead", "s", "interop"]);
+
             var memory = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
-            var holding = new CallingAdapter(memory);
-            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Reconnects = false });
+
+            // * an OPEN refused once the test asks it, and a PING that settles the held CLOSE once armed
+            var refuses = new HashSet<byte>();
+            Action? armed = null;
+            var holding = new CallingAdapter(memory)
+            {
+                RefusesKinds = refuses,
+                AtPing = () =>
+                {
+                    armed?.Invoke();
+                },
+            };
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Reconnects = false, Scheduler = scheduler });
             await using var client = participant.Client();
             var reported = new ConcurrentQueue<string>();
+            var isOpenAsReported = new ConcurrentQueue<bool>();
             var lost = new ConcurrentQueue<string>();
 
             participant.Error += (reason) =>
@@ -841,12 +866,42 @@ public sealed class BrokerParticipantTests
             client.Error += (reason) =>
             {
                 reported.Enqueue(reason.Message);
+                isOpenAsReported.Enqueue(client.ReadyState == ReadyState.Open);
             };
 
-            var (acceptor, heard, opener) = await AcceptedOf((broker, client), 65_536);
+            // its connect answered by the peer's ACCEPT, its third leg heard: the opener's half
+            async Task<ulong> Accepted()
+            {
+                var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heard.Count == 1;
+                    },
+                    $"its OPEN: {outcome}");
+
+                var opener = heard.Single().Opener;
+
+                await acceptor.Publish(new BrokerPublication
+                {
+                    Topic = ["bead", "i", "ada"],
+                    Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+                });
+                await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heard.Count == 2;
+                    },
+                    $"its third leg: {outcome}");
+                heard.Clear();
+
+                return opener;
+            }
 
             // * its CLOSE held as its client lets its connection go, or as its participant stops
-            holding.HoldsClose = opener;
+            holding.HoldsClose = await Accepted();
 
             var closing = outcome == "stopped" ? participant.Stop() : client.CloseConnection();
 
@@ -870,28 +925,51 @@ public sealed class BrokerParticipantTests
             else if (outcome == "connected again")
             {
                 // * its client connected anew, another connection in the place of the one let go
-                var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                await Accepted();
+            }
+            else if (outcome == "connected again, let go too")
+            {
+                // * the connection in its place let go in turn: the last its connect returned open
+                await Accepted();
+                await client.CloseConnection();
+            }
+            else if (outcome == "a later connect failed")
+            {
+                // * a later connect that never opened: the one let go is still the last returned open
+                refuses.Add(BrokerParcelKinds.Open);
 
-                await BrokerPair.Until(
-                    () =>
+                Assert.Equal(
+                    "its broker refused an OPEN: a PUBACK of 0x87, Not authorized",
+                    (await Assert.ThrowsAsync<ConnectException>(() =>
                     {
-                        return heard.Count == 1;
-                    },
-                    "its second OPEN");
-                await acceptor.Publish(new BrokerPublication
+                        return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled }).WaitAsync(BrokerPair.Patience, Cancelled);
+                    })).Message);
+            }
+            else if (outcome == "a later connect under way behind its ACCEPT")
+            {
+                // * its CLOSE refused as a later connect's third leg goes, before that connect returns:
+                // its turn posted ahead of the one that opens that connect
+                armed = () =>
                 {
-                    Topic = ["bead", "i", "ada"],
-                    Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = heard.Single().Opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
-                });
-                await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                    armed = null;
+                    _ = holding.SettleClose(new IOException("a PUBACK of 0x87, Not authorized"));
+                };
+                await Accepted();
             }
 
-            Assert.True(holding.SettleClose(outcome == "no subscriber" ? null : new IOException("a PUBACK of 0x87, Not authorized")));
+            if (outcome != "a later connect under way behind its ACCEPT")
+            {
+                Assert.True(holding.SettleClose(outcome == "no subscriber" ? null : new IOException("a PUBACK of 0x87, Not authorized")));
+            }
+
             await closing.WaitAsync(BrokerPair.Patience, Cancelled);
 
-            // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
-            // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
-            if (outcome == "refused")
+            var isReported = outcome is "refused" or "a later connect failed" or "a later connect under way behind its ACCEPT";
+
+            // * its broker's refusal reported, naming it, of the connection its connect returned open
+            // last; nothing where none came, or where its stop, its link's loss or a connection in its
+            // place failed it (spec 15.1, 15.21)
+            if (isReported)
             {
                 await BrokerPair.Until(
                     () =>
@@ -900,12 +978,18 @@ public sealed class BrokerParticipantTests
                     },
                     "its refusal reported");
             }
-            else
+
+            await scheduler.WhenIdle();
+
+            Assert.Equal(isReported ? ["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized"] : (string[])[], reported);
+
+            // * reported while the later connect was under way, which opens after
+            if (outcome == "a later connect under way behind its ACCEPT")
             {
-                await Task.Delay(50, Cancelled);
+                Assert.Equal([false], isOpenAsReported);
+                Assert.Equal(ReadyState.Open, client.ReadyState);
             }
 
-            Assert.Equal(outcome == "refused" ? ["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized"] : (string[])[], reported);
             await acceptor.Stop();
         }
     }
@@ -1041,6 +1125,665 @@ public sealed class BrokerParticipantTests
         Assert.Equal(["its broker refused a RESET: a PUBACK of 0x87, Not authorized"], told);
         Assert.Equal([("its broker refused a RESET: a PUBACK of 0x87, Not authorized", "")], reported);
         await peer.Stop();
+    }
+
+    [Fact]
+    public async Task Lets_go_of_the_connection_its_connect_drew_once_that_connect_failed_and_reports_nothing_its_broker_refuses_of_that_connection_or_of_its_OPEN_telling_no_close()
+    {
+        foreach (var path in new[] { "timed out", "closed as it opened", "cancelled as it opened", "disposed as it opened" })
+        {
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+            var heard = new ConcurrentQueue<BrokerParcel>();
+            using var cancelling = new CancellationTokenSource();
+            BrokerTransportClient? disposing = null;
+
+            acceptor.Message += (message) =>
+            {
+                heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+                message.Settle();
+            };
+            await acceptor.Start();
+            await acceptor.Subscribe(["bead", "i", "acceptor"]);
+            await acceptor.Subscribe(["bead", "s", "interop"]);
+
+            // * its OPEN held past its connect's time; or the PING of the connection an ACCEPT drew,
+            // with the RESET that lets that connection go once its connect is cancelled or disposed
+            byte[] held = path switch
+            {
+                "timed out" => [BrokerParcelKinds.Open],
+                "closed as it opened" => [BrokerParcelKinds.Ping],
+                _ => [BrokerParcelKinds.Ping, BrokerParcelKinds.Reset],
+            };
+            var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }))
+            {
+                HoldsKinds = held.ToHashSet(),
+                AtPing = () =>
+                {
+                    if (path == "cancelled as it opened")
+                    {
+                        cancelling.Cancel();
+                    }
+                    else if (path == "disposed as it opened")
+                    {
+                        _ = disposing!.DisposeAsync().AsTask();
+                    }
+                },
+            };
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
+            await using var client = participant.Client();
+            var reported = new ConcurrentQueue<string>();
+            var told = new ConcurrentQueue<string>();
+            var closes = new ConcurrentQueue<bool>();
+
+            disposing = client;
+            participant.Error += (reason) =>
+            {
+                told.Enqueue(reason.Message);
+            };
+            client.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+            client.Close += (isClean, _) =>
+            {
+                closes.Enqueue(isClean);
+            };
+
+            var connecting = client.Connect(new BrokerTransportClientConnectOptions
+            {
+                Server = "interop",
+                Timeout = path == "timed out" ? TimeSpan.FromMilliseconds(50) : System.Threading.Timeout.InfiniteTimeSpan,
+                CancellationToken = cancelling.Token,
+            });
+
+            if (path != "timed out")
+            {
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heard.Count == 1;
+                    },
+                    $"its OPEN: {path}");
+
+                var opener = heard.Single().Opener;
+
+                // * its ACCEPT, and, closing it as it opens, a RESET behind it, in one turn of its broker
+                await broker.Turn(() =>
+                {
+                    _ = acceptor.Publish(new BrokerPublication
+                    {
+                        Topic = ["bead", "i", "ada"],
+                        Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+                    });
+
+                    if (path == "closed as it opened")
+                    {
+                        _ = acceptor.Publish(new BrokerPublication
+                        {
+                            Topic = ["bead", "i", "ada"],
+                            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = AcceptorHalf }),
+                        });
+                    }
+                });
+            }
+
+            // * its connect fails as 15.15 tells it apart: timed out, cancelled, disposed, or its
+            // connection closed as it opened
+            switch (path)
+            {
+                case "timed out":
+                    await Assert.ThrowsAsync<TimeoutException>(() =>
+                    {
+                        return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                    });
+
+                    break;
+
+                case "cancelled as it opened":
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    {
+                        return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                    });
+
+                    break;
+
+                default:
+                    Assert.Equal(
+                        path == "disposed as it opened" ? "the transport client was disposed as it connected" : "the server closed the connection as it opened",
+                        (await Assert.ThrowsAsync<ConnectException>(() =>
+                        {
+                            return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                        })).Message);
+
+                    break;
+            }
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return holding.HeldKinds.Count == held.Length;
+                },
+                $"what it holds: {path}");
+            Assert.Equal(held, holding.HeldKinds);
+
+            // * each refused once its connect failed: its OPEN's refusal a late failure of what its
+            // connect awaited, and its connection's, one whose connect never opened, each reported
+            // nowhere (spec 15.15, 15.21)
+            foreach (var _ in held)
+            {
+                Assert.True(holding.SettleParcel(new IOException("a PUBACK of 0x87, Not authorized")));
+            }
+
+            await scheduler.WhenIdle();
+            Assert.Empty(reported);
+            Assert.Empty(told);
+
+            // and a connection its connect never returned tells no close
+            Assert.Empty(closes);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            await acceptor.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Reports_nothing_its_broker_refuses_of_a_connection_whose_connect_never_opened_whether_the_refusal_comes_before_that_connect_failed_or_as_a_dispose_gives_it_up()
+    {
+        foreach (var path in new[] { "refused once it closed as it opened", "refused as a dispose gives it up" })
+        {
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+            var heard = new ConcurrentQueue<BrokerParcel>();
+            BrokerTransportClient? disposing = null;
+
+            acceptor.Message += (message) =>
+            {
+                heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+                message.Settle();
+            };
+            await acceptor.Start();
+            await acceptor.Subscribe(["bead", "i", "acceptor"]);
+            await acceptor.Subscribe(["bead", "s", "interop"]);
+
+            // * its PING refused at once, behind its server's RESET that closes its connection as it opens
+            // and before its connect returns; or a dispose gives its connect up as its PING goes, refused
+            // at once
+            var isClosed = path == "refused once it closed as it opened";
+            var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }))
+            {
+                RefusesKinds = new HashSet<byte> { BrokerParcelKinds.Ping },
+                AtPing = () =>
+                {
+                    if (!isClosed)
+                    {
+                        _ = disposing!.DisposeAsync().AsTask();
+                    }
+                },
+            };
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
+            await using var client = participant.Client();
+            var reported = new ConcurrentQueue<string>();
+            var told = new ConcurrentQueue<string>();
+            var closes = new ConcurrentQueue<bool>();
+
+            disposing = client;
+            participant.Error += (reason) =>
+            {
+                told.Enqueue(reason.Message);
+            };
+            client.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+            client.Close += (isClean, _) =>
+            {
+                closes.Enqueue(isClean);
+            };
+
+            var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return heard.Count == 1;
+                },
+                $"its OPEN: {path}");
+
+            var opener = heard.Single().Opener;
+
+            // * its ACCEPT, and, closing it as it opens, a RESET behind it, in one turn of its broker
+            await broker.Turn(() =>
+            {
+                _ = acceptor.Publish(new BrokerPublication
+                {
+                    Topic = ["bead", "i", "ada"],
+                    Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+                });
+
+                if (isClosed)
+                {
+                    _ = acceptor.Publish(new BrokerPublication
+                    {
+                        Topic = ["bead", "i", "ada"],
+                        Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = AcceptorHalf }),
+                    });
+                }
+            });
+
+            Assert.Equal(
+                isClosed ? "the server closed the connection as it opened" : "the transport client was disposed as it connected",
+                (await Assert.ThrowsAsync<ConnectException>(() =>
+                {
+                    return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+                })).Message);
+            await scheduler.WhenIdle();
+            Assert.Empty(reported);
+            Assert.Empty(told);
+            Assert.Empty(closes);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            await acceptor.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses_its_OPEN_or_its_connection_ends_as_it_opens_and_reports_nothing()
+    {
+        foreach (var path in new[] { "OPEN refused", "OPEN failed by its link loss", "PING refused", "PING taken by no subscriber", "lost to a gap", "closed with 1002", "lost its link as it opened", "stopped", "stopped as its opening waits", "closed by its server" })
+        {
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+            var memory = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+            var heard = new ConcurrentQueue<BrokerParcel>();
+            BrokerParticipant? stopping = null;
+            var isAsked = false;
+
+            acceptor.Message += (message) =>
+            {
+                heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+                message.Settle();
+            };
+            await acceptor.Start();
+            await acceptor.Subscribe(["bead", "i", "acceptor"]);
+            await acceptor.Subscribe(["bead", "s", "interop"]);
+
+            // * its OPEN or its PING refused at once, its OPEN held, its PING taken by no subscriber,
+            // or, as its PING goes, its link lost or its participant stopped, at once or once its
+            // connect's answer returned and before its opening turn
+            var holding = new CallingAdapter(memory)
+            {
+                HoldsKinds = path switch
+                {
+                    "OPEN failed by its link loss" => new HashSet<byte> { BrokerParcelKinds.Open },
+                    "stopped as its opening waits" => new HashSet<byte> { BrokerParcelKinds.Ping },
+                    _ => new HashSet<byte>(),
+                },
+                RefusesKinds = path switch
+                {
+                    "OPEN refused" => new HashSet<byte> { BrokerParcelKinds.Open },
+                    "PING refused" => new HashSet<byte> { BrokerParcelKinds.Ping },
+                    _ => new HashSet<byte>(),
+                },
+                UnheardKinds = path == "PING taken by no subscriber" ? new HashSet<byte> { BrokerParcelKinds.Ping } : new HashSet<byte>(),
+                AtPing = () =>
+                {
+                    if (path == "stopped")
+                    {
+                        _ = stopping!.Stop();
+                    }
+                    else if (path == "lost its link as it opened")
+                    {
+                        // ! in this turn of its broker's, ahead of the turn that opens the connection
+                        memory.Lost(new BrokerDown());
+                    }
+                    else if (path == "stopped as its opening waits")
+                    {
+                        // ! its scheduler held, behind the turn that takes its ACCEPT, until its connect
+                        // asks its opening turn, then its participant stopped: what was queued before
+                        // the hold, the subscription to its peer's departure its connection's open
+                        // asks, has run by then and posts nothing, and its PING, held, asks no turn,
+                        // so the one turn asked meanwhile is the opening turn
+                        scheduler.Post(() =>
+                        {
+                            isAsked = SpinWait.SpinUntil(
+                                () =>
+                                {
+                                    return scheduler.Queued >= 1;
+                                },
+                                BrokerPair.Patience);
+                            _ = stopping!.Stop();
+                        });
+                    }
+                },
+            };
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
+            await using var client = participant.Client();
+            var reported = new ConcurrentQueue<string>();
+            var told = new ConcurrentQueue<string>();
+            var closes = new ConcurrentQueue<bool>();
+
+            stopping = participant;
+            participant.Error += (reason) =>
+            {
+                told.Enqueue(reason.Message);
+            };
+            client.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+            client.Close += (isClean, _) =>
+            {
+                closes.Enqueue(isClean);
+            };
+
+            var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+            if (path == "OPEN failed by its link loss")
+            {
+                // * its link lost as its OPEN's word is held: the connect fails at once
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return holding.HeldKinds.Count == 1;
+                    },
+                    $"its OPEN held: {path}");
+                memory.Lose();
+            }
+            else if (path != "OPEN refused")
+            {
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heard.Count == 1;
+                    },
+                    $"its OPEN: {path}");
+
+                var opener = heard.Single().Opener;
+
+                // * its ACCEPT, and behind it a parcel past the next awaited, a DATA carrying a
+                // credential, or its server's RESET, in one turn of its broker
+                await broker.Turn(() =>
+                {
+                    _ = acceptor.Publish(new BrokerPublication
+                    {
+                        Topic = ["bead", "i", "ada"],
+                        Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+                    });
+
+                    if (path == "lost to a gap")
+                    {
+                        _ = acceptor.Publish(new BrokerPublication
+                        {
+                            Topic = ["bead", "i", "ada"],
+                            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Ping, Opener = opener, Acceptor = AcceptorHalf, Sequence = 3 }),
+                        });
+                    }
+                    else if (path == "closed with 1002")
+                    {
+                        _ = acceptor.Publish(new BrokerPublication
+                        {
+                            Topic = ["bead", "i", "ada"],
+                            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Data, Flags = BrokerParcelFlags.Credential, Opener = opener, Acceptor = AcceptorHalf, Sequence = 2, Carried = new byte[] { 1 }, Credential = "Bearer token" }),
+                        });
+                    }
+                    else if (path == "closed by its server")
+                    {
+                        _ = acceptor.Publish(new BrokerPublication
+                        {
+                            Topic = ["bead", "i", "ada"],
+                            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = AcceptorHalf }),
+                        });
+                    }
+                });
+            }
+
+            var failed = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            });
+
+            // * its OPEN's held word fails once its connect did: a late failure, dropped
+            if (path == "OPEN failed by its link loss")
+            {
+                Assert.True(holding.SettleParcel(new IOException("a PUBACK of 0x87, Not authorized")));
+            }
+
+            // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
+            // loss as a connect awaiting its answer fails; its server's close or its participant's stop
+            // in their own words, with no cause (spec 15.21)
+            var cause = path switch
+            {
+                "OPEN refused" => "a PUBACK of 0x87, Not authorized",
+                "PING refused" => "its broker refused a PING: a PUBACK of 0x87, Not authorized",
+                "lost to a gap" => "the connection to acceptor is closed with 4000: a parcel lost: 2 was awaited, and 3 came",
+                "closed with 1002" => "the connection to acceptor is closed with 1002: a DATA toward its client carries a credential, which no server's does",
+                _ => null,
+            };
+            var words = path switch
+            {
+                "OPEN refused" => "its broker refused an OPEN: a PUBACK of 0x87, Not authorized",
+                "OPEN failed by its link loss" or "lost its link as it opened" => "the link of ada went down as it connected",
+                "stopped" or "stopped as its opening waits" => "the participant ada stopped as it connected",
+                "PING taken by no subscriber" or "closed by its server" => "the server closed the connection as it opened",
+                _ => cause,
+            };
+
+            Assert.Equal((words, cause), (failed.Message, failed.InnerException?.Message));
+
+            // * its PING's refusal carries its broker's word beneath it
+            if (path == "PING refused")
+            {
+                Assert.Equal("a PUBACK of 0x87, Not authorized", failed.InnerException?.InnerException?.Message);
+            }
+
+            // its stop met once its connect's answer returned, before its opening turn
+            if (path == "stopped as its opening waits")
+            {
+                Assert.True(isAsked);
+            }
+
+            await scheduler.WhenIdle();
+
+            // and nothing reported, no close told
+            Assert.Empty(reported);
+            Assert.Empty(told);
+            Assert.Empty(closes);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            await acceptor.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Resets_an_ACCEPT_that_comes_once_its_connect_timed_out_and_tells_no_close()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+        var heard = new ConcurrentQueue<BrokerParcel>();
+
+        acceptor.Message += (message) =>
+        {
+            heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+            message.Settle();
+        };
+        await acceptor.Start();
+        await acceptor.Subscribe(["bead", "i", "acceptor"]);
+        await acceptor.Subscribe(["bead", "s", "interop"]);
+
+        // * the RESET of its pair refused, as any parcel of no connection may be
+        var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }))
+        {
+            RefusesKinds = new HashSet<byte> { BrokerParcelKinds.Reset },
+        };
+        await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Clock = clock, Scheduler = scheduler });
+        await using var client = participant.Client();
+        var reported = new ConcurrentQueue<string>();
+        var told = new ConcurrentQueue<string>();
+        var closes = new ConcurrentQueue<bool>();
+
+        participant.Error += (reason) =>
+        {
+            told.Enqueue(reason.Message);
+        };
+        client.Error += (reason) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+        client.Close += (isClean, _) =>
+        {
+            closes.Enqueue(isClean);
+        };
+
+        var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", Timeout = TimeSpan.FromSeconds(1), CancellationToken = Cancelled });
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return heard.Count == 1;
+            },
+            "its OPEN");
+
+        var opener = heard.Single().Opener;
+
+        // * its time out as its ACCEPT comes, its time first: the ACCEPT finds no connect, and the
+        // participant answers it with a RESET of its pair (spec 15.18)
+        await clock.UntilArmed(TimeSpan.FromSeconds(1), BrokerPair.Patience);
+        await clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+        {
+            return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+        });
+        await acceptor.Publish(new BrokerPublication
+        {
+            Topic = ["bead", "i", "ada"],
+            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+        });
+        await BrokerPair.Until(
+            () =>
+            {
+                return !told.IsEmpty;
+            },
+            "its RESET refused");
+        await scheduler.WhenIdle();
+
+        Assert.Equal([(BrokerParcelKinds.Reset, opener, AcceptorHalf)], holding.Refused.Select((parcel) =>
+        {
+            return (parcel.Kind, parcel.Opener, parcel.Acceptor);
+        }));
+
+        // * its refusal reported by its participant, of no connection, as any parcel of none; its
+        // client tells nothing (spec 15.1, 15.21)
+        Assert.Empty(reported);
+        Assert.Equal(["its broker refused a RESET: a PUBACK of 0x87, Not authorized"], told);
+        Assert.Empty(closes);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        await acceptor.Stop();
+    }
+
+    [Fact]
+    public async Task Keeps_open_a_connect_whose_signal_the_listener_of_its_first_message_cancels_and_tells_no_close()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
+        var heard = new ConcurrentQueue<BrokerParcel>();
+
+        acceptor.Message += (message) =>
+        {
+            heard.Enqueue(BrokerParcels.Read(message.Payload).Parcel!);
+            message.Settle();
+        };
+        await acceptor.Start();
+        await acceptor.Subscribe(["bead", "i", "acceptor"]);
+        await acceptor.Subscribe(["bead", "s", "interop"]);
+
+        // * a RESET refused, so that one sent would be reported
+        var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }))
+        {
+            RefusesKinds = new HashSet<byte> { BrokerParcelKinds.Reset },
+        };
+        await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
+        await using var client = participant.Client();
+        using var cancelling = new CancellationTokenSource();
+        var reported = new ConcurrentQueue<string>();
+        var told = new ConcurrentQueue<string>();
+        var closes = new ConcurrentQueue<bool>();
+        var messages = new ConcurrentQueue<byte[]>();
+
+        participant.Error += (reason) =>
+        {
+            told.Enqueue(reason.Message);
+        };
+        client.Error += (reason) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+        client.Close += (isClean, _) =>
+        {
+            closes.Enqueue(isClean);
+        };
+
+        // * its first message's listener cancels the connect that opened it
+        client.Message += (message) =>
+        {
+            messages.Enqueue(message.Bytes.ToArray());
+            cancelling.Cancel();
+        };
+
+        var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = cancelling.Token });
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return heard.Count == 1;
+            },
+            "its OPEN");
+
+        var opener = heard.Single().Opener;
+
+        // * its ACCEPT, and a DATA behind it, heard before its connect returns, in one turn of its broker
+        await broker.Turn(() =>
+        {
+            _ = acceptor.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "i", "ada"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Accept, Opener = opener, Acceptor = AcceptorHalf, Sequence = 1, Id = "acceptor", Incarnation = 0xC0, Bound = 65_536 }),
+            });
+            _ = acceptor.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "i", "ada"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Data, Opener = opener, Acceptor = AcceptorHalf, Sequence = 2, Carried = new byte[] { 0xA1, 0x16, 0x00, 0x02, 0, 0, 0, 1 } }),
+            });
+        });
+        await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+        await BrokerPair.Until(
+            () =>
+            {
+                return messages.Count == 1 && cancelling.IsCancellationRequested;
+            },
+            "its first message heard, its signal cancelled");
+
+        // * the cancel's callbacks run within it; then each turn they would post
+        await Task.Yield();
+        await scheduler.WhenIdle();
+
+        // * its connect opened stays open: its token ended at its return (spec 15.15)
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+        Assert.Single(messages);
+        Assert.Empty(closes);
+        Assert.Empty(reported);
+        Assert.Empty(told);
+        Assert.Empty(holding.Refused);
+
+        // and its peer hears no RESET
+        Assert.Equal([BrokerParcelKinds.Open, BrokerParcelKinds.Ping], heard.Select((parcel) =>
+        {
+            return parcel.Kind;
+        }));
+        await acceptor.Stop();
     }
 
     [Fact]

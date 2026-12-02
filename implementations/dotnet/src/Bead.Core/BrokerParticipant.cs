@@ -1407,14 +1407,18 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return (connection.PeerId, connection.Pair);
         }).ToList();
 
+        // * a connection whose connect is under way fails that connect as one awaiting its answer
+        // does, in the same words, never reported (spec 15.21)
+        var words = down.IsTakenOver ? $"{TakenOver} as it connected" : $"the link of {Id} went down as it connected";
+
         foreach (var connection in _connections.Values.ToList())
         {
-            connection.Drop();
+            connection.Drop(new ConnectException(words));
         }
 
         foreach (var pending in _connects.Values.ToList())
         {
-            pending.Down(down.IsTakenOver ? $"{TakenOver} as it connected" : $"the link of {Id} went down as it connected");
+            pending.Down(words);
         }
 
         _connects.Clear();
