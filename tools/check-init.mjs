@@ -57,11 +57,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { freePortOf } from './free-port.mjs';
 import {
   brokenOf,
   draw,
@@ -993,21 +993,8 @@ export const ANSWER_MS = 30_000;
 // a server's exit once SIGTERM reached it
 export const STOP_MS = 15_000;
 
-// a free port of the loopback, as the system gives one
-const freePort = () => {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer();
-
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-
-      server.close(() => {
-        resolvePort(port);
-      });
-    });
-  });
-};
+// ! the ports a run of this process gave, never given again, even after their processes stopped
+const TAKEN = new Set();
 
 // a project's process, its output kept: `until` waits for a test of it, `ended` its end
 const launch = (project, variables) => {
@@ -1170,11 +1157,11 @@ const portsOf = async (plan) => {
     }
     for (const kind of row.transports) {
       if (!isBroker(kind)) {
-        listen[number][kind] = await freePort();
+        listen[number][kind] = await freePortOf(TAKEN);
       }
     }
     if (row.gateway === 'yes') {
-      gateways[number] = await freePort();
+      gateways[number] = await freePortOf(TAKEN);
     }
   }
 

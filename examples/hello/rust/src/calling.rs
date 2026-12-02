@@ -164,10 +164,9 @@ async fn calls(port: u16) -> Result<(), String> {
     let client = WebSocketClient::new(&WebSocketClientOptions::default())
         .map_err(|error| error.to_string())?;
     let called = calls_on(&client, port).await;
+    let disposed = client.dispose().await.map_err(|error| error.to_string());
 
-    client.dispose().await;
-
-    called
+    called.and(disposed)
 }
 
 async fn calls_on(client: &WebSocketClient, port: u16) -> Result<(), String> {

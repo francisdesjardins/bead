@@ -162,7 +162,7 @@ async fn builds_on_an_http_transport_with_the_fetch_it_is_given_one_envelope_per
         vec!["POST /bead HTTP/1.1"; 2],
         "a connect, then the request"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -183,7 +183,7 @@ async fn builds_with_nothing_given_the_global_fetch_one_envelope_of_the_default_
         ReadyState::Uninitialized,
         "not yet connected"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -221,7 +221,7 @@ async fn reads_an_answer_no_larger_than_the_envelope_its_router_takes_and_closes
         eventually(|| client.transport().ready_state() == ReadyState::Closed).await,
         "closed"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 // the C# side's own: its router runs on its transport's clock
@@ -265,7 +265,7 @@ async fn runs_its_router_on_its_transport_s_clock_which_times_a_request_out() {
         ),
         "timed out"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -333,7 +333,7 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
         Some("a".to_owned()),
         "answered"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -382,7 +382,7 @@ async fn a_reconnection_whose_future_is_dropped_leaves_no_task_behind_once_it_se
         crate::testing::alive_tasks()
     );
     assert!(!signal.is_cancelled(), "the signal given untouched");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -449,7 +449,7 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
         );
     }
 
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     signal.cancel();
     assert!(
         matches!(
@@ -475,7 +475,7 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
         ReadyState::Closed,
         "the other closed"
     );
-    other.dispose().await;
+    other.dispose().await.expect("disposed");
 }
 
 // the C# side's own
@@ -510,7 +510,7 @@ async fn rejects_what_waits_as_replaced_once_its_transport_reconnects() {
         Some("a".to_owned()),
         "answered"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -531,7 +531,7 @@ async fn fails_a_call_before_it_connects_by_its_ready_state_sending_nothing() {
         ReadyState::Uninitialized,
         "nothing opened to send on"
     );
-    unconnected.dispose().await;
+    unconnected.dispose().await.expect("disposed");
 }
 
 // debugging 9.7
@@ -566,7 +566,7 @@ async fn fails_a_call_once_disconnected_as_a_disconnection_sending_nothing() {
             .is_err(),
         "nothing sent"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -596,6 +596,6 @@ fn hands_its_runtime_to_its_transport_every_layer_on_it() {
         Some("a".to_owned()),
         "answered"
     );
-    runtime.block_on(client.dispose());
+    runtime.block_on(client.dispose()).expect("disposed");
     runtime.block_on(served.server.dispose()).expect("stopped");
 }

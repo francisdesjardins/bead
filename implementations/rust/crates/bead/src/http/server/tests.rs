@@ -4100,3 +4100,14 @@ fn refuses_as_it_is_built_a_hosts_entry_with_a_port_and_an_origins_entry_that_is
 fn refuses_as_it_is_built_a_hosts_entry_with_a_port_and_an_origins_entry_that_is_or_null() {
     compares_host_configuration();
 }
+
+#[tokio::test]
+async fn http_server_diagnostics_name_its_ready_state_without_its_connections() {
+    let server =
+        HttpTransportServer::new(&HttpTransportServerOptions::default()).expect("a server");
+    assert_eq!(
+        format!("{server:?}"),
+        "HttpTransportServer { ready_state: Uninitialized, .. }"
+    );
+    server.dispose().await.expect("disposed");
+}

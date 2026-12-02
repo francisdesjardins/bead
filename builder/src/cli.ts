@@ -40,7 +40,7 @@ import { parseArgs } from 'node:util';
 import { readStandardInput, STANDARD_INPUT } from './breaking/against.ts';
 import { breaking } from './breaking/breaking.ts';
 import { checkBlueprintFile, checkRoots, type IChecked } from './check.ts';
-import { checkContract, findConfig } from './config-files.ts';
+import { checkContract, checkDocumentOutputs, findConfig } from './config-files.ts';
 import { type IConfig, parseConfig, type Source } from './config.ts';
 import { hasError, type IDiagnostic, InputError } from './diagnostics.ts';
 import type { IInitFlags } from './init/init.ts';
@@ -161,6 +161,7 @@ const sourceOf = (
 
   // * the contract a service takes, held to its folder's version before any command reads it
   checkContract(parsed);
+  checkDocumentOutputs(parsed);
 
   return {
     source: parsed.source,

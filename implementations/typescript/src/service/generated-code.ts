@@ -61,3 +61,15 @@ export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
  * void GENERATED_CODE_SUPPORTS_VERSION_9;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_9 = true;
+
+/**
+ * Beside the contract 9, a client's dispose disposes its transport once its router's own dispose
+ * ran.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_10 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_10;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_10 = true;

@@ -210,7 +210,11 @@ departure, a server's participants alone read its name on the name's own topic a
 alone write it; its queues are lifted or sized to `maximumConnections` × `maximumUnsentBytes`; its
 receive maximum is sized for a server's participant, and it keeps in flight toward one up to the
 Receive Maximum that participant sends. No participant writes a retained message, and
-a broker that serves Bead alone may refuse them. `tools/mqtt-broker.mjs` is its example: Mosquitto
+a broker that serves Bead alone may refuse them. Such a broker installs a subscription its
+subscriber may not read: a client that subscribes `<root>/i/#` makes every publication to an inbox
+taken, its PUBACK 0x00, so a "no subscriber" from it proves no inbox gone, and a half-open
+connection to an id nobody reads waits for its place to be taken (spec 15.18) or for its
+`acceptTimeout`. `tools/mqtt-broker.mjs` is its example: Mosquitto
 by its digest, a password drawn per run, a container name and loopback ports of its own.
 
 **The libraries' automation is off**: no reconnection, resubscription, offline queue or alias; a new

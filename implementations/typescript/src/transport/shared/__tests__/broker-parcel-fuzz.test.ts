@@ -54,17 +54,17 @@ const defectOf = (check: () => string | undefined, input: Uint8Array): string | 
 
 test.describe("a broker's parcel reader, fed mutations of the vectors' parcels", () => {
   test('finds the parcels bytes', () => {
-    expect(SEEDS.length).toBe(72);
+    expect(SEEDS.length).toBe(76);
     // * the seeds in their order, as every side holds them
     expect(digestOf(SEEDS)).toBe(
-      '654a2c65cf1911a21e201cd09d3f1cb59af1688e318e7ddf1f2f0d3c73984d45'
+      '94237f6a5d105873d3590f7db7918f3ebbe35baab8dc46132210500593ed8563'
     );
   });
 
   test('draws what the other sides draw for a seed', () => {
     // * the first eight inputs of a seed of 1, as every side draws them
     expect(digestOf(firstInputs(SEEDS, { count: 8, seed: 1 }))).toBe(
-      '3c513c8adf6e27cc4fbb1042b4f0dcaf9d6279e50b20ef52831433284c2c1e88'
+      '1f7929a89c0f9db3bf83af63cb99d8acff4b9709d45b62fb7446d3a8880dfcb1'
     );
   });
 

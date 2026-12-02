@@ -115,7 +115,7 @@ internal static class AmqpEndpoints
     {
         if (error is null)
         {
-            return "ended with no error";
+            return "no error";
         }
 
         return error.Description is { Length: > 0 } description ? $"{error.Condition}, {description}" : $"{error.Condition}";

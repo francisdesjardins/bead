@@ -250,3 +250,19 @@ fn holds_a_whole_number_above_0_or_from_0_where_0_holds_none_and_refuses_any_oth
         "0 refused, its option named"
     );
 }
+
+#[test]
+fn send_pace_diagnostics_name_its_bounds_without_reading_its_hooks() {
+    let clock = Arc::new(HandClock::default());
+    let unsent = Arc::new(AtomicU64::new(0));
+    let options = options_of(1_000, 40);
+    let pace = pace_of(
+        &clock,
+        (&unsent, Box::new(|| panic!("formatting drops no socket"))),
+        &options,
+    );
+    assert_eq!(
+        format!("{pace:?}"),
+        "SendPace { options: SendPaceOptions { minimum_send_bytes_per_second: 1000, send_grace_period: 40ms }, .. }"
+    );
+}

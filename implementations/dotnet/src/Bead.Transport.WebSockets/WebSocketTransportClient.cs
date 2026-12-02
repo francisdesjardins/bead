@@ -220,6 +220,8 @@ public sealed class WebSocketTransportClient : IClientTransport
     private bool _isPaused;
     // how its events are told: what a listener throws is reported through Error
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
 
     /// <summary>
     /// A transport client, not yet connected, its heartbeat and close timeout held: one no timer
@@ -359,7 +361,8 @@ public sealed class WebSocketTransportClient : IClientTransport
 
     /// <summary>
     /// Connects to the server; settles once the connection is open. Refused with an
-    /// <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
+    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with an
     /// <see cref="ArgumentException"/> for a credential <see cref="WebSocketTransportClientConnectOptions.Credential"/>
     /// does not take, and with a <see cref="ConnectException"/> for a host the URL Standard's host
@@ -566,11 +569,31 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// <see cref="InvalidOperationException"/>, and so is a delay that throws, ending Closed; a fixed
     /// delay out of bounds is an <see cref="ArgumentOutOfRangeException"/> as it is called, after
     /// those and before the token; a misuse, such a delay or a token cancelled already leaves the
-    /// state as it was. What its tap throws passes through.
+    /// state as it was. What its tap throws passes through. Refused with an
+    /// <see cref="ObjectDisposedException"/> once disposed, before anything else, no reconnect
+    /// raised; its dispose cancels it, as its token does (spec 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    /// <summary>
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise drops the socket — a connect under way fails, a close under way settles without
+    /// its close — and lets go of its own TLS. It is final (spec 15.15): a reconnection under way
+    /// is cancelled first, as its token does, ending Closed with an
+    /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
+    /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         WebSocketTransportClientConnectOptions target;
         WebSocketConnection? replaced;
@@ -660,13 +683,9 @@ public sealed class WebSocketTransportClient : IClientTransport
         }
     }
 
-    /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// drops the socket — a connect under way fails, a close under way settles without its close.
-    /// A reconnection under way is not stopped by it, only the attempt it is making: cancel its
-    /// token.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
+    // the socket dropped and its own TLS let go of
+    private async Task Disposing()
     {
         var wasOpen = _readyState == ReadyState.Open;
 
@@ -694,12 +713,11 @@ public sealed class WebSocketTransportClient : IClientTransport
                 _readyState = ReadyState.Closed;
             }
 
-            // * its own TLS let go of, which a next connect builds anew, but under a reconnection
-            // that goes on, as the HTTP client keeps its own
-            own = _readyState == ReadyState.Reconnecting ? null : _own;
-            tls = own is null ? null : _ownTls;
-            _own = own is null ? _own : null;
-            _ownTls = own is null ? _ownTls : null;
+            // * its own TLS let go of, for good: no connect builds it anew
+            own = _own;
+            tls = _ownTls;
+            _own = null;
+            _ownTls = null;
         }
 
         own?.Dispose();
@@ -727,6 +745,12 @@ public sealed class WebSocketTransportClient : IClientTransport
         {
             if (_own is null)
             {
+                // ! none built anew once disposed: nothing would let go of it
+                if (_life.IsDisposed)
+                {
+                    throw TransportClientLife.Disposed();
+                }
+
                 _ownTls = _options.Tls is { } given ? Bead.Tls.CredentialsOf(given) : null;
                 _own = new HttpMessageInvoker(new SocketsHttpHandler
                 {
@@ -961,6 +985,12 @@ public sealed class WebSocketTransportClient : IClientTransport
     // only while the client reconnects, and leaves the state to its reconnection when it fails
     private async Task Connecting(WebSocketTransportClientConnectOptions given, (CancellationToken Token, bool IsAttempt) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses (spec 15.15)
+        if (!call.IsAttempt)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
         AssertCredential(given);
         _ = DialedHostOf(given);
@@ -980,6 +1010,12 @@ public sealed class WebSocketTransportClient : IClientTransport
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
@@ -1158,7 +1194,7 @@ public sealed class WebSocketTransportClient : IClientTransport
 
     // drops the socket without waiting on a handshake, and tells nothing of it: a connect under way
     // fails, a close under way settles; an open client ends Closed
-    private void Drop()
+    internal void Drop()
     {
         ClientWebSocket? connecting;
         WebSocketConnection? connection;

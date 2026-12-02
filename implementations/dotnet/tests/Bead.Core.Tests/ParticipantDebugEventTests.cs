@@ -6,6 +6,46 @@ namespace Bead.Tests;
 
 public sealed class ParticipantDebugEventTests
 {
+    // debugging 2.1
+    [Fact]
+    public async Task Publishes_the_same_parcels_whether_it_is_traced_or_nobody_listens()
+    {
+        await using var traced = await TracePair.Recorded(isTraced: true);
+        await using var unheard = await TracePair.Recorded(isTraced: false);
+
+        // a data parcel, then a close, after the open each pair made
+        static async Task Play(TracePair pair)
+        {
+            await pair.Client.Send(new TransportMessage(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, false));
+            await pair.Scheduler.WhenIdle();
+            await pair.Client.CloseConnection();
+            await pair.Scheduler.WhenIdle();
+        }
+
+        await Play(traced);
+        await Play(unheard);
+
+        Assert.NotEmpty(traced.Events);
+        Assert.NotEmpty(traced.ServerEvents);
+        Assert.Empty(unheard.Events);
+        Assert.Empty(unheard.ServerEvents);
+        Assert.Equal(PublishedOf(unheard.ClientRecording), PublishedOf(traced.ClientRecording));
+        Assert.Equal(PublishedOf(unheard.ServerRecording), PublishedOf(traced.ServerRecording));
+        // the client's OPEN, PING, DATA and CLOSE, the server's ACCEPT and PONG
+        Assert.Equal(
+            [BrokerParcelKinds.Open, BrokerParcelKinds.Ping, BrokerParcelKinds.Data, BrokerParcelKinds.Close],
+            unheard.ClientRecording.Publications.Select((publication) =>
+            {
+                return publication.Payload[1];
+            }));
+        Assert.Equal(
+            [BrokerParcelKinds.Accept, BrokerParcelKinds.Pong],
+            unheard.ServerRecording.Publications.Select((publication) =>
+            {
+                return publication.Payload[1];
+            }));
+    }
+
     // debugging 13.2, 13.4
     [Fact]
     public async Task Traces_each_incoming_verdict_once_after_judgment_and_names_a_loss_by_its_awaited_and_received_sequences()
@@ -409,7 +449,7 @@ public sealed class ParticipantDebugEventTests
 
             // * what is sent, pinned up to its broker's turn, which their one scheduler queues behind
             // this one and routes there (decision 0045)
-            Assert.Equal(new long[] { 0, 1736 }, unheard);
+            Assert.Equal(new long[] { 0, 1752 }, unheard);
             pair.ClientParticipant.Debug += pair.Events.Enqueue;
             var heard = Allocated();
             Assert.True(heard[0] > unheard[0]);
@@ -425,23 +465,53 @@ public sealed class ParticipantDebugEventTests
         return item.Direction == "rx";
     }
 
+    // each publication as its topic, its length and its bytes, with what a participant draws zeroed
+    // at its place in spec 15.17's layout: the opener's half, the acceptor's half, and an OPEN's or
+    // an ACCEPT's incarnation, after its id
+    private static List<string> PublishedOf(RecordingAdapter adapter)
+    {
+        return [.. adapter.Publications.Select((publication) =>
+        {
+            var bytes = publication.Payload.ToArray();
+
+            Array.Clear(bytes, 4, 16);
+
+            if (bytes[1] is BrokerParcelKinds.Open or BrokerParcelKinds.Accept)
+            {
+                Array.Clear(bytes, 28 + 1 + bytes[28], 16);
+            }
+
+            return $"{publication.Topic} {bytes.Length} {Convert.ToHexString(bytes)}";
+        })];
+    }
+
     private sealed class TracePair : IAsyncDisposable
     {
-        private TracePair()
+        private TracePair(bool isTraced, bool isRecorded)
         {
             Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
             ClientAdapter = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" });
             ServerAdapter = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
-            ClientParticipant = new BrokerParticipant(ClientAdapter, new BrokerParticipantOptions
+            ClientRecording = new RecordingAdapter(ClientAdapter);
+            ServerRecording = new RecordingAdapter(ServerAdapter);
+
+            // ! a recording allocates as it publishes: a pair that pins allocations publishes bare
+            ClientParticipant = new BrokerParticipant(isRecorded ? ClientRecording : ClientAdapter, new BrokerParticipantOptions
             {
                 Scheduler = Scheduler,
                 Clock = Clock,
                 Heartbeat = Timeout.InfiniteTimeSpan,
                 Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
             });
-            ServerParticipant = new BrokerParticipant(ServerAdapter, new BrokerParticipantOptions { Scheduler = Scheduler, Heartbeat = Timeout.InfiniteTimeSpan });
-            ClientParticipant.Debug += Events.Enqueue;
-            ServerParticipant.Debug += ServerEvents.Enqueue;
+            ServerParticipant = new BrokerParticipant(isRecorded ? ServerRecording : ServerAdapter, new BrokerParticipantOptions { Scheduler = Scheduler, Heartbeat = Timeout.InfiniteTimeSpan });
+
+            // a pair that nobody listens to leaves its events empty
+            if (isTraced)
+            {
+                ClientParticipant.Debug += Events.Enqueue;
+                ServerParticipant.Debug += ServerEvents.Enqueue;
+            }
+
             ClientAdapter.Message += (message) =>
             {
                 if (BrokerParcels.Read(message.Payload).Parcel is { Kind: BrokerParcelKinds.Accept } accept)
@@ -459,6 +529,10 @@ public sealed class ParticipantDebugEventTests
         public MemoryBroker Broker { get; }
         public MemoryBrokerAdapter ClientAdapter { get; }
         public MemoryBrokerAdapter ServerAdapter { get; }
+
+        // what each participant published, through its adapter, on a pair made to record it
+        public RecordingAdapter ClientRecording { get; }
+        public RecordingAdapter ServerRecording { get; }
         public BrokerParticipant ClientParticipant { get; }
         public BrokerParticipant ServerParticipant { get; }
         public BrokerTransportClient Client { get; }
@@ -468,9 +542,20 @@ public sealed class ParticipantDebugEventTests
         public ConcurrentQueue<ParticipantDebugEvent> Events { get; } = new();
         public ConcurrentQueue<ParticipantDebugEvent> ServerEvents { get; } = new();
 
-        public static async Task<TracePair> Of()
+        public static Task<TracePair> Of()
         {
-            var pair = new TracePair();
+            return Of((true, false));
+        }
+
+        // a pair that records what each participant publishes, listened to or not
+        public static Task<TracePair> Recorded(bool isTraced)
+        {
+            return Of((isTraced, true));
+        }
+
+        private static async Task<TracePair> Of((bool IsTraced, bool IsRecorded) made)
+        {
+            var pair = new TracePair(made.IsTraced, made.IsRecorded);
             await pair.Server.Start();
             await pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
             await pair.Scheduler.WhenIdle();

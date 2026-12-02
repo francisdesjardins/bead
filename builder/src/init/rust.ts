@@ -13,7 +13,12 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
-import { identifierOf, snakeIdentifierOf, toSnakeCase } from '../targets/rust/names.ts';
+import {
+  identifierOf,
+  serviceFieldOf,
+  snakeIdentifierOf,
+  toSnakeCase,
+} from '../targets/rust/names.ts';
 import {
   type BrokerKind,
   isBrokerKind,
@@ -41,6 +46,11 @@ const NATIVE: Readonly<Record<string, string>> = Object.freeze({
 });
 
 // helpers
+
+// a module's file: a raw identifier's stem, a path keyword's suffixed spelling
+const moduleFileOf = (name: string): string => {
+  return snakeIdentifierOf(name).replace(/^r#/u, '');
+};
 
 // the module path of a service's classes, from the crate's root
 const moduleOf = (service: IPlannedService): string => {
@@ -220,7 +230,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
             return [
               '',
-              ...optionsOf(service, `${field}_server`),
+              ...optionsOf(service, `${toSnakeCase(service.name)}_server`),
               '',
               `/// The resolvers of ${service.name}, over its server.`,
               `pub fn ${field}(_${toSnakeCase(service.name)}: &${service.name}Server) -> ${service.name}Resolvers {`,
@@ -257,7 +267,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
       for (const service of served) {
         const field = snakeIdentifierOf(service.name);
-        const folder = `src/resolvers/${toSnakeCase(service.name)}`;
+        const folder = `src/resolvers/${moduleFileOf(service.name)}`;
 
         files.set(
           `${folder}.rs`,
@@ -276,12 +286,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             ...optionsOf(service, 'server'),
             '',
             `/// The resolvers of ${service.name}, over its server.`,
-            `pub fn resolvers(${toSnakeCase(service.name)}: &${service.name}Server) -> ${service.name}Resolvers {`,
+            `pub fn resolvers(${field}: &${service.name}Server) -> ${service.name}Resolvers {`,
             `    ${service.name}Resolvers {`,
             ...service.resolved.map((procedure) => {
               const name = snakeIdentifierOf(procedure.procedureName);
 
-              return `        ${name}: ${name}::of(${toSnakeCase(service.name)}),`;
+              return `        ${name}: ${name}::of(${field}),`;
             }),
             '    }',
             '}',
@@ -294,7 +304,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           const answers = project.own && procedure.procedureName === 'echo';
 
           files.set(
-            `${folder}/${toSnakeCase(procedure.procedureName)}.rs`,
+            `${folder}/${moduleFileOf(procedure.procedureName)}.rs`,
             [
               `//! The resolver of ${service.name}'s \`${procedure.procedureName}\`, a free function over its server.`,
               '',
@@ -374,7 +384,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       );
 
       for (const service of answering) {
-        const folder = `src/commands/${toSnakeCase(service.name)}`;
+        const folder = `src/commands/${moduleFileOf(service.name)}`;
 
         files.set(
           `${folder}.rs`,
@@ -388,12 +398,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             servicesUse(service, [`${service.name}Client`, `${service.name}CommandResolvers`]),
             '',
             `/// The resolvers of ${service.name}'s commands, over its client.`,
-            `pub fn commands(${toSnakeCase(service.name)}: &${service.name}Client) -> ${service.name}CommandResolvers {`,
+            `pub fn commands(${snakeIdentifierOf(service.name)}: &${service.name}Client) -> ${service.name}CommandResolvers {`,
             `    ${service.name}CommandResolvers {`,
             ...service.commands.map((procedure) => {
               const name = snakeIdentifierOf(procedure.procedureName);
 
-              return `        ${name}: ${name}::of(${toSnakeCase(service.name)}),`;
+              return `        ${name}: ${name}::of(${snakeIdentifierOf(service.name)}),`;
             }),
             '    }',
             '}',
@@ -403,7 +413,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
         for (const procedure of service.commands) {
           files.set(
-            `${folder}/${toSnakeCase(procedure.procedureName)}.rs`,
+            `${folder}/${moduleFileOf(procedure.procedureName)}.rs`,
             [
               `//! The resolver of ${service.name}'s command \`${procedure.procedureName}\`, a free function over its client.`,
               '',
@@ -457,7 +467,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return [
             '',
             `/// Calls each procedure of ${service.name} once, and prints what it answered.`,
-            `pub async fn ${field}(${toSnakeCase(service.name)}: &${service.name}Client) {`,
+            `pub async fn ${field}(client: &${service.name}Client) {`,
             '    let options = RequestOptions::default();',
             ...service.calls.flatMap((procedure) => {
               const name = snakeIdentifierOf(procedure.procedureName);
@@ -470,7 +480,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
               return [
                 '',
-                `    match ${toSnakeCase(service.name)}.request().${name}.call(${request}, &options) {`,
+                `    match client.request().${name}.call(${request}, &options) {`,
                 '        Ok(answer) => match answer.await {',
                 `            Ok(value) => println!("${procedure.procedureName}: ${shownOf(procedure.result)}"),`,
                 `            Err(error) => println!("${procedure.procedureName}: {error}"),`,
@@ -495,7 +505,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                   '        Box::pin(async { Ok(()) })',
                   '    };',
                   '',
-                  `    if let Err(error) = ${toSnakeCase(service.name)}`,
+                  '    if let Err(error) = client',
                   '        .notifications()',
                   `        .${name}`,
                   `        .register(Default::default(), Arc::new(${toSnakeCase(procedure.procedureName)}_heard), &RegistrationOptions::default())`,
@@ -751,7 +761,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           ...(service.serving
             ? [
                 project.layout === 'file'
-                  ? `            server: resolvers::${field}_server(),`
+                  ? `            server: resolvers::${toSnakeCase(service.name)}_server(),`
                   : `            server: resolvers::${field}::server(),`,
               ]
             : []),
@@ -906,7 +916,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         : ['    wiring.start().await.map_err(|error| error.to_string())?;']),
       ...client.flatMap((transport) => {
         return calling.map((service) => {
-          return `    calls::${snakeIdentifierOf(service.name)}(&wiring.clients().${snakeIdentifierOf(transport.key)}.${snakeIdentifierOf(service.name)}).await;`;
+          return `    calls::${snakeIdentifierOf(service.name)}(&wiring.clients().${snakeIdentifierOf(transport.key)}.${serviceFieldOf(service.name)}).await;`;
         });
       }),
       ...(server.length > 0 ? ['', '    stopped.await;'] : []),

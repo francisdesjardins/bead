@@ -243,6 +243,11 @@ test.describe('filterDebug', () => {
   });
 
   test('takes a filter given whole, its values checked once, as it is given', () => {
+    for (const pattern of ['get(', 'get,ping', 'get ping', 'get\ud800']) {
+      expect(heardOf({ include: [pattern] }, events), pattern).toEqual([]);
+      expect(heardOf({ exclude: [pattern] }, events), pattern).toEqual(heardOf({}, events));
+    }
+
     expect(heardOf({ directions: ['tx'], exclude: ['p*'] }, events)).toEqual([
       'getStatus tx request',
     ]);

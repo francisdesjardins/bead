@@ -12,8 +12,8 @@
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
     "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
     "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
-    "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose id is no token or whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
-    "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel of layout 0xB1 that does not read, which closes its connection with 1002, reported.",
+    "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
+    "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
     "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
     "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
@@ -4816,27 +4816,6 @@
       "written": false
     },
     {
-      "name": "an OPEN whose id is no token, read for its acceptor to refuse",
-      "clauses": [
-        "15.17",
-        "15.17.1",
-        "15.18"
-      ],
-      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
-      "parcel": {
-        "layout": 177,
-        "kind": 1,
-        "flags": 4,
-        "opener": "11 12 13 14 15 16 17 18",
-        "acceptor": "00 00 00 00 00 00 00 00",
-        "sequence": 1,
-        "id": "a/b",
-        "incarnation": "31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40",
-        "bound": 65536
-      },
-      "written": false
-    },
-    {
       "name": "an OPEN whose receive bound is under 1,024 bytes, read for its acceptor to refuse",
       "clauses": [
         "15.17",
@@ -5073,6 +5052,51 @@
         "15.17.1"
       ],
       "bytes": "B1 01 00 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 04 70 65 65 72  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00  00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is no token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is empty",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 00  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is past the longest token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 41 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 30 31 32 33 34 35 36 37 38 39 2D 5F 61  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id holds a byte past ASCII",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 E9  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN of a layout to come whose id is no token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B2 01 80 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00  01 02 03 04",
       "refused": "does-not-read"
     },
     {

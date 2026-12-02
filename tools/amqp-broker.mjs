@@ -148,10 +148,10 @@ const eitherOf = (lists) => {
 
 // what each user may do, by spec 15.38's permissions: a participant alone configures, binds and
 // reads its own inbox; every participant writes the root's exchange and, by its topic permissions,
-// the inbox of every user; a server's participants alone read its name's queue, and its clients
-// alone write its name. Each case's user serves and calls every name of the cases, so that a peer
-// plays an acceptor, and in the client role declares, binds by those names and reads a queue of its
-// own; the interop's servers read their names alone, its clients write them; and the readiness
+// any inbox, by one pattern of tokens; a server's participants alone read its name's queue, and its
+// clients alone write its name. Each case's user serves and calls every name of the cases, so that a
+// peer plays an acceptor, and in the client role declares, binds by those names and reads a queue of
+// its own; the interop's servers read their names alone, its clients write them; and the readiness
 // check's user reads what a queue holds, its listing and its purge, and configures and writes
 // nothing
 export const grantsOf = (broker) => {
@@ -160,9 +160,9 @@ export const grantsOf = (broker) => {
   const participants = usersOf(broker).filter((user) => {
     return user !== READINESS_USER;
   });
-  const inboxes = participants.map((user) => {
-    return inboxOf(broker, user);
-  });
+  // ! one pattern of every token's inbox, never a list of ids: a write the permissions refuse ends
+  // the session that sent it (spec 15.33, 15.38)
+  const inboxes = `^${literal(root)}[.]i[.][A-Za-z0-9_-]+$`;
   const queuesOf = (names) => {
     return names.map((name) => {
       return nameQueueOf(broker, name);
@@ -185,7 +185,7 @@ export const grantsOf = (broker) => {
       write: exactly([root, ...own]),
       read: exactly([root, ...own, ...queuesOf(serves)]),
       topic: {
-        write: eitherOf([inboxes, queuesOf(calls)]),
+        write: calls.length === 0 ? inboxes : `${inboxes}|${exactly(queuesOf(calls))}`,
         read: eitherOf([[inboxOf(broker, user)], queuesOf(bindsBy)]),
       },
     };

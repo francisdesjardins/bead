@@ -15,6 +15,10 @@ public sealed class JoinedServerTransportTests
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    private static readonly string[] ReadNames = ["first", "second"];
+    private static readonly string[] TypeReads = ["first type", "second type"];
+    private static readonly string[] AllReads = ["first type", "second type", "first clock", "second clock"];
+
     // the one connection of the WebSocket-typed transport
     private const string Socket = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
 
@@ -35,6 +39,56 @@ public sealed class JoinedServerTransportTests
     }
 
     // definition
+
+    [Fact]
+    public void Reads_each_type_once_in_order_then_each_clock_once_and_lets_a_read_throw()
+    {
+        foreach (var failure in new string?[] { null, "type", "clock" })
+        {
+            var reads = new List<string>();
+            var reason = new InvalidOperationException($"{failure ?? "no"} read");
+            var transports = ReadNames.Select((name) =>
+            {
+                return new PairedTransport(new SerialScheduler())
+                {
+                    ReadType = () =>
+                    {
+                        reads.Add($"{name} type");
+                        if (name == "second" && failure == "type")
+                        {
+                            throw reason;
+                        }
+
+                        return name;
+                    },
+                    ReadClock = () =>
+                    {
+                        reads.Add($"{name} clock");
+                        if (name == "second" && failure == "clock")
+                        {
+                            throw reason;
+                        }
+
+                        return TimeProvider.System;
+                    },
+                };
+            }).ToArray();
+
+            if (failure is null)
+            {
+                _ = new JoinedServerTransport(transports);
+            }
+            else
+            {
+                Assert.Same(reason, Assert.Throws<InvalidOperationException>(() =>
+                {
+                    return new JoinedServerTransport(transports);
+                }));
+            }
+
+            Assert.Equal(failure == "type" ? TypeReads : AllReads, reads);
+        }
+    }
 
     [Fact]
     public async Task Hands_on_each_transport_s_events_with_the_handle_it_drew()
@@ -586,7 +640,7 @@ public sealed class JoinedServerTransportTests
         {
             get
             {
-                return Kind;
+                return ReadType?.Invoke() ?? Kind;
             }
         }
 
@@ -597,6 +651,8 @@ public sealed class JoinedServerTransportTests
         public Func<Task>? Stopping { get; init; }
 
         public Func<TimeProvider>? ReadClock { get; init; }
+
+        public Func<string>? ReadType { get; init; }
 
         public TimeProvider Clock
         {

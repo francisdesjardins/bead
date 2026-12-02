@@ -26,7 +26,7 @@ use crate::testing::frame_relay::{FrameRelay, unwhole_of};
 use crate::testing::link_relay::{LinkRelay, LinkRelayOptions};
 use crate::testing::parcels::{self, ParcelFields, ParcelReading};
 use crate::testing::{rest, spawn, wall_now};
-use crate::transport::TransportClientDisconnectOptions;
+use crate::transport::{RouterClientTransport, TransportClientDisconnectOptions};
 
 const NO_BROKER: &str =
     "skipped: no broker, BEAD_MQTT_URL is not set (node tools/mqtt-broker.mjs start)";
@@ -260,12 +260,10 @@ async fn a_group_members_stop_answers_each_open_that_comes_during_it_by_another_
             outcomes.lock().unwrap().push(outcome_of(&outcome));
 
             if outcome.is_ok() {
-                client
-                    .disconnect(&TransportClientDisconnectOptions::default())
-                    .ok();
+                drop(client.disconnect(&TransportClientDisconnectOptions::default()));
             }
 
-            client.dispose();
+            client.drop_all();
         })
     };
 

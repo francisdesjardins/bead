@@ -98,7 +98,7 @@ struct Connected {
 impl Connected {
     // taken apart once each layer keeps nothing of the client gone
     async fn end(self) {
-        self.client.dispose().await;
+        self.client.dispose().await.expect("disposed");
         at_rest(&self.server).await;
         self.server.dispose().await.expect("stopped");
     }
@@ -442,7 +442,7 @@ async fn upload_8_mib_in_one_exchange_and_refuse_on_the_client_what_one_envelope
         ),
         "refused before it goes"
     );
-    small.dispose().await;
+    small.dispose().await.expect("disposed");
     connected.end().await;
 }
 
@@ -830,7 +830,7 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         Some("HI".to_owned()),
         "relayed"
     );
-    requester.dispose().await;
+    requester.dispose().await.expect("disposed");
     drop(subscription);
     connected.end().await;
 }
@@ -906,7 +906,7 @@ async fn relay_a_call_from_an_http_requester_to_a_target_behind_a_websocket_once
         "relayed"
     );
     connected.end().await;
-    to_target.dispose().await;
+    to_target.dispose().await.expect("disposed");
     target.dispose().await.expect("stopped");
 }
 
@@ -1015,7 +1015,7 @@ async fn relay_a_call_whose_leg_b_goes_over_http_refused_there_nothing_tried_los
         "lost there, it may have run"
     );
     assert_eq!(script.heard().len(), 3, "a connect and two requests");
-    leg_b.dispose().await;
+    leg_b.dispose().await.expect("disposed");
     connected.end().await;
 }
 
@@ -1424,6 +1424,6 @@ async fn writes_the_authorization_of_a_relayed_request_to_leg_b_as_it_came_over_
         "a JWT"
     );
     assert_eq!(script.heard().len(), 3, "nothing more posted");
-    leg_b.dispose().await;
+    leg_b.dispose().await.expect("disposed");
     connected.end().await;
 }

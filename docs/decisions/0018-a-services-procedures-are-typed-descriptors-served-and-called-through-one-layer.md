@@ -1318,7 +1318,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
 `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
-`GENERATED_CODE_SUPPORTS_VERSION_6`, `_7`, `_8` and `_9`, the violations' `violationsOf`,
+`GENERATED_CODE_SUPPORTS_VERSION_6`, `_7`, `_8`, `_9` and `_10`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
 types. A generated
 service's file imports nothing else of Bead's but `./proto`'s codec and validators, where it binds
@@ -1364,22 +1364,23 @@ a server's transports take, `SERVED_PROCEDURES` in `bead_served.ts` and `ServedP
 names 8, every other keeping 7, as a file names the highest it needs; 9 for the wiring,
 `bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`, which calls the transports' factories and
 their option types
-([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
-On the TypeScript side, 9 also holds `ServiceCommandResolvers`, a client's record of its commands'
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)); 10 for a client's dispose that disposes its transport after its router and, on the Rust
+side, gives the transport's failure, which the Rust wiring's stop gathers
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)): only `bead_wiring.rs` names 10, the TypeScript and C# wirings needing nothing new and
+naming 9. On the TypeScript side, 9 also holds `ServiceCommandResolvers`, a client's record of its commands'
 resolvers, so a service's file that prints `<Name>CommandResolvers` names 9. The C# and Rust
 records stand on callback types of contract 7, so a service's file there keeps 7. An older constant
 stays while the runtime still serves the code that names it: before 1.0.0, it goes once the code
 that names it no longer conforms through the runtime, and from 1.0.0 it stays for the whole major.
-The TypeScript and C# runtimes hold 5, 6, 7, 8 and 9: 5 for a route table, which calls no codec; 6 for a file that still
+The TypeScript and C# runtimes hold 5, 6, 7, 8, 9 and 10: 5 for a route table, which calls no codec; 6 for a file that still
 conforms, on the C# side one whose `…Commands` class holds no command and whose `…Notifiers` class
 holds no notifier, and on the TypeScript side one that makes no catalogue, while one that does fails
 at its type, `BoundCall` against `BoundCommand`, a `Func` against `Notifier<TNotification>`, an
 object against two parameters; and none older: code that names 4 judges no required
 field, code that names 3 judges no request by its rules, and code that names 2 reads a `proto`
-payload unchecked, none of which conforms through any runtime. The Rust runtime holds 7, 8 and 9,
-and 5 under its core's feature `gateway`. Rust code names no other: a package's file of services
-names 7, `bead_served.rs` 8, `bead_wiring.rs` 9 and its route table, `bead_http.rs`, 5, as on the
-other sides. A file
+payload unchecked, none of which conforms through any runtime. The Rust runtime holds 7, 8, 9 and
+10, and 5 under its core's feature `gateway`: a package's file of services names 7, `bead_served.rs`
+8 and its route table, `bead_http.rs`, 5, as on the other sides, and `bead_wiring.rs` 10. A file
 of a later beadc, built against a runtime that lacks its constant, fails on the counter (TS2724,
 CS0117, E0425), not on a signature.
 

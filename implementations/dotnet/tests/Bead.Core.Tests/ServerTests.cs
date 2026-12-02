@@ -1011,6 +1011,28 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Default_server_events_hold_no_listener_and_the_router_close_bridge_returns_the_transport_s_answer()
+    {
+        IServerTransport transport = new Uncounted();
+        var told = new List<string>();
+        Action<TransportServerRefusal> refusal = (_) =>
+        {
+            told.Add("refusal");
+        };
+        Action<Exception, string> error = (_, _) =>
+        {
+            told.Add("error");
+        };
+
+        transport.Refusal += refusal;
+        transport.Error += error;
+        Assert.False(await ((IRouterServerTransport)transport).CloseConnection(Handle));
+        transport.Refusal -= refusal;
+        transport.Error -= error;
+        Assert.Empty(told);
+    }
+
+    [Fact]
     public void Hears_its_transport_s_error_and_refusal_through_the_server_s_transport()
     {
         Start(Timeout.InfiniteTimeSpan);

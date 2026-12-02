@@ -85,6 +85,19 @@ describe('a pinned download', () => {
     }
   });
 
+  test('a status RFC 9110 does not define, as 618 from an expired redirect, is tried again after its own pause', async () => {
+    const server = await serve([{ status: 618, headers: { 'Retry-After': '0' } }, OK]);
+    const { pauses, pause } = recorder();
+
+    try {
+      assert.deepEqual(await fetchPinned(server.url, SHA256, { pause }), BYTES);
+      assert.equal(server.requests(), 2);
+      assert.deepEqual(pauses, [FIRST_PAUSE]);
+    } finally {
+      await server.close();
+    }
+  });
+
   test('a 429 waits what its Retry-After asks, in seconds or as a date, within the longest pause', async () => {
     const server = await serve([
       { status: 429, headers: { 'Retry-After': '7' } },

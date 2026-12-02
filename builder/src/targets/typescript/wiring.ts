@@ -27,7 +27,7 @@ import {
   isBrokerKind,
   wiringPlanOf,
 } from '../../model/selection.ts';
-import { lowerFirst, upperFirst } from '../names.ts';
+import { typescriptServiceKeyOf, upperFirst } from '../names.ts';
 import { CONTRACT_DIRECTIVE } from './templates.ts';
 
 // types
@@ -167,7 +167,7 @@ const wiredOf = (options: IWiringTemplateOptions): readonly IWired[] => {
 
     return {
       service,
-      key: lowerFirst(service.serviceName),
+      key: typescriptServiceKeyOf(service.serviceName),
       served: served !== undefined && served.size > 0,
       resolved: of(served, false),
       called: called !== undefined && called.size > 0,

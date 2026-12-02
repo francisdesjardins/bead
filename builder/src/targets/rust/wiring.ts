@@ -9,14 +9,14 @@
 // registers each resolver of the service's record, one line a procedure, and offers it; makes the
 // gateway over the in-memory transport; then makes one client a client key, each service's client
 // over it, its command resolvers registered from its record. `start` starts each part in that
-// order; `stop` disposes each part, whatever an earlier one did, then gives the first error, the
-// gateway's then the server's. A shaping function a broker kind's transport or the gateway takes is
-// applied first, the wiring's own fields assigned again over what it gives. Every decision is an
-// option. Its options are records whose every field is public and required, built by a struct
-// literal, so a transport or a resolver added to the contract stops `main` compiling until it is
-// given (E0063); `WiringOptions` alone is `#[non_exhaustive]`, made by `new`. AMQP 1.0 is no Rust
-// binding's (docs/support.md, Rust's AMQP 1.0 binding): generate refuses an `amqp` key first
-// (WIRING_UNGENERATED).
+// order; `stop` disposes each part, whatever an earlier one did, then gives the first error of
+// each client's dispose, the gateway's stop and the server's, in that order. A shaping function a
+// broker kind's transport or the gateway takes is applied first, the wiring's own fields assigned
+// again over what it gives. Every decision is an option. Its options are records whose every
+// field is public and required, built by a struct literal, so a transport or a resolver added to
+// the contract stops `main` compiling until it is given (E0063); `WiringOptions` alone is
+// `#[non_exhaustive]`, made by `new`. AMQP 1.0 is no Rust binding's (docs/support.md, Rust's AMQP
+// 1.0 binding): generate refuses an `amqp` key first (WIRING_UNGENERATED).
 
 // dependencies
 
@@ -31,7 +31,7 @@ import {
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
 import { HTTP_MODULE } from './http.ts';
-import { snakeIdentifierOf, toSnakeCase } from './names.ts';
+import { serviceFieldOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
 import { SERVED_MODULE } from './served.ts';
 import { ERROR } from './templates.ts';
 
@@ -55,6 +55,8 @@ export interface IRustWiringOptions {
 interface IWired {
   readonly name: string;
   readonly field: string;
+  readonly local: string;
+  readonly clientField: string;
   readonly path: (suffix: string) => string;
   readonly served: boolean;
   readonly resolved: readonly string[];
@@ -129,6 +131,8 @@ const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
     return {
       name: service.serviceName,
       field: snakeIdentifierOf(service.serviceName),
+      local: `${toSnakeCase(service.serviceName)}_service`,
+      clientField: serviceFieldOf(service.serviceName),
       path: (suffix) => {
         return `${module}${service.serviceName}${suffix}`;
       },
@@ -794,10 +798,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               .filter(({ called }) => {
                 return called;
               })
-              .map(({ name, field, path }) => {
+              .map(({ name, clientField, path }) => {
                 return {
                   summary: `The client side of \`${name}\`, over it.`,
-                  declaration: `pub ${field}: ${path('Client')},`,
+                  declaration: `pub ${clientField}: ${path('Client')},`,
                 };
               }),
           ]
@@ -921,31 +925,31 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;`
     );
 
-    for (const { field, path, served, resolved } of wired) {
+    for (const { field, local, path, served, resolved } of wired) {
       if (!served) {
         continue;
       }
 
-      made.push(`let ${field} = ${path('Server')}::new(&options.services.${field}.server)?;`);
+      made.push(`let ${local} = ${path('Server')}::new(&options.services.${field}.server)?;`);
 
       if (resolved.length > 0) {
         made.push(
-          `let ${field}_resolvers = (options.services.${field}.resolvers)(&${field});`,
+          `let ${local}_resolvers = (options.services.${field}.resolvers)(&${local});`,
           '',
           '// * one line a procedure: the compiler holds the record whole',
           ...resolved.map((procedure) => {
-            return `let ${field}_${toSnakeCase(procedure)} = ${field}_resolvers.${snakeIdentifierOf(procedure)};`;
+            return `let ${local}_${toSnakeCase(procedure)} = ${local}_resolvers.${snakeIdentifierOf(procedure)};`;
           }),
           '',
           ...resolved.map((procedure) => {
-            const resolver = `${field}_${toSnakeCase(procedure)}`;
+            const resolver = `${local}_${toSnakeCase(procedure)}`;
 
-            return `${field}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${local}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
           })
         );
       }
 
-      made.push(`${field}.offer(&server)?;`);
+      made.push(`${local}.offer(&server)?;`);
     }
   }
 
@@ -994,12 +998,12 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           ])
     );
 
-    for (const { field, path, called, commands } of wired) {
+    for (const { field, local, path, called, commands } of wired) {
       if (!called) {
         continue;
       }
 
-      const held = `${key}_${field}`;
+      const held = `${key}_${local}`;
       const client = isBrokerKind(transport.kind) ? `&${key}_client` : `${key}_client.client()`;
 
       made.push(
@@ -1032,8 +1036,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             .filter(({ served }) => {
               return served;
             })
-            .map(({ field }) => {
-              return `${INDENT}${field},`;
+            .map(({ field, local }) => {
+              return `${INDENT}${field}: ${local},`;
             }),
           '},',
         ]
@@ -1069,8 +1073,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                 .filter(({ called }) => {
                   return called;
                 })
-                .map(({ field }) => {
-                  return `${INDENT}${INDENT}${field}: ${key}_${field},`;
+                .map(({ local, clientField }) => {
+                  return `${INDENT}${INDENT}${clientField}: ${key}_${local},`;
                 }),
               `${INDENT}},`,
             ];
@@ -1144,35 +1148,65 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   ];
 
   // * the stop, in its order: each client in reverse key order, each client participant in reverse
-  // kind order, the gateway, the server, then each server participant in reverse kind order
-  const stopping = [
-    ...[...clients].reverse().flatMap((transport) => {
-      const key = fieldOf(transport.key);
+  // kind order, the gateway, the server, then each server participant in reverse kind order. A
+  // client's dispose disposes its transport after its router (contract 10); the stop gives the
+  // first error of each client's, the gateway's and the server's, in that order
+  const disposed = [...clients].reverse().map((transport) => {
+    const key = fieldOf(transport.key);
 
-      return isBrokerKind(transport.kind)
-        ? [`self.clients.${key}.client.dispose().await;`, `self.clients.${key}.transport.close();`]
-        : [`self.clients.${key}.client.dispose().await;`];
-    }),
-    ...[...plan.brokerClients].reverse().map(({ kind }) => {
-      return `self.participants.${kind}.client.dispose().await;`;
-    }),
-  ];
+    return { name: `${key}_disposed`, call: `self.clients.${key}.client.dispose().await` };
+  });
+  const participants = [...plan.brokerClients].reverse().map(({ kind }) => {
+    return `self.participants.${kind}.client.dispose().await;`;
+  });
+  const served = serving
+    ? [
+        ...(plan.gateway ? [{ name: 'gateway', call: 'self.gateway.dispose().await' }] : []),
+        { name: 'server', call: 'self.server.dispose().await' },
+      ]
+    : [];
   const finals = [...[...plan.brokerServers].reverse()].map(({ kind }) => {
     return `self.participants.${kind}.server.dispose().await;`;
   });
-  const stop = !serving
-    ? [...stopping, '', 'Ok(())']
-    : !plan.gateway && finals.length === 0
-      ? [...stopping, ...(stopping.length === 0 ? [] : ['']), 'self.server.dispose().await']
-      : [
-          ...stopping,
-          ...(stopping.length === 0 ? [] : ['']),
-          ...(plan.gateway ? ['let gateway = self.gateway.dispose().await;'] : []),
-          'let server = self.server.dispose().await;',
-          ...(finals.length === 0 ? [] : ['', ...finals]),
-          '',
-          plan.gateway ? 'gateway.and(server)' : 'server',
-        ];
+  const parts = [...disposed, ...served];
+  // ! a part that can fail, alone and asked last, is the stop's value itself: bound by a `let` and
+  // given by its name, it trips clippy's let_and_return
+  const alone =
+    parts.length === 1 && finals.length === 0 && (served.length === 1 || participants.length === 0)
+      ? parts[0]
+      : undefined;
+  const statementOf = (part: (typeof parts)[number]): string => {
+    return part === alone ? part.call : `let ${part.name} = ${part.call};`;
+  };
+  const first =
+    parts.length === 0
+      ? 'Ok(())'
+      : parts
+          .map(({ name }, index) => {
+            return index === 0 ? name : `.and(${name})`;
+          })
+          .join('');
+  const failures = [
+    ...(disposed.length > 0 ? ["a client's dispose"] : []),
+    ...(plan.gateway ? ["the gateway's stop"] : []),
+    ...(serving ? [plan.gateway ? "the server's" : "the server's stop"] : []),
+  ];
+  const failing =
+    failures.length < 2
+      ? failures.join('')
+      : `${failures.slice(0, -1).join(', ')} or ${failures.at(-1)}`;
+  const stop = [
+    [...disposed.map(statementOf), ...participants],
+    served.map(statementOf),
+    finals,
+    alone === undefined ? [first] : [],
+  ]
+    .filter((block) => {
+      return block.length > 0;
+    })
+    .flatMap((block, index) => {
+      return [...(index === 0 ? [] : ['']), ...block];
+    });
 
   lines.push(
     '',
@@ -1293,9 +1327,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     `${INDENT}///`,
     `${INDENT}/// # Errors`,
     `${INDENT}///`,
-    plan.gateway
-      ? `${INDENT}/// A [\`RouterError\`](${ROUTER_ERROR}) where the gateway's stop or the server's fails: the first, once every part was asked.`
-      : `${INDENT}/// A [\`RouterError\`](${ROUTER_ERROR}) where the server's stop fails, once every part was asked.`,
+    parts.length === 0
+      ? `${INDENT}/// None: every part is asked, and none fails.`
+      : `${INDENT}/// A [\`RouterError\`](${ROUTER_ERROR}) where ${failing} fails${parts.length === 1 ? ',' : ': the first,'} once every part was asked.`,
     `${INDENT}pub async fn stop(&self) -> Result<(), ${ROUTER_ERROR}> {`,
     `${INDENT}${INDENT}// ! every part is asked, whatever an earlier one did: a part that fails leaves none running`,
     ...stop.map(at),
@@ -1303,7 +1337,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     '}',
     '',
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_9;',
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;',
     ''
   );
 

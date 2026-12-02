@@ -72,7 +72,12 @@ OPEN's id at the head of its body, and a REFUSE whole, as 2.1 keeps an envelope'
 its order, closes its connection with 1002, as 3.3 refuses an envelope's kind to come; 0x80 to 0xFF
 are advisory, taken in their order and skipped, as 3.4 skips an envelope's. A message that is no
 parcel is dropped in silence and reported; a parcel that does not read closes its connection with
-1002, reported. "Parcel" is its word ([0003](0003-one-word-one-meaning.md)): a frame is a
+1002, reported. An OPEN's, an ACCEPT's or a GONE's id that is no token does not read, an OPEN's at
+every layout, the reader of a layout to come judging the id it reads; an OPEN that does not read
+names no connection, and is dropped and reported as a message that is no parcel is, naming nothing
+of its id
+([0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md)).
+"Parcel" is its word ([0003](0003-one-word-one-meaning.md)): a frame is a
 WebSocket's and an AMQP connection's, a message a broker's.
 
 **Each end numbers what it sends on a connection, from 1** (spec 15.19), one more each parcel but a

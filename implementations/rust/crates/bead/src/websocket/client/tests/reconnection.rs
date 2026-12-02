@@ -41,7 +41,7 @@ async fn throws_a_reconnect_exception_carrying_the_last_failure_ending_closed() 
     );
     assert_eq!(client.ready_state(), ReadyState::Closed);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 3);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -90,7 +90,7 @@ async fn waits_its_delay_after_each_failed_attempt_connecting_once_per_attempt()
         4,
         "at 0, 60 and 120 milliseconds"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -117,7 +117,7 @@ async fn tells_its_tap_the_wait_and_the_attempt_that_failed_and_nothing_when_the
     reconnected(&client, &options).await.unwrap();
     assert_eq!(taps.try_recv().unwrap(), (Duration::from_millis(10), 1));
     assert!(taps.try_recv().is_err(), "one failure alone");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -156,7 +156,7 @@ async fn refuses_a_second_reconnection_leaving_the_first_alone() {
         3,
         "the second made none"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn refuses_a_connect_while_it_waits_to_attempt_again() {
         2,
         "the refused connect made none"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn arms_its_wait_before_its_tap_hears_it_so_a_tap_that_moves_the_clock_by_
     .unwrap();
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 3);
-    client.dispose();
+    client.inner.drop_all();
     assert_eq!(clock.dues(), []);
 }
 
@@ -255,7 +255,7 @@ async fn passes_on_what_its_tap_throws_ending_closed_with_no_attempt_after_it_an
     assert_eq!(clock.dues(), []);
     clock.advance(Duration::from_secs(1)).await;
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -279,7 +279,7 @@ async fn throws_an_invalid_operation_exception_ending_closed_when_its_delay_thro
     );
     assert_eq!(client.ready_state(), ReadyState::Closed);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -313,7 +313,7 @@ async fn throws_an_operation_canceled_exception_without_waiting_out_its_delay_wh
     assert_eq!(client.ready_state(), ReadyState::Closed);
     assert_eq!(clock.dues(), []);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -354,7 +354,7 @@ async fn cancels_the_attempt_in_flight_when_its_token_is_cancelled() {
         0,
         "the handshake's socket ended"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -379,7 +379,7 @@ async fn raises_reconnect_once_as_it_starts_open_or_closed_and_not_on_a_misuse()
         .unwrap();
     assert_eq!(told.told.lock().unwrap().reconnects, 2);
     assert_eq!(client.ready_state(), ReadyState::Open);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -406,7 +406,7 @@ async fn a_connect_refused_after_a_close_keeps_the_target_before_it_which_a_reco
         .unwrap();
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -427,7 +427,7 @@ async fn keeps_no_token_of_a_connect_for_its_reconnections() {
         .unwrap();
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -438,7 +438,7 @@ async fn refuses_to_reconnect_a_client_never_connected_leaving_it_uninitialized(
         matches!(client.reconnect(&TransportClientReconnectOptions::default()), Err(TransportError::Refused(error)) if error.message() == "the transport client was never connected")
     );
     assert_eq!(client.ready_state(), ReadyState::Uninitialized);
-    client.close().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -462,7 +462,7 @@ async fn makes_its_first_attempt_at_once() {
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(server.accepted.load(Ordering::SeqCst), 2);
     assert_eq!(crate::clock::Clock::monotonic(&*clock), Duration::ZERO);
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -480,7 +480,7 @@ async fn always_makes_one_attempt_even_with_a_maximum_of_zero() {
         2,
         "one attempt after its connect"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -517,5 +517,5 @@ async fn makes_five_attempts_a_second_apart_when_told_nothing() {
     assert_eq!(server.accepted.load(Ordering::SeqCst), 6);
     assert_eq!(clock.dues(), []);
     taps.try_recv().expect_err("no tap after the last attempt");
-    client.dispose();
+    client.inner.drop_all();
 }

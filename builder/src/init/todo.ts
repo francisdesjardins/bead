@@ -29,6 +29,8 @@ export interface ITodo {
   readonly contract?: { readonly path: string; readonly version: string };
   /** The variables `main` reads, each with its default; a password with none. */
   readonly variables: readonly IVariable[];
+  /** Where its clients connect, where it also serves: each defaults to its own server. */
+  readonly ownServer?: readonly IVariable[];
   /** The kinds of its transports, on either side. */
   readonly kinds?: readonly TransportKind[];
   /** Whether a gateway stands beside its server. */
@@ -163,6 +165,27 @@ const brokersOf = (todo: ITodo): string[] => {
   ];
 };
 
+// * a service of both sides calls itself by default, so that it runs alone: the lines say so, and
+// name what points its client at another service
+const ownServerOf = (todo: ITodo): string[] => {
+  const names = (todo.ownServer ?? []).map((variable) => {
+    return `\`${variable.name}\``;
+  });
+
+  if (names.length === 0) {
+    return [];
+  }
+
+  const listed =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+
+  return [
+    "Its client connects to this service's own server by default, so that it runs alone. To call",
+    `another service, point ${listed} at it.`,
+    '',
+  ];
+};
+
 // what a second init's choices add to each file the first wrote, which init writes over no more
 const additionsOf = (todo: ITodo): string[] => {
   const additions = todo.additions ?? [];
@@ -173,7 +196,9 @@ const additionsOf = (todo: ITodo): string[] => {
         '## What this init adds to the files the first one wrote',
         '',
         'Init writes over none of them. Each takes the lines marked `+`, which the choices added, each',
-        'run after the line it follows; the compiler names each option main still lacks.',
+        todo.language === 'typescript'
+          ? 'run after the line it follows; `npm run check` names each option main still lacks.'
+          : 'run after the line it follows; the compiler names each option main still lacks.',
         '',
         ...additions.flatMap(({ path, lines }) => {
           return [`\`${path}\`:`, '', ...fenced('diff', lines), ''];
@@ -225,6 +250,7 @@ export const todoText = (todo: ITodo): string => {
         : `- \`${variable.name}\`, \`${variable.fallback}\` by default`;
     }),
     '',
+    ...ownServerOf(todo),
     ...(todo.language === 'typescript'
       ? [`\`${start}\` loads a \`.env\`, where there is one.`]
       : [
@@ -241,7 +267,7 @@ export const todoText = (todo: ITodo): string => {
     ...additionsOf(todo),
     '## It runs',
     '',
-    ...fenced('sh', [start]),
+    ...fenced('sh', [...(todo.language === 'typescript' ? ['npm run check'] : []), start]),
     '',
     'Each resolver, each command and each hook fails its call until it is written: each holds a `TODO`.',
     '',

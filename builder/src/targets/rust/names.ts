@@ -133,6 +133,13 @@ export const snakeIdentifierOf = (name: string): string => {
   return identifierOf(toSnakeCase(name));
 };
 
+/** A service's wiring field, clear of the client's own fields, then escaped for Rust. */
+export const serviceFieldOf = (name: string): string => {
+  const field = toSnakeCase(name);
+
+  return identifierOf(field === 'client' || field === 'transport' ? `${field}_` : field);
+};
+
 /** A package's file, as Buffa's `package_to_filename` names it: `hello.v1.rs`, `__buffa.rs`. */
 export const packageToFilename = (packageName: string): string => {
   return packageName === '' ? `${SENTINEL_MOD}.rs` : `${packageName}.rs`;

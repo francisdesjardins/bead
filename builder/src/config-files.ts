@@ -7,7 +7,7 @@
 
 // dependencies
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import nodePath from 'node:path';
 
 import { CONFIG_FILE, type IConfig, isInside, parseConfig } from './config.ts';
@@ -20,7 +20,67 @@ const shownOf = (folder: string, path: string): string => {
   return nodePath.relative(folder, path).split(nodePath.sep).join('/') || '.';
 };
 
+// a path through the nearest ancestor on disk, including a project not created yet
+const realPathOf = (given: string): string => {
+  const target = nodePath.resolve(given);
+  let ancestor = target;
+
+  while (lstatSync(ancestor, { throwIfNoEntry: false }) === undefined) {
+    ancestor = nodePath.dirname(ancestor);
+  }
+
+  return nodePath.resolve(realpathSync(ancestor), nodePath.relative(ancestor, target));
+};
+
 // definition
+
+/** Holds an output's real path under the project's, including its nearest ancestor on disk. */
+export const checkOutputPath = (
+  folder: string,
+  details: { readonly target: string; readonly key: string }
+): void => {
+  const target = nodePath.resolve(details.target);
+
+  if (!isInside(realPathOf(folder), { target: realPathOf(target), path: nodePath })) {
+    throw new InputError(
+      `${details.key}: ${shownOf(folder, target)} resolves outside the folder that holds ${CONFIG_FILE}`
+    );
+  }
+};
+
+/** Refuses document destinations that overwrite a source or a project's own file. */
+export const checkDocumentOutputs = (config: IConfig): void => {
+  const sources = [
+    ...('proto' in config.source ? config.source.proto : [config.source.blueprint]),
+    ...(config.sourceContract === undefined ? [] : [config.sourceContract.path]),
+  ].map(realPathOf);
+  const own = ['beadc.yaml', 'package.json', 'package-lock.json', 'tsconfig.json'].map((file) => {
+    return realPathOf(nodePath.join(config.folder, file)).toLowerCase();
+  });
+
+  for (const [key, target] of [
+    ['blueprint', config.blueprint],
+    ['openapi.out', config.openapi?.out],
+  ] as const) {
+    if (target === undefined) {
+      continue;
+    }
+
+    const actual = realPathOf(target);
+
+    if (
+      !target.endsWith('.json') ||
+      own.includes(actual.toLowerCase()) ||
+      sources.some((source) => {
+        return isInside(source, { target: actual, path: nodePath });
+      })
+    ) {
+      throw new InputError(
+        `${key}: ${shownOf(config.folder, target)} is due as a .json file outside the sources and the project's own files`
+      );
+    }
+  }
+};
 
 /** The `beadc.yaml` nearest `from`, upward, or none. */
 export const findConfig = (from: string): string | undefined => {

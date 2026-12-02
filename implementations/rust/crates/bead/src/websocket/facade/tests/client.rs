@@ -212,7 +212,7 @@ async fn assert_takes(bytes: usize, options: &WebSocketClientOptions) {
     .expect("closed in time");
 
     assert_eq!(closed, Some(1_009), "one byte more");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 // ── What it builds ─────────────────────────────────────────────────────────────────────────────
@@ -237,7 +237,7 @@ async fn builds_its_router_with_the_limits_given() {
         matches!(&refused, Err(CallError::Failure(failure)) if failure.detail() == "a payload is 8 bytes at most, not 13"),
         "refused, {refused:?}"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -320,7 +320,7 @@ async fn sends_a_request_as_an_envelope_resolves_with_its_result_and_learns_the_
         Some(token()),
         "its session"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -369,7 +369,7 @@ async fn rejects_with_the_failure_the_server_answers_its_procedure_s_own_include
         "its failure"
     );
     assert!(failure.is_application_code(&[21]), "its procedure's own");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -411,7 +411,7 @@ async fn hears_the_notifications_of_its_subscription_under_the_call_id_that_open
         locked(&heard)
     );
     drop(held);
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -445,7 +445,7 @@ async fn answers_the_server_s_commands_on_even_call_ids_with_the_resolver_regist
         result_to(78, ("QUIET", None)),
         "its answer"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -499,7 +499,7 @@ async fn cancels_a_request_whose_timeout_passes_and_hears_nothing_of_an_answer_t
         "the one after"
     );
     assert!(locked(&errors).is_empty(), "{:?}", locked(&errors));
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -524,7 +524,7 @@ async fn rejects_a_request_still_waiting_when_the_server_closes_the_connection()
         .await
         .expect("ended in time")
         .expect("its task");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 // ── Against the server an application starts from ──────────────────────────────────────────────
@@ -659,7 +659,7 @@ async fn runs_its_router_on_its_transport_s_clock_which_times_a_request_out() {
         ),
         "timed out"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -694,7 +694,7 @@ async fn cancels_a_call_at_the_server_when_its_token_is_cancelled() {
         eventually(|| *locked(&served.cancels) == 1).await,
         "heard at the server"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -717,7 +717,8 @@ async fn takes_its_layers_apart_in_reverse_rejecting_what_waits_as_disposed_then
     served.request_sent().await;
     patience(PATIENCE, client.dispose())
         .await
-        .expect("disposed in time");
+        .expect("disposed in time")
+        .expect("disposed");
     assert_eq!(
         disconnected_of(outcome_of(slow_call, PATIENCE).await),
         "the router was disposed before the answer",
@@ -749,7 +750,7 @@ async fn rejects_what_waits_once_the_server_stops() {
         "unclean, {:?}",
         locked(&closes.0)
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("disposed");
 }
 
@@ -782,7 +783,7 @@ async fn refuses_a_connect_while_open_and_a_message_limit_below_its_envelope_s()
         .is_err(),
         "a message limit below its envelope's"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -853,7 +854,7 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
         Some("a".to_owned()),
         "answered"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -893,7 +894,7 @@ async fn a_reconnection_whose_future_is_dropped_leaves_no_task_behind_once_it_se
         crate::testing::alive_tasks()
     );
     assert!(!signal.is_cancelled(), "the signal given untouched");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -953,7 +954,7 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
         );
     }
 
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     signal.cancel();
     assert!(
         matches!(
@@ -979,7 +980,7 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
         ReadyState::Closed,
         "the other closed"
     );
-    other.dispose().await;
+    other.dispose().await.expect("disposed");
     served.server.dispose().await.expect("disposed");
 }
 
@@ -1016,7 +1017,7 @@ async fn rejects_what_waits_as_replaced_once_its_transport_reconnects() {
         Some("a".to_owned()),
         "answered"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -1041,7 +1042,7 @@ async fn fails_a_call_before_it_connects_by_its_ready_state_sending_nothing() {
         ReadyState::Uninitialized,
         "nothing opened to send on"
     );
-    unconnected.dispose().await;
+    unconnected.dispose().await.expect("disposed");
 }
 
 // debugging 9.7
@@ -1077,7 +1078,7 @@ async fn fails_a_call_once_disconnected_as_a_disconnection_sending_nothing() {
             .is_err(),
         "nothing sent"
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     served.server.dispose().await.expect("stopped");
 }
 
@@ -1110,7 +1111,7 @@ fn hands_its_runtime_to_its_transport_every_layer_on_it() {
         Some("a".to_owned()),
         "answered"
     );
-    runtime.block_on(client.dispose());
+    runtime.block_on(client.dispose()).expect("disposed");
     runtime.block_on(served.server.dispose()).expect("stopped");
 }
 
@@ -1124,7 +1125,7 @@ async fn each_client_is_an_iclient() {
         core::any::type_name_of_val(client.services()),
         core::any::type_name::<crate::ServiceManagerClient>()
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1203,7 +1204,7 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
             procedure_id: 8
         })
     );
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     server.dispose().await.unwrap();
 }
 
@@ -1276,6 +1277,6 @@ async fn answers_the_server_s_command_over_the_socket() {
     .unwrap()
     .unwrap();
     assert_eq!(crate::json::write(&answer).unwrap(), b"\"noon\"");
-    client.dispose().await;
+    client.dispose().await.expect("disposed");
     server.dispose().await.unwrap();
 }

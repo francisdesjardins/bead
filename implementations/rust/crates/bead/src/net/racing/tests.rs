@@ -452,3 +452,16 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
     );
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
+
+#[tokio::test]
+async fn racing_diagnostics_name_its_delay_without_resolving_or_connecting() {
+    let options = RacingOptions {
+        resolve: Some(Arc::new(|_| panic!("formatting resolves no name"))),
+        attempt: Some(Arc::new(|_| panic!("formatting connects no socket"))),
+        ..RacingOptions::on(platform())
+    };
+    assert_eq!(
+        format!("{options:?}"),
+        "RacingOptions { attempt_delay: 250ms, .. }"
+    );
+}

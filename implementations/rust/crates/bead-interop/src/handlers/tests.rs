@@ -138,7 +138,7 @@ async fn offered_interop() {
     let client_text = client_registry.exposition().text;
     assert_eq!(answered_in(&server_text), names_of(false), "{server_text}");
     assert_eq!(answered_in(&client_text), names_of(true), "{client_text}");
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

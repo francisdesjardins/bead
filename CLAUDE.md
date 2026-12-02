@@ -82,14 +82,17 @@ renaming, any behaviour the implementations share, down to the order of a status
 every change to what every language's tests answer to — the spec, its conformance files, their
 shape and their tooling, the gates the implementations share; not CI's mechanics — when the others
 agree, one agent is bound to disagree, at **xhigh** effort. It argues that the consensus is wrong. Each of its
-objections is answered, accepted or refused with its reason, before the user decides. Not ten
-opinions: as many as the change needs, plus the one that dissents.
+objections is checked, then answered before the user decides: accepted, accepted in part, refused
+with the passage its reason rests on, or not checked where it cannot be. Not ten opinions: as many
+as the change needs, plus the one that dissents.
 
-The round's size follows the change. One behaviour, a few files on each side, no new record: one
-dissenting agent at **xhigh** against the proposal as written, its objections answered in the
-record's table, then the change made directly. A change that adds a record, touches the wire's
-identity or spans many files: the `bead-tenth-man-round` workflow, then `bead-implement-every-side`,
-its whole suites run locally or left to CI on the pushed feature branch (`suites: 'ci'`).
+Every round goes through the `bead-tenth-man-round` workflow, never through an agent launched by
+hand: the workflow checks each objection's proof before it is answered. Its size follows the change.
+One behaviour, a few files on each side, no new record: the workflow with `small`, its objections
+answered in the record's table, then the change made directly. A change that adds a record, touches
+the wire's identity or spans many files: the whole workflow, then `bead-implement-every-side`, its
+whole suites run locally or left to CI on the pushed feature branch (`suites: 'ci'`). A revision
+that changes the proposal's behaviour or contract meets a second round, with `earlier`.
 
 ## Design
 
@@ -109,6 +112,13 @@ chain of appositives and asides hung on it, no reason a reader does not need ("a
 Chrome draws no image on a panel's tab"), and another project named only where it is the standard
 followed or the reader's own reference, never as an aside that a detail is like it. Two sentences
 over one tangled one.
+
+**Through the humanizer.** Every text written for a human goes through the humanizer skill
+(`humanizer:humanizer`, in its embedded mode) where the session lists it: a document, the page,
+the CHANGELOG, a record, a comment, a commit message, a pull request or a report. Without the skill,
+the text is written as is. This file's rules win over the skill's. A cited test title keeps its
+bytes, its `’` among them, and each file keeps the apostrophe it uses: the page `’`, the README
+`'`. Code, paths and inline code are never touched.
 
 **Comment tags**, as the Better Comments extension (`aaron-bond.better-comments`) shows them: a
 comment that a reader must not miss opens with its tag, after its marker (`//`, `#`):

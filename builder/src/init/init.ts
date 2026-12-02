@@ -70,6 +70,7 @@ import {
   ENV_FILE,
   ENV_HEAD,
   envLinesOf,
+  ownServerVariablesOf,
   passwordsOf,
   variablesOf,
 } from './broker.ts';
@@ -736,7 +737,20 @@ export const initProject = async (
     );
   }
 
-  const choices = choicesOf(options.flags ?? {});
+  const given = choicesOf(options.flags ?? {});
+  let choices = given;
+
+  if (given.contract !== undefined) {
+    const target = nodePath.resolve(folder, given.contract);
+
+    if (!isInside(folder, { target, path: nodePath })) {
+      throw new InputError(
+        `--contract: ${given.contract} is outside the folder init runs in, which is all the image sees; bring the contract under it, as a submodule, a subtree or a copy`
+      );
+    }
+
+    choices = { ...given, contract: shownOf(folder, target) || '.' };
+  }
   const configPath = join(folder, CONFIG_FILE);
   const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : undefined;
   const held =
@@ -1085,6 +1099,7 @@ export const initProject = async (
         ? {}
         : { contract: { path: choices.contract, version: contractVersion } }),
       variables: variablesOf(project),
+      ownServer: ownServerVariablesOf(project),
       kinds: [...(project.server ?? []), ...(project.client ?? [])].map((transport) => {
         return transport.kind;
       }),
@@ -1183,7 +1198,11 @@ const commit = (
       const target = join(staged, ...path.split('/'));
 
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, planned.get(path)?.text ?? '');
+      writeFileSync(
+        target,
+        planned.get(path)?.text ?? '',
+        path === ENV_FILE ? { mode: 0o600 } : undefined
+      );
     }
 
     for (const path of order) {

@@ -288,6 +288,105 @@ public sealed partial class RouterServerTests
             CountedOf((registry, "other")));
     }
 
+    // debugging 2.1
+    [Fact]
+    public async Task Sends_the_same_bytes_for_an_answer_and_a_notification_whether_they_are_traced_filtered_and_counted_or_nobody_listens()
+    {
+        var registry = new MetricsRegistry();
+        var told = new List<string>();
+        var errors = new List<Exception>();
+
+        // a request answered, a subscription opened and a notification to it, played on a router of
+        // its own, traced, filtered and counted when given a registry: the bytes it handed its
+        // transport, read by the client's end
+        async Task<List<string>> Played(MetricsRegistry? counting)
+        {
+            var scheduler = new SerialScheduler();
+            var transport = new ScriptedTransport { Clock = _time, Later = scheduler.Post };
+            var peer = new ClientEnd(transport);
+            var handed = new List<string>();
+
+            transport.Peer = peer;
+            peer.Message += (message) =>
+            {
+                handed.Add(Convert.ToHexString(message.Bytes.Span));
+            };
+
+            using var router = new RouterServer(
+                transport,
+                new RouterServerOptions { MetricsRegistry = counting, ResolverScheduler = scheduler, Scheduler = scheduler });
+            var services = new ServiceManager(router);
+
+            router.Error += (reason, _) =>
+            {
+                errors.Add(reason);
+            };
+
+            // * a filter that keeps every event, over a listener that reads each one, on the router
+            // and on its service manager
+            if (counting is not null)
+            {
+                router.Debug += DebugFilters.FilterEnvelopeDebug(
+                    (direction, _) =>
+                    {
+                        told.Add($"router {direction}");
+                    },
+                    new DebugFilter());
+                services.Debug += DebugFilters.FilterDebug(
+                    (_, step) =>
+                    {
+                        told.Add($"services {step.Direction}");
+                    },
+                    new DebugFilter());
+            }
+
+            services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
+            {
+                return response.Answer(request.Payload);
+            });
+
+            var news = services.GetNotificationResolver(News, new NotificationResolverDependencies<string, string, string> { Serializer = Text })((_, response) =>
+            {
+                return response.Answer("ok");
+            });
+
+            transport.Open(First);
+            transport.Deliver(First, EnvelopeCodec.WriteEnvelope(RequestOf(1, Echo, "hi")));
+            transport.Deliver(First, EnvelopeCodec.WriteEnvelope(SubscribingOf(3)));
+
+            for (var round = 0; round < 3; round += 1)
+            {
+                await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+            }
+
+            await news.Notify("news").WaitAsync(Patience, Cancelled);
+
+            for (var round = 0; round < 3; round += 1)
+            {
+                await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+            }
+
+            return handed;
+        }
+
+        var sent = await Played(null);
+        var tracedSent = await Played(registry);
+
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(sent, tracedSent);
+        Assert.Equal(["router Rx", "router Tx"], told.Where((line) =>
+        {
+            return line.StartsWith("router", StringComparison.Ordinal);
+        }).Distinct().Order(StringComparer.Ordinal));
+        Assert.Contains(told, (line) =>
+        {
+            return line.StartsWith("services", StringComparison.Ordinal);
+        });
+        Assert.Contains("bead_server_call_started_total{type=\"request\"} 1", CountedOf((registry, "echo")));
+        Assert.Contains("bead_notifications_sent_total{outcome=\"sent\"} 1", CountedOf((registry, "news")));
+        Assert.Empty(errors);
+    }
+
     // debugging 2.2 and 2.3
     [Fact]
     public async Task A_debug_listener_that_throws_on_an_envelope_is_reported_with_its_connection_and_the_envelope_and_its_call_go_on_every_listener_told()

@@ -140,6 +140,18 @@ internal sealed class SerialScheduler : TaskScheduler
             this);
     }
 
+    /// <summary>The tasks queued behind the one it runs: what a test reads to know a turn was asked while it holds the scheduler.</summary>
+    internal int Queued
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _queue.Count;
+            }
+        }
+    }
+
     /// <summary>Settles once nothing is queued, nothing runs, and every task covered completed.</summary>
     public Task WhenIdle()
     {

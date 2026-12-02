@@ -368,7 +368,7 @@ async fn answers_a_jwt_call_past_the_calls_its_key_set_lets_wait_for_an_issuers_
     assert_eq!(pair.client.router().credential(), Some(credential));
     assert_eq!(locked(&pair.server_reports).len(), 0);
     assert_eq!(locked(&pair.client_reports).len(), 0);
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("the server disposed");
 }
 
@@ -579,7 +579,7 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
         assert_eq!(pair.client.router().credential(), Some(credential));
         assert_eq!(locked(&pair.client_reports).len(), 0);
         assert_eq!(locked(&pair.server_reports).len(), 0);
-        pair.client.dispose().await;
+        pair.client.dispose().await.expect("disposed");
         pair.server.dispose().await.expect("the server disposed");
     }
 }

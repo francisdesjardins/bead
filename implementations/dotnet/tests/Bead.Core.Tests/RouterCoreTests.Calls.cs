@@ -352,6 +352,8 @@ public sealed partial class RouterCoreTests
 
         public List<Exception> Reports { get; } = [];
 
+        public List<Envelope> Sent { get; } = [];
+
         public RouterSide Side
         {
             get
@@ -367,8 +369,155 @@ public sealed partial class RouterCoreTests
 
         public Task Send(TransportMessage message, string connectionHandle)
         {
+            Sent.Add(EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Client })!);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class Quiet : IRouterCorePort
+    {
+        public RouterSide Side { get; } = RouterSide.Server;
+
+        public bool TakesNotifications { get; } = true;
+
+        public bool SendsNotifications { get; } = true;
+
+        public bool TellsAccessRefusals { get; } = true;
+
+        public bool IsTracing { get; } = true;
+
+        public List<Exception> Reports { get; } = [];
+
+        public List<Envelope> Sent { get; } = [];
+
+        public void Report(Exception reason, string? connectionHandle)
+        {
+            Reports.Add(reason);
+        }
+
+        public Task Send(TransportMessage message, string connectionHandle)
+        {
+            Sent.Add(EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Client })!);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_an_ELSEWHERE_when_its_core_port_supplies_no_carriage_policy()
+    {
+        var plain = new Plain();
+        using var core = new RouterCore(plain, new RouterCoreOptions { Scheduler = plain.Loop });
+        var request = RequestOf("echo") with
+        {
+            Options = new ResolvedRequestOptions { Credential = Credential.Elsewhere("private credential"), Timeout = TimeSpan.FromSeconds(1) },
+        };
+        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return core.Request(ReadOnlyMemory<byte>.Empty, request);
+        });
+
+        Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, refused.Code);
+        Assert.Equal("its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another", refused.Detail);
+        Assert.Empty(plain.Sent);
+    }
+
+    [Fact]
+    public async Task A_core_port_without_a_close_policy_keeps_processing_after_its_capacity_refusal_run()
+    {
+        var plain = new Plain();
+        using var core = new RouterCore(plain, new RouterCoreOptions
+        {
+            Limits = RouterLimits.Default with { MaximumAnsweringCalls = 1 },
+            Scheduler = plain.Loop,
+            ResolverScheduler = plain.Loop,
+        });
+        var held = new TaskCompletionSource();
+        var resolver = new Held(core)
+        {
+            Handling = (_) =>
+            {
+                return held.Task;
+            },
+        };
+
+        core.RegisterResolver(resolver);
+        async Task Deliver(Envelope envelope)
+        {
+            core.Receive(EnvelopeCodec.WriteEnvelope(envelope), Handle);
+            for (var round = 0; round < 3; round += 1)
+            {
+                await plain.Loop.WhenIdle();
+            }
+        }
+
+        try
+        {
+            await Deliver(new Envelope { Header = RequestOf(1) });
+            await Deliver(new Envelope { Header = new CancelHeader { CallId = 1 } });
+            await Deliver(new Envelope { Header = RequestOf(3) });
+            await Deliver(new Envelope { Header = RequestOf(5) });
+            await Deliver(new Envelope { Header = RequestOf(7) });
+            Assert.Equal(2, resolver.Requests.Count);
+            Assert.Equal(new uint[] { 5, 7 }, plain.Sent.Select((envelope) =>
+            {
+                Assert.Equal((ushort)ProtocolCode.CapacityExceeded, envelope.Failure!.Code);
+                return envelope.Header.CallId;
+            }));
+            Assert.Contains("the connection is closed", Assert.Single(plain.Reports).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            held.TrySetResult();
+        }
+
+        await resolver.Answer(1, new byte[] { 1 });
+        await Deliver(new Envelope { Header = RequestOf(9) });
+        Assert.Equal(new uint[] { 1, 3, 9 }, resolver.Requests.Select((request) =>
+        {
+            return request.Header.CallId;
+        }));
+    }
+
+    [Fact]
+    public async Task Default_core_hooks_ignore_notifications_credits_traces_and_access_refusals_without_disrupting_requests()
+    {
+        var quiet = new Quiet();
+        var loop = new SerialScheduler();
+        using var core = new RouterCore(quiet, new RouterCoreOptions { Scheduler = loop, ResolverScheduler = loop });
+        var resolver = new Held(core)
+        {
+            Admission = (request) =>
+            {
+                return new BeforeRequest((_) =>
+                {
+                    return false;
+                }, Failure.OfProtocol(ProtocolCode.AccessDenied, "not admitted")).RefusalOf(request);
+            },
+        };
+
+        core.RegisterResolver(resolver);
+        foreach (var envelope in new[]
+        {
+            new Envelope { Header = new NotificationHeader { CallId = 3 }, Payload = new byte[] { 1 } },
+            new Envelope { Header = new CreditHeader { CallId = 5, CreditEnd = 3, Paced = true } },
+            new Envelope { Header = RequestOf(1), Payload = new byte[] { 1 } },
+        })
+        {
+            core.Receive(EnvelopeCodec.WriteEnvelope(envelope), Handle);
+        }
+
+        for (var round = 0; round < 3; round += 1)
+        {
+            await loop.WhenIdle();
+        }
+
+        var answer = Assert.Single(quiet.Sent);
+
+        Assert.Equal(1u, answer.Header.CallId);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.AccessDenied, "not admitted"), answer.Failure);
+        Assert.Equal(1, resolver.Admitted);
+        Assert.Empty(resolver.Requests);
+        Assert.Empty(quiet.Reports);
     }
 
     private static Envelope ResultOf(uint callId)
@@ -1384,6 +1533,7 @@ public sealed partial class RouterCoreTests
         core.RegisterResolver(resolver);
         core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = RequestOf(1) with { OpensSubscription = true }, Payload = new byte[] { 1 } }), Handle);
         core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new NotificationHeader { CallId = 3 }, Payload = new byte[] { 1 } }), Handle);
+        core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new CreditHeader { CallId = 5, CreditEnd = 3, Paced = true } }), Handle);
 
         for (var round = 0; round < 3; round += 1)
         {
@@ -1391,7 +1541,8 @@ public sealed partial class RouterCoreTests
         }
 
         Assert.Single(resolver.Requests);
-        Assert.Equal((ushort)ProtocolCode.KindUnsupported, CodeOf(Assert.Single(plain.Reports)));
+        Assert.Equal(new[] { (ushort)ProtocolCode.KindUnsupported, (ushort)ProtocolCode.KindUnsupported }, plain.Reports.Select(CodeOf));
+        Assert.Contains("this side sends no notification", plain.Reports[1].Message, StringComparison.Ordinal);
     }
 
     [Fact]

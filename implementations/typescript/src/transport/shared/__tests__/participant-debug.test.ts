@@ -11,6 +11,7 @@ import {
 } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { createMemoryBroker } from '../memory-broker';
+import type { IBrokerAdapter } from '../types';
 import { createTestClock } from './fixtures';
 import {
   type IParticipantDebugEvent,
@@ -87,6 +88,92 @@ const pairOf = async () => {
     serverParticipant,
     stop,
   };
+};
+
+/** What an adapter published: its topic, and its payload's bytes. */
+interface IPublished {
+  bytes: Uint8Array;
+  topic: string;
+}
+
+/** An adapter that records what its participant publishes, in its order, as `adapter` does it. */
+const recordedOf = (adapter: IBrokerAdapter, published: IPublished[]): IBrokerAdapter => {
+  const recorded = Object.create(adapter) as IBrokerAdapter;
+
+  return Object.assign(recorded, {
+    publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      published.push({ bytes: publication.payload.slice(), topic: publication.topic.join('/') });
+
+      return adapter.publish(publication);
+    },
+  });
+};
+
+/**
+ * A publication with the values its participant draws zeroed at their places in a parcel's layout
+ * (spec 15.17): the opener's and the acceptor's halves, and an OPEN's or an ACCEPT's incarnation,
+ * after its id. No other byte is left out.
+ */
+const drawnZeroedOf = ({ bytes, topic }: IPublished) => {
+  const zeroed = bytes.slice();
+
+  zeroed.fill(0, 4, 20);
+
+  if (zeroed[1] === ParcelKind.OPEN || zeroed[1] === ParcelKind.ACCEPT) {
+    const incarnation = 29 + (zeroed[28] ?? 0);
+
+    zeroed.fill(0, incarnation, incarnation + 16);
+  }
+
+  return { length: bytes.length, topic, zeroed };
+};
+
+/**
+ * What a client and a server participant publish, each in its order, as the client opens a
+ * connection to the server's name, sends a DATA parcel on it and closes it: with a `debug` listener
+ * on both, or with none.
+ */
+const publishedOf = async (isTraced: boolean) => {
+  const broker = createMemoryBroker();
+  const clientPublished: IPublished[] = [];
+  const serverPublished: IPublished[] = [];
+  const clientParticipant = createBrokerParticipant({
+    adapter: recordedOf(broker.adapter({ id: 'client' }), clientPublished),
+    clock: createTestClock(),
+    heartbeat: Infinity,
+    reconnect: { delay: 0 },
+  });
+  const serverParticipant = createBrokerParticipant({
+    adapter: recordedOf(broker.adapter({ id: 'server' }), serverPublished),
+    heartbeat: Infinity,
+  });
+  const events: IParticipantDebugEvent[] = [];
+
+  if (isTraced) {
+    for (const participant of [clientParticipant, serverParticipant]) {
+      participant.on('debug', (event) => {
+        events.push(event);
+      });
+    }
+  }
+
+  const server = serverParticipant.transportServer({ names: ['interop'] });
+  const client = clientParticipant.transportClient();
+
+  try {
+    await server.start();
+    await client.connect({ server: 'interop' });
+    await settled();
+    await client.send({ data: Uint8Array.of(0xde, 0xad, 0xbe, 0xef) });
+    await settled();
+    await client.disconnect();
+    await settled();
+  } finally {
+    await clientParticipant.stop();
+    await serverParticipant.stop();
+  }
+
+  return { clientPublished, events, serverPublished };
 };
 
 // definition
@@ -718,4 +805,42 @@ test('traces a REFUSE its connect awaited as taken, and an ACCEPT no connect awa
     await peer.stop();
     await pair.stop();
   }
+});
+
+// debugging 2.1
+test('publishes the same parcels whether it is traced or nobody listens', async () => {
+  const plain = await publishedOf(false);
+  const traced = await publishedOf(true);
+  const kindsOf = (published: IPublished[]) => {
+    return published.map(({ bytes }) => {
+      return bytes[1];
+    });
+  };
+
+  expect(
+    traced.events
+      .filter(({ direction }) => {
+        return direction === 'tx';
+      })
+      .map(({ kind }) => {
+        return kind;
+      }),
+    'each parcel traced as it went'
+  ).toEqual(['OPEN', 'ACCEPT', 'PING', 'PONG', 'DATA', 'CLOSE']);
+  expect(kindsOf(plain.clientPublished), "the client's OPEN, PING, DATA and CLOSE").toEqual([
+    ParcelKind.OPEN,
+    ParcelKind.PING,
+    ParcelKind.DATA,
+    ParcelKind.CLOSE,
+  ]);
+  expect(kindsOf(plain.serverPublished), "the server's ACCEPT and PONG").toEqual([
+    ParcelKind.ACCEPT,
+    ParcelKind.PONG,
+  ]);
+  expect(traced.clientPublished.map(drawnZeroedOf)).toEqual(
+    plain.clientPublished.map(drawnZeroedOf)
+  );
+  expect(traced.serverPublished.map(drawnZeroedOf)).toEqual(
+    plain.serverPublished.map(drawnZeroedOf)
+  );
 });

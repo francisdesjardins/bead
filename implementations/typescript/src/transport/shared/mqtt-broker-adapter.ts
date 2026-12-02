@@ -21,6 +21,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from './clock';
+import { isOfTokens } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
@@ -1358,6 +1359,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     },
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
+
+      // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+      // 15.24)
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a publication to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {
@@ -1376,7 +1384,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       if (bytes > incarnation.maximumPacketSize) {
         return Promise.reject(
           new GenericError(
-            `a PUBLISH of ${byteCountOf(bytes)} to ${name}, past its broker's Maximum Packet Size, ${byteCountOf(incarnation.maximumPacketSize)}`
+            `a PUBLISH of ${byteCountOf(bytes)}, past its broker's Maximum Packet Size, ${byteCountOf(incarnation.maximumPacketSize)}`
           )
         );
       }
@@ -1435,7 +1443,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                     if (code >= FIRST_FAILURE || (isFailure(error) && code === REASON.SUCCESS)) {
                       refuse(
                         new GenericError(
-                          `the broker of ${id} refused a publication to ${name}: ${reasonOf(code)}`,
+                          `the broker of ${id} refused a publication, PUBACK ${reasonOf(code)}`,
                           { cause: error }
                         )
                       );
@@ -1535,6 +1543,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
       const group = subscription?.group;
+
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a subscription to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (group !== undefined && !groups) {

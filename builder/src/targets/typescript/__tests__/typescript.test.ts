@@ -22,7 +22,7 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
+import { keywordWiredOf, WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -194,6 +194,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('keyword-wiring/') &&
           !name.startsWith(WIRING_GOLDEN)
         );
       })
@@ -300,6 +301,25 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
         readFileSync(join(GOLDEN, SUBSETS_GOLDEN, file.name), 'utf8'),
         input.blueprint.specVersion
       )
+    );
+  }
+});
+
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
+  const written = typescriptTarget.generate(input, { ...DEFAULTS });
+  const folder = join(GOLDEN, 'keyword-wiring');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
 });

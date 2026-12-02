@@ -13,7 +13,12 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
-import { pascalOfSnake, upperFirst } from '../targets/names.ts';
+import {
+  csharpClientMemberOf,
+  csharpIdentifierOf,
+  pascalOfSnake,
+  upperFirst,
+} from '../targets/names.ts';
 import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
 import {
@@ -58,7 +63,7 @@ const NATIVE: Readonly<Record<string, string>> = Object.freeze({
 // helpers
 
 const lowerFirst = (name: string): string => {
-  return `${name.slice(0, 1).toLowerCase()}${name.slice(1)}`;
+  return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
 };
 
 // the namespace prefix of a service's types, from its own namespace
@@ -736,7 +741,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         : ['await wiring.Start();']),
       ...client.flatMap((transport) => {
         return calling.map((service) => {
-          return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${service.name});`;
+          return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
         });
       }),
       ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),

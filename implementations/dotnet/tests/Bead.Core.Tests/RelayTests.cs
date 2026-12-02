@@ -1514,44 +1514,51 @@ public sealed class RelayTests
         // `isCarrying`: a connection of the relay's own carries a credential, and is secure
         public TestRelay(RelayOptions? options = null, bool isCarrying = false)
         {
-            Relay = new Relay(
-                new RelayRouter
+            var router = new RelayRouter
+            {
+                IsOpen = (connectionHandle) =>
+                {
+                    return !_closed.Contains(connectionHandle);
+                },
+                IsTwoWay = (_) =>
+                {
+                    return true;
+                },
+                Limits = RouterLimits.Default,
+                Report = (error, connectionHandle) =>
+                {
+                    Reports.Add((error.Message, connectionHandle == First));
+                },
+                Request = (payload, request) =>
+                {
+                    Own.Add(new Asked(request.Options, payload, request.Procedure));
+
+                    return Settle(request.OnSent ?? Unheard);
+                },
+                Respond = (answer, target) =>
+                {
+                    Answers.Add((answer, target));
+
+                    return Task.CompletedTask;
+                },
+            };
+
+            if (isCarrying)
+            {
+                router = router with
                 {
                     CarriesCredential = (_) =>
                     {
-                        return isCarrying;
+                        return true;
                     },
                     IsSecure = (_) =>
                     {
-                        return isCarrying;
-                    },
-                    IsOpen = (connectionHandle) =>
-                    {
-                        return !_closed.Contains(connectionHandle);
-                    },
-                    IsTwoWay = (_) =>
-                    {
                         return true;
                     },
-                    Limits = RouterLimits.Default,
-                    Report = (error, connectionHandle) =>
-                    {
-                        Reports.Add((error.Message, connectionHandle == First));
-                    },
-                    Request = (payload, request) =>
-                    {
-                        Own.Add(new Asked(request.Options, payload, request.Procedure));
+                };
+            }
 
-                        return Settle(request.OnSent ?? Unheard);
-                    },
-                    Respond = (answer, target) =>
-                    {
-                        Answers.Add((answer, target));
-
-                        return Task.CompletedTask;
-                    },
-                },
-                options ?? Admitting);
+            Relay = new Relay(router, options ?? Admitting);
         }
 
         public Relay Relay { get; }

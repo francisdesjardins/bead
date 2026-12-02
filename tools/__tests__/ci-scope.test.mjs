@@ -20,6 +20,7 @@ import {
   RULES,
   ruleOf,
   runSteps,
+  QUIET_TAIL,
   stepsOf,
   verdictOf,
 } from '../ci-scope.mjs';
@@ -205,6 +206,54 @@ describe('running the local commands', () => {
     }
   });
 
+  test('quiet, holds what each command prints, says one passed with its time, and shows the end of one that failed', () => {
+    const steps = ['first', 'second'].map((command) => {
+      return { area: 'commits', folder: '.', command };
+    });
+    const printed = Array.from({ length: QUIET_TAIL + 2 }, (_, at) => {
+      return `line ${at}`;
+    });
+    const lines = [];
+    const errors = [];
+    const calls = [];
+    let clock = 0;
+    assert.equal(
+      runSteps(steps, {
+        quiet: true,
+        now: () => {
+          clock += 1500;
+          return clock;
+        },
+        log: (line) => {
+          lines.push(line);
+        },
+        error: (line) => {
+          errors.push(line);
+        },
+        spawn: (_shell, args, options) => {
+          calls.push({ command: args[1], stdio: options.stdio, maxBuffer: options.maxBuffer });
+          return args[1].endsWith('second')
+            ? { status: 3, stdout: `${printed.join('\n')}\n` }
+            : { status: 0, stdout: 'held\n' };
+        },
+      }),
+      3
+    );
+    assert.deepEqual(calls, [
+      { command: 'exec 2>&1; first', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity },
+      { command: 'exec 2>&1; second', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity },
+    ]);
+    assert.deepEqual(lines, [
+      '# commits',
+      'first',
+      '  passed in 2 s',
+      'second',
+      '  … 2 lines before these left out',
+      printed.slice(2).join('\n'),
+    ]);
+    assert.deepEqual(errors, ['ci-scope: second failed (exit 3)']);
+  });
+
   test('runs the same selection as --local for --gates, --all and their combination', () => {
     const paths = ['implementations/dotnet/tests/Bead.Core.Tests/A.cs'];
     for (const options of [{}, { gates: true }, { all: true }, { all: true, gates: true }]) {
@@ -252,6 +301,8 @@ const CASES = [
   ['tools/__tests__/check-a11y.test.mjs', ['commits', 'typescript']],
   ['tools/broker-fixture.mjs', ['commits', 'mqtt', 'amqp', 'builder']],
   ['tools/amqp-broker.mjs', ['commits', 'amqp', 'builder']],
+  ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
+  ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],

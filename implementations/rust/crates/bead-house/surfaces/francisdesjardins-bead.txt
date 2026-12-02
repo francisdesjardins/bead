@@ -85,6 +85,7 @@ crate
   use debug::GivenFilter
   use debug::TracedEnvelope
   use debug::filter_debug
+  use debug::filter_envelope_debug
   use debug::parse_debug_filter
   use duration::DurationRefusal
   use duration::LONGEST_TIMER
@@ -134,6 +135,7 @@ crate
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_7
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_9
+  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_10
   use http::client::HttpTransportClient #[cfg(feature = "http")]
   use http::client::HttpTransportClientConnectOptions #[cfg(feature = "http")]
   use http::client::HttpTransportClientOptions #[cfg(feature = "http")]
@@ -357,6 +359,7 @@ crate
   use transcoding::routes::route_of #[cfg(feature = "transcoding")]
   use transport::CONNECT_TIMEOUT
   use transport::ClientListener
+  use transport::ClientTransport
   use transport::Connect
   use transport::ListenerId
   use transport::RECONNECT_DEFAULTS
@@ -487,11 +490,7 @@ crate::broker::client
   struct BrokerTransportClient
     fn new(participant: &BrokerParticipant, options: &BrokerTransportClientOptions) -> Result<Self, ProgrammerError>
     fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect
-    fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<(), TransportError>
-    fn dispose(&self)
-    fn close(&self)
-    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    implements Debug, RouterClientTransport
+    implements ClientTransport, Debug, RouterClientTransport
     derives Clone
 crate::broker::memory
   const TRANSPORT_BROKER: &str
@@ -624,11 +623,13 @@ crate::client
     implements Debug
     derives Clone, Default
   struct Client
-    fn new(transport: Arc<dyn RouterClientTransport>, options: &ClientOptions) -> Result<Self, ProgrammerError>
+    fn new(transport: Arc<dyn ClientTransport>, options: &ClientOptions) -> Result<Self, ProgrammerError>
     const fn router(&self) -> &RouterClient
     const fn services(&self) -> &ServiceManagerClient
-    fn transport(&self) -> Arc<dyn RouterClientTransport>
-    fn dispose(&self) -> BoxFuture<()>
+    fn transport(&self) -> Arc<dyn ClientTransport>
+    fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
+    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone
 crate::clock
@@ -773,6 +774,7 @@ crate::credentials
     derives Clone, Default
 crate::debug
   fn filter_debug(listener: crate::managers::service::DebugListener, source: DebugFilterSource) -> Result<crate::managers::service::DebugListener, ProgrammerError>
+  fn filter_envelope_debug(listener: crate::router::server::EnvelopeListener, source: DebugFilterSource) -> Result<crate::router::server::EnvelopeListener, ProgrammerError>
   enum DebugDirection #[non_exhaustive]
     Rx
     Tx
@@ -1192,6 +1194,7 @@ crate::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_7: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
   const GENERATED_CODE_SUPPORTS_VERSION_9: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_10: bool
 crate::http::client
   struct HttpTransportClientOptions #[non_exhaustive] #[cfg(feature = "http")]
     pub clock: Option<SharedClock> #[cfg(feature = "http")]
@@ -1217,11 +1220,7 @@ crate::http::client
   struct HttpTransportClient #[cfg(feature = "http")]
     fn new(options: &HttpTransportClientOptions) -> Result<Self, ProgrammerError>
     fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
-    fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
-    fn dispose(&self)
-    fn close(&self) -> BoxFuture<()>
-    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    implements Debug, RouterClientTransport
+    implements ClientTransport, Debug, RouterClientTransport
     derives Clone #[cfg(feature = "http")]
 crate::http::facade
   const CONNECTION_INACTIVITY_TIMEOUT: Duration #[cfg(feature = "http")]
@@ -1254,7 +1253,7 @@ crate::http::facade
     fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect
     fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone #[cfg(feature = "http")]
 crate::http::fields
@@ -1878,11 +1877,7 @@ crate::memory
   struct MemoryTransportClient
     fn new(options: &MemoryTransportClientOptions) -> Result<Self, ProgrammerError>
     fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect
-    fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<(), TransportError>
-    fn dispose(&self)
-    fn close(&self)
-    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    implements Debug, RouterClientTransport
+    implements ClientTransport, Debug, RouterClientTransport
     derives Clone
 crate::metrics
   const METRICS_CONTENT_TYPE: &str
@@ -2873,13 +2868,16 @@ crate::transport
     fn listen(&self, listener: Arc<dyn ClientListener>)
     fn unlisten(&self, listener: &Arc<dyn ClientListener>)
     fn pause(&self)
-    fn disconnect(&self)
+    fn disconnect(&self, _options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn resume(&self)
     fn clock(&self) -> SharedClock
     fn is_secure(&self) -> bool
     fn carries(&self, _credential: &str) -> bool
     fn is_open(&self) -> bool
     fn ready_state(&self) -> ReadyState
+  trait ClientTransport: RouterClientTransport
+    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
   struct TransportClientDisconnectOptions #[non_exhaustive]
     pub is_clean: Option<bool>
     pub is_quick: Option<bool>
@@ -2961,11 +2959,7 @@ crate::websocket::client
   struct WebSocketTransportClient #[cfg(feature = "websocket")]
     fn new(options: &WebSocketTransportClientOptions) -> Result<Self, ProgrammerError>
     fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
-    fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
-    fn dispose(&self)
-    fn close(&self) -> BoxFuture<()>
-    fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    implements Debug, RouterClientTransport
+    implements ClientTransport, Debug, RouterClientTransport
     derives Clone #[cfg(feature = "websocket")]
 crate::websocket::connection
   const CLOSE_TIMEOUT: Duration #[cfg(feature = "websocket")]
@@ -3000,7 +2994,7 @@ crate::websocket::facade
     fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect
     fn disconnect(&self, options: &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>
     fn reconnect(&self, options: &TransportClientReconnectOptions) -> Result<BoxFuture<Result<(), TransportError>>, TransportError>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     implements Debug
     derives Clone #[cfg(feature = "websocket")]
 crate::websocket::server

@@ -1581,6 +1581,52 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  // spec 15.16, 15.24
+  test('refuses as it is asked a PUBLISH or a SUBSCRIBE to a topic that is not of tokens, and sends neither', async () => {
+    const adapter = adapterOf(script);
+
+    // * refused first, its link not up: no word of its topic
+    await expect(
+      adapter.publish({ payload: Uint8Array.of(0), topic: ['bead', 'i', 'a/b'] })
+    ).rejects.toThrow(new GenericError('a publication to a topic that is not of tokens'));
+
+    const link = await linkUp({ adapter, script });
+
+    // * each refused at once: the next packet its broker reads is the PUBLISH after them
+    for (const topic of [
+      ['bead', 'i', 'a/b'],
+      ['bead', 'i', '+'],
+      ['bead', 'i', ''],
+    ]) {
+      await expect(adapter.publish({ payload: Uint8Array.of(1), topic })).rejects.toThrow(
+        'a publication to a topic that is not of tokens'
+      );
+    }
+
+    const publishing = adapter.publish({ payload: Uint8Array.of(2), topic: INBOX });
+    const publish = (await link.next()) as IPublishPacket;
+
+    expect([publish.cmd, publish.topic]).toEqual(['publish', 'bead/i/ada']);
+    link.send({ cmd: 'puback', messageId: publish.messageId ?? 0, reasonCode: 0 });
+    expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+
+    // and the next packet its broker reads is the SUBSCRIBE after the refused, a group's among them
+    await expect(adapter.subscribe(['bead', 'i', '#'])).rejects.toThrow(
+      new GenericError('a subscription to a topic that is not of tokens')
+    );
+    await expect(adapter.subscribe(['bead', 's', 'a.b'], { group: 'interop' })).rejects.toThrow(
+      'a subscription to a topic that is not of tokens'
+    );
+
+    const subscribing = adapter.subscribe(INBOX);
+    const subscribe = (await link.next()) as ISubscribePacket;
+
+    expect([subscribe.cmd, subscribe.subscriptions[0]?.topic]).toEqual(['subscribe', 'bead/i/ada']);
+    link.send({ cmd: 'suback', granted: [1], messageId: subscribe.messageId ?? 0, properties: {} });
+    await subscribing;
+    expect(await unsubackedOf(link, adapter.stop())).toEqual(['bead/i/ada']);
+  });
+
   test('writes 1 byte for a CONNACK’s Maximum Packet Size of 1', async () => {
     const adapter = adapterOf(script);
 
@@ -2538,10 +2584,21 @@ test.describe('createMqttBrokerAdapter', () => {
 
     const pending = adapter.publish({ payload: Uint8Array.of(1), topic: INBOX });
     const waiting = adapter.publish({ payload: Uint8Array.of(2), topic: INBOX });
+    // ! the downs told as it failed, read where a participant reads them: its down told first, so
+    // that its participant reads the failure as its link's loss, never as a refusal (spec 15.21)
+    const toldAsItFailed = pending.then(
+      () => {
+        return -1;
+      },
+      () => {
+        return downs.length;
+      }
+    );
     const sent = await first.next('publish');
 
     first.cut();
     await expect(pending).rejects.toThrow(GenericError);
+    expect(await toldAsItFailed).toBe(1);
     await expect(waiting).rejects.toThrow(GenericError);
     await until(() => {
       return downs.length > 0;

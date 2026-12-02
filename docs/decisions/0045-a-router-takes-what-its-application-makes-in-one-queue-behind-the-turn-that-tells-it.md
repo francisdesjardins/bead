@@ -5,7 +5,7 @@
   within a telling, in section 9.0 of [`spec/spec.md`](../../spec/spec.md), a call made before a
   dispose and one made after, in 9.1, and the order a publisher's messages keep in the in-memory
   broker, in 15.24; each side's queue of turns, the deferral at its public surface, a dispose's two
-  marks, and the conversations of `spec/conversations.json` that carry a `listener`. The Rust
+  marks, a client's dispose, which awaits its router's ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)), and the conversations of `spec/conversations.json` that carry a `listener`. The Rust
   side's owner, its jobs, its panic and its handles are
   [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s; the
   in-memory transport's later turn
@@ -141,7 +141,10 @@ under `listener` and the twins below hold it. Each side keeps four rules.
    fails unsent — a `DisconnectError`, a `DisconnectException`, a `CallError::Disconnected` — "the
    router was disposed", a reason kept apart from "the router was disposed before the answer". The
    state's mark is set by the dispose's own job in the FIFO, the first thing that job does, with the
-   pending calls rejected. What came before the dispose goes, the turn it was made in included.
+   pending calls rejected. What came before the dispose goes, the turn it was made in included. A
+   client's dispose keeps this order for its transport: it awaits its router's dispose, the job's
+   end and not the mark, before it disposes its transport, so what came before it goes on a
+   transport still open ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
 **The outcomes.**
 

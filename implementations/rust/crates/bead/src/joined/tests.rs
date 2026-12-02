@@ -72,6 +72,7 @@ struct Paired {
     handle: ConnectionHandle,
     clock: SharedClock,
     read_clock: Option<Box<dyn Fn() -> SharedClock + Send + Sync>>,
+    read_kind: Option<Box<dyn Fn() -> Option<&'static str> + Send + Sync>>,
     is_secured: bool,
     is_carrying: bool,
     is_both_ways: bool,
@@ -98,6 +99,7 @@ impl Default for Paired {
             handle: Arc::from(SOCKET),
             clock: Arc::new(platform_clock().expect("a platform clock")),
             read_clock: None,
+            read_kind: None,
             is_secured: true,
             is_carrying: false,
             is_both_ways: true,
@@ -238,7 +240,65 @@ impl ServerTransport for Paired {
     }
 
     fn transport_type(&self) -> Option<&str> {
-        Some(self.kind)
+        self.read_kind
+            .as_ref()
+            .map_or_else(|| Some(self.kind), |read_kind| read_kind())
+    }
+}
+
+#[tokio::test]
+async fn reads_each_type_once_in_order_then_each_clock_once_and_lets_a_read_throw() {
+    for failure in [None, Some("type"), Some("clock")] {
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let reason = Arc::new(String::from("a read"));
+        let transports: Vec<Arc<dyn ServerTransport>> = ["first", "second"]
+            .into_iter()
+            .map(|name| -> Arc<dyn ServerTransport> {
+                let types = Arc::clone(&reads);
+                let clocks = Arc::clone(&reads);
+                let type_reason = Arc::clone(&reason);
+                let clock_reason = Arc::clone(&reason);
+
+                Arc::new(Paired {
+                    read_kind: Some(Box::new(move || {
+                        locked(&types).push(format!("{name} type"));
+                        if name == "second" && failure == Some("type") {
+                            std::panic::panic_any(Arc::clone(&type_reason));
+                        }
+                        Some(name)
+                    })),
+                    read_clock: Some(Box::new(move || {
+                        locked(&clocks).push(format!("{name} clock"));
+                        if name == "second" && failure == Some("clock") {
+                            std::panic::panic_any(Arc::clone(&clock_reason));
+                        }
+                        Arc::new(platform_clock().expect("a platform clock"))
+                    })),
+                    ..Paired::default()
+                })
+            })
+            .collect();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            JoinedServerTransport::new(transports)
+        }));
+
+        if failure.is_some() {
+            let thrown = result.expect_err("a read panics");
+            assert!(Arc::ptr_eq(
+                thrown
+                    .downcast_ref::<Arc<String>>()
+                    .expect("the same panic"),
+                &reason
+            ));
+        } else {
+            result.expect("no panic").expect("a join");
+        }
+        let expected = if failure == Some("type") {
+            vec!["first type", "second type"]
+        } else {
+            vec!["first type", "second type", "first clock", "second clock"]
+        };
+        assert_eq!(*locked(&reads), expected);
     }
 }
 
@@ -495,9 +555,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the broker's, its handle drawn at its third leg
@@ -523,9 +585,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    broker_client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        broker_client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the WebSocket-typed one's, its listen, its refusal and its error among them
@@ -1472,4 +1536,15 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         "a stop that fails",
         "what it failed with"
     );
+}
+
+#[tokio::test]
+async fn joined_transport_diagnostics_name_their_transport_parts() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("a memory transport");
+    let expected = format!("JoinedServerTransport {{ transports: [{memory:?}], .. }}");
+    let transport: Arc<dyn ServerTransport> = Arc::new(memory);
+    let joined = JoinedServerTransport::new(vec![transport]).expect("joined");
+    assert_eq!(format!("{joined:?}"), expected);
+    joined.stop().await.expect("stopped");
 }

@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { isOfTokens } from './broker-parcel';
 import { type IClock, PLATFORM_CLOCK } from './clock';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_BROKER } from './constants';
 import { createEmitter } from './emitter';
@@ -361,6 +362,12 @@ export const createMemoryBroker = (options?: IMemoryBrokerOptions): IMemoryBroke
       const offered = Object.freeze({ ...capabilities });
       const publishing = (publication: IPublishing): Promise<BrokerPublished> => {
         try {
+          // * its caller's misuse, refused as it is asked, naming no topic: the adapter's contract,
+          // which no broker models (spec 15.24)
+          if (!isOfTokens(publication.topic)) {
+            throw new GenericError('a publication to a topic that is not of tokens');
+          }
+
           const link = linkOf();
 
           if (publication.payload.length > maximumMessageBytes) {
@@ -506,6 +513,10 @@ export const createMemoryBroker = (options?: IMemoryBrokerOptions): IMemoryBroke
         },
         subscribe: (topic, subscription?: IBrokerSubscription) => {
           try {
+            if (!isOfTokens(topic)) {
+              throw new GenericError('a subscription to a topic that is not of tokens');
+            }
+
             const group = subscription?.group;
 
             if (group !== undefined && offered.groups !== true) {

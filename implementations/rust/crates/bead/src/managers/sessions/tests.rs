@@ -1361,3 +1361,25 @@ fn every_update_of_a_connection_with_no_session_is_null() {
 fn every_update_of_a_connection_with_no_session_is_undefined() {
     empty_session_updates();
 }
+
+#[test]
+fn session_timer_diagnostics_name_only_whether_each_timer_is_held() {
+    use crate::clock::{Clock, Schedule};
+    let clock = SteppingClock::new(at(0));
+    let timer = clock
+        .arm(Schedule::Once(Duration::from_secs(1)), Box::new(|| {}))
+        .expect("a timer");
+    for connection in [false, true] {
+        for session in [false, true] {
+            let timers = super::Timers {
+                connection: connection.then(|| Arc::clone(&timer)),
+                session: session.then(|| Arc::clone(&timer)),
+            };
+            assert_eq!(
+                format!("{timers:?}"),
+                format!("Timers {{ connection: {connection}, session: {session} }}")
+            );
+        }
+    }
+    timer.cancel();
+}

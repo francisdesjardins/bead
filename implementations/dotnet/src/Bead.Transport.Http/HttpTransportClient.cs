@@ -193,6 +193,8 @@ public sealed class HttpTransportClient : IClientTransport
 
     // how its events are told: what a listener throws is reported through Error
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
 
     // * what an answer or a batch brought once its router paused it, in order, the rest of a batch
     // already read among it; no listen is asked while it holds anything, or is paused, a pause
@@ -318,7 +320,8 @@ public sealed class HttpTransportClient : IClientTransport
 
     /// <summary>
     /// Connects: the server draws a connection, and its token is kept here, never shown. Refused with
-    /// an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
+    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with a
     /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, before any
     /// socket opens, each of which leaves the state, and the target a reconnection replays, as they
@@ -485,11 +488,31 @@ public sealed class HttpTransportClient : IClientTransport
     /// <summary>
     /// Connects again with the options of the last connect its guard let through, replacing an open
     /// connection without a close, and raises <see cref="IRouterClientTransport.Reconnect"/> as it
-    /// starts — as the WebSocket transport client does, attempt for attempt.
+    /// starts — as the WebSocket transport client does, attempt for attempt. Refused with an
+    /// <see cref="ObjectDisposedException"/> once disposed, before anything else, no reconnect
+    /// raised; its dispose cancels it, as its token does (spec 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    /// <summary>
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise lets go of what it holds — a connect under way fails — and of its HTTP client. It
+    /// is final (spec 15.15): a reconnection under way is cancelled first, as its token does,
+    /// ending Closed with an <see cref="OperationCanceledException"/>; a connect or a reconnect
+    /// after it is refused with an <see cref="ObjectDisposedException"/>; a later dispose settles
+    /// with the first.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         HttpTransportClientConnectOptions target;
         Drawn? replaced;
@@ -580,12 +603,9 @@ public sealed class HttpTransportClient : IClientTransport
         }
     }
 
-    /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// lets go of what it holds — a connect under way fails — and of its HTTP client, which a next
-    /// connect builds anew.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
+    // what it holds let go of, its HTTP client among it
+    private async Task Disposing()
     {
         if (_readyState == ReadyState.Open)
         {
@@ -599,10 +619,24 @@ public sealed class HttpTransportClient : IClientTransport
             }
         }
 
+        await LettingGo(true);
+    }
+
+    // lets go of what it holds without a close, and tells nothing of it: a connect under way fails,
+    // an open client ends Closed
+    internal Task Drop()
+    {
+        return LettingGo(false);
+    }
+
+    // what a drop lets go of, and its HTTP client with it when it is final, taken in one lock: a
+    // connection it lets go of after that goes through a client of its own
+    private async Task LettingGo(bool isFinal)
+    {
         CancellationTokenSource? connecting;
         Drawn? connection;
-        HttpClient? http;
-        TlsCredentials? tls;
+        HttpClient? http = null;
+        TlsCredentials? tls = null;
 
         lock (_gate)
         {
@@ -616,10 +650,14 @@ public sealed class HttpTransportClient : IClientTransport
                 _readyState = ReadyState.Closed;
             }
 
-            http = _readyState == ReadyState.Reconnecting ? null : _http;
-            tls = http is null ? null : _httpTls;
-            _http = http is null ? _http : null;
-            _httpTls = http is null ? _httpTls : null;
+            // * for good: no connect builds it anew
+            if (isFinal)
+            {
+                http = _http;
+                tls = _httpTls;
+                _http = null;
+                _httpTls = null;
+            }
         }
 
         if (connecting is not null)
@@ -632,6 +670,9 @@ public sealed class HttpTransportClient : IClientTransport
             await connection.Exchanges.CancelAsync();
             Release(connection);
         }
+
+        // what it held goes with what it lets go of; a pause outlasts it
+        _hold.Drop();
 
         http?.Dispose();
         tls?.Dispose();
@@ -734,6 +775,12 @@ public sealed class HttpTransportClient : IClientTransport
         {
             if (_http is null)
             {
+                // ! none built anew once disposed: nothing would let go of it
+                if (_life.IsDisposed)
+                {
+                    throw TransportClientLife.Disposed();
+                }
+
                 _http = NewHttp(out _httpTls);
             }
 
@@ -880,6 +927,12 @@ public sealed class HttpTransportClient : IClientTransport
     // only while the client reconnects, and leaves the state to its reconnection when it fails
     private async Task Connecting(HttpTransportClientConnectOptions given, (CancellationToken Token, bool IsAttempt) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses (spec 15.15)
+        if (!call.IsAttempt)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
@@ -897,6 +950,12 @@ public sealed class HttpTransportClient : IClientTransport
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");

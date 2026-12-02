@@ -14,13 +14,13 @@ use bead::testing::{SteppingClock, hexadecimal};
 use bead::{
     BoxFuture, BrokerAdapter, BrokerParticipant, BrokerParticipantOptions, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, BrokerTransportServer,
-    BrokerTransportServerOptions, ClientListener, CommandOptions, ConnectionHandle, Credential,
-    CredentialScheme, DebugDirection, EnvelopeKind, MemoryBroker, MemoryBrokerAdapterOptions,
-    MemoryBrokerOptions, MemoryTransportClient, MemoryTransportClientConnectOptions,
-    MemoryTransportClientOptions, MemoryTransportServer, MemoryTransportServerOptions,
-    MetricsRegistry, NEVER, PacingLimitsOptions, ProcedureAddress, RelayOptions,
-    RouterClientTransport, RouterError, RouterLimitsOptions, RouterSide, Sent, Server,
-    ServerListener, ServerOptions, ServerTransport, SharedClock, TracedEnvelope,
+    BrokerTransportServerOptions, ClientListener, ClientTransport, CommandOptions,
+    ConnectionHandle, Credential, CredentialScheme, DebugDirection, EnvelopeKind, MemoryBroker,
+    MemoryBrokerAdapterOptions, MemoryBrokerOptions, MemoryTransportClient,
+    MemoryTransportClientConnectOptions, MemoryTransportClientOptions, MemoryTransportServer,
+    MemoryTransportServerOptions, MetricsRegistry, NEVER, PacingLimitsOptions, ProcedureAddress,
+    RelayOptions, RouterClientTransport, RouterError, RouterLimitsOptions, RouterSide, Sent,
+    Server, ServerListener, ServerOptions, ServerTransport, SharedClock, TracedEnvelope,
     TransportClientDisconnectOptions, TransportMessage, require_credential, require_session,
     share_leg_b_session,
 };
@@ -646,8 +646,10 @@ impl Connections {
 
                 options.is_clean = Some(false);
 
+                // * its close starts as it is called: its future only waits
                 client
                     .disconnect(&options)
+                    .map(drop)
                     .map_err(|error| error.to_string())
             }
             // unclean, as the scripted connections close
@@ -662,8 +664,10 @@ impl Connections {
 
                 options.is_clean = Some(false);
 
+                // * its close starts as it is called: its future only waits
                 client
                     .disconnect(&options)
+                    .map(drop)
                     .map_err(|error| error.to_string())
             }
         }
@@ -684,7 +688,7 @@ impl Connections {
                     .extend(memory.clients.keys().cloned());
 
                 for client in memory.clients.values() {
-                    client.close();
+                    drop(client.dispose());
                 }
             }
             // * each stop takes effect as it is made: its future only waits
@@ -694,7 +698,7 @@ impl Connections {
                     .extend(broker.clients.keys().cloned());
 
                 for client in broker.clients.values() {
-                    client.close();
+                    drop(client.dispose());
                 }
 
                 for participant in broker.participants.values() {

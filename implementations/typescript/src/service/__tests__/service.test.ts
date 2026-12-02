@@ -15,6 +15,7 @@ test.describe('the service entry', () => {
     expect(PACKAGE.exports['./service']).toBe('./src/service/service.ts');
     expect(Object.keys(service).toSorted()).toEqual([
       'FailureError',
+      'GENERATED_CODE_SUPPORTS_VERSION_10',
       'GENERATED_CODE_SUPPORTS_VERSION_6',
       'GENERATED_CODE_SUPPORTS_VERSION_7',
       'GENERATED_CODE_SUPPORTS_VERSION_8',
