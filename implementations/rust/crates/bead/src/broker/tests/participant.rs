@@ -2531,7 +2531,13 @@ async fn reports_a_close_its_broker_refuses_once_its_server_let_its_connection_g
         holding.settle_close(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))),
         "refused"
     );
-    until(|| !locked(&told.errors).is_empty(), "its refusal reported").await;
+    // ! its trace follows its server's report in the same turn: both awaited, or the trace is read
+    // before that turn ends
+    until(
+        || !locked(&told.errors).is_empty() && !locked(&traced).is_empty(),
+        "its refusal reported and traced",
+    )
+    .await;
     assert_eq!(
         *locked(&told.errors),
         [(
