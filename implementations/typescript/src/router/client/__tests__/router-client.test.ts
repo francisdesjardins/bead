@@ -41,6 +41,7 @@ import {
   EnvelopeKind,
   FailureError,
   FailureScope,
+  filterEnvelopeDebug,
   LIMIT_DEFAULTS,
   PLATFORM_CLOCK,
   ProgrammerError,
@@ -2026,7 +2027,7 @@ test.describe('createRouterClient', () => {
       expect(activity).not.toContain('notification');
     });
 
-    // spec 12.9.2
+    // spec 10.3, 12.9.2
     test('a failure after its result ends the subscription: no call unknown, the notification told, the next registration asks anew', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
@@ -3146,6 +3147,50 @@ test.describe('createRouterClient', () => {
         ],
       ]);
       expect(JSON.stringify(seen)).not.toContain(TOKEN);
+    });
+
+    // debugging 2.1
+    test('sends the same bytes for a call whether it is traced, filtered and counted or nobody listens', async () => {
+      // the bytes a router hands its transport for a request and its result, traced, filtered
+      // and counted or not
+      const play = async (isWatched: boolean) => {
+        const { deliver, raw, transport } = createScriptedTransport();
+        const metricsRegistry = createMetricsRegistry();
+        using router = createRouterClient(transport, isWatched ? { metricsRegistry } : undefined);
+        const heard: string[] = [];
+
+        if (isWatched) {
+          // * an empty filter keeps every envelope
+          router.on(
+            'debug',
+            filterEnvelopeDebug(({ direction }) => {
+              heard.push(direction);
+            }, '')
+          );
+        }
+
+        const series = isWatched ? router.declareRequester(service) : undefined;
+        const answering = router.request(Uint8Array.of(1, 2, 3), {
+          options,
+          procedure: service,
+          series,
+        });
+
+        deliver(resultOf(1, { payload: Uint8Array.of(4) }));
+        await expect(answering).resolves.toMatchObject({ header: { callId: 1 } });
+
+        return { counted: countedOf(metricsRegistry), heard, raw };
+      };
+
+      const plain = await play(false);
+      const watched = await play(true);
+
+      expect(watched.heard).toEqual(['tx', 'rx']);
+      expect(watched.counted).toContain(
+        'bead_client_call_started_total{service="2",procedure="echo",type="request"} 1'
+      );
+      expect(plain.raw).toHaveLength(1);
+      expect(watched.raw).toEqual(plain.raw);
     });
 
     // debugging 2.2 and 2.3

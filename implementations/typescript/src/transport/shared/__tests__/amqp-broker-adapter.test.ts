@@ -27,7 +27,6 @@ import {
   createAmqpBrokerAdapter,
   type IAmqpBrokerAdapter,
   type IAmqpBrokerAdapterOptions,
-  LINK_CREDIT,
   MAXIMUM_MESSAGE_SIZE,
   TRANSPORT_AMQP,
 } from '../amqp-broker-adapter';
@@ -1815,6 +1814,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  // spec 15.37.2
   test('grants a name’s receiver a credit of 1, so that of the OPENs its broker holds for a member with room for one it hands on one, the others left in the name’s queue, none refused (spec 15.34)', async () => {
     const adapter = adapterOf(script);
     const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
@@ -1831,7 +1831,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     const inbox = await senderOf(link, INBOX_QUEUE);
     const name = await senderOf(link, NAME_QUEUE);
 
-    expect([creditOf(inbox), creditOf(name)]).toEqual([LINK_CREDIT, 1]);
+    expect([creditOf(inbox), creditOf(name)]).toEqual([1_000, 1]);
 
     // * three OPENs waiting in the name's queue, its broker handing on as many as its credit lets
     const waiting = [1, 2, 3].map((index) => {
@@ -2843,6 +2843,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  // spec 15.37.2
   test('announces as its receive bound the largest payload of a message to its inbox within its maximumMessageSize, and refuses as it is built a maximumMessageSize outside 1 to 4,294,967,295 and a linkCredit outside 1 to 2,147,483,647 (spec 15.37)', () => {
     const bounded = adapterOf(script, { maximumMessageSize: 4_096 });
 

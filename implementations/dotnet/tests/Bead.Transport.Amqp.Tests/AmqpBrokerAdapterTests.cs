@@ -2449,6 +2449,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
     }
 
+    // spec 15.37.2
     [Fact]
     public async Task Grants_a_name_s_receiver_a_credit_of_1_so_that_of_the_OPENs_its_broker_holds_for_a_member_with_room_for_one_it_hands_on_one_the_others_left_in_the_name_s_queue_none_refused_spec_15_34()
     {
@@ -3445,6 +3446,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
     }
 
+    // spec 15.37.2
     [Fact]
     public void Announces_as_its_receive_bound_the_largest_payload_of_a_message_to_its_inbox_within_its_maximumMessageSize_and_refuses_as_it_is_built_a_maximumMessageSize_outside_1_to_4_294_967_295_and_a_linkCredit_outside_1_to_2_147_483_647_spec_15_37()
     {
