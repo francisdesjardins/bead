@@ -167,6 +167,55 @@ const createWorker = (clock?: ReturnType<typeof createTestClock>) => {
 
 // definition
 
+test('reads each type once in order then each clock once and lets a read throw', () => {
+  for (const failure of [undefined, 'type', 'clock']) {
+    const reads: string[] = [];
+    const reason = new Error(`${failure ?? 'no'} read`);
+    const transports = ['first', 'second'].map((name) => {
+      const { transport } = createFake(name, { flags: {} });
+
+      Object.defineProperties(transport, {
+        type: {
+          get: () => {
+            reads.push(`${name} type`);
+            if (name === 'second' && failure === 'type') {
+              throw reason;
+            }
+
+            return name;
+          },
+        },
+        clock: {
+          get: () => {
+            reads.push(`${name} clock`);
+            if (name === 'second' && failure === 'clock') {
+              throw reason;
+            }
+
+            return PLATFORM_CLOCK;
+          },
+        },
+      });
+
+      return transport;
+    });
+    let thrown: unknown;
+
+    try {
+      joinTransports(transports);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBe(failure === undefined ? undefined : reason);
+    expect(reads).toEqual([
+      'first type',
+      'second type',
+      ...(failure === 'type' ? [] : ['first clock', 'second clock']),
+    ]);
+  }
+});
+
 test.describe('joinTransports', () => {
   // spec 9.11, 15.14
   test('a joined transport answers whether a connection takes a procedure by the transport that drew its handle', () => {

@@ -208,6 +208,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
   equivalent forms on a second init.
 
+- The joined server transport's tests check each type and clock is read once, in order, and that
+  a failed read throws the same exception, on the TypeScript, C# and Rust sides.
+
+- The Rust metrics registry copies its series under its lock and formats the exposition outside
+  it, so writing an exposition holds no count behind it.
+
+- The Rust side provides `filter_envelope_debug` over an envelope listener, with the same filters
+  as `filter_debug` and the other sides' wrappers.
+
+- The whole-filter twins hold parentheses and separators as literal patterns, and a lone surrogate
+  on the TypeScript and C# sides.
+
+- The credential twins hold an HS256 verification key's string to its issuer and algorithm, with
+  no secret in it on the C# side.
+
 - The MQTT and AMQP broker tools remove their containers' anonymous Docker volumes at stop and
   when a published port cannot be read.
 - A C# HTTP server sends a request's head once it waited 40 ms unanswered, even when the answer
