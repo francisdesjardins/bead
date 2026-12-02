@@ -41,6 +41,71 @@ fn registry_of(maximum_procedures: Option<usize>) -> MetricsRegistry {
     MetricsRegistry::new(&MetricsRegistryOptions { maximum_procedures }).expect("a registry")
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn counts_during_the_writing_of_a_copied_exposition() {
+    use core::fmt::Write as _;
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+    struct PausedWrite {
+        reached: Option<SyncSender<()>>,
+        resume: Receiver<()>,
+        text: String,
+    }
+
+    impl core::fmt::Write for PausedWrite {
+        fn write_str(&mut self, chunk: &str) -> core::fmt::Result {
+            if let Some(reached) = self.reached.take() {
+                reached.send(()).expect("writing starts");
+                self.resume.recv().expect("writing resumes");
+            }
+
+            self.text.push_str(chunk);
+            Ok(())
+        }
+    }
+
+    let registry = registry_of(None);
+    let series = registry
+        .attach(RouterSide::Client)
+        .declare_requester(&echo_of_1())
+        .expect("a procedure");
+    let snapshot = registry.snapshot();
+    let (reached, writing) = sync_channel(1);
+    let (resume, paused) = sync_channel(1);
+    let exposition = crate::testing::spawn(async move {
+        let mut writer = PausedWrite {
+            reached: Some(reached),
+            resume: paused,
+            text: String::new(),
+        };
+
+        write!(writer, "{snapshot}").expect("an exposition");
+        writer.text
+    });
+
+    writing
+        .recv_timeout(Duration::from_secs(5))
+        .expect("exposition is writing");
+    let (counted, counting) = sync_channel(1);
+    let count = crate::testing::spawn(async move {
+        series.start();
+        counted.send(()).expect("a count");
+    });
+    let completed = counting.recv_timeout(Duration::from_secs(5));
+
+    resume.send(()).expect("release the writer");
+    let text = exposition.await.expect("the writer settles");
+
+    count.await.expect("the counter settles");
+    assert!(completed.is_ok(), "a count settles while the writer waits");
+    assert!(text.contains(
+        "bead_client_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 0\n"
+    ));
+    assert!(registry.exposition().text.contains(
+        "bead_client_call_started_total{service=\"1\",procedure=\"echo\",type=\"request\"} 1\n"
+    ));
+}
+
 #[test]
 fn shares_notification_counts_across_repeated_declarations_and_keeps_another_procedure_separate() {
     let registry = registry_of(None);

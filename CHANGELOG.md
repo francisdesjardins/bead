@@ -192,6 +192,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust metrics registry copies its series under its lock and formats the exposition outside
+  it, so writing an exposition holds no count behind it.
+
 - The Rust side provides `filter_envelope_debug` over an envelope listener, with the same filters
   as `filter_debug` and the other sides' wrappers.
 
