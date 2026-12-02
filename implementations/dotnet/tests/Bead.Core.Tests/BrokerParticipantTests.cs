@@ -1083,12 +1083,15 @@ public sealed class BrokerParticipantTests
             },
             "its CLOSE held");
         Assert.True(holding.SettleClose(new IOException("a PUBACK of 0x87, Not authorized")));
+
+        // ! its trace follows its server's report in the same turn: both awaited, or the trace is
+        // read before that turn ends
         await BrokerPair.Until(
             () =>
             {
-                return !reported.IsEmpty;
+                return !reported.IsEmpty && !traced.IsEmpty;
             },
-            "its refusal reported");
+            "its refusal reported and traced");
         Assert.Equal([("its broker refused a CLOSE: a PUBACK of 0x87, Not authorized", "type=BROKER;participant=peer;ordinal=1")], reported);
 
         // and its trace tells the same report, of the same connection (debugging 13.6)
