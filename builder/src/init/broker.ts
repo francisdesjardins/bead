@@ -94,11 +94,13 @@ set -eu
 umask 077
 mkdir -p /mosquitto/config
 cp /bead/mosquitto.conf /mosquitto/config/
-# ! each id and name a token (spec 15.16): a literal in the ACL, nothing to escape
+# ! each id and name a token, 64 characters at most (spec 15.16): a literal in the ACL, nothing
+# to escape
 token() {
   case $1 in
     '' | *[!A-Za-z0-9_-]*) echo "mosquitto-start.sh: '$1' is no token (spec 15.16)" >&2; exit 2 ;;
   esac
+  [ \${#1} -le 64 ] || { echo "mosquitto-start.sh: '$1' is longer than 64 characters (spec 15.16)" >&2; exit 2; }
 }
 {
   printf 'pattern read bead/i/%%u\\npattern write bead/d/%%u\\npattern write bead/i/+\\npattern read bead/d/+\\n'
@@ -142,17 +144,20 @@ log.console = true
  */
 export const RABBITMQ_START = `#!/bin/sh
 # RabbitMQ, its definitions derived from the environment before it boots: each user, its grants
-# (spec 15.38), each dot of a pattern written [.] so that JSON escapes nothing, each name's queue;
-# then the image's own entrypoint, in this script's place
+# (spec 15.38), any token's inbox written by one pattern, never a list of users, each dot of a
+# pattern written [.] so that JSON escapes nothing, each name's queue; then the image's own
+# entrypoint, in this script's place
 set -eu
 umask 077
 mkdir -p /tmp/bead
 cd /tmp/bead
-# ! each id and name a token (spec 15.16): a literal in a pattern and in JSON, nothing to escape
+# ! each id and name a token, 64 characters at most (spec 15.16): a literal in a pattern and in
+# JSON, nothing to escape
 token() {
   case $1 in
     '' | *[!A-Za-z0-9_-]*) echo "rabbitmq-start.sh: '$1' is no token (spec 15.16)" >&2; exit 2 ;;
   esac
+  [ \${#1} -le 64 ] || { echo "rabbitmq-start.sh: '$1' is longer than 64 characters (spec 15.16)" >&2; exit 2; }
 }
 # a password as RabbitMQ keeps it: four bytes of salt, the SHA-256 of the salt and the password
 hash() {
@@ -163,12 +168,10 @@ hash() {
 }
 queues=""
 for name in $BEAD_BROKER_NAMES; do token "$name"; queues="$queues\${queues:+|}bead[.]s[.]$name"; done
-inboxes=""
 for pair in $BEAD_BROKER_SERVERS $BEAD_BROKER_CLIENTS; do
   user=\${pair%%:*}
   token "$user"
   [ -n "\${pair#*:}" ] || { echo "rabbitmq-start.sh: $user has no password" >&2; exit 2; }
-  inboxes="$inboxes\${inboxes:+|}bead[.]i[.]$user"
 done
 users=""
 permissions=""
@@ -180,7 +183,7 @@ for pair in $BEAD_BROKER_SERVERS; do
   permissions="$permissions\${permissions:+,
 }{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"configure\\": \\"^bead[.]i[.]$user\\$\\", \\"write\\": \\"^(bead|bead[.]i[.]$user)\\$\\", \\"read\\": \\"^(bead|bead[.]i[.]$user|$queues)\\$\\"}"
   topics="$topics\${topics:+,
-}{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"exchange\\": \\"bead\\", \\"write\\": \\"^($inboxes)\\$\\", \\"read\\": \\"^bead[.]i[.]$user\\$\\"}"
+}{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"exchange\\": \\"bead\\", \\"write\\": \\"^bead[.]i[.][A-Za-z0-9_-]+\\$\\", \\"read\\": \\"^bead[.]i[.]$user\\$\\"}"
 done
 for pair in $BEAD_BROKER_CLIENTS; do
   user=\${pair%%:*}
@@ -189,7 +192,7 @@ for pair in $BEAD_BROKER_CLIENTS; do
   permissions="$permissions\${permissions:+,
 }{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"configure\\": \\"^bead[.]i[.]$user\\$\\", \\"write\\": \\"^(bead|bead[.]i[.]$user)\\$\\", \\"read\\": \\"^(bead|bead[.]i[.]$user)\\$\\"}"
   topics="$topics\${topics:+,
-}{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"exchange\\": \\"bead\\", \\"write\\": \\"^($inboxes)\\$|^($queues)\\$\\", \\"read\\": \\"^bead[.]i[.]$user\\$\\"}"
+}{\\"user\\": \\"$user\\", \\"vhost\\": \\"/\\", \\"exchange\\": \\"bead\\", \\"write\\": \\"^bead[.]i[.][A-Za-z0-9_-]+\\$|^($queues)\\$\\", \\"read\\": \\"^bead[.]i[.]$user\\$\\"}"
 done
 declared=""
 bindings=""

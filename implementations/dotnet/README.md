@@ -205,7 +205,9 @@ the adapter offers a message's life. A server's transport
 starts once its broker holds each name it serves and stops once it let each go, its gauge `names`
 its broker's word. `MemoryBroker` offers every capability an adapter may, and copies, holds, drops
 and redelivers a message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
-with its will (`Lose`) or has it taken over (`TakeOver`): the broker cases of
+with its will (`Lose`) or has it taken over (`TakeOver`). Its adapters, as every adapter does,
+refuse as they are asked a publication or a subscription to a topic that is not of tokens (spec
+15.24). The broker cases of
 [`spec/transports.json`](../../spec/transports.json), in both roles, play over it in
 `BrokerTransportsTests`, and the conversations through a broker pair. `BrokerCasePlayer` plays them,
 over whatever broker it is given.

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -147,49 +148,212 @@ public sealed class BrokerTransportServerTests
     }
 
     [Fact]
-    public async Task Refuses_400_malformed_an_OPEN_whose_id_is_empty_or_no_token_and_tells_it()
+    public async Task Drops_and_reports_an_OPEN_to_its_name_whose_id_is_no_token_at_its_layout_and_at_one_to_come_naming_nothing_of_its_id_and_answering_nothing()
     {
         var broker = new MemoryBroker();
         await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-        var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
-        var heard = new ConcurrentQueue<(string Topic, byte Kind, int? Status)>();
-        var refusals = new ConcurrentQueue<(string? Address, int Status, string Reason)>();
+        var peer = await RawPeer.Of((broker, "peer"));
+        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var refusals = new ConcurrentQueue<int>();
 
+        server.Error += (reason, connectionHandle) =>
+        {
+            reported.Enqueue((reason.Message, connectionHandle));
+        };
         server.Refusal += (refusal) =>
         {
-            refusals.Enqueue((refusal.Address, refusal.Status, refusal.Reason));
+            refusals.Enqueue(refusal.Status);
         };
-        peer.Message += (message) =>
-        {
-            var parcel = BrokerParcels.Read(message.Payload).Parcel!;
-
-            heard.Enqueue((string.Join('/', message.Topic), parcel.Kind, parcel.Status));
-            message.Settle();
-        };
-        await peer.Start();
-        await peer.Subscribe(["bead", "i", ""]);
-        await peer.Subscribe(["bead", "i", "a.b"]);
         await server.Start();
 
-        // * each answered at the inbox it names, as its id
-        foreach (var id in new[] { "", "a.b" })
+        // * each at its layout, then one of a layout to come: none names a connection
+        string[] ids = ["", "a.b", "a/b", "+", "#", "a b", new string('A', 65), "\u00e9", "\u0000"];
+        var opens = ids
+            .Select((id, index) =>
+            {
+                return (Id: id, Opener: HalfOf(index + 1), Layout: BrokerParcels.Layout);
+            })
+            .Append(("+", HalfOf(10), (byte)(BrokerParcels.Layout + 1)))
+            .ToList();
+
+        foreach (var (id, opener, layout) in opens)
         {
-            await peer.Publish(new BrokerPublication
+            await peer.Adapter.Publish(new BrokerPublication
             {
                 Topic = ["bead", "s", "interop"],
-                Payload = BrokerParcels.Encode(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = 0x01_00_00_00_00_00_00_01, Sequence = 1, Id = id, Incarnation = 0, Bound = 65_536 }),
+                Payload = BrokerParcels.Encode(new BrokerParcel { Layout = layout, Kind = BrokerParcelKinds.Open, Opener = opener, Sequence = 1, Id = id, Incarnation = 0, Bound = 65_536 }),
             });
         }
 
+        // * then an OPEN of the same peer: its ACCEPT is the first parcel it reads, and a REFUSE tried
+        // for an id that is no token would have been refused and reported before it
+        await peer.Open(HalfOf(11));
         await BrokerPair.Until(
             () =>
             {
-                return heard.Count == 2 && refusals.Count == 2;
+                return !peer.Heard.IsEmpty;
             },
-            "both refused, and told");
-        Assert.Equal([("", 400, "malformed"), ("a.b", 400, "malformed")], refusals);
-        Assert.Equal([("bead/i/", BrokerParcelKinds.Refuse, (int?)400), ("bead/i/a.b", BrokerParcelKinds.Refuse, 400)], heard);
+            "its ACCEPT");
+
+        Assert.Equal([BrokerParcelKinds.Accept], KindsOf(peer.Heard));
+        Assert.Equal(Enumerable.Repeat(("an OPEN to the name interop does not read, dropped: an id that is no token", ""), opens.Count), reported);
+        Assert.Empty(refusals);
+        Assert.Equal((0L, 1L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
+        await peer.Adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Past_maximumConnections_an_OPEN_takes_the_place_of_the_oldest_half_open_connection_forgotten_with_a_RESET_to_its_inbox_and_is_refused_503_once_every_place_holds_an_open_connection()
+    {
+        var broker = new MemoryBroker();
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], MaximumConnections = 2 });
+        var peer = await RawPeer.Of((broker, "peer"));
+        var told = new ConcurrentQueue<string>();
+
+        server.Connection += (_) =>
+        {
+            told.Enqueue("connection");
+        };
+        server.Close += (_, _) =>
+        {
+            told.Enqueue("close");
+        };
+        server.Error += (reason, _) =>
+        {
+            told.Enqueue(reason.Message);
+        };
+        server.Refusal += (refusal) =>
+        {
+            told.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{refusal.Status} {refusal.Reason} {refusal.Address}"));
+        };
+        await server.Start();
+
+        // * two half-open, the second's third leg come
+        var (first, second, third, fourth) = (HalfOf(1), HalfOf(2), HalfOf(3), HalfOf(4));
+        var firstAccept = await peer.OpenedAt(first);
+        var secondAccept = await peer.OpenedAt(second);
+
+        await peer.Leg(second, (secondAccept.Acceptor, 2));
+        await peer.Until(3);
+
+        // * every place held: the third takes the first's, a RESET of its pair before its ACCEPT
+        var thirdAccept = await peer.OpenedAt(third, 2);
+
+        Assert.Equal([BrokerParcelKinds.Reset, BrokerParcelKinds.Accept], KindsOf(peer.Heard).Skip(3));
+        Assert.Equal((first, firstAccept.Acceptor), (peer.Heard.ElementAt(3).Opener, peer.Heard.ElementAt(3).Acceptor));
+        Assert.Equal((1L, 1L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
+
+        // ! forgotten: the first's late PING draws nothing, so the second's PONG comes next
+        await peer.Leg(first, (firstAccept.Acceptor, 2));
+        await peer.Leg(second, (secondAccept.Acceptor, 3));
+        await peer.Until(6);
+
+        var pong = peer.Heard.ElementAt(5);
+
+        Assert.Equal((BrokerParcelKinds.Pong, secondAccept.Acceptor, (ulong?)3), (pong.Kind, pong.Acceptor, pong.Answers));
+
+        // * every place open: the fourth refused 503, told
+        await peer.Leg(third, (thirdAccept.Acceptor, 2));
+        await peer.Open(fourth);
+        await peer.Until(8);
+
+        Assert.Equal([BrokerParcelKinds.Pong, BrokerParcelKinds.Refuse], KindsOf(peer.Heard).Skip(6));
+        Assert.Equal(503, peer.Heard.ElementAt(7).Status);
+        Assert.Equal(["connection", "connection", "503 busy peer"], told);
+        Assert.Equal((2L, 0L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
+        await peer.Adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Past_maximumConnectionsPerAddress_an_OPEN_takes_the_place_of_its_id_s_oldest_half_open_connection_never_another_id_s()
+    {
+        var broker = new MemoryBroker();
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+
+        // * every place held as well at its id's bound: the place its id's bound takes leaves the other
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], MaximumConnections = 3, MaximumConnectionsPerAddress = 2 });
+        var peer = await RawPeer.Of((broker, "peer"));
+        var other = await RawPeer.Of((broker, "other"));
+        var told = new ConcurrentQueue<string>();
+
+        server.Close += (_, _) =>
+        {
+            told.Enqueue("close");
+        };
+        server.Error += (reason, _) =>
+        {
+            told.Enqueue(reason.Message);
+        };
+        server.Refusal += (refusal) =>
+        {
+            told.Enqueue(refusal.Status.ToString(CultureInfo.InvariantCulture));
+        };
+        await server.Start();
+
+        // * the oldest half-open connection is another id's
+        var (own, first, second, third) = (HalfOf(1), HalfOf(2), HalfOf(3), HalfOf(4));
+        var ownAccept = await other.OpenedAt(own);
+        var firstAccept = await peer.OpenedAt(first);
+        var secondAccept = await peer.OpenedAt(second);
+
+        // * its id's two places held: the third takes its first's, never the other id's
+        await peer.OpenedAt(third, 2);
+
+        Assert.Equal([BrokerParcelKinds.Accept, BrokerParcelKinds.Accept, BrokerParcelKinds.Reset, BrokerParcelKinds.Accept], KindsOf(peer.Heard));
+        Assert.Equal((first, firstAccept.Acceptor), (peer.Heard.ElementAt(2).Opener, peer.Heard.ElementAt(2).Acceptor));
+
+        // ! its first forgotten: its late PING draws nothing, so its second's PONG comes next; the
+        // other id's connection answers its own
+        await peer.Leg(first, (firstAccept.Acceptor, 2));
+        await peer.Leg(second, (secondAccept.Acceptor, 2));
+        await other.Leg(own, (ownAccept.Acceptor, 2));
+        await peer.Until(5);
+        await other.Until(2);
+
+        var pong = peer.Heard.ElementAt(4);
+
+        Assert.Equal((BrokerParcelKinds.Pong, secondAccept.Acceptor), (pong.Kind, pong.Acceptor));
+        Assert.Equal([BrokerParcelKinds.Accept, BrokerParcelKinds.Pong], KindsOf(other.Heard));
+        Assert.Empty(told);
+        Assert.Equal((2L, 1L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
+        await peer.Adapter.Stop();
+        await other.Adapter.Stop();
+    }
+
+    [Fact]
+    public async Task In_a_group_lets_its_name_go_once_it_holds_maximumConnections_open_connections_never_counting_a_half_open_one()
+    {
+        var broker = new MemoryBroker();
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], IsInGroup = true, MaximumConnections = 1 });
+        var peer = await RawPeer.Of((broker, "peer"));
+
+        await server.Start();
+
+        // * a half-open connection lets nothing go: the next OPEN reaches its server, takes its place
+        var (first, second, third) = (HalfOf(1), HalfOf(2), HalfOf(3));
+
+        await peer.OpenedAt(first);
+        Assert.Equal(1L, server.Gauges().Counts["names"]);
+
+        var secondAccept = await peer.OpenedAt(second, 1);
+
+        Assert.Equal([BrokerParcelKinds.Accept, BrokerParcelKinds.Reset, BrokerParcelKinds.Accept], KindsOf(peer.Heard));
+
+        // * its third leg fills it: its name let go, so an OPEN after it finds no subscriber
+        await peer.Leg(second, (secondAccept.Acceptor, 2));
+        await BrokerPair.Until(
+            () =>
+            {
+                return server.Gauges().Counts["names"] == 0;
+            },
+            "its name let go");
+
+        Assert.Equal(BrokerPublished.NoSubscriber, await peer.Open(third));
+        Assert.Equal((1L, 0L, 0L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"], server.Gauges().Counts["names"]));
+        await peer.Adapter.Stop();
     }
 
     [Fact]
@@ -1029,5 +1193,105 @@ public sealed class BrokerTransportServerTests
         });
 
         Assert.True(served.NamesProcedures());
+    }
+
+    // an opener's half, its last byte `index`
+    private static ulong HalfOf(int index)
+    {
+        return 0xB0_00_00_00_00_00_00_00UL + (uint)index;
+    }
+
+    // the kinds of the parcels read, in their order
+    private static byte[] KindsOf(IEnumerable<BrokerParcel> parcels)
+    {
+        return [.. parcels.Select((parcel) =>
+        {
+            return parcel.Kind;
+        })];
+    }
+
+    // a peer of the test's own over a broker, its inbox subscribed: the parcels it reads, in their
+    // order; an OPEN of its half to the name interop; the ACCEPT that answers one; and a PING naming
+    // both halves, its third leg or a later one
+    private sealed class RawPeer
+    {
+        private readonly string _id;
+
+        private RawPeer((MemoryBrokerAdapter Adapter, string Id) peer)
+        {
+            Adapter = peer.Adapter;
+            _id = peer.Id;
+        }
+
+        public MemoryBrokerAdapter Adapter { get; }
+
+        public ConcurrentQueue<BrokerParcel> Heard { get; } = new();
+
+        public static async Task<RawPeer> Of((MemoryBroker Broker, string Id) peer)
+        {
+            var raw = new RawPeer((peer.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = peer.Id }), peer.Id));
+
+            raw.Adapter.Message += (message) =>
+            {
+                if (BrokerParcels.Read(message.Payload).Parcel is { } parcel)
+                {
+                    raw.Heard.Enqueue(parcel);
+                }
+
+                message.Settle();
+            };
+            await raw.Adapter.Start();
+            await raw.Adapter.Subscribe(["bead", "i", peer.Id]);
+
+            return raw;
+        }
+
+        public Task<BrokerPublished> Open(ulong opener)
+        {
+            return Adapter.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "s", "interop"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = opener, Sequence = 1, Id = _id, Incarnation = 0, Bound = 65_536 }),
+            });
+        }
+
+        // the ACCEPT that answers an OPEN of `opener`, read after `after` parcels of its own
+        public async Task<BrokerParcel> OpenedAt(ulong opener, int after = 0)
+        {
+            bool IsAcceptOf(BrokerParcel parcel)
+            {
+                return parcel.Kind == BrokerParcelKinds.Accept && parcel.Opener == opener;
+            }
+
+            await Open(opener);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return Heard.Skip(after).Any(IsAcceptOf);
+                },
+                "its ACCEPT");
+
+            return Heard.First(IsAcceptOf);
+        }
+
+        public Task<BrokerPublished> Leg(ulong opener, (ulong Acceptor, ulong Sequence) leg)
+        {
+            return Adapter.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "i", "server"],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Ping, Opener = opener, Acceptor = leg.Acceptor, Sequence = leg.Sequence }),
+            });
+        }
+
+        // until it read `count` parcels
+        public Task Until(int count)
+        {
+            return BrokerPair.Until(
+                () =>
+                {
+                    return Heard.Count == count;
+                },
+                string.Create(CultureInfo.InvariantCulture, $"{count} parcels read"));
+        }
     }
 }

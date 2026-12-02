@@ -118,9 +118,14 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     private CancellationTokenSource? _connecting;
     // the open connection; one this side let go of is none, and its end tells nothing
     private BrokerConnection? _connection;
+    // the connection its connect returned open last, held or let go, whose refusals it tells
+    private BrokerConnection? _lastOpened;
     // what came on it before its connect returned, told once it has, in order; touched in its
     // participant's turn alone
     private List<TransportMessage>? _early;
+    // what ended its connection while its connect was under way, the connect's failure built
+    // already; touched in its participant's turn alone
+    private ConnectException? _endedAsItOpened;
     private Action? _reconnect;
     // * paused whole by its router, a pause outlasting its connection: its participant holds what
     // comes on the connection, never its link (spec 15.12, 15.23)
@@ -151,8 +156,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     /// <summary>
     /// What it ends its connection for of its own — a gap, a bound, a parcel that does not read, a
-    /// credential its server's DATA carried — a message to its participant that is no parcel, and
-    /// what a listener of its events threw (spec 15.1).
+    /// credential its server's DATA carried — and a parcel its broker refused, of its connections the
+    /// one its connect returned open last, held or let go; a message to its participant that is no
+    /// parcel, and what a listener of its events threw (spec 15.1, 15.21).
     /// </summary>
     public event Action<Exception>? Error;
 
@@ -251,8 +257,10 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// <see cref="OperationCanceledException"/>, nothing changed, when its token is cancelled
     /// already. Then it throws a <see cref="ConnectException"/> naming the REFUSE it read, its
     /// status and its reason, or <c>no-subscriber</c> when its broker says nothing serves the name,
-    /// or a dispose that gave up on it, or, at once, its participant's stop before it settled,
-    /// stopped as it connected, whether it awaits its answer or its participant's link; a
+    /// or its broker's refusal of its OPEN, its cause, or what ended its connection as it opened, in
+    /// its own words, its cause where it is a refusal or a loss of its own (spec 15.21), or a dispose
+    /// that gave up on it, or, at once, its participant's stop before it settled, stopped as it
+    /// connected, whether it awaits its answer or its participant's link; a
     /// <see cref="TimeoutException"/> past its timeout; an <see cref="OperationCanceledException"/>
     /// once its token is cancelled; each ending Closed.
     /// </summary>
@@ -589,6 +597,14 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     void IBrokerConnectionOwner.Delivered(BrokerConnection connection, TransportMessage message)
     {
+        lock (_gate)
+        {
+            if (_connection != connection)
+            {
+                return;
+            }
+        }
+
         if (_early is { } early)
         {
             early.Add(message);
@@ -596,32 +612,44 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             return;
         }
 
-        lock (_gate)
-        {
-            if (_connection != connection)
-            {
-                return;
-            }
-        }
-
         _listeners.Tell(Message, message);
     }
 
-    void IBrokerConnectionOwner.Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end)
+    bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
+    {
+        // * told of the connection its connect returned open last, held or let go; one whose connect
+        // never opened is reported nowhere (spec 15.15, 15.21)
+        lock (_gate)
+        {
+            if (_lastOpened != connection)
+            {
+                return false;
+            }
+        }
+
+        ListenerGuard.TellError(Error, reason);
+
+        return true;
+    }
+
+    bool IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
     {
         lock (_gate)
         {
             if (_connection != connection)
             {
-                return;
+                return false;
             }
 
             _connection = null;
 
-            // * one its connect has not returned yet tells nothing: the connect fails instead
+            // * one its connect has not returned yet tells nothing: the connect fails instead, with
+            // what ended it as it is, or in the words of what it is reported for, its cause
             if (_readyState != ReadyState.Open)
             {
-                return;
+                _endedAsItOpened = end.Why ?? (end.Reported is { } failed ? new ConnectException(failed.Message, failed) : null);
+
+                return false;
             }
 
             _readyState = ReadyState.Closed;
@@ -635,6 +663,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
 
         _listeners.Tell(Close, (end.IsClean, false));
+
+        return end.Reported is not null;
     }
 
     // what is left of a connect's time since its start, a millisecond at least; none without end
@@ -744,6 +774,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             {
                 var connection = await Opening((options, started, record), linked.Token);
                 var isOpen = false;
+                ConnectException? endedAsItOpened = null;
 
                 // ! settled in a turn of its participant's, after every parcel taken before it: a
                 // CLOSE that came with its ACCEPT is the connection's end as it opened, on every
@@ -752,13 +783,31 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 {
                     lock (_gate)
                     {
-                        if (_connecting == connecting && connection.State == BrokerConnectionState.Open)
+                        // ! its participant's stop under way: no connection opens, stopped as it connected
+                        if (_connecting == connecting && connection.State == BrokerConnectionState.Open && !record.IsMarked)
                         {
                             _connecting = null;
                             _connection = connection;
+                            _lastOpened = connection;
                             _readyState = ReadyState.Open;
                             isOpen = true;
                         }
+                        else if (_connection == connection)
+                        {
+                            // ! one that does not open is none of its own from this turn: what comes
+                            // on it is told nowhere
+                            _connection = null;
+                        }
+                    }
+
+                    endedAsItOpened = _endedAsItOpened;
+                    _endedAsItOpened = null;
+
+                    if (!isOpen)
+                    {
+                        _early = null;
+
+                        return Task.CompletedTask;
                     }
 
                     // * after what came before its connect returned, in order, then each as it comes
@@ -783,9 +832,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                     return;
                 }
 
+                if (record.IsMarked)
+                {
+                    throw _participant.StoppedAsItConnected();
+                }
+
+                // * what ended it as it opened names the connect's failure: a refusal or a loss of its
+                // own, its cause; its link's loss or its takeover as a connect awaiting its answer; or
+                // its server's close (spec 15.21)
                 if (connection.State != BrokerConnectionState.Open)
                 {
-                    throw new ConnectException("the server closed the connection as it opened");
+                    throw endedAsItOpened ?? new ConnectException("the server closed the connection as it opened");
                 }
 
                 _participant.Scheduler.Post(() =>
@@ -798,8 +855,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             catch (Exception reason) when (record.IsMarked && reason is not ConnectException)
             {
                 // * its participant's stop before it settled, whatever it awaited: stopped as it
-                // connected, at once (spec 15.21)
-                throw _participant.StoppedAsItConnected(reason);
+                // connected, at once, in its words alone, whichever of its signals came first (spec 15.21)
+                throw _participant.StoppedAsItConnected();
             }
             catch (OperationCanceledException reason) when (connecting.IsCancellationRequested)
             {
@@ -819,6 +876,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                     _connecting = null;
                 }
 
+                // * what its ACCEPT drew is no connection of its own: let go of in its participant's turn
+                _connection = null;
+
                 if (!isAttempt)
                 {
                     _readyState = ReadyState.Closed;
@@ -835,7 +895,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     // its OPEN, once its link is up, to the server's name, living in its broker the connect's time
     // left, none when it is without end (spec 15.18); its connection once the first ACCEPT naming its
-    // half came, failed as its link goes down before its answer
+    // half came, failed as its link goes down before its answer; settled by the first of its answer
+    // and its OPEN's word
     private async Task<BrokerConnection> Opening((BrokerTransportClientConnectOptions Options, long Started, BrokerStopRecord Record) connect, CancellationToken cancellationToken)
     {
         var (options, started, record) = connect;
@@ -843,7 +904,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         await _participant.WhenLinked(record, cancellationToken);
 
         BrokerPendingConnect? pending = null;
+        BrokerParcel? open = null;
         Task<BrokerPublished>? published = null;
+        var epoch = 0L;
 
         await _participant.Scheduler.Run(() =>
         {
@@ -861,7 +924,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 Accept = Accepted,
             };
             _participant.Await(pending);
-            var parcel = new BrokerParcel
+            open = new BrokerParcel
             {
                 Kind = BrokerParcelKinds.Open,
                 Flags = _participant.Adapter.IsSecure ? BrokerParcelFlags.Secure : (byte)0,
@@ -871,35 +934,99 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 Incarnation = _participant.Incarnation,
                 Bound = _participant.ReceiveBound,
             };
+
+            // * the link it goes on, which its word is judged against
+            epoch = _participant.LinkEpoch;
             published = _participant.Publish(new BrokerPublication
             {
                 Topic = _participant.NameOf(options.Server),
                 ExpiresAfter = LeftOf((options.Timeout, started)),
-                Payload = BrokerParcels.Write(parcel),
-            }, parcel);
+                Payload = BrokerParcels.Write(open),
+            }, open);
+
+            // ! its word observed on every exit: one that fails once its answer settled the connect
+            // is a late failure, dropped
+            _ = published.ContinueWith(
+                static (done) =>
+                {
+                    _ = done.Exception;
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
 
             return Task.CompletedTask;
         });
 
         try
         {
-            // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
-            if (await published!.WaitAsync(cancellationToken) == BrokerPublished.NoSubscriber)
+            // * the first of its answer and its OPEN's word, an answer already come first
+            if (await Task.WhenAny(pending!.Settled, published!).WaitAsync(cancellationToken) == published)
             {
-                throw BrokerRefusedException.ConnectOf(new BrokerRefusal { Reason = BrokerRefusal.NoSubscriber });
+                if (published.IsCompletedSuccessfully)
+                {
+                    // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
+                    if (await published == BrokerPublished.NoSubscriber)
+                    {
+                        throw BrokerRefusedException.ConnectOf(new BrokerRefusal { Reason = BrokerRefusal.NoSubscriber });
+                    }
+                }
+                else if (await Judged() is { } failed)
+                {
+                    throw failed;
+                }
             }
 
-            return await pending!.Settled.WaitAsync(cancellationToken);
+            return await pending.Settled.WaitAsync(cancellationToken);
         }
         catch
         {
-            // ! given up: its late ACCEPT is reset, its parcels no router's (spec 15.18)
+            // ! what the connect drew as it ended is let go: a later ACCEPT is reset, one taken is
+            // (spec 15.15, 15.18)
             _participant.Scheduler.Post(() =>
             {
                 _participant.GiveUp(pending!);
+
+                if (pending!.Settled.IsCompletedSuccessfully)
+                {
+                    pending.Settled.Result.Reset();
+                    _early = null;
+                    _endedAsItOpened = null;
+                }
             });
 
             throw;
+        }
+
+        // in its participant's turn, its OPEN's word failed before its answer: judged against the
+        // link it went on, its broker's refusal names it, its cause the adapter's; otherwise its
+        // participant's stop, or its link's loss, fails it as either fails a connect awaiting its
+        // answer; none where its answer was taken first, the word's failure a late one, dropped
+        async Task<ConnectException?> Judged()
+        {
+            ConnectException? failed = null;
+
+            await _participant.Scheduler.Run(() =>
+            {
+                if (pending.Settled.IsCompleted)
+                {
+                    return Task.CompletedTask;
+                }
+
+                if (_participant.RefusalOf(open!, (published, epoch)) is { } refused)
+                {
+                    // its adapter's error beneath its words, which RefusalOf always carries
+                    failed = new ConnectException(refused.Message, refused.InnerException!);
+                }
+                else
+                {
+                    failed = record.IsMarked ? _participant.StoppedAsItConnected() : new ConnectException($"the link of {_participant.Id} went down as it connected");
+                }
+
+                return Task.CompletedTask;
+            });
+
+            return failed;
         }
     }
 
@@ -923,6 +1050,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         });
 
         _early = [];
+        _endedAsItOpened = null;
         lock (_gate)
         {
             _connection = connection;

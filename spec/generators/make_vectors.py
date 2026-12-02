@@ -864,9 +864,6 @@ parcels = [
      parcel_of(REFUSE, 1, '01 AA  B2', acceptor=NO_HALF, layout=LAYOUT_TO_COME),
      fields_of(REFUSE, 1, acceptor=NO_HALF, layout=LAYOUT_TO_COME, status=426, layouts=[0xB2]), False),
     # what an OPEN's acceptor refuses 400 malformed (spec 15.18) reads, and no participant writes it
-    ('an OPEN whose id is no token, read for its acceptor to refuse', ['15.17', ROW[OPEN], '15.18'],
-     parcel_of(OPEN, 1, identity_of('a/b', bound=65_536), flags=SECURE, acceptor=NO_HALF),
-     fields_of(OPEN, 1, flags=SECURE, acceptor=NO_HALF, id='a/b', incarnation=INCARNATION, bound=65_536), False),
     ('an OPEN whose receive bound is under 1,024 bytes, read for its acceptor to refuse', ['15.17', ROW[OPEN], '15.18'],
      parcel_of(OPEN, 1, identity_of(PARTICIPANT, bound=1_023), flags=SECURE, acceptor=NO_HALF),
      fields_of(OPEN, 1, flags=SECURE, acceptor=NO_HALF, id=PARTICIPANT, incarnation=INCARNATION, bound=1_023), False),
@@ -875,7 +872,8 @@ parcels = [
 NO_PARCEL, DOES_NOT_READ = 'no-parcel', 'does-not-read'
 
 # what a side refuses of a message: no parcel, which it drops in silence and reports, or a parcel that
-# does not read, which closes its connection with 1002 (spec 15.17)
+# does not read, which closes its connection with 1002, but an OPEN, which names no connection and is
+# dropped and reported (spec 15.17)
 parcel_refusals = [
     ('no byte at all', ['15.17'], '', NO_PARCEL),
     ('27 bytes, one short of a prefix', ['15.17'], ' '.join(parcel_of(PING, 2).split()[:27]), NO_PARCEL),
@@ -913,6 +911,20 @@ parcel_refusals = [
      ' '.join(parcel_of(OPEN, 1, identity_of(PARTICIPANT, bound=65_536), acceptor=NO_HALF).split()[:-1]), DOES_NOT_READ),
     ('an OPEN with a byte past its receive bound', ['15.17', ROW[OPEN]],
      parcel_of(OPEN, 1, f'{identity_of(PARTICIPANT, bound=65_536)}  00', acceptor=NO_HALF), DOES_NOT_READ),
+    # an OPEN's id is judged as an ACCEPT's and a GONE's are, at its layout and at one to come, its
+    # length byte written by hand where a character is not one byte
+    ('an OPEN whose id is no token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of('a/b', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id is empty', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of('', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id is past the longest token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of(LONGEST_ID + 'a', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id holds a byte past ASCII', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, f'01 E9  {INCARNATION}  {hexadecimal((65_536).to_bytes(4, "big"))}', flags=SECURE,
+               acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN of a layout to come whose id is no token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, f'{identity_of("a/b", bound=65_536)}  01 02 03 04', flags=0x80, acceptor=NO_HALF,
+               layout=LAYOUT_TO_COME), DOES_NOT_READ),
     ('an ACCEPT whose id is no token', ['15.17', ROW[ACCEPT]], parcel_of(ACCEPT, 1, identity_of('a/b', bound=65_536)),
      DOES_NOT_READ),
     ('an ACCEPT whose id is empty', ['15.17', ROW[ACCEPT]], parcel_of(ACCEPT, 1, identity_of('', bound=65_536)),
@@ -1110,8 +1122,8 @@ document = {
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
         "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
         "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
-        "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose id is no token or whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
-        "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel of layout 0xB1 that does not read, which closes its connection with 1002, reported.",
+        "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
+        "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
         "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
         "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
         "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",

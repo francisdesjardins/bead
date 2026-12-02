@@ -36,7 +36,7 @@ const BROKER = {
   exchange: 'bead',
   maximumMessageSize: 4096,
   names: ['interop'],
-  users: ['peer', 'peer.1', 'server'],
+  users: ['peer', 'other', 'server'],
 };
 
 // a user's grants, its regular expressions as RabbitMQ reads them
@@ -67,7 +67,7 @@ describe('the broker the cases play against', () => {
     assert.equal(broker.maximumMessageSize, 4096);
     assert.equal(broker.exchange, 'bead');
     assert.ok(broker.names.includes('interop'));
-    assert.ok(['server', 'client', 'peer', 'peer.1'].every((user) => broker.users.includes(user)));
+    assert.ok(['server', 'client', 'peer'].every((user) => broker.users.includes(user)));
   });
 
   test('refuses a file that describes none', () => {
@@ -83,25 +83,33 @@ describe('the broker the cases play against', () => {
     const ids = new Set();
     const connects = new Set();
 
-    const walk = (value) => {
+    // * a case links as its peers and its twin, and its side under test as the id its parcels
+    // carry; an id a peer's OPEN claims is no link's, since a case may claim one nobody reads
+    const walk = (value, isExpected) => {
       if (Array.isArray(value)) {
-        value.forEach(walk);
+        value.forEach((each) => {
+          walk(each, isExpected);
+        });
       } else if (value !== null && typeof value === 'object') {
         for (const [key, each] of Object.entries(value)) {
-          if (key === 'id' && typeof each === 'string') {
+          if (key === 'id' && typeof each === 'string' && isExpected) {
             ids.add(each);
           } else if (key === 'connect' && typeof each === 'string') {
             connects.add(each);
           }
 
-          walk(each);
+          walk(each, isExpected || key === 'expect');
         }
       }
     };
 
     for (const each of DOCUMENT.cases) {
       if (each.transport === 'amqp') {
-        walk(each.steps);
+        for (const id of [...(each.peers ?? ['peer']), ...[each.options?.twin ?? []].flat()]) {
+          ids.add(id);
+        }
+
+        walk(each.steps, false);
       }
     }
 
@@ -161,22 +169,22 @@ describe('the broker the cases play against', () => {
 
 describe('spec 15.38’s permissions', () => {
   test('match each text given to the letter, anchored', () => {
-    assert.equal(exactly(['bead.i.peer.1']), '^bead\\.i\\.peer\\.1$');
+    assert.equal(exactly(['bead.s.a.b']), '^bead\\.s\\.a\\.b$');
     assert.equal(exactly(['bead', 'bead.i.a']), '^(bead|bead\\.i\\.a)$');
 
-    const pattern = new RegExp(exactly(['bead.i.peer']));
-    assert.ok(pattern.test('bead.i.peer'));
-    assert.ok(!pattern.test('bead.i.peer.1'));
-    assert.ok(!pattern.test('beadxixpeer'));
+    const pattern = new RegExp(exactly(['bead.s.a']));
+    assert.ok(pattern.test('bead.s.a'));
+    assert.ok(!pattern.test('bead.s.a.b'));
+    assert.ok(!pattern.test('beadxsxa'));
   });
 
   test('let a participant alone configure, bind and read its inbox, and every participant write any inbox', () => {
     const peer = grantOf('peer');
-    const other = grantOf('peer.1');
+    const other = grantOf('other');
 
     assert.ok(peer.may.configure.test('bead.i.peer'));
-    assert.ok(!peer.may.configure.test('bead.i.peer.1'));
-    assert.ok(other.may.configure.test('bead.i.peer.1'));
+    assert.ok(!peer.may.configure.test('bead.i.other'));
+    assert.ok(other.may.configure.test('bead.i.other'));
     assert.ok(peer.may.write.test('bead') && peer.may.write.test('bead.i.peer'));
     assert.ok(!peer.may.write.test('bead.i.server'));
     assert.ok(peer.may.read.test('bead.i.peer') && !peer.may.read.test('bead.i.server'));
@@ -185,11 +193,30 @@ describe('spec 15.38’s permissions', () => {
     for (const user of [...BROKER.users, ...Object.keys(INTEROP.servers), ...INTEROP.clients]) {
       const grant = grantOf(user);
 
-      for (const inbox of ['bead.i.peer', 'bead.i.peer.1', 'bead.i.server', 'bead.i.ts-server']) {
+      // * any token's inbox by one pattern, a user's or nobody's, up to the longest token
+      assert.equal(grant.topic.write.split('|')[0], '^bead[.]i[.][A-Za-z0-9_-]+$', user);
+
+      for (const inbox of [
+        'bead.i.peer',
+        'bead.i.server',
+        'bead.i.ts-server',
+        'bead.i.nobody',
+        `bead.i.${'A'.repeat(64)}`,
+      ]) {
         assert.ok(grant.may.topicWrite.test(inbox), `${user} writes ${inbox}`);
       }
 
-      assert.ok(!grant.may.topicWrite.test('bead.i.fixture'), user);
+      for (const topic of [
+        'bead.i.a.b',
+        'bead.i.',
+        'bead.i.a b',
+        'bead.i.a*',
+        'bead.i.é',
+        'bead.ixa',
+      ]) {
+        assert.ok(!grant.may.topicWrite.test(topic), `${user} writes no ${topic}`);
+      }
+
       assert.ok(!grant.may.configure.test('bead.s.interop'), user);
       assert.ok(!grant.may.configure.test('bead'), user);
     }

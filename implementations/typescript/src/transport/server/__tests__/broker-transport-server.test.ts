@@ -8,8 +8,15 @@ import { CredentialScheme, ProtocolCode } from '../../../router/shared/constants
 import { PAYLOAD_CODECS } from '../../../router/shared/payloads';
 import { createServiceManager } from '../../../router/shared/service-manager';
 import type { IProcedure, IProcedureAddress } from '../../../router/shared/types';
-import { encodeParcel, ParcelKind, readParcel, writeParcel } from '../../shared/broker-parcel';
-import { createBrokerParticipant } from '../../shared/broker-participant';
+import {
+  encodeParcel,
+  type IParcel,
+  PARCEL_LAYOUT,
+  ParcelKind,
+  readParcel,
+  writeParcel,
+} from '../../shared/broker-parcel';
+import { BROKER_PUBLISHED, createBrokerParticipant } from '../../shared/broker-participant';
 import { ProgrammerError } from '../../shared/errors';
 import { createMemoryBroker } from '../../shared/memory-broker';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
@@ -130,6 +137,90 @@ const holdingOf = (adapter: IBrokerAdapter) => {
   });
 
   return { answers, held };
+};
+
+/** The kinds of `parcels`, in their order. */
+const kindsOf = (parcels: readonly IParcel[]): number[] => {
+  return parcels.map(({ kind }) => {
+    return kind;
+  });
+};
+
+/** An opener's half, 8 bytes, its last `index`. */
+const halfOf = (index: number): Uint8Array => {
+  return Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, index);
+};
+
+/**
+ * A peer of the test's own over `broker`, its inbox subscribed: the parcels it reads, in their
+ * order; an OPEN of its half to the name `interop`; the ACCEPT that answers one; and a PING naming
+ * both halves, its third leg or a later one.
+ */
+const rawPeerOf = async (broker: ReturnType<typeof createMemoryBroker>, id: string) => {
+  const adapter = broker.adapter({ id });
+  const heard: IParcel[] = [];
+
+  adapter.on('message', ({ payload, settle }) => {
+    const read = readParcel(payload);
+
+    if ('parcel' in read) {
+      heard.push(read.parcel);
+    }
+    settle();
+  });
+  await adapter.start();
+  await adapter.subscribe(['bead', 'i', id]);
+
+  const open = (opener: Uint8Array): ReturnType<IBrokerAdapter['publish']> => {
+    return adapter.publish({
+      payload: writeParcel({
+        acceptor: new Uint8Array(8),
+        bound: 65_536,
+        id,
+        incarnation: new Uint8Array(16),
+        kind: ParcelKind.OPEN,
+        opener,
+        sequence: 1,
+      }),
+      topic: ['bead', 's', 'interop'],
+    });
+  };
+
+  return {
+    adapter,
+    heard,
+    open,
+    // the ACCEPT that answers an OPEN of `opener`, read after `after` parcels of its own
+    openedAt: async (opener: Uint8Array, options?: { after?: number }): Promise<IParcel> => {
+      const isAcceptOf = (parcel: IParcel): boolean => {
+        return parcel.kind === ParcelKind.ACCEPT && parcel.opener.join() === opener.join();
+      };
+
+      await open(opener);
+      await until(() => {
+        return heard.slice(options?.after ?? 0).some((parcel) => {
+          return isAcceptOf(parcel);
+        });
+      });
+
+      const accept = heard.find((parcel) => {
+        return isAcceptOf(parcel);
+      });
+
+      expect(accept, 'its ACCEPT').toBeDefined();
+
+      return accept as IParcel;
+    },
+    leg: async (
+      opener: Uint8Array,
+      { acceptor, sequence }: { acceptor: Uint8Array; sequence: number }
+    ): Promise<void> => {
+      await adapter.publish({
+        payload: writeParcel({ acceptor, kind: ParcelKind.PING, opener, sequence }),
+        topic: ['bead', 'i', 'server'],
+      });
+    },
+  };
 };
 
 // definition
@@ -410,60 +501,228 @@ test.describe('createBrokerTransportServer', () => {
     await Promise.all([participant.stop(), ada.stop()]);
   });
 
-  test('refuses 400 malformed an OPEN whose id is empty or no token, and tells it', async () => {
+  test('drops and reports an OPEN to its name whose id is no token, at its layout and at one to come, naming nothing of its id and answering nothing', async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
     const server = participant.transportServer({ names: ['interop'] });
-    const peer = broker.adapter({ id: 'peer' });
-    const heard: [string, number | undefined, number | undefined][] = [];
-    const refusals: [string | undefined, number, string][] = [];
+    const peer = await rawPeerOf(broker, 'peer');
+    const reported: [string, string][] = [];
+    const refusals: number[] = [];
+    const longest = 'A'.repeat(65);
 
-    server.on('refusal', ({ address, reason, status }) => {
-      refusals.push([address, status, reason]);
+    server.on('error', ({ message }, connectionHandle) => {
+      reported.push([message, connectionHandle]);
     });
-    peer.on('message', ({ payload, settle, topic }) => {
-      const read = readParcel(payload);
-
-      heard.push(
-        'parcel' in read
-          ? [topic.join('/'), read.parcel.kind, read.parcel.status]
-          : [topic.join('/'), undefined, undefined]
-      );
-      settle();
+    server.on('refusal', ({ status }) => {
+      refusals.push(status);
     });
-    await peer.start();
-    await peer.subscribe(['bead', 'i', '']);
-    await peer.subscribe(['bead', 'i', 'a.b']);
     await server.start();
 
-    // * each answered at the inbox it names, as its id
-    for (const id of ['', 'a.b']) {
-      await peer.publish({
+    // * each at its layout, then one of a layout to come: none names a connection
+    const opens = [
+      ...['', 'a.b', 'a/b', '+', '#', 'a b', longest, '\u00e9', '\u0000'].map((id, index) => {
+        return { id, index, layout: PARCEL_LAYOUT };
+      }),
+      { id: '+', index: 9, layout: PARCEL_LAYOUT + 1 },
+    ];
+
+    for (const { id, index, layout } of opens) {
+      await peer.adapter.publish({
         payload: encodeParcel({
           acceptor: new Uint8Array(8),
           bound: 65_536,
           id,
           incarnation: new Uint8Array(16),
           kind: ParcelKind.OPEN,
-          opener: Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 1),
+          layout,
+          opener: halfOf(index + 1),
           sequence: 1,
         }),
         topic: ['bead', 's', 'interop'],
       });
     }
 
-    await turn();
+    // * then an OPEN of the same peer: its ACCEPT is the first parcel it reads, and a REFUSE tried
+    // for an id that is no token would have been refused and reported before it
+    await peer.open(halfOf(11));
+    await until(() => {
+      return peer.heard.length > 0;
+    });
 
-    expect(refusals).toEqual([
-      ['', 400, 'malformed'],
-      ['a.b', 400, 'malformed'],
-    ]);
-    expect(heard).toEqual([
-      ['bead/i/', ParcelKind.REFUSE, 400],
-      ['bead/i/a.b', ParcelKind.REFUSE, 400],
-    ]);
+    expect(kindsOf(peer.heard)).toEqual([ParcelKind.ACCEPT]);
+    expect(reported).toEqual(
+      opens.map(() => {
+        return ['an OPEN to the name interop does not read, dropped: an id that is no token', ''];
+      })
+    );
+    expect(refusals).toEqual([]);
+    expect(server.gauges().counts).toMatchObject({ connections: 0, halfOpen: 1 });
 
-    await participant.stop();
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
+  });
+
+  test('past maximumConnections, an OPEN takes the place of the oldest half-open connection, forgotten with a RESET to its inbox, and is refused 503 once every place holds an open connection', async () => {
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+    const server = participant.transportServer({ maximumConnections: 2, names: ['interop'] });
+    const peer = await rawPeerOf(broker, 'peer');
+    const told: string[] = [];
+
+    server.on('connection', () => {
+      told.push('connection');
+    });
+    server.on('close', () => {
+      told.push('close');
+    });
+    server.on('error', ({ message }) => {
+      told.push(message);
+    });
+    server.on('refusal', ({ address, reason, status }) => {
+      told.push(`${String(status)} ${reason} ${address ?? ''}`);
+    });
+    await server.start();
+
+    // * two half-open, the second's third leg come
+    const first = halfOf(1);
+    const second = halfOf(2);
+    const third = halfOf(3);
+    const fourth = halfOf(4);
+    const firstAccept = await peer.openedAt(first);
+    const secondAccept = await peer.openedAt(second);
+
+    await peer.leg(second, { acceptor: secondAccept.acceptor, sequence: 2 });
+    await until(() => {
+      return peer.heard.length === 3;
+    });
+
+    // * every place held: the third takes the first's, a RESET of its pair before its ACCEPT
+    const thirdAccept = await peer.openedAt(third, { after: 2 });
+
+    expect(kindsOf(peer.heard.slice(3))).toEqual([ParcelKind.RESET, ParcelKind.ACCEPT]);
+    expect(peer.heard[3]).toMatchObject({ acceptor: firstAccept.acceptor, opener: first });
+    expect(server.gauges().counts).toMatchObject({ connections: 1, halfOpen: 1 });
+
+    // ! forgotten: the first's late PING draws nothing, so the second's PONG comes next
+    await peer.leg(first, { acceptor: firstAccept.acceptor, sequence: 2 });
+    await peer.leg(second, { acceptor: secondAccept.acceptor, sequence: 3 });
+    await until(() => {
+      return peer.heard.length === 6;
+    });
+    expect(peer.heard[5]).toMatchObject({
+      acceptor: secondAccept.acceptor,
+      answers: 3,
+      kind: ParcelKind.PONG,
+    });
+
+    // * every place open: the fourth refused 503, told
+    await peer.leg(third, { acceptor: thirdAccept.acceptor, sequence: 2 });
+    await peer.open(fourth);
+    await until(() => {
+      return peer.heard.length === 8;
+    });
+
+    expect(kindsOf(peer.heard.slice(6))).toEqual([ParcelKind.PONG, ParcelKind.REFUSE]);
+    expect(peer.heard[7]?.status).toBe(503);
+    expect(told).toEqual(['connection', 'connection', '503 busy peer']);
+    expect(server.gauges().counts).toMatchObject({ connections: 2, halfOpen: 0 });
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
+  });
+
+  test('past maximumConnectionsPerAddress, an OPEN takes the place of its id’s oldest half-open connection, never another id’s', async () => {
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+    // * every place held as well at its id's bound: the place its id's bound takes leaves the other
+    const server = participant.transportServer({
+      maximumConnections: 3,
+      maximumConnectionsPerAddress: 2,
+      names: ['interop'],
+    });
+    const peer = await rawPeerOf(broker, 'peer');
+    const other = await rawPeerOf(broker, 'other');
+    const told: string[] = [];
+
+    server.on('close', () => {
+      told.push('close');
+    });
+    server.on('error', ({ message }) => {
+      told.push(message);
+    });
+    server.on('refusal', ({ status }) => {
+      told.push(String(status));
+    });
+    await server.start();
+
+    // * the oldest half-open connection is another id's
+    const own = halfOf(1);
+    const first = halfOf(2);
+    const second = halfOf(3);
+    const third = halfOf(4);
+    const ownAccept = await other.openedAt(own);
+    const firstAccept = await peer.openedAt(first);
+    const secondAccept = await peer.openedAt(second);
+
+    // * its id's two places held: the third takes its first's, never the other id's
+    await peer.openedAt(third, { after: 2 });
+    expect(kindsOf(peer.heard)).toEqual([
+      ParcelKind.ACCEPT,
+      ParcelKind.ACCEPT,
+      ParcelKind.RESET,
+      ParcelKind.ACCEPT,
+    ]);
+    expect(peer.heard[2]).toMatchObject({ acceptor: firstAccept.acceptor, opener: first });
+
+    // ! its first forgotten: its late PING draws nothing, so its second's PONG comes next; the
+    // other id's connection answers its own
+    await peer.leg(first, { acceptor: firstAccept.acceptor, sequence: 2 });
+    await peer.leg(second, { acceptor: secondAccept.acceptor, sequence: 2 });
+    await other.leg(own, { acceptor: ownAccept.acceptor, sequence: 2 });
+    await until(() => {
+      return peer.heard.length === 5 && other.heard.length === 2;
+    });
+
+    expect(peer.heard[4]).toMatchObject({ acceptor: secondAccept.acceptor, kind: ParcelKind.PONG });
+    expect(kindsOf(other.heard)).toEqual([ParcelKind.ACCEPT, ParcelKind.PONG]);
+    expect(told).toEqual([]);
+    expect(server.gauges().counts).toMatchObject({ connections: 2, halfOpen: 1 });
+
+    await Promise.all([participant.stop(), peer.adapter.stop(), other.adapter.stop()]);
+  });
+
+  test('in a group, lets its name go once it holds maximumConnections open connections, never counting a half-open one', async () => {
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
+    const server = participant.transportServer({
+      group: true,
+      maximumConnections: 1,
+      names: ['interop'],
+    });
+    const peer = await rawPeerOf(broker, 'peer');
+
+    await server.start();
+
+    // * a half-open connection lets nothing go: the next OPEN reaches its server, takes its place
+    const first = halfOf(1);
+    const second = halfOf(2);
+    const third = halfOf(3);
+
+    await peer.openedAt(first);
+    expect(server.gauges().counts['names']).toBe(1);
+
+    const secondAccept = await peer.openedAt(second, { after: 1 });
+
+    expect(kindsOf(peer.heard)).toEqual([ParcelKind.ACCEPT, ParcelKind.RESET, ParcelKind.ACCEPT]);
+
+    // * its third leg fills it: its name let go, so an OPEN after it finds no subscriber
+    await peer.leg(second, { acceptor: secondAccept.acceptor, sequence: 2 });
+    await until(() => {
+      return server.gauges().counts['names'] === 0;
+    });
+
+    expect(await peer.open(third)).toBe(BROKER_PUBLISHED.NO_SUBSCRIBER);
+    expect(server.gauges().counts).toMatchObject({ connections: 1, halfOpen: 0, names: 0 });
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
 
   test('reports a half-open connection it lost of its own by its opener’s id, with no handle, telling no connection', async () => {

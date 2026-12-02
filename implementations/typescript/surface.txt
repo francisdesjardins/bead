@@ -3878,8 +3878,8 @@ src/transport/shared/broker-participant.ts IBrokerConnectionOwner
     readonly opened?: (() => void) | undefined
     readonly connectionHandle?: (() => string | undefined) | undefined
     envelope(message: {credential?: string | undefined; data: Uint8Array}): void
-    end(wasClean: boolean): void
-    report(error: Error): void
+    end(wasClean: boolean, why?: ConnectError): void
+    report(error: Error): boolean
     subject(): string
 src/transport/shared/broker-participant.ts IBrokerParticipant
   interface IBrokerParticipant
@@ -3933,6 +3933,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
     refuse(open: IParcel, status: number): void
     report(error: Error): void
+    reset(connection: IBrokerConnection): void
     reserve(names: readonly string[]): void
     serve(name: string, serving: IBrokerServing): void
     want(name: string, {group, isWanted}: {group?: string | undefined; isWanted: boolean}): Promise<void>

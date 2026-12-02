@@ -994,9 +994,6 @@ test("the broker scripts grant what the tools' brokers grant", async () => {
   const formOf = (pattern: string, user: string): string => {
     return pattern
       .replaceAll('$', '\\$')
-      .replace(/bead\\\.i\\\.[\w-]+(?:\|bead\\\.i\\\.[\w-]+)+/u, () => {
-        return '$inboxes';
-      })
       .replace(/bead\\\.s\\\.[\w-]+(?:\|bead\\\.s\\\.[\w-]+)*/u, () => {
         return '$queues';
       })
@@ -1028,6 +1025,59 @@ test("the broker scripts grant what the tools' brokers grant", async () => {
         formOf(pattern ?? 'none', user)
       );
     }
+  }
+
+  // * any token's inbox by one pattern, never a list of users: a write the grant refuses ends the
+  // session that sent it (spec 15.38)
+  expect(
+    [...RABBITMQ_START.matchAll(/\\"exchange\\": \\"bead\\", \\"write\\": \\"(.+?)\\"/gu)].map(
+      (match) => {
+        return match[1];
+      }
+    )
+  ).toEqual(['^bead[.]i[.][A-Za-z0-9_-]+\\$', '^bead[.]i[.][A-Za-z0-9_-]+\\$|^($queues)\\$']);
+  expect(RABBITMQ_START).not.toContain('inboxes');
+});
+
+test('the broker scripts stop the container with exit 2 on a user or a name that is no token or is longer than 64 characters', async () => {
+  const { MOSQUITTO_START, RABBITMQ_START } = await import('../broker.ts');
+
+  for (const [script, text] of [
+    ['mosquitto-start.sh', MOSQUITTO_START],
+    ['rabbitmq-start.sh', RABBITMQ_START],
+  ] as const) {
+    const body = /\ntoken\(\) \{\n([\s\S]*?)\n\}\n/u.exec(text)?.[1] ?? '';
+
+    expect(body, script).toContain(
+      `) echo "${script}: '$1' is no token (spec 15.16)" >&2; exit 2 ;;`
+    );
+    // ! a bare test exits 1 in silence under set -eu: the length is refused by its own message
+    expect(body.split('\n').at(-1), script).toBe(
+      `  [ \${#1} -le 64 ] || { echo "${script}: '$1' is longer than 64 characters (spec 15.16)" >&2; exit 2; }`
+    );
+
+    // * run under sh as the script runs it: the longest token kept, one more character refused
+    const tokenOf = (argument: string) => {
+      return spawnSync(
+        'sh',
+        ['-c', `set -eu\ntoken() {\n${body}\n}\ntoken "$1"\necho kept`, 'sh', argument],
+        { encoding: 'utf8' }
+      );
+    };
+    const longest = 'A'.repeat(64);
+
+    test.skip(tokenOf(longest).error !== undefined, 'no sh on the path');
+    expect(tokenOf(longest), script).toMatchObject({ status: 0, stdout: 'kept\n', stderr: '' });
+    expect(tokenOf(`${longest}A`), script).toMatchObject({
+      status: 2,
+      stdout: '',
+      stderr: `${script}: '${longest}A' is longer than 64 characters (spec 15.16)\n`,
+    });
+    expect(tokenOf('a.b'), script).toMatchObject({
+      status: 2,
+      stdout: '',
+      stderr: `${script}: 'a.b' is no token (spec 15.16)\n`,
+    });
   }
 });
 
