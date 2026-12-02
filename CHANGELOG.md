@@ -192,6 +192,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
+  equivalent forms on a second init.
+
 - The MQTT and AMQP broker tools remove their containers' anonymous Docker volumes at stop and
   when a published port cannot be read.
 - A C# HTTP server sends a request's head once it waited 40 ms unanswered, even when the answer

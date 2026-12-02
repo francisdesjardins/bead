@@ -473,6 +473,40 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
 
 // ── The contract ──────────────────────────────────────────────────────────────
 
+test('normalizes a contract path before writing it and comparing a second init', async () => {
+  const folder = helloService('normalized');
+  const flags = {
+    language: ['typescript'],
+    server: ['websocket'],
+    contract: 'contract/',
+  };
+
+  await initProject('hello', { folder, version: beadcVersion(), flags });
+  expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toContain(
+    'contract: { path: contract, version: 1.0.0 }'
+  );
+
+  const before = filesOf(folder);
+
+  for (const contract of [
+    'contract/',
+    './contract',
+    join(folder, 'contract'),
+    ...(WINDOWS ? ['contract\\'] : []),
+  ]) {
+    expect(
+      (
+        await initProject('hello', {
+          folder,
+          version: beadcVersion(),
+          flags: { ...flags, contract },
+        })
+      ).nothing
+    ).toBe(true);
+    expect(filesOf(folder)).toEqual(before);
+  }
+});
+
 test('refuses a contract whose version differs from the one beadc.yaml names', () => {
   const folder = helloService('service');
 
