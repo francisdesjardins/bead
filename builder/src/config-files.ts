@@ -7,7 +7,7 @@
 
 // dependencies
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import nodePath from 'node:path';
 
 import { CONFIG_FILE, type IConfig, isInside, parseConfig } from './config.ts';
@@ -20,7 +20,33 @@ const shownOf = (folder: string, path: string): string => {
   return nodePath.relative(folder, path).split(nodePath.sep).join('/') || '.';
 };
 
+// a path through the nearest ancestor on disk, including a project not created yet
+const realPathOf = (given: string): string => {
+  const target = nodePath.resolve(given);
+  let ancestor = target;
+
+  while (lstatSync(ancestor, { throwIfNoEntry: false }) === undefined) {
+    ancestor = nodePath.dirname(ancestor);
+  }
+
+  return nodePath.resolve(realpathSync(ancestor), nodePath.relative(ancestor, target));
+};
+
 // definition
+
+/** Holds an output's real path under the project's, including its nearest ancestor on disk. */
+export const checkOutputPath = (
+  folder: string,
+  details: { readonly target: string; readonly key: string }
+): void => {
+  const target = nodePath.resolve(details.target);
+
+  if (!isInside(realPathOf(folder), { target: realPathOf(target), path: nodePath })) {
+    throw new InputError(
+      `${details.key}: ${shownOf(folder, target)} resolves outside the folder that holds ${CONFIG_FILE}`
+    );
+  }
+};
 
 /** The `beadc.yaml` nearest `from`, upward, or none. */
 export const findConfig = (from: string): string | undefined => {

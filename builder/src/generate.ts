@@ -41,6 +41,7 @@ import nodePath, { dirname, join, relative, sep } from 'node:path';
 import type { IChecked } from './check.ts';
 import { OPTIONS_ROOT } from './compile.ts';
 import { CONFIG_FILE, type IConfig, isInside, type Output } from './config.ts';
+import { checkOutputPath } from './config-files.ts';
 import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagnostics.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
@@ -400,6 +401,19 @@ const writeWhole = (path: string, content: string): void => {
  * would write at one path, and for protoc's refusal.
  */
 export const planOf = (config: IConfig, checked: IChecked): IPlan => {
+  for (const [at, output] of (config.outputs ?? []).entries()) {
+    checkOutputPath(config.folder, { target: output.out, key: `outputs[${String(at)}].out` });
+  }
+
+  for (const [key, target] of [
+    ['blueprint', config.blueprint],
+    ['openapi.out', config.openapi?.out],
+  ] as const) {
+    if (target !== undefined) {
+      checkOutputPath(config.folder, { target, key });
+    }
+  }
+
   const { blueprint } = checked;
 
   if (blueprint === undefined) {
@@ -539,6 +553,10 @@ export const planOf = (config: IConfig, checked: IChecked): IPlan => {
     );
   }
 
+  for (const { path } of [...files, ...stale]) {
+    checkOutputPath(config.folder, { target: path, key: 'generate' });
+  }
+
   return { files, left, stale };
 };
 
@@ -588,6 +606,10 @@ export const differencesOf = (plan: IPlan): IFileDifference[] => {
  * from a Windows checkout gives as 0755.
  */
 export const writeEditorCopy = (folder: string): void => {
+  for (const file of BEADC_FILES) {
+    checkOutputPath(folder, { target: join(folder, EDITOR_COPY, file), key: EDITOR_COPY });
+  }
+
   for (const file of BEADC_FILES) {
     const copy = join(folder, ...EDITOR_COPY.split('/'), ...file.split('/'));
 
@@ -767,6 +789,19 @@ export const ungeneratedOf = (
  * `beadc.yaml`.
  */
 export const writePlan = (plan: IPlan, config: IConfig): void => {
+  for (const { path } of [...plan.files, ...plan.stale]) {
+    checkOutputPath(config.folder, { target: path, key: 'generate' });
+  }
+
+  if ('proto' in config.source) {
+    for (const file of BEADC_FILES) {
+      checkOutputPath(config.folder, {
+        target: join(config.folder, EDITOR_COPY, file),
+        key: EDITOR_COPY,
+      });
+    }
+  }
+
   for (const file of plan.files) {
     if (!existsSync(file.path) || readFileSync(file.path, 'utf8') !== file.content) {
       writeWhole(file.path, file.content);

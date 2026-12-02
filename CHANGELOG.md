@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `beadc generate` checks real output paths before writing, refusing a junction or symbolic link
+  that leads outside its project, including below an output folder.
 - A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
   check that reports missing options after a second init.
 - Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and

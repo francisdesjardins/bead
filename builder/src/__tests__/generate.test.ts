@@ -6,6 +6,8 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import nodePath, { dirname, join } from 'node:path';
@@ -93,6 +95,48 @@ const TWO_OUTPUTS = [
   '    importExtension: none',
   '',
 ].join('\n');
+
+test('refuses output junctions and nested links outside the project before writing any file', () => {
+  const folder = projectOf(TWO_OUTPUTS, { 'spec/interop-blueprint.json': INTEROP });
+  const outside = test.info().outputPath('outside');
+
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, 'held.txt'), 'held');
+  symlinkSync(outside, join(folder, 'b'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  expect(() => {
+    generate(folder);
+  }).toThrow(/outputs\[1\]\.out.*outside/u);
+  expect(existsSync(join(folder, 'a'))).toBe(false);
+  expect(existsSync(join(outside, 'interop_bead.ts'))).toBe(false);
+  expect(readFileSync(join(outside, 'held.txt'), 'utf8')).toBe('held');
+
+  unlinkSync(join(folder, 'b'));
+  mkdirSync(join(folder, 'b'), { recursive: true });
+  symlinkSync(
+    outside,
+    join(folder, 'b', 'nested'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+
+  const config = configOf(folder);
+  const plan = planOf(config, checkedOf(config));
+
+  expect(() => {
+    writePlan(
+      {
+        ...plan,
+        files: [
+          ...plan.files,
+          { path: join(folder, 'b', 'nested', 'new.ts'), content: '', source: '' },
+        ],
+      },
+      config
+    );
+  }).toThrow(/outside/u);
+  expect(existsSync(join(folder, 'a'))).toBe(false);
+  expect(existsSync(join(outside, 'new.ts'))).toBe(false);
+});
 
 test("--check names a difference, a file missing and, under clean, a stale _bead.ts by its header, and leaves another generator's file and a person's alone", () => {
   const folder = projectOf(`${TWO_OUTPUTS}clean: true\n`, {
