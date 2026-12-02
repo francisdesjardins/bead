@@ -192,6 +192,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust side provides `filter_envelope_debug` over an envelope listener, with the same filters
+  as `filter_debug` and the other sides' wrappers.
+
 - The whole-filter twins hold parentheses and separators as literal patterns, and a lone surrogate
   on the TypeScript and C# sides.
 
