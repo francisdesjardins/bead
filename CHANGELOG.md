@@ -257,9 +257,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A Rust broker client's connect is decided in its opening turn. A timeout or a cancel that comes
   once the connection opened fails nothing. Before, it could fail a connect that had opened, tell a
   close and report its RESET's refusal.
-- A broker client whose participant's stop began as its connect opened fails that connect, stopped
-  as it connected, with no cause, on every side. The C# and Rust sides could open the connection the
-  stop then closed, and the C# side's failure carried a cancellation as its cause most of the time.
+- A broker client whose participant's stop began as its connect linked or opened fails that
+  connect, stopped as it connected, with no cause, on every side. The C# and Rust sides could open
+  the connection the stop then closed, and the C# side's failure carried a cancellation as its
+  cause.
 - A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
   out. It awaited that word, then called the link's loss a refusal of its OPEN.
 - A broker participant traces a `report` only for what it or one of its transports tells on its

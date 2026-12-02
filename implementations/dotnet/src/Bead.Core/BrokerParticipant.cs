@@ -983,8 +983,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
         catch (Exception reason) when (captured.IsMarked)
         {
             // * its stop met as it linked, the stop's own refusal racing this check among it: a
-            // connect it overtook, what its link failed with inside
-            throw StoppedAsItConnected(reason);
+            // connect it overtook, what its link failed with inside, but none for the stop's own
+            // cancellation, as on the other sides
+            throw StoppedAsItConnected(reason is OperationCanceledException ? null : reason);
         }
         catch (Exception reason) when (reason is (InvalidOperationException and not ObjectDisposedException) or ArgumentException)
         {

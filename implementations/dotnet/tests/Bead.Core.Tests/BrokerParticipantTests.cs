@@ -2950,11 +2950,13 @@ public sealed class BrokerParticipantTests
             "the start it asked held");
 
         var overtaking = participant.Stop();
-
-        Assert.Equal("the participant ada stopped as it connected", (await Assert.ThrowsAsync<ConnectException>(() =>
+        var overtaken = await Assert.ThrowsAsync<ConnectException>(() =>
         {
             return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
-        })).Message);
+        });
+
+        // * the stop's failure, with no cause, as on every side
+        Assert.Equal(("the participant ada stopped as it connected", null), (overtaken.Message, overtaken.InnerException));
         holding.HoldingStarts = false;
         Assert.True(holding.Release());
         await BrokerPair.Until(
