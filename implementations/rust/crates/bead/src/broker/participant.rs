@@ -217,12 +217,13 @@ pub(crate) trait ConnectionOwner: Send + Sync {
     fn delivered(&self, pair: Pair, message: TransportMessage);
 
     /// The connection ended: clean or not, what it is reported for of its own, and what ended it
-    /// where nothing is reported; a half-open one ends telling nothing.
-    fn ended(&self, connection: (Pair, Option<ConnectionHandle>), end: End);
+    /// where nothing is reported; a half-open one ends telling nothing. Whether it told what it is
+    /// reported for.
+    fn ended(&self, connection: (Pair, Option<ConnectionHandle>), end: End) -> bool;
 
     /// A parcel of the connection, once it ended, that its adapter or its broker refused: reported
-    /// with its handle where it had one (spec 15.1, 15.21).
-    fn reported(&self, connection: (Pair, Option<ConnectionHandle>), error: &RouterError);
+    /// with its handle where it had one (spec 15.1, 15.21). Whether it told it.
+    fn reported(&self, connection: (Pair, Option<ConnectionHandle>), error: &RouterError) -> bool;
 }
 
 /// What a connection holds, read from any thread: its gauges' counts.
@@ -1298,7 +1299,7 @@ impl ParticipantState {
                 }
 
                 // * its connection ended already, by a CLOSE or a RESET: its refusal reported to
-                // its end all the same
+                // its end all the same, and traced once its end told it (debugging 13.6)
                 if let Some(refusal) = refusal {
                     let trace_handle = if connection_owner.is_opener() {
                         Some(Arc::from("server"))
@@ -1306,10 +1307,11 @@ impl ParticipantState {
                         handle.clone()
                     };
 
-                    state
-                        .config
-                        .trace_report(&refusal, || Some((serial, trace_handle)));
-                    connection_owner.reported((pair, handle), &refusal);
+                    if connection_owner.reported((pair, handle), &refusal) {
+                        state
+                            .config
+                            .trace_report(&refusal, || Some((serial, trace_handle)));
+                    }
                 }
             }));
         });
@@ -1502,19 +1504,21 @@ impl ParticipantState {
 
         connection.parts.stop();
 
-        if let Some(error) = &end.reported {
-            self.config.trace_report(error, || {
-                Some((connection.serial, connection.trace_handle()))
-            });
-        }
-
         if connection.state == State::Open {
             self.depart((&connection.peer.id, false));
         }
 
-        connection
+        let reported = end.reported.clone();
+        let is_told = connection
             .owner
             .ended((pair, connection.handle.clone()), end);
+
+        // * traced once its owner told it, never what fails a connect under way (debugging 13.6)
+        if is_told && let Some(error) = &reported {
+            self.config.trace_report(error, || {
+                Some((connection.serial, connection.trace_handle()))
+            });
+        }
     }
 
     // its parts' timer, judged in its turn, lost when late

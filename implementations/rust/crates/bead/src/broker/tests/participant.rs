@@ -1539,6 +1539,23 @@ async fn reports_a_parcel_its_broker_refuses_naming_the_refusal_and_reports_noth
     participant.stop().await;
 }
 
+// a report its trace tells, with the serial of the connection it names
+type Traced = (String, Option<u64>);
+
+// what its trace tells it reported, in order (debugging 13.6)
+fn traced_of(participant: &BrokerParticipant) -> Arc<Mutex<Vec<Traced>>> {
+    let traced: Arc<Mutex<Vec<Traced>>> = Arc::default();
+    let tracing = Arc::clone(&traced);
+
+    participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        if event.event == "report" {
+            locked(&tracing).push((event.report.clone().unwrap_or_default(), event.connection));
+        }
+    }));
+
+    traced
+}
+
 // its participant idle: what a broker's word or a signal posted taken, then a turn of its own
 // behind every turn queued
 async fn idle(participant: &BrokerParticipant) {
@@ -1652,6 +1669,7 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
         )
         .expect("a participant");
         let lost = reporting(&participant);
+        let traced = traced_of(&participant);
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
@@ -1760,6 +1778,16 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
         };
 
         assert_eq!(*locked(&told.errors), reported, "{outcome}");
+        // and its trace tells a connection's report where it told one alone (debugging 13.6)
+        assert_eq!(
+            locked(&traced)
+                .iter()
+                .filter(|(_, connection)| connection.is_some())
+                .map(|(report, _)| report.clone())
+                .collect::<Vec<_>>(),
+            reported,
+            "traced: {outcome}"
+        );
 
         // * reported while the later connect was under way, which opens after
         if outcome == "a later connect under way behind its ACCEPT" {
@@ -1822,6 +1850,7 @@ async fn lets_go_of_the_connection_its_connect_drew_once_that_connect_failed_and
         let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
             .expect("a participant");
         let told = reporting(&participant);
+        let traced = traced_of(&participant);
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
@@ -1921,9 +1950,10 @@ async fn lets_go_of_the_connection_its_connect_drew_once_that_connect_failed_and
             "its participant told nothing: {path}"
         );
 
-        // and a connection its connect never returned tells no close
+        // and a connection its connect never returned tells no close, and its trace no report
         assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
         assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        assert!(locked(&traced).is_empty(), "no report traced: {path}");
         acceptor.stop().await;
         participant.stop().await;
     }
@@ -1950,6 +1980,7 @@ async fn reports_nothing_its_broker_refuses_of_a_connection_whose_connect_never_
         let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
             .expect("a participant");
         let told = reporting(&participant);
+        let traced = traced_of(&participant);
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
@@ -2014,6 +2045,8 @@ async fn reports_nothing_its_broker_refuses_of_a_connection_whose_connect_never_
         );
         assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
         assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        // and its trace tells no report (debugging 13.6)
+        assert!(locked(&traced).is_empty(), "no report traced: {path}");
         acceptor.stop().await;
         participant.stop().await;
     }
@@ -2063,6 +2096,7 @@ async fn fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses
         let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
             .expect("a participant");
         let told = reporting(&participant);
+        let traced = traced_of(&participant);
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
@@ -2232,6 +2266,8 @@ async fn fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses
         );
         assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
         assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        // and its trace tells no report (debugging 13.6)
+        assert!(locked(&traced).is_empty(), "no report traced: {path}");
         acceptor.stop().await;
         participant.stop().await;
     }
@@ -2262,6 +2298,7 @@ async fn resets_an_accept_that_comes_once_its_connect_timed_out_and_tells_no_clo
     )
     .expect("a participant");
     let told = reporting(&participant);
+    let traced = traced_of(&participant);
     let client = participant
         .client(&BrokerTransportClientOptions::default())
         .expect("a client");
@@ -2318,6 +2355,15 @@ async fn resets_an_accept_that_comes_once_its_connect_timed_out_and_tells_no_clo
     );
     assert!(locked(&at_client.closes).is_empty(), "no close");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    // and its trace tells that report alone, naming no connection (debugging 13.6)
+    assert_eq!(
+        *locked(&traced),
+        [(
+            "its broker refused a RESET: a PUBACK of 0x87, Not authorized".to_owned(),
+            None
+        )],
+        "its report traced"
+    );
     acceptor.stop().await;
     participant.stop().await;
 }
@@ -2336,6 +2382,7 @@ async fn keeps_open_a_connect_whose_signal_the_listener_of_its_first_message_can
     let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
         .expect("a participant");
     let told = reporting(&participant);
+    let traced = traced_of(&participant);
     let client = participant
         .client(&BrokerTransportClientOptions::default())
         .expect("a client");
@@ -2389,9 +2436,18 @@ async fn keeps_open_a_connect_whose_signal_the_listener_of_its_first_message_can
             locked(&at_client.closes).clone(),
             locked(&at_client.errors).clone(),
             locked(&told).clone(),
+            locked(&traced).len(),
             locked(&holding.refused).len(),
         ),
-        (ReadyState::Open, 1, Vec::new(), Vec::new(), Vec::new(), 0),
+        (
+            ReadyState::Open,
+            1,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0
+        ),
         "open, its message told, nothing else"
     );
     // and its peer hears no RESET

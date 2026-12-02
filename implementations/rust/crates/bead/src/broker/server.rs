@@ -841,14 +841,14 @@ impl ConnectionOwner for ServerInner {
         ));
     }
 
-    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) {
+    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) -> bool {
         let End {
             is_clean, reported, ..
         } = end;
         let handle = {
             let mut state = locked(&self.state);
             let Some(mut held) = state.held.remove(&pair) else {
-                return;
+                return false;
             };
 
             if let Some(timer) = held.accepting.take() {
@@ -865,6 +865,8 @@ impl ConnectionOwner for ServerInner {
         };
 
         // a half-open connection lost is reported with no handle, as its router was never told it
+        let is_told = reported.is_some();
+
         if let Some(reported) = reported {
             self.report((&reported, handle.as_ref()));
         }
@@ -879,10 +881,18 @@ impl ConnectionOwner for ServerInner {
         if let Some(me) = self.me.upgrade() {
             me.rejoin();
         }
+
+        is_told
     }
 
-    fn reported(&self, (_pair, handle): (Pair, Option<ConnectionHandle>), error: &RouterError) {
+    fn reported(
+        &self,
+        (_pair, handle): (Pair, Option<ConnectionHandle>),
+        error: &RouterError,
+    ) -> bool {
         self.report((error, handle.as_ref()));
+
+        true
     }
 }
 

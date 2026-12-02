@@ -315,7 +315,7 @@ impl ConnectionOwner for ClientInner {
         }
     }
 
-    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) {
+    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) -> bool {
         let End {
             is_clean,
             reported,
@@ -326,7 +326,7 @@ impl ConnectionOwner for ClientInner {
             let mut state = locked(&self.state);
 
             if state.held.is_none_or(|held| held.pair != pair) {
-                return;
+                return false;
             }
 
             state.held = None;
@@ -343,28 +343,38 @@ impl ConnectionOwner for ClientInner {
                     });
                 }
 
-                return;
+                return false;
             }
 
             state.ready = ReadyState::Closed;
             state.early = None;
         }
 
+        let is_told = reported.is_some();
+
         if let Some(reported) = reported {
             self.report(&reported);
         }
 
         self.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+
+        is_told
     }
 
     // * told of the connection its connect returned open last, held or let go; one whose connect
     // never opened is reported nowhere (spec 15.15, 15.21)
-    fn reported(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), error: &RouterError) {
+    fn reported(
+        &self,
+        (pair, _handle): (Pair, Option<ConnectionHandle>),
+        error: &RouterError,
+    ) -> bool {
         if locked(&self.state).last_opened != Some(pair) {
-            return;
+            return false;
         }
 
         self.report(error);
+
+        true
     }
 }
 
