@@ -69,12 +69,12 @@ admission, their sessions, their bounds, their payload's rules (section 18 of `s
 trace and their counts (`debugging.md`).
 
 1.3. This document names what `spec.md` states by its sections, "section 13.4 of `spec.md`", and
-what it states itself by its own, "section 3.5"; a code by its name, as section 8.1 of `spec.md`
-writes it; an HTTP status by its number, and a field by its name in lower case, as HTTP/2 writes
-one. What a gateway answers comes from its service's definitions: its procedures, their kinds,
-their bindings and their admissions, and each method's `google.api.http` rules and
-`idempotency_level`, as a builder reads them into its blueprint and the route table it generates;
-what a gateway is given at run time is what this document names its options.
+what it states itself by its own, "section 3.5", or "(3.5)" in parentheses; a code by its name, as
+section 8.1 of `spec.md` writes it; an HTTP status by its number, and a field by its name in lower
+case, as HTTP/2 writes one. What a gateway answers comes from its service's definitions: its
+procedures, their kinds, their bindings and their admissions, and each method's `google.api.http`
+rules and `idempotency_level`, as a builder reads them into its blueprint and the route table it
+generates; what a gateway is given at run time is what this document names its options.
 
 ## 2. Connections
 
@@ -83,29 +83,30 @@ _Transcoding: `spec/transcoding.json`._
 2.1. A gateway MUST draw one Bead connection for each HTTP exchange it takes, as the exchange's
 request passes the gates of section 10.1, and MUST close it once its response ended: written whole,
 cut, or its client gone. It MUST NOT carry the calls of two exchanges on one connection: what
-`spec.md` binds to a connection — its session (section 13.1), a subscription by procedure and
-session (section 11.3), the calls it answers at once (section 12.2), its transfers, the address a
-refusal tells (section 13.12) — is so one caller's.
+`spec.md` binds to a connection — its session (section 13.1 of `spec.md`), a subscription by
+procedure and session (section 11.3 of `spec.md`), the calls it answers at once (section 12.2 of
+`spec.md`), its transfers, the address a refusal tells (section 13.12 of `spec.md`) — is so one
+caller's.
 
 2.2. In process, a gateway's connections cross an in-memory transport (section 15.13 of `spec.md`)
 into its application's own server, which takes them beside its other transports through a joined
-transport (section 15.14), so its calls meet that server's router, admission, sessions and service
-manager, each service offered once. A gateway MAY instead connect to its server over another
-transport, as a proxy apart; this document states what either answers.
+transport (section 15.14 of `spec.md`), so its calls meet that server's router, admission, sessions
+and service manager, each service offered once. A gateway MAY instead connect to its server over
+another transport, as a proxy apart; this document states what either answers.
 
 2.3. A gateway's client MUST hand its transport, with each request, the address and the port of
 its exchange's client, the address read as section 15.12 of `spec.md` reads a client's behind
 `trustedProxies` and `unnamedProxies`, so that what its server tells of a refusal names them
-(section 13.12).
+(section 13.12 of `spec.md`).
 
 2.4. A gateway reads a request's `authorization` field as section 15.5 of `spec.md` reads a `POST
 /bead`'s: whole, its auth-scheme included, its surrounding white space removed, and none when it is
 empty or absent. Its option `authorization` says what a call presents of it:
 
-| `authorization`         | What a call presents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `elsewhere`, by default | `ELSEWHERE`, the field's value carried beside the request, as `POST /bead` carries one (section 15.5 of `spec.md`); its server's verifier makes of it what its application trusts (section 13.11)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `bearer-jwt`            | a `JWT`, the token of a `Bearer` field ([RFC 6750 §2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)), in the request's `CREDENTIAL` block, which its server verifies (section 13.8). The field's auth-scheme is its first token, as [RFC 9110 §11.1](https://www.rfc-editor.org/rfc/rfc9110#section-11.1) reads one: its longest run of `tchar`, compared without regard to case. `Bearer`, then one or more spaces and the rest, presents that rest as it stands as its token, which its server alone judges: spaces alone separate them, `1*SP` in [RFC 9110 §11.4](https://www.rfc-editor.org/rfc/rfc9110#section-11.4)'s grammar. A token the block cannot hold (section 4.4) is answered 431. `Bearer` alone, another auth-scheme, or a field that opens with no `tchar` and so names none, presents none, as an empty field does: such a request attempted no `Bearer` credential ([RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)). `Bearer` followed by anything else, a tab among it, is refused 400 `malformed` (section 10.1, step 9). |
+| `authorization`         | What a call presents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `elsewhere`, by default | `ELSEWHERE`, the field's value carried beside the request, as `POST /bead` carries one (section 15.5 of `spec.md`); its server's verifier makes of it what its application trusts (section 13.11 of `spec.md`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `bearer-jwt`            | a `JWT`, the token of a `Bearer` field ([RFC 6750 §2.1](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)), in the request's `CREDENTIAL` block, which its server verifies (section 13.8 of `spec.md`). The field's auth-scheme is its first token, as [RFC 9110 §11.1](https://www.rfc-editor.org/rfc/rfc9110#section-11.1) reads one: its longest run of `tchar`, compared without regard to case. `Bearer`, then one or more spaces and the rest, presents that rest as it stands as its token, which its server alone judges: spaces alone separate them, `1*SP` in [RFC 9110 §11.4](https://www.rfc-editor.org/rfc/rfc9110#section-11.4)'s grammar. A token the block cannot hold (section 4.4 of `spec.md`) is answered 431. `Bearer` alone, another auth-scheme, or a field that opens with no `tchar` and so names none, presents none, as an empty field does: such a request attempted no `Bearer` credential ([RFC 6750 §3.1](https://www.rfc-editor.org/rfc/rfc6750#section-3.1)). `Bearer` followed by anything else, a tab among it, is refused 400 `malformed` (section 10.1, step 9). |
 
 A gateway never reads a token to choose between them: its application chooses, once.
 
@@ -113,8 +114,9 @@ A gateway never reads a token to choose between them: its application chooses, o
 which a connection drawn for one exchange never holds: a procedure whose admission needs a session
 answers `SESSION_REQUIRED`. A gateway MUST NOT present `OPAQUE`: a connection's session that an
 answer announces (section 13.3 of `spec.md`) is the gateway's to keep, never written to its HTTP
-client, and ends as its exchange's connection closes (section 13.7). A gateway reads no credential
-from a cookie or from a request's query, as section 15.2 has every server read none from them.
+client, and ends as its exchange's connection closes (section 13.7 of `spec.md`). A gateway reads no
+credential from a cookie or from a request's query, as section 15.2 of `spec.md` has every server
+read none from them.
 
 2.6. A gateway's client offers no command: a command its server sends on an exchange's connection
 is answered `SERVICE_UNKNOWN` (section 9.2, step 5, of `spec.md`), since that client declares no
@@ -274,12 +276,12 @@ _Transcoding: `spec/transcoding.json`._
 
 5.1. Each binding's payload is, on HTTP, of its encoding's media type:
 
-| Encoding | A request's body                                                                                        | A result's body                                            | An event's data (section 8.4)        |
-| -------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------ |
-| `proto`  | `application/json`: protobuf's JSON mapping, read as sections 5.2 to 5.4 say                            | `application/json`, written as section 5.6 says            | the same JSON                        |
-| `json`   | `application/json`: the payload's bytes as they are, which its server reads (section 17.5 of `spec.md`) | `application/json`: the payload's bytes, canonical already | the payload                          |
-| `text`   | `text/plain`: the payload's bytes as they are, which its server reads (section 17.4)                    | `text/plain;charset=utf-8`: the payload's bytes            | the text as a JSON string (17.7.3)   |
-| `raw`    | `application/octet-stream`: the payload's bytes                                                         | `application/octet-stream`: the payload's bytes            | the bytes as a JSON string in base64 |
+| Encoding | A request's body                                                                                        | A result's body                                            | An event's data (section 8.4)                           |
+| -------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------- |
+| `proto`  | `application/json`: protobuf's JSON mapping, read as sections 5.2 to 5.4 say                            | `application/json`, written as section 5.6 says            | the same JSON                                           |
+| `json`   | `application/json`: the payload's bytes as they are, which its server reads (section 17.5 of `spec.md`) | `application/json`: the payload's bytes, canonical already | the payload                                             |
+| `text`   | `text/plain`: the payload's bytes as they are, which its server reads (section 17.4 of `spec.md`)       | `text/plain;charset=utf-8`: the payload's bytes            | the text as a JSON string (section 17.7.3 of `spec.md`) |
+| `raw`    | `application/octet-stream`: the payload's bytes                                                         | `application/octet-stream`: the payload's bytes            | the bytes as a JSON string in base64                    |
 
 A gateway MUST refuse, 415 `type-refused`, a request to a route that takes a body, whether a body
 comes or none, whose `content-type` is absent or in more than one field line, or whose type,
@@ -307,10 +309,10 @@ messages that section 5.6 writes.
 1. the text, as section 17.5 of `spec.md` reads a `json` payload — UTF-8, no byte order mark, one
    JSON text, no member named twice, no surrogate alone, no number past the largest double — but for
    its depth and for the order of its refusals, and keeping the digits of each number beside its
-   double: its depth is counted by the message's descriptor, as section 17.9.3 counts a message's,
-   each message's object, an `Any`'s message's among them, each map's entry and each `Struct`,
-   `Value` and `ListValue` a message, an array none, and a message nested more than 100 deep below
-   the request is refused before anything deeper is built;
+   double: its depth is counted by the message's descriptor, as section 17.9.3 of `spec.md` counts a
+   message's, each message's object, an `Any`'s message's among them, each map's entry and each
+   `Struct`, `Value` and `ListValue` a message, an array none, and a message nested more than 100
+   deep below the request is refused before anything deeper is built;
 2. its value, an object of the message's fields, or the field's JSON where a `body` names one, and
    each of its members by the message's fields: each by its JSON name or its proto name, never by
    both, as protobuf's JSON mapping has its parsers take both; a member that names no field
@@ -335,8 +337,8 @@ a gateway MUST refuse any other:
 3. a `float` or a `double`: a JSON number, or a JSON string that is a JSON number, read as the
    double nearest it (section 17.6 of `spec.md`), then, for a `float`, as the 32-bit float nearest
    that double, a tie to the even; or `"NaN"`, `"Infinity"` or `"-Infinity"`; a number past the
-   largest finite double refused, as section 17.5 refuses one, and a `float` its rounding takes past
-   its largest finite value;
+   largest finite double refused, as section 17.5 of `spec.md` refuses one, and a `float` its
+   rounding takes past its largest finite value;
 4. a `bool`: `true` or `false`;
 5. a string: a JSON string, as it is;
 6. `bytes`: a JSON string of base64 of one alphabet, the standard's or the URL-safe one, padded
@@ -390,8 +392,8 @@ side:
 3. a field with no presence of its own left out at its default, `-0` among them, and a repeated
    field or a map that holds nothing; a field with presence written where it is set, at its default
    too;
-4. a map's entries and a `Struct`'s members sorted by their keys, as section 17.7.6 sorts an
-   object's members;
+4. a map's entries and a `Struct`'s members sorted by their keys, as section 17.7.6 of `spec.md`
+   sorts an object's members;
 5. an enum by the name of its value declared first for its number, as protobuf's C++ and Go
    libraries name one, and by its number where no value numbers it; a `NullValue` as `null`;
 6. a `float`, and a `FloatValue`'s value, as the shortest decimal that reads back to it as a 32-bit
@@ -431,7 +433,7 @@ MUST carry `x-content-type-options: nosniff` and `vary: Origin`, and `cache-cont
 but its document's (section 11.1), since an answer depends on the credential that asked it; and,
 once its origin is taken (section 10.1), every response to a request whose `origin` its `origins`
 names, `access-control-allow-origin`, that `origin` as it came, and
-`access-control-expose-headers: *`, as section 15.12 writes them.
+`access-control-expose-headers: *`, as section 15.12 of `spec.md` writes them.
 
 ## 7. Failures
 
@@ -468,9 +470,9 @@ or the number its `type` ends with, and the phrase RFC 9110 gives its status whe
 `about:blank` ([RFC 9457 §4.2.1](https://www.rfc-editor.org/rfc/rfc9457#section-4.2.1)).
 
 7.4. `PAYLOAD_INVALID`'s problem holds, in `errors`, each violation its detail's reader reads
-(section 18.7 of `spec.md`), in their order, each an object of `detail`, its `message`, or the
-words section 18.8.6 gives its rule where it went without one; `ruleId`; `fieldPath`, `bounds` and
-`forKey` where the violation holds them; and where its field is:
+(section 18.7 of `spec.md`), in their order, each an object of `detail`, its `message`, or the words
+section 18.8.6 of `spec.md` gives its rule where it went without one; `ruleId`; `fieldPath`,
+`bounds` and `forKey` where the violation holds them; and where its field is:
 
 1. `parameter`, where its field is one a variable of its route binds, the variable's field path as
    its template writes it; or one its query binds, its field path by JSON names, an item's index
@@ -497,14 +499,15 @@ required field unset` for step 4's: a problem's `detail` never repeats what its 
 where its place helps, it goes in its `parameter` or its `pointer`.
 
 A `pointer`, of a violation or of a reading, is a JSON Pointer into the body as its request wrote
-it, by the JSON name of each field ([RFC 6901 §6](https://www.rfc-editor.org/rfc/rfc6901#section-6)).
-It resolves there ([RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901#section-4)) where the
-body names each field on its way by its JSON name and holds it. It names a field left unset (step
-4 of section 5.2) as the member its object lacks, an evaluation RFC 6901 makes an error, which is
-its meaning here. A name or a key past 64 bytes of UTF-8 is never written into it, and it points at
-the value that holds that name or key, a violation's key cut short (section 18.4 of `spec.md`)
-alike. A `parameter`, which is no pointer, writes such a name as section 18.4 cuts a key, its first
-64 bytes, back to the start of the character the cut fell in, then `...`.
+it, by the JSON name of each field
+([RFC 6901 §6](https://www.rfc-editor.org/rfc/rfc6901#section-6)). It resolves there
+([RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901#section-4)) where the body names each field on
+its way by its JSON name and holds it. It names a field left unset (step 4 of section 5.2) as the
+member its object lacks, an evaluation RFC 6901 makes an error, which is its meaning here. A name or
+a key past 64 bytes of UTF-8 is never written into it, and it points at the value that holds that
+name or key, a violation's key cut short (section 18.4 of `spec.md`) alike. A `parameter`, which is
+no pointer, writes such a name as section 18.4 of `spec.md` cuts a key, its first 64 bytes, back to
+the start of the character the cut fell in, then `...`.
 
 7.5. A gateway answers each failure by where it arose, since it is a requester, and raises some
 codes of its server's answer, which its HTTP client cannot mend:
@@ -512,7 +515,7 @@ codes of its server's answer, which its HTTP client cannot mend:
 1. the caller's: a failure its server answered of the request, or that its client raised before the
    call went (section 17.2, item 4, of `spec.md`): 400, 413 or 422;
 2. the server's answer it could not take: a failure its client raised of a result or of a
-   notification (section 17.2, items 2 and 3): 502
+   notification (section 17.2, items 2 and 3, of `spec.md`): 502
    ([RFC 9110 §15.6.3](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.3));
 3. its own configuration: a credential scheme its server takes none of, where the scheme is the
    gateway's choice (section 2.4), never its caller's, and a body read before it by the server it
@@ -556,7 +559,7 @@ with a status of 500 or above, but `PROCEDURE_FAILED`, which its server reported
 application's: a code between it and its server, its server's answer it could not take, a scheme
 its server takes none of, its call's timeout, its exchange's connection closed, a result section 5.7
 refuses, a body read before it, what no gate foresaw. What it reports no problem's member carries,
-and an answer for an error of its own carries its code alone, as section 9.0 has one:
+and an answer for an error of its own carries its code alone, as section 9.0 of `spec.md` has one:
 `DESTINATION_UNREACHABLE`, a body read before it and what no gate foresaw, with no detail. What a
 listener of its `error` throws is dropped, and the exchange answers on (section 15.1 of `spec.md`).
 
@@ -578,8 +581,8 @@ every side, so that a person reading it reads why:
 | `busy`           |    503 | `the calls under way hold maximumExchanges`; `the calls of its address hold maximumExchangesPerAddress`; `the streams under way hold maximumConnections`; `the streams of its address hold maximumConnectionsPerAddress` (section 10.3); `the bodies under way hold bodyBytesBudget` |
 
 A `PAYLOAD_UNDECODABLE` of the gateway's reading is a call's failure, unmarked, its words its
-mapping's. A preflight's 204, and what HTTP refuses of its own (section 15.12), keep their empty
-bodies.
+mapping's. A preflight's 204, and what HTTP refuses of its own (section 15.12 of `spec.md`), keep
+their empty bodies.
 
 ## 8. Notifications
 
@@ -592,21 +595,22 @@ Notifications go as Server-Sent Events,
 11.1 of `spec.md`) where its `accept` names `text/event-stream` itself, of a weight above 0 and at
 least the weight it gives `application/json`
 ([RFC 9110 §12.5.1](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.1)), each by the first range
-that names it most specifically, a weight off RFC 9110's `qvalue` grammar (§12.4.2) as none
-given, 1: never through `*/*` or `text/*`, which a `fetch` sends by default. A `HEAD` that would open
-a stream is answered as its `GET` begins: its call made as that `GET`'s, then that `GET`'s head — 200
-`text/event-stream` and section 6.2's fields, or its failure's problem (section 8.2) — with no content
-([RFC 9110 §9.3.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2)); its response ends at its
-head ([RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112#section-6.3)), which closes its
-exchange's connection and so ends its subscription (section 8.6). It is counted as its `GET`'s stream
-(section 10.3), and frees that place as it ends its response. Any other request to it is a call as
-any other, which subscribes nothing (section 11.2), its result 200 and of section 5's form.
+that names it most specifically, a weight off RFC 9110's `qvalue` grammar (§12.4.2) as none given,
+1: never through `*/*` or `text/*`, which a `fetch` sends by default. A `HEAD` that would open a
+stream is answered as its `GET` begins: its call made as that `GET`'s, then that `GET`'s head — 200
+`text/event-stream` and section 6.2's fields, or its failure's problem (section 8.2) — with no
+content ([RFC 9110 §9.3.2](https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2)); its response ends
+at its head ([RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112#section-6.3)), which closes its
+exchange's connection and so ends its subscription (section 8.6). It is counted as its `GET`'s
+stream (section 10.3), and frees that place as it ends its response. Any other request to it is a
+call as any other, which subscribes nothing (section 11.2 of `spec.md`), its result 200 and of
+section 5's form.
 
 8.2. A gateway MUST write nothing of a stream before its call is answered: a failure is a problem
 of its status, as any call's (section 7); a result opens the stream, 200 `text/event-stream`, and
 goes as its first event. A notification that comes before the answer, as section 11.4 of `spec.md`
 lets a server send one, is held until then: written after the result, in its order, or dropped with
-the subscription a failure takes away (section 11.2).
+the subscription a failure takes away (section 11.2 of `spec.md`).
 
 8.3. A gateway MUST write an `id` on each event, its count in the stream from 1, and MUST answer a
 request that carries `Last-Event-ID` with 204 and no call, so that an `EventSource` stops rather
@@ -626,9 +630,9 @@ result and `event: failure` for the failure that ends the stream; then `id: `, i
 subscription (section 11.7, item 2, of `spec.md`) — its queue past its bounds, `CAPACITY_EXCEEDED`;
 its session ended, `SESSION_REQUIRED`; a failure its application ends it with — as its problem; or
 the gateway's own, 502, where its exchange's connection closed before it. A stream whose client goes
-ends as its exchange's connection closes, which ends its subscription (section 11.7, item 3); a
-gateway that reads nothing more of its socket (section 15.12 of `spec.md`) learns it went by a write
-that fails, its heartbeat's or an event's.
+ends as its exchange's connection closes, which ends its subscription (section 11.7, item 3, of
+`spec.md`); a gateway that reads nothing more of its socket (section 15.12 of `spec.md`) learns it
+went by a write that fails, its heartbeat's or an event's.
 
 8.7. While nothing else goes, a gateway writes a comment, `:` and a line feed, every `heartbeat`, 30
 seconds by default, a duration of section 1.4 of `spec.md`, which may be without end, so that an
@@ -639,8 +643,8 @@ that writes nothing then outlives a client gone unseen, as one whose link was cu
 notification once the event before it was taken by its response — written whole to its socket, or
 taken as its stream's flow control lets it
 ([RFC 9113 §5.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.2)) — within a window, `window`,
-16 by default, as section 11.11 has a client credit; so a reader that falls behind holds its
-server's queue (sections 11.9 and 11.10), never the gateway's memory.
+16 by default, as section 11.11 of `spec.md` has a client credit; so a reader that falls behind
+holds its server's queue (sections 11.9 and 11.10 of `spec.md`), never the gateway's memory.
 
 ## 9. Cancel, timeouts and size
 
@@ -652,17 +656,17 @@ closes its exchange's connection, so its server ends every call on it as cancell
 
 9.2. A gateway's call waits for its answer as long as its option `timeout`, 5 seconds by default, a
 duration of section 1.4 of `spec.md`, which may be without end; past it, the call ends as timed out
-(section 9.9), answered 504. A stream's call counts it until its result alone. No field of a request
-sets it: what a peer writes is not an application's (section 1.4), so Connect's `connect-timeout-ms`
-and gRPC's `grpc-timeout` are not read. A call whose `timeout` is without end, on a socket its
-server reads nothing more of (section 15.12 of `spec.md`), outlives a client gone unseen, as a
-stream does (section 8.7).
+(section 9.9 of `spec.md`), answered 504. A stream's call counts it until its result alone. No field
+of a request sets it: what a peer writes is not an application's (section 1.4 of `spec.md`), so
+Connect's `connect-timeout-ms` and gRPC's `grpc-timeout` are not read. A call whose `timeout` is
+without end, on a socket its server reads nothing more of (section 15.12 of `spec.md`), outlives a
+client gone unseen, as a stream does (section 8.7).
 
 9.3. A body past `maximumBodyBytes` is refused 413, `too-large`, as it is declared or as it comes,
 as section 15.6 of `spec.md` refuses one. A payload whose envelope would pass `chunkBytes` goes to
-its server as a transfer (section 12.1), which the in-memory transport carries and HTTP's own does
-not (section 15.11): a gateway reads a JSON body whole, and the transfer carries its payload's bytes
-to its server under credit.
+its server as a transfer (section 12.1 of `spec.md`), which the in-memory transport carries and
+HTTP's own does not (section 15.11 of `spec.md`): a gateway reads a JSON body whole, and the
+transfer carries its payload's bytes to its server under credit.
 
 ## 10. Gates and bounds
 
@@ -671,8 +675,9 @@ _Transcoding: `spec/transcoding.json`._
 10.1. A gateway MUST judge a request in this order, by the gates and the options of section 15.12 of
 `spec.md`, and answer the first that applies:
 
-1. what HTTP refuses of its own, unmarked (section 15.12), a body HTTP cannot frame, or a
-   `Content-Length` or a `Transfer-Encoding` section 15.12 refuses, among it, whenever it comes;
+1. what HTTP refuses of its own, unmarked (section 15.12 of `spec.md`), a body HTTP cannot frame, or
+   a `Content-Length` or a `Transfer-Encoding` section 15.12 of `spec.md` refuses, among it,
+   whenever it comes;
 2. a host it does not take, 403 `host-refused` (`hosts`);
 3. a path no route matches, 404 `path-unknown` (section 3.10);
 4. an `origin` neither its own nor one `origins` names, its lines joined as section 15.12 of
@@ -686,14 +691,15 @@ _Transcoding: `spec/transcoding.json`._
    is a subresource or a navigation, which web.dev's
    [resource isolation policy](https://web.dev/articles/fetch-metadata) refuses but a `GET`
    navigation no `object` or `embed` makes; a request with no `sec-fetch-site` is taken; each of the
-   three fields read with its lines joined as section 15.12 reads one, its value compared as it
-   came, in its case, and one whose value is none of its tokens, two lines of it among them, read
-   as absent, as [Fetch Metadata](https://w3c.github.io/webappsec-fetch-metadata/#sec-fetch-site-header) asks a
+   three fields read with its lines joined as section 15.12 of `spec.md` reads one, its value
+   compared as it came, in its case, and one whose value is none of its tokens, two lines of it
+   among them, read as absent, as
+   [Fetch Metadata](https://w3c.github.io/webappsec-fetch-metadata/#sec-fetch-site-header) asks a
    server to ignore an invalid value;
 6. a preflight, an `OPTIONS` that carries `access-control-request-method`, from an origin `origins`
    names: 204, its `access-control-allow-methods` the methods its path's routes take in section
    3.10's order, and its `access-control-allow-headers` and `access-control-max-age` as section
-   15.12 writes them;
+   15.12 of `spec.md` writes them;
 7. a method no route of its path takes, 405 `method-refused` (section 3.10);
 8. a request to a route that takes a body of no type, or of a type or an encoding that is not its
    route's, whether a body comes or none, 415 `type-refused` (section 5.1); a body, a
@@ -710,7 +716,7 @@ _Transcoding: `spec/transcoding.json`._
 10. its body as it comes: one read before it by the server it is mounted on, wholly or in part,
     500, a failure of its own (section 7.6), judged before it awaits its body's first byte; past
     `maximumBodyBytes`, 413 `too-large`; past `bodyBytesBudget`, 503 `busy`; slower than its rate,
-    408 `too-slow`, as section 15.12 holds one;
+    408 `too-slow`, as section 15.12 of `spec.md` holds one;
 11. its credential (section 2.4), a token its block cannot hold 431; its binding (section 4), its
     reading (section 5), then its call.
 
@@ -728,9 +734,10 @@ carries no `connection: close` of its own.
 10.3. A gateway counts its calls and its streams apart, each holding one Bead connection while it
 lasts: a call, which lives one request, by `maximumExchanges`, 10,000, those of every caller, and
 `maximumExchangesPerAddress`, 256, those of one caller's address; a stream, which lives as long as
-its reader stays, by `maximumConnections` and `maximumConnectionsPerAddress` of section 15.12,
-10,000 and 64. Each address is read as section 15.12 reads one behind `trustedProxies` and
-`unnamedProxies`. A request past one of them is refused 503 `busy`, `retry-after: 1`.
+its reader stays, by `maximumConnections` and `maximumConnectionsPerAddress` of section 15.12 of
+`spec.md`, 10,000 and 64. Each address is read as section 15.12 of `spec.md` reads one behind
+`trustedProxies` and `unnamedProxies`. A request past one of them is refused 503 `busy`,
+`retry-after: 1`.
 
 10.4. A procedure is reached by its default route whatever rules map it (section 3.2), so a proxy's
 rule on a rule's path guards nothing its default route leaves open: what guards a procedure is its
@@ -822,7 +829,7 @@ section 5.1, as its gateway reads and writes them. Each call presents the creden
 give, or its client's, or none: an `Authorization` field that the transports' own check judges,
 shape first, then whether it leaves the machine in the clear, which fails the call before anything
 is written with `DESTINATION_UNREACHABLE`, as section 13.4 of `spec.md` has every client fail it.
-Section 13.4's withdrawal of a default credential on `SESSION_REQUIRED` does not apply: an HTTP
+That section's withdrawal of a default credential on `SESSION_REQUIRED` does not apply: an HTTP
 call holds no session to end. It follows no redirect, presents no cookie and, from a page, nothing
 the browser would add beyond its own origin's (`credentials: 'same-origin'`).
 

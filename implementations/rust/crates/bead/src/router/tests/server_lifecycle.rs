@@ -1,18 +1,25 @@
-//! A server's disposal releases its transport; its trace holds no token and owns its header.
+//! A server's disposal releases its transport; its trace holds no token, owns its header and
+//! changes no byte it sends.
 
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 
-use super::server::{Served, first, header_of, news, request_of, subscribing_of};
+use super::server::{
+    Served, counted_of, counted_options, first, header_of, news, registry, request_of,
+    subscribing_of,
+};
 use super::{answered, locked, options_of, token};
 use crate::constants::CredentialScheme;
-use crate::debug::DebugDirection;
+use crate::debug::{
+    DebugDirection, DebugFilterSource, GivenFilter, filter_debug, filter_envelope_debug,
+};
 use crate::envelope::{Credential, Envelope, EnvelopeHeader, RequestHeader, ResultHeader};
 use crate::errors::CallError;
 use crate::managers::service::{NotifyOptions, RequestResolverDependencies, Response};
 use crate::payloads::TextCodec;
 use crate::router::server::RouterServerOptions;
+use crate::router::types::ConnectionHandle;
 use crate::testing::pair::echo;
 use crate::{NotificationResolverDependencies, RouterRequest};
 
@@ -52,6 +59,95 @@ async fn a_debug_listener_that_throws_on_an_envelope_is_reported_with_its_connec
         assert!(reason.to_string().contains("listener bug"));
         assert_eq!(*handle, Some(first()));
     }
+}
+
+// debugging 2.1
+#[tokio::test]
+async fn sends_the_same_bytes_for_an_answer_and_a_notification_whether_they_are_traced_filtered_and_counted_or_nobody_listens()
+ {
+    let registry = registry();
+    let plain = Served::new(&RouterServerOptions::default());
+    let watched = Served::new(&counted_options(&registry));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (envelopes, steps) = (Arc::clone(&told), Arc::clone(&told));
+    // an empty filter keeps every event
+    let every = || DebugFilterSource::Given(GivenFilter::Spec(String::new()));
+
+    watched.router.on_debug(
+        filter_envelope_debug(
+            Arc::new(move |direction, traced| {
+                locked(&envelopes).push(format!(
+                    "{} {:?}",
+                    direction.as_str(),
+                    traced.header.kind()
+                ));
+            }),
+            every(),
+        )
+        .expect("a filter that keeps every envelope"),
+    );
+    watched.services.on_debug(
+        filter_debug(
+            Arc::new(move |_error, event| {
+                locked(&steps).push(format!(
+                    "{} {}",
+                    event.direction.as_str(),
+                    event.procedure_name
+                ));
+            }),
+            every(),
+        )
+        .expect("a filter that keeps every step"),
+    );
+
+    // a subscription's answer, then a notification to it
+    for served in [&plain, &watched] {
+        served.transport.open(&first(), true);
+
+        let news = served.news();
+
+        served.transport.deliver(&subscribing_of(1), &first());
+        served.settle().await;
+        news.notify("flash".to_owned(), &NotifyOptions::default())
+            .await;
+        served.settle().await;
+    }
+
+    let bytes = |served: &Served| {
+        served
+            .transport
+            .sent()
+            .into_iter()
+            .map(|(handle, message)| (handle, message.data))
+            .collect::<Vec<(ConnectionHandle, Bytes)>>()
+    };
+
+    assert_eq!(bytes(&watched), bytes(&plain), "the same bytes");
+    assert_eq!(
+        plain.sent_since(),
+        ["first result 1 ok", "first notification 1 flash"],
+        "an answer and a notification handed on"
+    );
+    for heard in [
+        "rx Request",
+        "tx Result",
+        "tx Notification",
+        "rx news",
+        "tx news",
+    ] {
+        assert!(
+            locked(&told).iter().any(|told| told == heard),
+            "{heard} traced: {:?}",
+            locked(&told)
+        );
+    }
+    assert!(
+        counted_of((&registry, "news"))
+            .iter()
+            .any(|line| line.starts_with("bead_notifications_sent_total") && line.ends_with(" 1")),
+        "the notification counted: {:?}",
+        counted_of((&registry, "news"))
+    );
 }
 
 #[tokio::test]

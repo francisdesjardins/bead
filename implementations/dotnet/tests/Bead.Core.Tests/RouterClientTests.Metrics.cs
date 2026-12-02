@@ -134,6 +134,52 @@ public sealed partial class RouterClientTests
         Assert.Equal(expected.Order(StringComparer.Ordinal), CallCountsOf(registry));
     }
 
+    // debugging 2.1
+    [Fact]
+    public async Task Sends_the_same_bytes_for_a_call_whether_it_is_traced_filtered_and_counted_or_nobody_listens()
+    {
+        var registry = new MetricsRegistry();
+        var told = new List<DebugDirection>();
+
+        using var unheard = new ScriptedRouter();
+        using var listened = new ScriptedRouter(new RouterClientOptions { MetricsRegistry = registry });
+
+        // * a filter that keeps every event, over a listener that reads each one
+        listened.Router.Debug += DebugFilters.FilterEnvelopeDebug(
+            (direction, _) =>
+            {
+                told.Add(direction);
+            },
+            new DebugFilter());
+
+        // the same request and its result, played on a router: the bytes it handed its transport
+        async Task<List<string>> Played(ScriptedRouter scripted, RouterRequest request)
+        {
+            var answering = scripted.Router.Request(new byte[] { 1, 2, 3 }, request);
+
+            await scripted.Settle();
+            scripted.Transport.Deliver(ResultOf(1));
+            await answering.WaitAsync(Patience, Cancelled);
+            await scripted.Settle();
+
+            return [.. scripted.Transport.Sent.Select((bytes) =>
+            {
+                return Convert.ToHexString(bytes.Span);
+            })];
+        }
+
+        var sent = await Played(unheard, RequestOf());
+        var tracedSent = await Played(listened, RequestOf() with { Series = listened.Router.DeclareRequester(Service) });
+
+        Assert.Single(sent);
+        Assert.Equal(sent, tracedSent);
+        Assert.Equal([DebugDirection.Tx, DebugDirection.Rx], told);
+        Assert.Contains(MadeOf("started_total{} 1"), CallCountsOf(registry));
+        Assert.Contains(MadeOf("handled_total{outcome=\"result\"} 1"), CallCountsOf(registry));
+        Assert.Empty(unheard.Errors);
+        Assert.Empty(listened.Errors);
+    }
+
     // debugging 2.2 and 2.3
     [Fact]
     public async Task A_debug_listener_that_throws_on_an_envelope_is_reported_and_the_envelope_and_its_call_go_on_every_listener_told()

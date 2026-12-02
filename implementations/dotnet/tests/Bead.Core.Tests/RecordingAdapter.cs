@@ -15,6 +15,12 @@ internal sealed class RecordingAdapter(IBrokerAdapter inner) : IBrokerAdapter
     /// </summary>
     public ConcurrentQueue<(string Kind, TimeSpan? ExpiresAfter)> Lives { get; } = new();
 
+    /// <summary>
+    /// What each publication carried: its topic, its levels joined by <c>/</c>, and a copy of its
+    /// payload, in the order they were published.
+    /// </summary>
+    public ConcurrentQueue<(string Topic, byte[] Payload)> Publications { get; } = new();
+
     /// <summary>The adapter beneath.</summary>
     public IBrokerAdapter Inner
     {
@@ -123,6 +129,7 @@ internal sealed class RecordingAdapter(IBrokerAdapter inner) : IBrokerAdapter
         };
 
         Lives.Enqueue((kind, publication.ExpiresAfter));
+        Publications.Enqueue((string.Join('/', publication.Topic), publication.Payload.ToArray()));
 
         return inner.Publish(publication);
     }
