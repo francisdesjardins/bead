@@ -82,6 +82,7 @@ You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You impl
 - **Do not stage, commit, branch or push.**
 - Temporary files go under ${OUT}/ and nowhere else; run builds and tests with \`${TMP}\`: cargo never empties \`target/*/incremental\`, and each feature set a Rust gate builds piles up there. \`${VENV}\` runs \`spec/check.py\` and the generators; the toolchain: ${TOOLCHAIN}.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
+- Read little of what a tool prints: \`node tools/ci-scope.mjs --run --quiet\` shows a line for each gate that passes and the end of one that fails; while you build and fix, \`cargo build|clippy|test -q --message-format short\`, \`dotnet build -v q -clp:NoSummary\` and \`yarn test <files> --reporter=dot\`, the whole output read only for a failure they do not explain.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - Parity: a test on one side has its twin on the other, named by the same sentence (\`Underscored_sentence\` in C#, \`snake_case_sentence\` in Rust); a difference that remains is a row of \`docs/support.md\` with the test that shows it.
@@ -176,7 +177,9 @@ const SERIES = `build the design's commits, in its order, with its subjects, bod
 // * the gates and suites are what tools/ci-scope.mjs maps the branch's changes to, as CI on the
 // feature branch runs them: one table, never a list written out here
 const SCOPE =
-  SUITES === 'ci' ? '`node tools/ci-scope.mjs --run --gates`' : '`node tools/ci-scope.mjs --run`';
+  SUITES === 'ci'
+    ? '`node tools/ci-scope.mjs --run --gates --quiet`'
+    : '`node tools/ci-scope.mjs --run --quiet`';
 const SUITE_GATES =
   SUITES === 'ci'
     ? "the tests of what changed, by file (`yarn test <files>`), by project (`dotnet test --project tests/<project>`) and by Rust package (`cargo test -p <package> --all-features --locked`); the interop both ways when a transport or the interop moved (`dotnet test --project tests/Bead.Interop.Tests` with `BEAD_INTEROP_REQUIRED=1`, then `yarn test:interop`): the whole suites are GitHub's CI's, on the feature branch the session pushes once the series lands; say so in the report"

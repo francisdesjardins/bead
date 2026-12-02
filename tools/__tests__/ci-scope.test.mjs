@@ -20,6 +20,7 @@ import {
   RULES,
   ruleOf,
   runSteps,
+  QUIET_TAIL,
   stepsOf,
   verdictOf,
 } from '../ci-scope.mjs';
@@ -203,6 +204,54 @@ describe('running the local commands', () => {
         `ci-scope: check failed (${result.error?.message ?? result.signal})`,
       ]);
     }
+  });
+
+  test('quiet, holds what each command prints, says one passed with its time, and shows the end of one that failed', () => {
+    const steps = ['first', 'second'].map((command) => {
+      return { area: 'commits', folder: '.', command };
+    });
+    const printed = Array.from({ length: QUIET_TAIL + 2 }, (_, at) => {
+      return `line ${at}`;
+    });
+    const lines = [];
+    const errors = [];
+    const calls = [];
+    let clock = 0;
+    assert.equal(
+      runSteps(steps, {
+        quiet: true,
+        now: () => {
+          clock += 1500;
+          return clock;
+        },
+        log: (line) => {
+          lines.push(line);
+        },
+        error: (line) => {
+          errors.push(line);
+        },
+        spawn: (_shell, args, options) => {
+          calls.push({ command: args[1], stdio: options.stdio, maxBuffer: options.maxBuffer });
+          return args[1].endsWith('second')
+            ? { status: 3, stdout: `${printed.join('\n')}\n` }
+            : { status: 0, stdout: 'held\n' };
+        },
+      }),
+      3
+    );
+    assert.deepEqual(calls, [
+      { command: 'exec 2>&1; first', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity },
+      { command: 'exec 2>&1; second', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity },
+    ]);
+    assert.deepEqual(lines, [
+      '# commits',
+      'first',
+      '  passed in 2 s',
+      'second',
+      '  … 2 lines before these left out',
+      printed.slice(2).join('\n'),
+    ]);
+    assert.deepEqual(errors, ['ci-scope: second failed (exit 3)']);
   });
 
   test('runs the same selection as --local for --gates, --all and their combination', () => {

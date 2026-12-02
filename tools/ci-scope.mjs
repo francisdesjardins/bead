@@ -23,9 +23,11 @@
 //   node tools/ci-scope.mjs --local --gates [<base>]  the same without the whole suites, which CI
 //                                                     runs on the pushed branch
 //   node tools/ci-scope.mjs --local --all             every area's commands
-//   node tools/ci-scope.mjs --run [--gates] [--all | <base> [<head>]]
+//   node tools/ci-scope.mjs --run [--gates] [--quiet] [--all | <base> [<head>]]
 //                                                     print and run those commands in order,
-//                                                     stopping at the first failure
+//                                                     stopping at the first failure; --quiet
+//                                                     holds each one's output, a line for one
+//                                                     that passes, its end for one that fails
 //   node tools/ci-scope.mjs --paths [<base> [<head>]] each changed path and the areas it reaches
 //   node tools/ci-scope.mjs --github                  in CI: the areas of the event, to
 //                                                     $GITHUB_OUTPUT as `areas`, a JSON array
@@ -1116,11 +1118,19 @@ export const linesOf = (steps, base, head = 'HEAD') => {
 // * bash on Windows and sh on Linux read the commands' quotes and globs alike; cmd.exe does not.
 // Every command starts in its own folder under the root and inherits the caller's environment.
 // The spawn function is replaceable in tests, as flow.mjs replaces gh.
+// With quiet, a command's output is held: one that passes says so with its time, and one that
+// fails shows the end of what it printed, its standard error in its place.
+export const QUIET_TAIL = 150;
+
 export const runSteps = (steps, options = {}) => {
   const {
     base = 'origin/develop',
     head = 'HEAD',
+    quiet = false,
     spawn = spawnSync,
+    now = () => {
+      return performance.now();
+    },
     log = console.log,
     error = console.error,
   } = options;
@@ -1129,16 +1139,34 @@ export const runSteps = (steps, options = {}) => {
     if (folder === undefined) {
       continue;
     }
-    const result = spawn(process.platform === 'win32' ? 'bash' : '/bin/sh', ['-c', line], {
-      cwd: resolve(ROOT, folder),
-      env: process.env,
-      stdio: 'inherit',
-    });
+    const started = now();
+    const result = spawn(
+      process.platform === 'win32' ? 'bash' : '/bin/sh',
+      ['-c', quiet ? `exec 2>&1; ${line}` : line],
+      {
+        cwd: resolve(ROOT, folder),
+        env: process.env,
+        // ! held whole: a limit would kill a long suite's run partway
+        ...(quiet
+          ? { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: Infinity }
+          : { stdio: 'inherit' }),
+      }
+    );
     if (result.status !== 0) {
       const code = result.status ?? 1;
       const reason = result.error?.message ?? result.signal ?? `exit ${code}`;
+      if (quiet) {
+        const printed = `${result.stdout ?? ''}`.trimEnd().split(/\r?\n/u);
+        if (printed.length > QUIET_TAIL) {
+          log(`  … ${printed.length - QUIET_TAIL} lines before these left out`);
+        }
+        log(printed.slice(-QUIET_TAIL).join('\n'));
+      }
       error(`ci-scope: ${line} failed (${reason})`);
       return code;
+    }
+    if (quiet) {
+      log(`  passed in ${Math.round((now() - started) / 1000)} s`);
     }
   }
   return 0;
@@ -1146,9 +1174,10 @@ export const runSteps = (steps, options = {}) => {
 
 // ── Main ───────────────────────────────────────────────────────────────────────
 
-const USAGE = `usage: node tools/ci-scope.mjs [--local | --run | --paths] [--gates] [--all | <base> [<head>]]
+const USAGE = `usage: node tools/ci-scope.mjs [--local | --run [--quiet] | --paths] [--gates] [--all | <base> [<head>]]
        node tools/ci-scope.mjs --github | --verdict
---local prints the commands; --run prints and runs them, stopping with the first failure's exit code.
+--local prints the commands; --run prints and runs them, stopping with the first failure's exit code;
+--quiet holds each command's output, a line for one that passes, the end of it for one that fails.
 Run everything (--all) for a release and a merge into develop.`;
 
 const github = () => {
@@ -1207,6 +1236,7 @@ if (import.meta.main) {
     '--local',
     '--run',
     '--gates',
+    '--quiet',
     '--all',
     '--paths',
     '--github',
@@ -1236,7 +1266,7 @@ if (import.meta.main) {
     } else if (flags.has('--local') || flags.has('--run')) {
       const steps = stepsOf(areas, paths, { all, gates: flags.has('--gates') });
       if (flags.has('--run')) {
-        process.exitCode = runSteps(steps, { base, head });
+        process.exitCode = runSteps(steps, { base, head, quiet: flags.has('--quiet') });
       } else {
         console.log(linesOf(steps, base, head).join('\n'));
       }
