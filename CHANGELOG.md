@@ -262,6 +262,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stop then closed, and the C# side's failure carried a cancellation as its cause most of the time.
 - A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
   out. It awaited that word, then called the link's loss a refusal of its OPEN.
+- A broker participant traces a `report` only for what it or one of its transports tells on its
+  `error` (debugging 13.6). A refusal a client drops, and the end that fails a connect, traced one.
 
 ### Security
 

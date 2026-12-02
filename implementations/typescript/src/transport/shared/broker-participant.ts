@@ -258,7 +258,10 @@ export interface IBrokerConnectionOwner {
    * connect under way fails with it.
    */
   end(wasClean: boolean, why?: ConnectError): void;
-  /** What it was lost or closed for of its own, before its end: whether it told it on `error`. */
+  /**
+   * What it was lost or closed for of its own, before its end: whether it told it on `error`, which
+   * its participant's trace then tells as a `report` (debugging 13.6).
+   */
   report(error: Error): boolean;
   /** How a report names it. */
   subject(): string;
@@ -1179,8 +1182,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       drop: (why) => {
         end(false, why);
       },
+      // * traced once its owner told it, never where its owner dropped it (debugging 13.6)
       report: (error) => {
-        if (isDebugging()) {
+        if (owner.report(error) && isDebugging()) {
           debug({
             event: 'report',
             report: error.message,
@@ -1188,7 +1192,6 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
             connectionHandle: record.handle(),
           });
         }
-        owner.report(error);
       },
       take: (parcel, bytes, incoming: { flags?: number | undefined } | undefined) => {
         incomingOptions = incoming;

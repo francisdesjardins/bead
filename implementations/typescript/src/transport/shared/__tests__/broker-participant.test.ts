@@ -278,6 +278,19 @@ const inboxOf = async (broker: IMemoryBroker, id: string) => {
   return published;
 };
 
+/** Each `report` `participant` tells its trace: its words, and the connection it names. */
+const tracedOf = (participant: ReturnType<typeof createBrokerParticipant>) => {
+  const traced: { connection: number | undefined; report: string | undefined }[] = [];
+
+  participant.on('debug', (event) => {
+    if (event.event === 'report') {
+      traced.push({ connection: event.connection, report: event.report });
+    }
+  });
+
+  return traced;
+};
+
 /** The states of the link `participant` tells its trace, in their order. */
 const linkStatesOf = (participant: ReturnType<typeof createBrokerParticipant>): string[] => {
   const states: string[] = [];
@@ -2092,6 +2105,7 @@ test.describe('broker participant', () => {
       });
       const participant = createBrokerParticipant({ adapter: refusing, reconnects: false });
       const lost = hearing(participant);
+      const traced = tracedOf(participant);
       const client = participant.transportClient();
       const reported: string[] = [];
       const isOpenAsReported: boolean[] = [];
@@ -2190,6 +2204,17 @@ test.describe('broker participant', () => {
       expect(reported, outcome).toEqual(
         isReported ? ['its broker refused a CLOSE: a PUBACK of 0x87, Not authorized'] : []
       );
+      // and its trace tells a connection's report where it told one alone (debugging 13.6)
+      expect(
+        traced
+          .filter(({ connection }) => {
+            return connection !== undefined;
+          })
+          .map(({ report }) => {
+            return report;
+          }),
+        outcome
+      ).toEqual(reported);
 
       // * reported while the later connect was under way, which opens after
       if (outcome === 'a later connect under way behind its ACCEPT') {
@@ -2232,6 +2257,7 @@ test.describe('broker participant', () => {
       });
       const participant = createBrokerParticipant({ adapter: holding });
       const told = hearing(participant);
+      const traced = tracedOf(participant);
       const client = participant.transportClient();
       const reported: string[] = [];
       const closes: boolean[] = [];
@@ -2306,8 +2332,14 @@ test.describe('broker participant', () => {
 
       await settled();
 
-      // and a connection its connect never returned tells no close
-      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+      // and a connection its connect never returned tells no close, and its trace no report
+      expect([reported, told, closes, client.isClosed(), traced], path).toEqual([
+        [],
+        [],
+        [],
+        true,
+        [],
+      ]);
 
       await Promise.all([participant.stop(), peer.adapter.stop()]);
     }
@@ -2337,6 +2369,7 @@ test.describe('broker participant', () => {
       });
       const participant = createBrokerParticipant({ adapter: holding });
       const told = hearing(participant);
+      const traced = tracedOf(participant);
       const client = participant.transportClient();
       const reported: string[] = [];
       const closes: boolean[] = [];
@@ -2380,7 +2413,14 @@ test.describe('broker participant', () => {
 
       await settled();
 
-      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+      // and its trace tells no report (debugging 13.6)
+      expect([reported, told, closes, client.isClosed(), traced], path).toEqual([
+        [],
+        [],
+        [],
+        true,
+        [],
+      ]);
 
       await Promise.all([participant.stop(), peer.adapter.stop()]);
     }
@@ -2430,6 +2470,7 @@ test.describe('broker participant', () => {
       });
       const participant = createBrokerParticipant({ adapter: holding });
       const told = hearing(participant);
+      const traced = tracedOf(participant);
       const client = participant.transportClient();
       const reported: string[] = [];
       const closes: boolean[] = [];
@@ -2536,8 +2577,14 @@ test.describe('broker participant', () => {
 
       await settled();
 
-      // and nothing reported, no close told
-      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+      // and nothing reported, no close told, its trace telling no report (debugging 13.6)
+      expect([reported, told, closes, client.isClosed(), traced], path).toEqual([
+        [],
+        [],
+        [],
+        true,
+        [],
+      ]);
 
       await Promise.all([participant.stop(), peer.adapter.stop()]);
     }
@@ -2555,6 +2602,7 @@ test.describe('broker participant', () => {
     });
     const participant = createBrokerParticipant({ adapter: holding, clock });
     const told = hearing(participant);
+    const traced = tracedOf(participant);
     const client = participant.transportClient();
     const reported: string[] = [];
     const closes: boolean[] = [];
@@ -2606,6 +2654,13 @@ test.describe('broker participant', () => {
       [],
       true,
     ]);
+    // and its trace tells that report alone, naming no connection (debugging 13.6)
+    expect(traced).toEqual([
+      {
+        connection: undefined,
+        report: 'its broker refused a RESET: a PUBACK of 0x87, Not authorized',
+      },
+    ]);
 
     await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
@@ -2622,6 +2677,7 @@ test.describe('broker participant', () => {
     });
     const participant = createBrokerParticipant({ adapter: holding });
     const told = hearing(participant);
+    const traced = tracedOf(participant);
     const client = participant.transportClient();
     const reported: string[] = [];
     const closes: boolean[] = [];
@@ -2671,9 +2727,10 @@ test.describe('broker participant', () => {
     await settled();
 
     // * its connect opened stays open: its signal ended at its return (spec 15.15)
-    expect([client.isOpen(), messages.length, closes, reported, told, refused]).toEqual([
+    expect([client.isOpen(), messages.length, closes, reported, told, traced, refused]).toEqual([
       true,
       1,
+      [],
       [],
       [],
       [],
