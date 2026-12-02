@@ -3957,10 +3957,15 @@ test.describe('broker participant', () => {
       });
 
     await stoppedOf(participant, holding);
-    expect(await connecting, 'the connect fails').toMatchObject({
-      message: 'the participant ada stopped as it connected',
-      name: 'ConnectError',
-    });
+
+    const overtaken = (await connecting) as Error;
+
+    // * the stop's failure, with no cause, as on every side
+    expect([overtaken.name, overtaken.message, overtaken.cause], 'the connect fails').toEqual([
+      'ConnectError',
+      'the participant ada stopped as it connected',
+      undefined,
+    ]);
     await settled();
     expect(participant.isLinked, 'linked by none').toBe(false);
 
