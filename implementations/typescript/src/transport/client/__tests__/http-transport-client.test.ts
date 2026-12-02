@@ -211,6 +211,32 @@ test('refuses a second connect while the first is connecting, opening one socket
   expect(fake.calls).toHaveLength(1);
 });
 
+test('sends a pathname holding a space percent-encoded, and connects', async () => {
+  const targets: (string | undefined)[] = [];
+  // * the platform encodes the space as the request goes: a server on the loopback reads it
+  const server = createServer((request, response) => {
+    targets.push(request.url);
+    response.writeHead(request.method === 'POST' ? 201 : 204, {
+      [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
+    });
+    response.end();
+  });
+
+  server.listen(0, host);
+  await once(server, 'listening');
+  try {
+    const { port } = server.address() as AddressInfo;
+    const client = createHTTPTransportClient({ isListening: false });
+
+    await client.connect({ host, pathname: 'bead path', port });
+    expect([targets, client.isOpen()]).toEqual([['/bead%20path'], true]);
+    await client.disconnect();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test('refuses a connect while its close is under way, and connects again once closed', async () => {
   const { client, fake } = await connectFake();
   await using _held = client;
