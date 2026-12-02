@@ -3920,9 +3920,14 @@ async fn refuses_a_start_while_its_stop_is_under_way_and_links_anew_at_a_start_a
     );
 
     stopped(&participant, &holding).await;
+    // * the stop's failure, with no cause, as on every side
     assert_eq!(
-        error_of(connecting.await.expect("joined")),
-        "the participant ada stopped as it connected",
+        failure_of(&connecting.await.expect("joined").expect_err("refused")),
+        (
+            "connect",
+            "the participant ada stopped as it connected".to_owned(),
+            None
+        ),
         "the connect fails"
     );
     settle().await;
