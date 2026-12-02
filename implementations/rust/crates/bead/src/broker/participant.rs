@@ -180,8 +180,27 @@ impl Peer {
     }
 }
 
-/// How a connection ended: clean or not, and what it is reported for of its own.
-pub(crate) type End = (bool, Option<RouterError>);
+/// How a connection ended: clean or not, what it is reported for of its own, and what ended it
+/// where nothing is reported.
+pub(crate) struct End {
+    /// Whether it ended clean.
+    pub(crate) is_clean: bool,
+    /// What it is reported for of its own: a refusal, or a loss.
+    pub(crate) reported: Option<RouterError>,
+    /// What ended it where nothing is reported: a connect under way fails with it.
+    pub(crate) why: Option<ConnectError>,
+}
+
+impl End {
+    /// An end clean or not, reported for nothing.
+    pub(crate) const fn of(is_clean: bool) -> Self {
+        Self {
+            is_clean,
+            reported: None,
+            why: None,
+        }
+    }
+}
 
 /// What an end of a broker connection is told of it: its client's or its server's transport. Each
 /// is told in its participant's turn.
@@ -197,8 +216,8 @@ pub(crate) trait ConnectionOwner: Send + Sync {
     /// An envelope came whole, with the credential its DATA carried.
     fn delivered(&self, pair: Pair, message: TransportMessage);
 
-    /// The connection ended: clean or not, and what it is reported for of its own; a half-open one
-    /// ends telling nothing.
+    /// The connection ended: clean or not, what it is reported for of its own, and what ended it
+    /// where nothing is reported; a half-open one ends telling nothing.
     fn ended(&self, connection: (Pair, Option<ConnectionHandle>), end: End);
 
     /// A parcel of the connection, once it ended, that its adapter or its broker refused: reported
@@ -702,7 +721,7 @@ impl Config {
     }
 
     /// What a publication of `kind` that failed with `error` is reported as, naming the refusal of
-    /// its adapter or its broker; none once its stop is under way, its link is down or its link
+    /// its adapter or its broker, `error` its source; none once its stop is under way, its link is down or its link
     /// connected again since `incarnation`, which it was asked under: the stop or the loss is
     /// reported instead (spec 15.1, 15.21).
     pub(crate) fn refusal_of(
@@ -713,7 +732,13 @@ impl Config {
         let is_reported =
             !self.is_stopping() && self.is_linked() && self.incarnation() == incarnation;
 
-        is_reported.then(|| reported(format!("its broker refused {}: {error}", kind_named(kind))))
+        // * in its words, what its adapter failed with its source
+        is_reported.then(|| {
+            RouterError::Other(Arc::new(BrokerError::caused(
+                format!("its broker refused {}: {error}", kind_named(kind)),
+                Arc::new(error.clone()),
+            )))
+        })
     }
 
     /// What it ends no connection for, reported on its own and by each of its server's transports
@@ -1138,7 +1163,7 @@ impl ParticipantState {
 
                                     close.code = Some(codes::UNANSWERED);
                                     state.publish_on(pair, (close, None));
-                                    state.ended(pair, (false, None));
+                                    state.ended(pair, End::of(false));
                                 }
                             }));
                         }),
@@ -1261,7 +1286,13 @@ impl ParticipantState {
                 if !matches!(published, Ok(BrokerPublished::Taken))
                     && state.is_serial((pair, serial))
                 {
-                    state.ended(pair, (false, refusal));
+                    state.ended(
+                        pair,
+                        End {
+                            reported: refusal,
+                            ..End::of(false)
+                        },
+                    );
 
                     return;
                 }
@@ -1403,13 +1434,20 @@ impl ParticipantState {
 
         close.code = Some(code);
         self.publish_on(pair, (close, None));
-        self.ended(pair, (is_clean, None));
+        self.ended(pair, End::of(is_clean));
     }
 
     /// Lets go of a connection at once, sending nothing, unclean: its link lost, its peer gone, or a
-    /// half-open one forgotten.
-    pub(crate) fn drop_connection(&mut self, pair: Pair) {
-        self.ended(pair, (false, None));
+    /// half-open one forgotten; `why`, where its link's loss ended it, what a connect under way
+    /// fails with.
+    pub(crate) fn drop_connection(&mut self, pair: Pair, why: Option<ConnectError>) {
+        self.ended(
+            pair,
+            End {
+                why,
+                ..End::of(false)
+            },
+        );
     }
 
     /// Sends a RESET of a connection's pair to its peer, unsequenced, and lets go of it, unclean.
@@ -1419,7 +1457,7 @@ impl ParticipantState {
         }
 
         self.publish_on(pair, (Parcel::of(kinds::RESET), None));
-        self.ended(pair, (false, None));
+        self.ended(pair, End::of(false));
     }
 
     // lost of its own: a CLOSE of its code, its end unclean, reported naming why (spec 15.1)
@@ -1443,10 +1481,10 @@ impl ParticipantState {
         self.publish_on(pair, (close, None));
         self.ended(
             pair,
-            (
-                false,
-                Some(reported(format!("{subject} is closed with {code}: {why}"))),
-            ),
+            End {
+                reported: Some(reported(format!("{subject} is closed with {code}: {why}"))),
+                ..End::of(false)
+            },
         );
     }
 
@@ -1464,7 +1502,7 @@ impl ParticipantState {
 
         connection.parts.stop();
 
-        if let Some(error) = &end.1 {
+        if let Some(error) = &end.reported {
             self.config.trace_report(error, || {
                 Some((connection.serial, connection.trace_handle()))
             });
@@ -1538,7 +1576,7 @@ impl ParticipantState {
 
         if parcel.kind == kinds::RESET {
             self.trace_rx((message, Some(&parcel)), (ParcelVerdict::Taken, Some(pair)));
-            self.ended(pair, (false, None));
+            self.ended(pair, End::of(false));
 
             return;
         }
@@ -1732,7 +1770,7 @@ impl ParticipantState {
         };
 
         if connection.held.is_empty() {
-            self.ended(pair, (is_clean, None));
+            self.ended(pair, End::of(is_clean));
 
             return;
         }
@@ -1815,7 +1853,7 @@ impl ParticipantState {
             .and_then(|connection| connection.closing);
 
         if let Some(is_clean) = closing {
-            self.ended(pair, (is_clean, None));
+            self.ended(pair, End::of(is_clean));
         }
     }
 
@@ -1983,7 +2021,7 @@ impl ParticipantState {
             .collect();
 
         for pair in bound {
-            self.drop_connection(pair);
+            self.drop_connection(pair, None);
         }
     }
 
@@ -2051,15 +2089,17 @@ impl ParticipantState {
             .map(|connection| (connection.peer.id.clone(), connection.pair))
             .collect();
 
-        for (_, pair) in &peers {
-            self.drop_connection(*pair);
-        }
-
+        // * what a connect awaiting its answer fails with, and one whose connection it ends as it
+        // opens too (spec 15.21)
         let why = if down.is_taken_over {
             format!("{} as it connected", config.taken_over())
         } else {
             format!("the link of {} went down as it connected", config.id)
         };
+
+        for (_, pair) in &peers {
+            self.drop_connection(*pair, Some(ConnectError::new(why.clone())));
+        }
 
         for (_, pending) in self.connects.drain() {
             pending
@@ -2158,7 +2198,7 @@ impl ParticipantState {
                 closing.push((peer, pair, handed.published));
             }
 
-            self.ended(pair, (false, None));
+            self.ended(pair, End::of(false));
         }
 
         let why = self.config.stopped_as_it_connected();
@@ -3108,7 +3148,7 @@ impl BrokerParticipant {
                     let held: Vec<Pair> = state.connections.keys().copied().collect();
 
                     for pair in held {
-                        state.drop_connection(pair);
+                        state.drop_connection(pair, None);
                     }
 
                     // * its server transports kept, their names wanted and held no more

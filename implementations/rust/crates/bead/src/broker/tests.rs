@@ -197,7 +197,10 @@ pub(super) async fn peer_of(
 /// releases it; the CLOSE of the opener `drops_close` names, when it names one, answered no
 /// subscriber and never handed on, as its broker would leave one it did not take; the CLOSE of the
 /// opener `holds_close` names, when it names one, held, never handed on, until a test settles it,
-/// refused or taken by no subscriber; and when `scripts_inboxes` is, each publication to an inbox
+/// refused or taken by no subscriber; each parcel of a kind `holds_kinds` names held so too, its kind
+/// written down in `held_kinds`, each of a kind `refuses_kinds` names as it goes refused at once and
+/// written down in `refused`, each of a kind `unheard_kinds` names answered at once no subscriber,
+/// and `at_ping` called as a PING goes, when given; and when `scripts_inboxes` is, each publication to an inbox
 /// never handed on, the one to `ada` refused and any other answered no subscriber. It writes down
 /// each listener it is asked to let go of, and counts those it holds.
 #[derive(Debug)]
@@ -225,6 +228,15 @@ pub(super) struct Calling {
     pub(super) closes: Mutex<
         Vec<tokio::sync::oneshot::Sender<Result<super::adapter::BrokerPublished, BrokerError>>>,
     >,
+    pub(super) holds_kinds: Vec<u8>,
+    pub(super) held_kinds: Mutex<Vec<u8>>,
+    pub(super) parcels: Mutex<
+        Vec<tokio::sync::oneshot::Sender<Result<super::adapter::BrokerPublished, BrokerError>>>,
+    >,
+    pub(super) refuses_kinds: Mutex<Vec<u8>>,
+    pub(super) refused: Mutex<Vec<Parcel>>,
+    pub(super) unheard_kinds: Vec<u8>,
+    pub(super) at_ping: Mutex<Option<AtPing>>,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
@@ -233,6 +245,15 @@ pub(super) struct Calling {
     pub(super) names: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
     pub(super) unsubscribing: Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), BrokerError>>>>,
     pub(super) listening: AtomicUsize,
+}
+
+/// What a test's adapter calls as a PING goes, once, before it holds, refuses or hands it on.
+pub(super) struct AtPing(pub(super) Box<dyn FnOnce() + Send>);
+
+impl core::fmt::Debug for AtPing {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("AtPing")
+    }
 }
 
 impl Calling {
@@ -253,6 +274,13 @@ impl Calling {
             drops_close: Mutex::new(None),
             holds_close: Mutex::new(None),
             closes: Mutex::default(),
+            holds_kinds: Vec::new(),
+            held_kinds: Mutex::default(),
+            parcels: Mutex::default(),
+            refuses_kinds: Mutex::default(),
+            refused: Mutex::default(),
+            unheard_kinds: Vec::new(),
+            at_ping: Mutex::new(None),
             calls: Mutex::default(),
             lives: Mutex::default(),
             held: Mutex::default(),
@@ -371,6 +399,26 @@ impl Calling {
     /// The CLOSEs it holds, unsettled.
     pub(super) fn closing(&self) -> usize {
         locked(&self.closes).len()
+    }
+
+    /// Settles the parcel of a kind it holds its participant published first, as `outcome` says:
+    /// refused, or taken by no subscriber; whether its participant still awaited its word.
+    pub(super) fn settle_parcel(
+        &self,
+        outcome: Result<super::adapter::BrokerPublished, BrokerError>,
+    ) -> bool {
+        let settle = {
+            let mut parcels = locked(&self.parcels);
+
+            (!parcels.is_empty()).then(|| parcels.remove(0))
+        };
+
+        settle.is_some_and(|settle| settle.send(outcome).is_ok())
+    }
+
+    /// Refuses at once each parcel of `kind` from now on.
+    pub(super) fn refuse_kind(&self, kind: u8) {
+        locked(&self.refuses_kinds).push(kind);
     }
 }
 
@@ -555,6 +603,44 @@ impl BrokerAdapter for Calling {
         // * a CLOSE its broker did not take: answered, never handed on
         if is_dropped {
             return Box::pin(async { Ok(super::adapter::BrokerPublished::NoSubscriber) });
+        }
+
+        let parcel = parcel_of(&publication.payload);
+        let kind = parcel.as_ref().map(|parcel| parcel.kind);
+
+        if kind == Some(super::parcel::kinds::PING)
+            && let Some(AtPing(called)) = locked(&self.at_ping).take()
+        {
+            called();
+        }
+
+        // * a parcel of a kind it refuses, read as it goes, so that a test may refuse one later
+        if let Some(parcel) =
+            parcel.filter(|parcel| locked(&self.refuses_kinds).contains(&parcel.kind))
+        {
+            locked(&self.refused).push(parcel);
+
+            return Box::pin(async {
+                Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
+            });
+        }
+
+        if kind.is_some_and(|kind| self.unheard_kinds.contains(&kind)) {
+            return Box::pin(async { Ok(super::adapter::BrokerPublished::NoSubscriber) });
+        }
+
+        // * a parcel of a kind it holds, its broker's word on it held until the test settles it
+        if let Some(held) = kind.filter(|kind| self.holds_kinds.contains(kind)) {
+            let (settle, settled) = tokio::sync::oneshot::channel();
+
+            locked(&self.held_kinds).push(held);
+            locked(&self.parcels).push(settle);
+
+            return Box::pin(async move {
+                settled
+                    .await
+                    .unwrap_or_else(|_dropped| Err(BrokerError::failed("let go")))
+            });
         }
 
         let is_held = parcel_of(&publication.payload).is_some_and(|parcel| {

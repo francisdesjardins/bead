@@ -17,21 +17,23 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ACCEPTOR_HALF, AtClient, AtServer, BrokerPair, BrokerPairOptions, Calling, ClientTold,
-    ServerTold, accepted_of, adapter_of, broker, locked, misuse_in, participant_of, peer_of,
+    ACCEPTOR_HALF, AtClient, AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, ClientTold,
+    Heard, ServerTold, accepted_of, adapter_of, broker, locked, misuse_in, participant_of, peer_of,
     publish_to, settle, until,
 };
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener, BrokerMessage,
     BrokerPublished, BrokerStart,
 };
-use crate::broker::client::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions};
+use crate::broker::client::{
+    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
 use crate::broker::memory::{
     MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions, MemoryBrokerFault,
     MemoryBrokerFaultOptions, MemoryBrokerOptions,
 };
 use crate::broker::parcel::{Parcel, encode_parcel, flags, kinds, write_parcel};
-use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions};
+use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, ParticipantState};
 use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions};
 use crate::clock::SharedClock;
 use crate::debug::participant::ParticipantDebugEvent;
@@ -40,8 +42,8 @@ use crate::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
-    ClientTransport, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
-    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
+    ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions,
 };
 
@@ -1537,6 +1539,94 @@ async fn reports_a_parcel_its_broker_refuses_naming_the_refusal_and_reports_noth
     participant.stop().await;
 }
 
+// its participant idle: what a broker's word or a signal posted taken, then a turn of its own
+// behind every turn queued
+async fn idle(participant: &BrokerParticipant) {
+    settle().await;
+    participant
+        .run(|_state: &mut ParticipantState| ())
+        .await
+        .ok();
+}
+
+// the ACCEPT of the connect `opener` names
+fn accept_of(opener: u64) -> Vec<u8> {
+    write_parcel(&Parcel {
+        opener,
+        acceptor: ACCEPTOR_HALF,
+        sequence: 1,
+        id: Some("acceptor".to_owned()),
+        incarnation: Some(0xC0),
+        bound: Some(65_536),
+        ..Parcel::of(kinds::ACCEPT)
+    })
+    .expect("written")
+    .to_vec()
+}
+
+// its client connected again through `acceptor`, which answers its OPEN with an ACCEPT
+async fn connected_again(
+    client: &BrokerTransportClient,
+    (acceptor, heard): (&MemoryBrokerAdapter, &Heard),
+) {
+    locked(&heard.messages).clear();
+
+    let connecting =
+        crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions::new("interop")));
+
+    until(|| heard.parcels().len() == 1, "its next OPEN").await;
+    publish_to(
+        acceptor,
+        (["bead", "i", "ada"], accept_of(heard.parcels()[0].opener)),
+    )
+    .await;
+    connecting.await.expect("joined").expect("connected");
+}
+
+// what a client told, and its ready state as it told each error
+struct ReadAsReported(
+    Arc<ClientTold>,
+    Arc<Mutex<Vec<ReadyState>>>,
+    BrokerTransportClient,
+);
+
+impl ClientListener for ReadAsReported {
+    fn on_message(&self, message: TransportMessage) {
+        locked(&self.0.messages).push(message);
+    }
+
+    fn on_close(&self, was_clean: bool, is_quick: bool) {
+        locked(&self.0.closes).push((was_clean, is_quick));
+    }
+
+    fn on_reconnect(&self) {}
+
+    fn on_error(&self, error: &RouterError) {
+        locked(&self.1).push(self.2.ready_state());
+        locked(&self.0.errors).push(error.to_string());
+    }
+}
+
+// what a client told, its first message's listener cancelling `signal`
+struct CancelsAtMessage(Arc<ClientTold>, CancellationToken);
+
+impl ClientListener for CancelsAtMessage {
+    fn on_message(&self, message: TransportMessage) {
+        locked(&self.0.messages).push(message);
+        self.1.cancel();
+    }
+
+    fn on_close(&self, was_clean: bool, is_quick: bool) {
+        locked(&self.0.closes).push((was_clean, is_quick));
+    }
+
+    fn on_reconnect(&self) {}
+
+    fn on_error(&self, error: &RouterError) {
+        locked(&self.0.errors).push(error.to_string());
+    }
+}
+
 #[tokio::test]
 async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_go_and_nothing_where_no_subscriber_takes_it_its_stop_or_its_link_s_loss_fails_it_or_another_connection_took_its_place()
  {
@@ -1546,6 +1636,9 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
         "stopped",
         "link lost",
         "connected again",
+        "connected again, let go too",
+        "a later connect failed",
+        "a later connect under way behind its ACCEPT",
     ] {
         let broker = broker();
         let holding = Arc::new(Calling::of(adapter_of(&broker, "ada")));
@@ -1563,8 +1656,14 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
         let told = Arc::new(ClientTold::default());
+        let read: Arc<Mutex<Vec<ReadyState>>> = Arc::default();
+        let listener: Arc<dyn ClientListener> = Arc::new(ReadAsReported(
+            Arc::clone(&told),
+            Arc::clone(&read),
+            client.clone(),
+        ));
 
-        client.listen(Arc::new(AtClient(Arc::clone(&told))));
+        client.listen(Arc::clone(&listener));
 
         let (acceptor, heard, opener) = accepted_of((&broker, &client), 65_536).await;
 
@@ -1592,53 +1691,721 @@ async fn reports_a_close_its_broker_refuses_once_its_client_let_its_connection_g
             until(|| !locked(&lost).is_empty(), "its link lost").await;
         } else if outcome == "connected again" {
             // * its client connected anew, another connection in the place of the one let go
-            let connecting = crate::testing::spawn(
-                client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+            connected_again(&client, (&acceptor, &heard)).await;
+        } else if outcome == "connected again, let go too" {
+            // * the connection in its place let go in turn: the last its connect returned open
+            connected_again(&client, (&acceptor, &heard)).await;
+            client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("let go")
+                .await;
+        } else if outcome == "a later connect failed" {
+            // * a later connect that never opened: the one let go is still the last returned open
+            holding.refuse_kind(kinds::OPEN);
+            assert_eq!(
+                error_of(
+                    client
+                        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+                        .await
+                ),
+                "its broker refused an OPEN: a PUBACK of 0x87, Not authorized",
+                "{outcome}"
             );
+        } else if outcome == "a later connect under way behind its ACCEPT" {
+            // * its CLOSE refused as a later connect's third leg goes, before that connect returns
+            let refusing = Arc::clone(&holding);
 
-            until(|| heard.parcels().len() == 1, "its second OPEN").await;
-
-            let accept = write_parcel(&Parcel {
-                opener: heard.parcels()[0].opener,
-                acceptor: ACCEPTOR_HALF,
-                sequence: 1,
-                id: Some("acceptor".to_owned()),
-                incarnation: Some(0xC0),
-                bound: Some(65_536),
-                ..Parcel::of(kinds::ACCEPT)
-            })
-            .expect("written");
-
-            publish_to(&acceptor, (["bead", "i", "ada"], accept.to_vec())).await;
-            connecting.await.expect("joined").expect("connected");
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || {
+                assert!(
+                    refusing
+                        .settle_close(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))),
+                    "settled as its third leg goes"
+                );
+            })));
+            connected_again(&client, (&acceptor, &heard)).await;
         }
 
-        let settled = if outcome == "no subscriber" {
-            Ok(BrokerPublished::NoSubscriber)
-        } else {
-            Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
-        };
+        if outcome != "a later connect under way behind its ACCEPT" {
+            let settled = if outcome == "no subscriber" {
+                Ok(BrokerPublished::NoSubscriber)
+            } else {
+                Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))
+            };
 
-        assert!(holding.settle_close(settled), "settled: {outcome}");
+            assert!(holding.settle_close(settled), "settled: {outcome}");
+        }
 
         if let Some(stopping) = stopping {
             stopping.await.expect("joined");
         }
 
-        // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
-        // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
-        let reported: Vec<String> = if outcome == "refused" {
+        let is_reported = matches!(
+            outcome,
+            "refused" | "a later connect failed" | "a later connect under way behind its ACCEPT"
+        );
+
+        // * its broker's refusal reported, naming it, of the connection its connect returned open
+        // last; nothing where none came, or where its stop, its link's loss or a connection in its
+        // place failed it (spec 15.1, 15.21)
+        if is_reported {
             until(|| !locked(&told.errors).is_empty(), "its refusal reported").await;
+        }
+
+        idle(&participant).await;
+
+        let reported: Vec<String> = if is_reported {
             vec!["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized".to_owned()]
         } else {
-            settle().await;
             Vec::new()
         };
 
         assert_eq!(*locked(&told.errors), reported, "{outcome}");
+
+        // * reported while the later connect was under way, which opens after
+        if outcome == "a later connect under way behind its ACCEPT" {
+            assert_eq!(
+                (locked(&read).clone(), client.ready_state()),
+                (vec![ReadyState::Connecting], ReadyState::Open),
+                "{outcome}"
+            );
+        }
+
+        client.unlisten(&listener);
         acceptor.stop().await;
         participant.stop().await;
     }
+}
+
+// what a connect failed with, by the kind 15.15 tells it apart by, its words and its cause's
+fn failure_of(failed: &TransportError) -> (&'static str, String, Option<String>) {
+    let kind = match failed {
+        TransportError::TimedOut(_) => "timed out",
+        TransportError::Cancelled { .. } => "cancelled",
+        TransportError::Connect(_) => "connect",
+        TransportError::Refused(_)
+        | TransportError::ReadyState(_)
+        | TransportError::Reconnect(_) => "other",
+    };
+    let cause = if let TransportError::Connect(error) = failed {
+        std::error::Error::source(error).map(ToString::to_string)
+    } else {
+        None
+    };
+
+    (kind, failed.to_string(), cause)
+}
+
+#[tokio::test]
+async fn lets_go_of_the_connection_its_connect_drew_once_that_connect_failed_and_reports_nothing_its_broker_refuses_of_that_connection_or_of_its_open_telling_no_close()
+ {
+    for path in [
+        "timed out",
+        "closed as it opened",
+        "cancelled as it opened",
+        "disposed as it opened",
+    ] {
+        let broker = broker();
+        let (acceptor, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+        let cancelling = CancellationToken::new();
+        // * its OPEN held past its connect's time; or the PING of the connection an ACCEPT drew,
+        // with the RESET that lets that connection go once its connect is cancelled or disposed
+        let held = match path {
+            "timed out" => vec![kinds::OPEN],
+            "closed as it opened" => vec![kinds::PING],
+            _ => vec![kinds::PING, kinds::RESET],
+        };
+        let holding = Arc::new(Calling {
+            holds_kinds: held.clone(),
+            ..Calling::of(adapter_of(&broker, "ada"))
+        });
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+        let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+            .expect("a participant");
+        let told = reporting(&participant);
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let at_client = Arc::new(ClientTold::default());
+
+        client.listen(Arc::new(AtClient(Arc::clone(&at_client))));
+
+        let mut options = BrokerTransportClientConnectOptions::new("interop");
+
+        if path == "timed out" {
+            options.timeout = Some(Duration::from_millis(50));
+        } else if path == "cancelled as it opened" {
+            let cancelled = cancelling.clone();
+
+            options.signal = Some(cancelling.clone());
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || cancelled.cancel())));
+        } else if path == "disposed as it opened" {
+            let disposing = client.clone();
+
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || drop(disposing.dispose()))));
+        }
+
+        let connecting = crate::testing::spawn(client.connect(&options));
+
+        if path != "timed out" {
+            until(|| heard.parcels().len() == 1, &format!("its OPEN: {path}")).await;
+
+            let opener = heard.parcels()[0].opener;
+            let accepting = publish_to(&acceptor, (["bead", "i", "ada"], accept_of(opener)));
+
+            // * its ACCEPT, and, closing it as it opens, a RESET behind it
+            if path == "closed as it opened" {
+                let reset = write_parcel(&Parcel {
+                    opener,
+                    acceptor: ACCEPTOR_HALF,
+                    ..Parcel::of(kinds::RESET)
+                })
+                .expect("written");
+
+                tokio::join!(
+                    accepting,
+                    publish_to(&acceptor, (["bead", "i", "ada"], reset.to_vec()))
+                );
+            } else {
+                accepting.await;
+            }
+        }
+
+        // * its connect fails as 15.15 tells it apart: timed out, cancelled, disposed, or its
+        // connection closed as it opened
+        let failed = connecting
+            .await
+            .expect("joined")
+            .expect_err("its connect failed");
+        let (kind, words, _) = failure_of(&failed);
+
+        match path {
+            "timed out" => assert_eq!(kind, "timed out", "{path}"),
+            "cancelled as it opened" => assert_eq!(kind, "cancelled", "{path}"),
+            "disposed as it opened" => assert_eq!(
+                (kind, words.as_str()),
+                (
+                    "connect",
+                    "the transport client was disposed as it connected"
+                ),
+                "{path}"
+            ),
+            _ => assert_eq!(
+                (kind, words.as_str()),
+                ("connect", "the server closed the connection as it opened"),
+                "{path}"
+            ),
+        }
+
+        until(
+            || locked(&holding.held_kinds).len() == held.len(),
+            &format!("what it holds: {path}"),
+        )
+        .await;
+        assert_eq!(*locked(&holding.held_kinds), held, "{path}");
+
+        // * each refused once its connect failed: its OPEN's refusal a late failure of what its
+        // connect awaited, and its connection's, one whose connect never opened, each reported
+        // nowhere (spec 15.15, 15.21)
+        for kind in &held {
+            let is_awaited =
+                holding.settle_parcel(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized")));
+
+            // ! its OPEN's word is awaited by nothing once its connect settled: settled all the same
+            assert!(is_awaited || *kind == kinds::OPEN, "settled: {path}");
+        }
+
+        idle(&participant).await;
+        assert!(locked(&at_client.errors).is_empty(), "{path}");
+        assert!(
+            locked(&told).is_empty(),
+            "its participant told nothing: {path}"
+        );
+
+        // and a connection its connect never returned tells no close
+        assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
+        assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        acceptor.stop().await;
+        participant.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn reports_nothing_its_broker_refuses_of_a_connection_whose_connect_never_opened_whether_the_refusal_comes_before_that_connect_failed_or_as_a_dispose_gives_it_up()
+ {
+    for path in [
+        "refused once it closed as it opened",
+        "refused as a dispose gives it up",
+    ] {
+        let broker = broker();
+        let (acceptor, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+        let is_closed = path == "refused once it closed as it opened";
+        // * its PING refused at once, behind its server's RESET that closes its connection as it opens
+        // and before its connect returns; or a dispose gives its connect up as its PING goes, refused
+        // at once
+        let holding = Arc::new(Calling {
+            refuses_kinds: Mutex::new(vec![kinds::PING]),
+            ..Calling::of(adapter_of(&broker, "ada"))
+        });
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+        let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+            .expect("a participant");
+        let told = reporting(&participant);
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let at_client = Arc::new(ClientTold::default());
+
+        client.listen(Arc::new(AtClient(Arc::clone(&at_client))));
+
+        if !is_closed {
+            let disposing = client.clone();
+
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || drop(disposing.dispose()))));
+        }
+
+        let connecting = crate::testing::spawn(
+            client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+        );
+
+        until(|| heard.parcels().len() == 1, &format!("its OPEN: {path}")).await;
+
+        let opener = heard.parcels()[0].opener;
+        let accepting = publish_to(&acceptor, (["bead", "i", "ada"], accept_of(opener)));
+
+        if is_closed {
+            let reset = write_parcel(&Parcel {
+                opener,
+                acceptor: ACCEPTOR_HALF,
+                ..Parcel::of(kinds::RESET)
+            })
+            .expect("written");
+
+            tokio::join!(
+                accepting,
+                publish_to(&acceptor, (["bead", "i", "ada"], reset.to_vec()))
+            );
+        } else {
+            accepting.await;
+        }
+
+        let failed = connecting
+            .await
+            .expect("joined")
+            .expect_err("its connect failed");
+        let (kind, words, _) = failure_of(&failed);
+
+        assert_eq!(
+            (kind, words.as_str()),
+            (
+                "connect",
+                if is_closed {
+                    "the server closed the connection as it opened"
+                } else {
+                    "the transport client was disposed as it connected"
+                }
+            ),
+            "{path}"
+        );
+        idle(&participant).await;
+        assert!(locked(&at_client.errors).is_empty(), "{path}");
+        assert!(
+            locked(&told).is_empty(),
+            "its participant told nothing: {path}"
+        );
+        assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
+        assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        acceptor.stop().await;
+        participant.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn fails_a_connect_naming_what_ended_it_its_cause_where_its_broker_refuses_its_open_or_its_connection_ends_as_it_opens_and_reports_nothing()
+ {
+    for path in [
+        "OPEN refused",
+        "OPEN failed by its link loss",
+        "PING refused",
+        "PING taken by no subscriber",
+        "lost to a gap",
+        "closed with 1002",
+        "lost its link as it opened",
+        "stopped",
+        "stopped as its opening waits",
+        "closed by its server",
+    ] {
+        let broker = broker();
+        let (acceptor, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+        let inner = adapter_of(&broker, "ada");
+        let losing = inner.clone();
+        // * its OPEN or its PING refused at once, its OPEN held, its PING taken by no subscriber,
+        // or, as its PING goes, its link lost or its participant stopped, at once or two task hops
+        // after its ACCEPT was taken
+        let holding = Arc::new(Calling {
+            refuses_kinds: Mutex::new(match path {
+                "OPEN refused" => vec![kinds::OPEN],
+                "PING refused" => vec![kinds::PING],
+                _ => Vec::new(),
+            }),
+            holds_kinds: if path == "OPEN failed by its link loss" {
+                vec![kinds::OPEN]
+            } else {
+                Vec::new()
+            },
+            unheard_kinds: if path == "PING taken by no subscriber" {
+                vec![kinds::PING]
+            } else {
+                Vec::new()
+            },
+            ..Calling::of(inner)
+        });
+        let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+        let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+            .expect("a participant");
+        let told = reporting(&participant);
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let at_client = Arc::new(ClientTold::default());
+        // what its client read as its participant's stop was called, its opening turn asked
+        let read: Arc<Mutex<Option<ReadyState>>> = Arc::default();
+
+        client.listen(Arc::new(AtClient(Arc::clone(&at_client))));
+
+        if path == "stopped" {
+            let stopping = participant.clone();
+
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || drop(stopping.stop()))));
+        } else if path == "stopped as its opening waits" {
+            let (to_first, at_first) = tokio::sync::oneshot::channel::<()>();
+            let (to_second, at_second) = tokio::sync::oneshot::channel::<()>();
+            let stopping = participant.clone();
+            let reading = client.clone();
+            let seeing = Arc::clone(&read);
+
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || {
+                to_first.send(()).ok();
+            })));
+            // * one hop, then another: the second runs once the connect's task asked its opening
+            // turn, before that turn runs
+            drop(crate::testing::spawn(async move {
+                at_first.await.ok();
+                to_second.send(()).ok();
+            }));
+            drop(crate::testing::spawn(async move {
+                at_second.await.ok();
+                *locked(&seeing) = Some(reading.ready_state());
+                drop(stopping.stop());
+            }));
+        } else if path == "lost its link as it opened" {
+            *locked(&holding.at_ping) = Some(AtPing(Box::new(move || losing.lose())));
+        }
+
+        let connecting = crate::testing::spawn(
+            client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+        );
+
+        if path == "OPEN failed by its link loss" {
+            // * its link lost as its OPEN's word is held: the connect fails at once
+            until(
+                || locked(&holding.held_kinds).len() == 1,
+                &format!("its OPEN held: {path}"),
+            )
+            .await;
+            holding.inner.lose();
+        } else if path != "OPEN refused" {
+            until(|| heard.parcels().len() == 1, &format!("its OPEN: {path}")).await;
+
+            let opener = heard.parcels()[0].opener;
+            let accepting = publish_to(&acceptor, (["bead", "i", "ada"], accept_of(opener)));
+
+            // * its ACCEPT, and behind it a parcel past the next awaited, a DATA carrying a
+            // credential, or its server's RESET
+            let behind = match path {
+                "lost to a gap" => Some(Parcel {
+                    opener,
+                    acceptor: ACCEPTOR_HALF,
+                    sequence: 3,
+                    ..Parcel::of(kinds::PING)
+                }),
+                "closed with 1002" => Some(Parcel {
+                    opener,
+                    acceptor: ACCEPTOR_HALF,
+                    sequence: 2,
+                    credential: Some("Bearer token".to_owned()),
+                    carried: Some(Bytes::from_static(&[1])),
+                    ..Parcel::of(kinds::DATA)
+                }),
+                "closed by its server" => Some(Parcel {
+                    opener,
+                    acceptor: ACCEPTOR_HALF,
+                    ..Parcel::of(kinds::RESET)
+                }),
+                _ => None,
+            };
+
+            if let Some(behind) = behind {
+                let behind = write_parcel(&behind).expect("written");
+
+                tokio::join!(
+                    accepting,
+                    publish_to(&acceptor, (["bead", "i", "ada"], behind.to_vec()))
+                );
+            } else {
+                accepting.await;
+            }
+        }
+
+        let failed = connecting
+            .await
+            .expect("joined")
+            .expect_err("its connect failed");
+
+        // * its OPEN's held word fails once its connect did: a late failure, dropped
+        // ! awaited by nothing once its connect settled: settled all the same
+        if path == "OPEN failed by its link loss" {
+            assert!(
+                !holding
+                    .settle_parcel(Err(BrokerError::failed("a PUBACK of 0x87, Not authorized"))),
+                "its OPEN's word awaited by nothing"
+            );
+        }
+
+        // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
+        // loss as a connect awaiting its answer fails; its server's close or its participant's stop
+        // in their own words, with no cause (spec 15.21)
+        let cause = match path {
+            "OPEN refused" => Some("a PUBACK of 0x87, Not authorized"),
+            "PING refused" => Some("its broker refused a PING: a PUBACK of 0x87, Not authorized"),
+            "lost to a gap" => Some(
+                "the connection to acceptor is closed with 4000: a parcel lost: 2 was awaited, and 3 came",
+            ),
+            "closed with 1002" => Some(
+                "the connection to acceptor is closed with 1002: a DATA toward its client carries a credential, which no server's does",
+            ),
+            _ => None,
+        };
+        let words = match path {
+            "OPEN refused" => Some("its broker refused an OPEN: a PUBACK of 0x87, Not authorized"),
+            "OPEN failed by its link loss" | "lost its link as it opened" => {
+                Some("the link of ada went down as it connected")
+            }
+            "stopped" | "stopped as its opening waits" => {
+                Some("the participant ada stopped as it connected")
+            }
+            "PING taken by no subscriber" | "closed by its server" => {
+                Some("the server closed the connection as it opened")
+            }
+            _ => cause,
+        };
+        let (kind, said, caused) = failure_of(&failed);
+
+        assert_eq!(
+            (kind, Some(said.as_str()), caused.as_deref()),
+            ("connect", words, cause),
+            "{path}"
+        );
+
+        // * its PING's refusal carries its broker's word beneath it
+        if path == "PING refused" {
+            let beneath = std::error::Error::source(&failed)
+                .and_then(std::error::Error::source)
+                .map(ToString::to_string);
+
+            assert_eq!(
+                beneath.as_deref(),
+                Some("a PUBACK of 0x87, Not authorized"),
+                "{path}"
+            );
+        }
+
+        // * its stop called once its opening turn was asked, before that turn ran
+        if path == "stopped as its opening waits" {
+            assert_eq!(*locked(&read), Some(ReadyState::Connecting), "{path}");
+        }
+
+        idle(&participant).await;
+        assert!(locked(&at_client.errors).is_empty(), "{path}");
+        assert!(
+            locked(&told).is_empty(),
+            "its participant told nothing: {path}"
+        );
+        assert!(locked(&at_client.closes).is_empty(), "no close: {path}");
+        assert_eq!(client.ready_state(), ReadyState::Closed, "{path}");
+        acceptor.stop().await;
+        participant.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn resets_an_accept_that_comes_once_its_connect_timed_out_and_tells_no_close() {
+    let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let broker = MemoryBroker::new(&MemoryBrokerOptions {
+        clock: Some(Arc::clone(&shared)),
+        ..MemoryBrokerOptions::default()
+    })
+    .expect("a broker");
+    let (acceptor, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+    // * the RESET of its pair refused, as any parcel of no connection may be
+    let holding = Arc::new(Calling {
+        refuses_kinds: Mutex::new(vec![kinds::RESET]),
+        ..Calling::of(adapter_of(&broker, "ada"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+    let participant = BrokerParticipant::new(
+        adapter,
+        &BrokerParticipantOptions {
+            clock: Some(Arc::clone(&shared)),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let told = reporting(&participant);
+    let client = participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let at_client = Arc::new(ClientTold::default());
+
+    client.listen(Arc::new(AtClient(Arc::clone(&at_client))));
+
+    let mut options = BrokerTransportClientConnectOptions::new("interop");
+
+    options.timeout = Some(Duration::from_secs(1));
+
+    let connecting = crate::testing::spawn(client.connect(&options));
+
+    until(|| heard.parcels().len() == 1, "its OPEN").await;
+
+    let opener = heard.parcels()[0].opener;
+
+    // * its time out as its ACCEPT comes, its time first: the ACCEPT finds no connect, and the
+    // participant answers it with a RESET of its pair (spec 15.18)
+    until(
+        || clock.dues().contains(&Duration::from_secs(1)),
+        "its time armed",
+    )
+    .await;
+    clock.advance(Duration::from_secs(1)).await;
+
+    let failed = connecting
+        .await
+        .expect("joined")
+        .expect_err("its connect failed");
+
+    assert_eq!(failure_of(&failed).0, "timed out", "timed out");
+    publish_to(&acceptor, (["bead", "i", "ada"], accept_of(opener))).await;
+    until(|| locked(&told).len() == 1, "its RESET refused").await;
+    idle(&participant).await;
+    assert_eq!(
+        locked(&holding.refused)
+            .iter()
+            .map(|parcel| (parcel.kind, parcel.opener, parcel.acceptor))
+            .collect::<Vec<_>>(),
+        [(kinds::RESET, opener, ACCEPTOR_HALF)],
+        "a RESET of its pair"
+    );
+    // * its refusal reported by its participant, of no connection, as any parcel of none; its
+    // client tells nothing (spec 15.1, 15.21)
+    assert!(
+        locked(&at_client.errors).is_empty(),
+        "its client reported nothing"
+    );
+    assert_eq!(
+        *locked(&told),
+        ["its broker refused a RESET: a PUBACK of 0x87, Not authorized"],
+        "its participant reported its refusal"
+    );
+    assert!(locked(&at_client.closes).is_empty(), "no close");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    acceptor.stop().await;
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn keeps_open_a_connect_whose_signal_the_listener_of_its_first_message_cancels_and_tells_no_close()
+ {
+    let broker = broker();
+    let (acceptor, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+    // * a RESET refused, so that one sent would be reported
+    let holding = Arc::new(Calling {
+        refuses_kinds: Mutex::new(vec![kinds::RESET]),
+        ..Calling::of(adapter_of(&broker, "ada"))
+    });
+    let adapter: Arc<dyn BrokerAdapter> = Arc::<Calling>::clone(&holding);
+    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
+        .expect("a participant");
+    let told = reporting(&participant);
+    let client = participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let at_client = Arc::new(ClientTold::default());
+    let signal = CancellationToken::new();
+
+    // * its first message's listener cancels the connect that opened it
+    client.listen(Arc::new(CancelsAtMessage(
+        Arc::clone(&at_client),
+        signal.clone(),
+    )));
+
+    let mut options = BrokerTransportClientConnectOptions::new("interop");
+
+    options.signal = Some(signal.clone());
+
+    let connecting = crate::testing::spawn(client.connect(&options));
+
+    until(|| heard.parcels().len() == 1, "its OPEN").await;
+
+    let opener = heard.parcels()[0].opener;
+    let data = write_parcel(&Parcel {
+        opener,
+        acceptor: ACCEPTOR_HALF,
+        sequence: 2,
+        carried: Some(Bytes::from_static(&[0xA1, 0x16, 0x00, 0x02, 0, 0, 0, 1])),
+        ..Parcel::of(kinds::DATA)
+    })
+    .expect("written");
+
+    // * its ACCEPT, and a DATA behind it, heard before its connect returns
+    tokio::join!(
+        publish_to(&acceptor, (["bead", "i", "ada"], accept_of(opener))),
+        publish_to(&acceptor, (["bead", "i", "ada"], data.to_vec()))
+    );
+    connecting.await.expect("joined").expect("connected");
+    until(
+        || locked(&at_client.messages).len() == 1 && signal.is_cancelled(),
+        "its first message heard, its signal cancelled",
+    )
+    .await;
+    // * the watch of its signal runs, then each turn it would post
+    crate::testing::yield_now().await;
+    idle(&participant).await;
+
+    // * its connect opened stays open: its signal ended at its return (spec 15.15)
+    assert_eq!(
+        (
+            client.ready_state(),
+            locked(&at_client.messages).len(),
+            locked(&at_client.closes).clone(),
+            locked(&at_client.errors).clone(),
+            locked(&told).clone(),
+            locked(&holding.refused).len(),
+        ),
+        (ReadyState::Open, 1, Vec::new(), Vec::new(), Vec::new(), 0),
+        "open, its message told, nothing else"
+    );
+    // and its peer hears no RESET
+    assert_eq!(
+        heard
+            .parcels()
+            .iter()
+            .map(|parcel| parcel.kind)
+            .collect::<Vec<_>>(),
+        [kinds::OPEN, kinds::PING],
+        "its OPEN and its third leg alone"
+    );
+    acceptor.stop().await;
+    participant.stop().await;
 }
 
 #[tokio::test]

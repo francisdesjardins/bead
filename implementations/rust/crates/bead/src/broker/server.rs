@@ -365,7 +365,7 @@ impl ServerInner {
             return false;
         };
 
-        state.drop_connection(pair);
+        state.drop_connection(pair, None);
         state.reset_peer((&peer, pair));
 
         true
@@ -427,7 +427,7 @@ impl ServerInner {
             Box::new(move || {
                 participant.post(move |state: &mut ParticipantState| {
                     if state.is_half_open(pair) {
-                        state.drop_connection(pair);
+                        state.drop_connection(pair, None);
                     }
                 });
             }),
@@ -436,7 +436,7 @@ impl ServerInner {
         let accepting = match accepting {
             Ok(timer) => timer,
             Err(error) => {
-                state.drop_connection(pair);
+                state.drop_connection(pair, None);
                 self.participant
                     .inner
                     .config
@@ -841,7 +841,10 @@ impl ConnectionOwner for ServerInner {
         ));
     }
 
-    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), (is_clean, reported): End) {
+    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) {
+        let End {
+            is_clean, reported, ..
+        } = end;
         let handle = {
             let mut state = locked(&self.state);
             let Some(mut held) = state.held.remove(&pair) else {
