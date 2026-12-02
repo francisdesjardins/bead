@@ -2026,7 +2026,7 @@ test.describe('createRouterClient', () => {
       expect(activity).not.toContain('notification');
     });
 
-    // spec 12.9.2
+    // spec 10.3, 12.9.2
     test('a failure after its result ends the subscription: no call unknown, the notification told, the next registration asks anew', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);

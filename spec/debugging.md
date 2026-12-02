@@ -20,7 +20,7 @@ that hold what of them a test can. The why of each rule is in the decisions:
 - [0016](../docs/decisions/0016-a-json-payload-has-one-form-whichever-side-writes-it.md): the
   payloads it writes (4.3, 10.1);
 - [0017](../docs/decisions/0017-ids-are-for-life-and-a-procedures-name-takes-one-ascii-form.md): the
-  names it reads (1.2, 6.10, 7.3, 8.3);
+  names it reads (6.10, 7.3, 8.3);
 - [0023](../docs/decisions/0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md):
   what a listener of the router's or a participant's error event throws (2.2, 13.9);
 - [0033](../docs/decisions/0033-a-side-bounds-what-a-peer-holds-of-it.md): a call past those its
@@ -50,9 +50,13 @@ for what it builds: what it leaves out is a row of the support matrix, not a dif
 protocol. A side built without the metrics plays `spec/debug-filters.json` alone, one built without
 the trace `spec/metrics.json` alone.
 
-1.3. This document names the wire's kinds and codes as `spec.md` states them, its kinds by section
-3.1 and its codes by section 8. A code that `spec.md` section 8 gains adds a value to `code`
-(section 8.4 of this document), and moves the minor of both documents.
+1.3. This document names what `spec.md` states by its number after that document's name, "`spec.md`
+13.4", or "`spec.md` section 8" for a whole section, and what it states itself by its own, "section
+3.5", or "(3.5)" in parentheses; the rows of 9.4's and 9.6's tables, whose lead names their sections
+`spec.md`'s, write them bare, and this document's own as "section 9.7". It names the wire's kinds
+and codes as `spec.md` states them, its kinds by `spec.md` 3.1 and its codes by `spec.md` section 8.
+A code that `spec.md` section 8 gains adds a value to `code` (section 8.4), and moves the minor of
+both documents.
 
 ## 2. Beside the wire
 
@@ -60,12 +64,12 @@ the trace `spec/metrics.json` alone.
 peer never knows whether it listens.
 
 2.2. A listener's error never changes a call. An error a listener throws, the trace's or the one a
-filter wraps, MUST be reported, as section 9.0 of `spec.md` reports an error: through its router's
-error event, with the call's connection on a server, through which its service manager reports its
-own. A listener of that error event is called within a guard as well: what it throws is dropped,
-and the listeners after it are called (`spec.md` 15.1). A listener is synchronous: what it returns
-is not awaited, and an error it raises once it returned is its platform's, outside this guard. The
-call goes on as if nobody listened: its outcome, its answer and what goes on the wire are the same.
+filter wraps, MUST be reported, as `spec.md` 9.0 reports an error: through its router's error event,
+with the call's connection on a server, through which its service manager reports its own. A
+listener of that error event is called within a guard as well: what it throws is dropped, and the
+listeners after it are called (`spec.md` 15.1). A listener is synchronous: what it returns is not
+awaited, and an error it raises once it returned is its platform's, outside this guard. The call
+goes on as if nobody listened: its outcome, its answer and what goes on the wire are the same.
 
 2.3. A side calls each listener within a guard, and counts on a path no listener runs on.
 
@@ -200,9 +204,9 @@ parts two words.
 
 6.3. `d(…)` keeps directions; `t(…)` types of call, by the trace's words, `r`, `c` and `n` kept as
 the short forms of `request`, `command` and `notification`; `e(…)` kinds of envelope, by their names
-in section 3.1 of `spec.md`. A selector's letter and its values are read without regard to case, in
-ASCII alone, as RFC 5234 reads a string: `D(RX)` holds, and `e(chun<U+212A>)` names no kind.
-Selectors of one letter add up.
+in `spec.md` 3.1. A selector's letter and its values are read without regard to case, in ASCII
+alone, as RFC 5234 reads a string: `D(RX)` holds, and `e(chun<U+212A>)` names no kind. Selectors of
+one letter add up.
 
 6.4. A pattern names procedures to keep, or, after `-`, to leave out, which wins. It matches a whole
 name: `*` stands for any run of characters, none included, line terminators among them; an ASCII
@@ -236,11 +240,12 @@ A refusal names the value or the word as it was written, quoted as JSON writes a
 `a debug filter takes a direction among rx, tx, not "UP"`. The sentence is each side's own, and a C
 side reports a code.
 
-6.8. A filter given whole, not as a string, is refused in this grammar's names, whichever listener it
-is given to: its directions, its types and its kinds, each value held to those this grammar names.
-Its patterns and its exclusions are taken as they are given, never read by this grammar. One that
-holds, beside `*`, a character no procedure's name holds (`spec.md` section 16.4), as a
-parenthesis, a separator or a surrogate alone, keeps or leaves out no procedure.
+6.8. A filter given whole, not as a string, is refused in this grammar's names, whichever listener
+it is given to: its directions, its types and its kinds, each value held to those this grammar
+names. Its patterns and its exclusions are taken as they are given, never read by this grammar. One
+that holds a character other than `*` that no procedure's name holds (`spec.md` 16.4), such as a
+parenthesis, a separator or a surrogate alone, matches no procedure's name, and so keeps or leaves
+out no procedure.
 
 6.9. A filter given as a function is asked as its listener is made, and again at each event. The
 first it gives MUST hold, or the listener is not made; one that later fails to hold, or a function
@@ -271,9 +276,9 @@ servers and the clients that build a router pass on. One registry given to two r
 families declare it, and holds one name for it: a declaration of an address it holds under the same
 name takes the same series, and so does one of its service at another revision, which no label
 carries (section 8.1), as Prometheus identifies a series by its name and its labels. A router
-refuses first what `spec.md` section 16.10 refuses. A side MUST refuse a declaration as it is made,
-never on a call, as it refuses a resolver registered twice, for the first of these reasons that
-applies, in their order:
+refuses first what `spec.md` 16.10 refuses. A side MUST refuse a declaration as it is made, never on
+a call, as it refuses a resolver registered twice, for the first of these reasons that applies, in
+their order:
 
 | Reason                        | A declaration that names                                                       |
 | ----------------------------- | ------------------------------------------------------------------------------ |
@@ -299,7 +304,7 @@ families. A count never makes a series.
 | Series                                                                | Its codes                                                                                                                                                                                                                                                                                                            |
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a procedure's in the server families                                  | 15: `SERVICE_UNKNOWN`, `PROCEDURE_UNKNOWN`, `SESSION_REQUIRED`, `ACCESS_DENIED`, `PAYLOAD_TOO_LARGE`, `CAPACITY_EXCEEDED`, `CREDENTIAL_UNSUPPORTED`, `SUBSCRIPTION_UNSUPPORTED`, `CHUNK_INVALID`, `CREDIT_EXCEEDED`, `PAYLOAD_UNDECODABLE`, `TRANSFER_STALLED`, `PAYLOAD_INVALID`, `PROCEDURE_FAILED`, `application` |
-| a procedure's in the client families, and `_OTHER`'s in both          | 25: section 8's 23, `application` and `_OTHER`, since a peer's answer, or a relay's, can carry any                                                                                                                                                                                                                   |
+| a procedure's in the client families, and `_OTHER`'s in both          | 25: `spec.md` section 8's 23, `application` and `_OTHER`, since a peer's answer, or a relay's, can carry any                                                                                                                                                                                                         |
 | a procedure's in the notification families, as the side that notifies | 25, as a procedure's in the client families, since its application ends a subscription with the failure it chooses (`spec.md` 11.7, item 2)                                                                                                                                                                          |
 | a procedure's in the notification families, as the side that hears    | 25, as a procedure's in the client families                                                                                                                                                                                                                                                                          |
 
@@ -367,8 +372,8 @@ ever a connection, a session, a call id, a destination or a credential.
 8.4. `outcome` says how a call ended, `result`, `failure`, `timeout` (a call made alone),
 `cancelled`, `closed` or `error`, by section 9's exits, and what became of a notification, `sent` or
 `failed`. `code`, OpenTelemetry's `error.type`, is set on `failure` alone and on a subscription
-dropped by a failure: a protocol code by its name in section 8 of `spec.md`, `ACCESS_DENIED`; a code
-section 8 names none of, `_OTHER`; a procedure's own failure, `application`. A label left out is
+dropped by a failure: a protocol code by its name in `spec.md` section 8, `ACCESS_DENIED`; a code
+that section names none of, `_OTHER`; a procedure's own failure, `application`. A label left out is
 written nowhere, as Prometheus reads an empty one.
 
 8.5. What is under way is a started count less the handled counts of its `service`, `procedure` and
@@ -385,15 +390,15 @@ _Metrics: `spec/metrics.json`._
 
 9.1. A router counts every call at its gates:
 
-| Gate                      | Where                                                                                                                                                                                                                                 |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A server call starts      | as its request opens its call, past steps 1 and 2 of `spec.md`'s 9.2, which answer nothing, open no call and are reported, not counted; timed from that request's arrival, so a credential's wait and a transfer's chunks fall within |
-| A server call ends        | as its answer is handed to its transport, a whole answer at its own hand-off, a result sent as a transfer at its last chunk's, or as it ends unanswered; timed to that instant                                                        |
-| A client call starts      | as its router's `request` takes it, once nothing makes it a programmer's error and its signal is not aborted                                                                                                                          |
-| A client call ends        | as its router settles it: its answer come whole, a refusal of its router's, its time passed, its caller's cancel, its connection gone; timed to that instant                                                                          |
-| A notification goes       | as it is handed to its transport for one subscription, at once or from its queue as a credit lets it go (`spec.md` 11.8, 11.9), or as it cannot be                                                                                    |
-| A notification is heard   | as its router pairs it with a subscription it holds                                                                                                                                                                                   |
-| A subscription is dropped | as its router ends it other than by its client's cancel, at each of its ends                                                                                                                                                          |
+| Gate                      | Where                                                                                                                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A server call starts      | as its request opens its call, past steps 1 and 2 of `spec.md` 9.2, which answer nothing, open no call and are reported, not counted; timed from that request's arrival, so a credential's wait and a transfer's chunks fall within |
+| A server call ends        | as its answer is handed to its transport, a whole answer at its own hand-off, a result sent as a transfer at its last chunk's, or as it ends unanswered; timed to that instant                                                      |
+| A client call starts      | as its router's `request` takes it, once nothing makes it a programmer's error and its signal is not aborted                                                                                                                        |
+| A client call ends        | as its router settles it: its answer come whole, a refusal of its router's, its time passed, its caller's cancel, its connection gone; timed to that instant                                                                        |
+| A notification goes       | as it is handed to its transport for one subscription, at once or from its queue as a credit lets it go (`spec.md` 11.8, 11.9), or as it cannot be                                                                                  |
+| A notification is heard   | as its router pairs it with a subscription it holds                                                                                                                                                                                 |
+| A subscription is dropped | as its router ends it other than by its client's cancel, at each of its ends                                                                                                                                                        |
 
 9.2. An answer, or a notification, handed to its transport and then refused by it keeps what was
 counted at its hand-off, and the refusal is reported (`spec.md` 9.0).
@@ -441,20 +446,20 @@ subscription and is refused in its own answer, its queue past its bounds before 
 
 9.6. Each call a side makes ends as one of these, the sections `spec.md`'s:
 
-| A call this side makes                                                                                                                                                           | `outcome`   | `code`                            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | --------------------------------- |
-| it asks for `OPAQUE` and its side knows no session, or would present a default withdrawn, before it goes (13.4)                                                                  | `failure`   | `SESSION_REQUIRED`                |
-| it presents a credential its transport cannot carry, before it goes (13.4)                                                                                                       | `failure`   | `DESTINATION_UNREACHABLE`         |
-| no call id is free, or its calls waiting on the connection number `maximumAnsweringCalls`, before it goes (9.1)                                                                  | `failure`   | `CAPACITY_EXCEEDED`               |
-| its payload past its limit, a transfer its side sends none of, or one its header leaves no opening, past 1,020 bytes or without a byte within `chunkBytes` (12.1, 12.2, 12.3)    | `failure`   | `PAYLOAD_TOO_LARGE`               |
-| its value its rules refuse, before it goes, in the turn it started (18.2)                                                                                                        | `failure`   | `PAYLOAD_INVALID`                 |
-| a result comes whole (9.7, 12.6), whether its requester decodes it or not                                                                                                        | `result`    |                                   |
-| a failure comes (9.7), passed on by relays or not (7.5)                                                                                                                          | `failure`   | its name, `application`, `_OTHER` |
-| its router ends it once it went: an answer that does not read (9.6.3), its result's transfer refused or a chunk of it that does not read (9.6.4, 12.3, 12.4, 12.6)               | `failure`   | its name                          |
-| its time passes (9.9), or its transfer's inactivity (12.7, 12.8)                                                                                                                 | `timeout`   |                                   |
-| its caller cancels it (10.1)                                                                                                                                                     | `cancelled` |                                   |
-| its connection is not open as it starts — one its side no longer holds, or a client's transport closing, closed or reconnecting — or closes, or the side is disposed (9.7, 9.10) | `closed`    |                                   |
-| anything else its router fails it with: a transport that refuses its request, a client's transport before its open, uninitialized or connecting, among them (9.7)                | `error`     |                                   |
+| A call this side makes                                                                                                                                                                                | `outcome`   | `code`                            |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | --------------------------------- |
+| it asks for `OPAQUE` and its side knows no session, or would present a default withdrawn, before it goes (13.4)                                                                                       | `failure`   | `SESSION_REQUIRED`                |
+| it presents a credential its transport cannot carry, before it goes (13.4)                                                                                                                            | `failure`   | `DESTINATION_UNREACHABLE`         |
+| no call id is free, or its calls waiting on the connection number `maximumAnsweringCalls`, before it goes (9.1)                                                                                       | `failure`   | `CAPACITY_EXCEEDED`               |
+| its payload past its limit, a transfer its side sends none of, or one its header leaves no opening, past 1,020 bytes or without a byte within `chunkBytes` (12.1, 12.2, 12.3)                         | `failure`   | `PAYLOAD_TOO_LARGE`               |
+| its value its rules refuse, before it goes, in the turn it started (18.2)                                                                                                                             | `failure`   | `PAYLOAD_INVALID`                 |
+| a result comes whole (9.7, 12.6), whether its requester decodes it or not                                                                                                                             | `result`    |                                   |
+| a failure comes (9.7), passed on by relays or not (7.5)                                                                                                                                               | `failure`   | its name, `application`, `_OTHER` |
+| its router ends it once it went: an answer that does not read (9.6.3), its result's transfer refused or a chunk of it that does not read (9.6.4, 12.3, 12.4, 12.6)                                    | `failure`   | its name                          |
+| its time passes (9.9), or its transfer's inactivity (12.7, 12.8)                                                                                                                                      | `timeout`   |                                   |
+| its caller cancels it (10.1)                                                                                                                                                                          | `cancelled` |                                   |
+| its connection is not open as it starts — one its side no longer holds, or a client's transport closing, closed or reconnecting — or closes, or the side is disposed (9.10), as section 9.7 counts it | `closed`    |                                   |
+| anything else its router fails it with: a transport that refuses its request, a client's transport before its open, uninitialized or connecting, among them, as section 9.7 counts it                 | `error`     |                                   |
 
 9.7. A call to a connection that is not open fails with the type a connection that closes fails it
 with, and counts alike, `closed`: the two are one race with a close. A client's connection is not
@@ -563,7 +568,7 @@ and gives its media type with it: `text/plain; version=0.0.4; charset=utf-8`.
 12.3. Within a family, the series come by service id, then procedure id, `_OTHER` last; then by
 `type`, `request` first; then by `outcome`, in the order `result`, `failure`, `timeout`,
 `cancelled`, `closed`, `error`, or `sent` then `failed`; then by `code`, none first, then by its
-number in section 8 of `spec.md`, `application` and `_OTHER` last. A histogram's series writes its
+number in `spec.md` section 8, `application` and `_OTHER` last. A histogram's series writes its
 buckets rising to `+Inf`, then its `_sum`, then its `_count`.
 
 12.4. A series' labels come in the order `service`, `procedure`, `type`, `outcome`, `code`, `le`,
@@ -585,69 +590,69 @@ no port.
 
 ## 13. The trace of parcels
 
-13.1. A participant (spec 15.16) tells its parcels, its link's transitions, its names and its reports
-to whoever listens to its `debug` event, as a `ParticipantDebugEvent`, and `isDebugging` says
-whether anyone listens, each in its platform's form. The events have the same fields on every side,
-each in its platform's case.
-There is no snapshot event: the state at the start of a watch is read by pull, never fabricated
-as a transition, as Redux DevTools' store initialization is no application action.
+13.1. A participant (`spec.md` 15.16) tells its parcels, its link's transitions, its names and its
+reports to whoever listens to its `debug` event, as a `ParticipantDebugEvent`, and `isDebugging`
+says whether anyone listens, each in its platform's form. The events have the same fields on every
+side, each in its platform's case. There is no snapshot event: the state at the start of a watch is
+read by pull, never fabricated as a transition, as Redux DevTools' store initialization is no
+application action.
 
 13.2. A `parcel` event tells one parcel, or one message that is no parcel. Its `direction` is `tx`
-at the attempt, as the participant hands it to its adapter, or `rx` once the participant judges
-it. Its `topic` is the list of logical topic tokens (spec 15.16); its `bytes` is the payload
-length. When the prefix reads, it gives `layout`, `kind` (spec 15.17's name, or `advisory` and
+at the attempt, as the participant hands it to its adapter, or `rx` once the participant judges it.
+Its `topic` is the list of logical topic tokens (`spec.md` 15.16); its `bytes` is the payload
+length. When the prefix reads, it gives `layout`, `kind` (`spec.md` 15.17's name, or `advisory` and
 its byte), `flags`, `sequence` and `opener`, the opener's half in hexadecimal. The body gives only
 its kind's fields: OPEN and ACCEPT `id`, `incarnation` in hexadecimal, `bound`, `secure`; REFUSE
-`status`; DATA `carriedBytes`, `more`, `hasCredential`; PONG `answers`; CLOSE `code`; GONE `id`
-and `incarnation`. `carriedBytes` comes from lengths, never a copy; `hasCredential` is the flag
-alone, and the trace never decodes the credential.
+`status`; DATA `carriedBytes`, `more`, `hasCredential`; PONG `answers`; CLOSE `code`; GONE `id` and
+`incarnation`. `carriedBytes` comes from lengths, never a copy; `hasCredential` is the flag alone,
+and the trace never decodes the credential.
 
-13.3. A parcel of a connection the participant holds names `connection`, its ordinal, never
-reused. `connectionHandle` is the handle the server's transport draws at the third leg (spec
-15.18, 0025), from then on; `server` on a client's transport. Before the third leg a server's
-handle is absent. An event names no connection the participant does not hold. On a server the
-handle joins its envelopes (5.1). On a client, two connections over one participant are told apart
-by the ordinal alone: a client's envelope trace knows no participant ordinal, and the join is
-by time.
+13.3. A parcel of a connection the participant holds names `connection`, its ordinal, never reused.
+`connectionHandle` is the handle the server's transport draws at the third leg (`spec.md` 15.18,
+0025), from then on; `server` on a client's transport. Before the third leg a server's handle is
+absent. An event names no connection the participant does not hold. On a server the handle joins its
+envelopes (5.1). On a client, two connections over one participant are told apart by the ordinal
+alone: a client's envelope trace knows no participant ordinal, and the join is by time.
 
-13.4. An `rx` event gives its `verdict`: `taken`; `copy`, below the sequence awaited (spec 15.19);
-`loss`, with `awaited` and `came` (spec 15.19); `pair-not-held` (spec 15.21); `retained` (spec
-15.23); `off-topic`, of no inbox, name or departure held; `no-parcel`; `does-not-read` (spec 15.17);
-or `advisory`, skipped (spec 15.17). A `retained`, `off-topic` or `no-parcel` event gives no prefix
-fields: its judgment precedes a prefix's reading. An incoming message is told once, with its
-judgment, never as a preliminary reading and another event after it.
+13.4. An `rx` event gives its `verdict`: `taken`; `copy`, below the sequence awaited (`spec.md`
+15.19); `loss`, with `awaited` and `came` (`spec.md` 15.19); `pair-not-held` (`spec.md` 15.21);
+`retained` (`spec.md` 15.23); `off-topic`, of no inbox, name or departure held; `no-parcel`;
+`does-not-read` (`spec.md` 15.17); or `advisory`, skipped (`spec.md` 15.17). A `retained`,
+`off-topic` or `no-parcel` event gives no prefix fields: its judgment precedes a prefix's reading.
+An incoming message is told once, with its judgment, never as a preliminary reading and another
+event after it.
 
 13.5. A `link` event tells a transition once complete: `state` is `up`, `down`, `taken-over`
-(spec 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn on `up`, and on a
+(`spec.md` 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn on `up`, and on a
 `down`, `taken-over` or `stopped` the ordinals of the connections it ends, `ended`, read as it is
 called. Its names are cleared and those connections dropped first; before it, a stop has told a
-`names` event for each name its broker let go once its CLOSEs were handed (spec 15.21), and it
-clears with its `stopped` a name it did not. A takeover tells no later transition until
-the application starts the participant again. A stop tells none after its `stopped` until the
+`names` event for each name its broker let go once its CLOSEs were handed (`spec.md` 15.21), and it
+clears with its `stopped` a name it did not. A takeover tells no later transition until the
+application starts the participant again. A stop tells none after its `stopped` until the
 participant's next link, told `up`; a link the stop met as it connected is never told `up`, a stop
-after a stop with no link between tells nothing, and a dispose tells none after it. A `names`
-event tells a name held or let go once the broker acknowledges it, never on a refusal: `name`,
-`isHeld`, `group` when any. It covers a name let go at `maximumConnections` and taken again below it
-(spec 15.18), and each name a stop lets go (spec 15.21).
+after a stop with no link between tells nothing, and a dispose tells none after it. A `names` event
+tells a name held or let go once the broker acknowledges it, never on a refusal: `name`, `isHeld`,
+`group` when any. It covers a name let go at `maximumConnections` and taken again below it
+(`spec.md` 15.18), and each name a stop lets go (`spec.md` 15.21).
 
-13.6. A `report` event tells what the participant or one of its transports reports through its
-error event while watched, in its own words, `report` (spec 15.1, 15.19 to 15.23). It names the
+13.6. A `report` event tells what the participant or one of its transports reports through its error
+event while watched, in its own words, `report` (`spec.md` 15.1, 15.19 to 15.23). It names the
 connection's ordinal and handle when it has one. A debug listener's own error is reported through
 the participant's error event and never told back as a `report`: it cannot feed itself.
 
 13.7. No event carries a DATA's carried bytes or a copy or hash of them, its credential, the
-acceptor's half of any connection, an adapter's options, a password, a certificate, an MQTT
-CONNECT or an AMQP authentication field. Under 0038 the pair is the connection's capability:
-spec 15.22 guards who subscribes an inbox, not who publishes to one. The opener's half stays:
-every member serving the name reads it in OPEN. Ids, topics and incarnations stay; a GONE is
-published by its participant's will alone, guarded by its authenticated id (spec 15.22).
+acceptor's half of any connection, an adapter's options, a password, a certificate, an MQTT CONNECT
+or an AMQP authentication field. Under 0038 the pair is the connection's capability: `spec.md` 15.22
+guards who subscribes an inbox, not who publishes to one. The opener's half stays: every member
+serving the name reads it in OPEN. Ids, topics and incarnations stay; a GONE is published by its
+participant's will alone, guarded by its authenticated id (`spec.md` 15.22).
 
 13.8. Levels are read by pull, each in its platform's form: `gauges`, with their bounds,
 `incarnation`, `isLinked`, the inbox and the names held. The gauges give connections, half-open
 connections, parts held against `heldBytesBudget`, the largest parts against
 `maximumEnvelopePartsBytes`, bytes unsent and the largest unsent against `maximumUnsentBytes`, and
-departures (spec 15.20, 15.23). Transitions are pushed: a pull can miss a down and an up, or a name
-let go and held again, between two reads. A pull costs nothing while nobody reads.
+departures (`spec.md` 15.20, 15.23). Transitions are pushed: a pull can miss a down and an up, or a
+name let go and held again, between two reads. A pull costs nothing while nobody reads.
 
 13.9. While nobody listens, one check a parcel is the whole cost: no event is built, no clock read,
 no byte copied or decoded for the trace, and no topic joined. Each event is told synchronously at

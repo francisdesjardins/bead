@@ -115,6 +115,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - a name under `.localhost.` at every server;
   - a field with no auth-scheme at the gateway;
   - what a WebSocket server reports as it fails a connection.
+- The spec and its companions say more of what every side does. A requester reserves a
+  subscription's call id once its server's failure ends it, and a field path's `true` and `false`
+  are lower case alone. The spec states how its version moves, `idleTimeout`'s ceiling and
+  record 0059. `spec/check.py` refuses a reference to a section its document does not have, from
+  either companion or from `spec.md`, and a companion's reference to `spec.md` in any form but its
+  own.
 - On the TypeScript side, a resolver's synchronous throw is reported as a later failure is, so the
   failures of resolvers are reported in the order they come, as on the other sides.
 - The TypeScript and C# WebSocket servers fail a 64-bit length with its top bit set at that length's

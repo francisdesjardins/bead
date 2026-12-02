@@ -1007,6 +1007,112 @@ def units_of(document):
 # each document's units, which the files that belong to it cite: a clause, an item or a row, never a
 # front matter or a lead
 units = {'spec': units_of(text), 'debugging': units_of(companion), 'transcoding': units_of(transcoding_text)}
+
+# each companion names its own sections bare and spec.md's after that document's name (each one's
+# 1.3), and every reference is read in its unit's text, its white space folded, so a reference a
+# line or a list's indent cuts reads whole:
+# - a bare "section N", or a bare number in parentheses, "(3.5)", names a unit of the companion;
+# - one that names spec.md, "section N of `spec.md`", "`spec.md` section N", "`spec.md` N.M" or
+#   "`spec.md`'s N.M", names a unit of spec.md.
+# ! a number both documents hold passes, whichever it means: only a reader tells a collision
+REFERENCE_NUMBER = r'\d+(?:\.\d+)*'
+CLAUSE_NUMBER = r'\d+(?:\.\d+)+'
+RECORD_NUMBER = re.compile(r'0\d{3}')
+LISTED = r'(?:,| and|, and| or| to)'
+# the steps, items or rows a reference names after its number: "section 11.7, item 3, of `spec.md`"
+PARTS = r'(?:,? (?:steps?|items?|rows?) \d+(?:(?:,| and|, and) \d+)*)'
+BARE_SECTION = re.compile(rf'\b[Ss]ections? ({REFERENCE_NUMBER}(?:{LISTED} {REFERENCE_NUMBER})*)')
+BARE_COMPACT = re.compile(rf'\(({CLAUSE_NUMBER}(?:{LISTED} {CLAUSE_NUMBER})*){PARTS}?\)')
+OF_SPEC = re.compile(rf"(?:'s)?{PARTS}?,? of `spec\.md`")
+SPEC_BEFORE = re.compile(r"`spec\.md`(?:'s)? (?:sections? )?$")
+OF_SPEC_REFERENCE = re.compile(rf'\b[Ss]ections? ({REFERENCE_NUMBER}(?:{LISTED} {REFERENCE_NUMBER})*){PARTS}?,? of `spec\.md`')
+SPEC_REFERENCE = re.compile(rf"`spec\.md`(?:'s)? (?:(sections?) )?({REFERENCE_NUMBER}(?:{LISTED} {REFERENCE_NUMBER})*)")
+# the tables whose lead names their sections spec.md's: their rows' bare numbers are spec.md's,
+# and this document's own are written "section N"
+SPEC_SCOPED = {'debugging': ('9.4.', '9.6.')}
+# ! the forms neither companion writes, refused before a number wherever they stand: "spec 15.21",
+# spec.md without its backticks, and a link to it
+STRAY_SPEC_REFERENCE = re.compile(rf"(?:\bspec|(?<!`)\bspec\.md(?!`)|\[`spec\.md`\]\([^)]*\))(?:'s)? "
+                                  rf"(?:sections? )?({REFERENCE_NUMBER})")
+# a version, "0.19.0", names no section: no section of spec.md is numbered 0
+VERSION_NUMBER = re.compile(r'0\.\d+(?:\.\d+)*')
+# how each companion writes a section of spec.md, a whole one and a clause
+SPEC_FORMS = {'debugging': ('`spec.md` section {}', '`spec.md` {}'),
+              'transcoding': ('section {} of `spec.md`', 'section {} of `spec.md`')}
+
+
+def unit_key(number):
+    """A section's number as a unit's key: a whole section, N, is its lead, N.0."""
+    return number if '.' in number else f'{number}.0'
+
+
+for document in ('debugging', 'transcoding'):
+    whole_form, clause_form = SPEC_FORMS[document]
+
+    for key, each in units[document].items():
+        folded = each['text']
+        own = []
+
+        for reference in BARE_SECTION.finditer(folded):
+            if (not OF_SPEC.match(folded, reference.end())
+                    and not SPEC_BEFORE.search(folded[max(0, reference.start() - 20):reference.start()])):
+                own.append(reference)
+
+        if not key.startswith(SPEC_SCOPED.get(document, ())):
+            own.extend(BARE_COMPACT.finditer(folded))
+        else:
+            # * a row whose lead names its sections spec.md's: each bare number is one of spec.md's
+            for reference in BARE_COMPACT.finditer(folded):
+                for number in re.findall(REFERENCE_NUMBER, reference.group(1)):
+                    if unit_key(number) not in units['spec']:
+                        problems.append(f'{document}.md {key}: "{reference.group(0)}" names {number} of spec.md, '
+                                        f'which spec.md does not have')
+
+        for reference in own:
+            for number in re.findall(REFERENCE_NUMBER, reference.group(1)):
+                if unit_key(number) not in units[document]:
+                    form = clause_form if '.' in number else whole_form
+                    problems.append(f'{document}.md {key}: "{reference.group(0)}" names a section it does not '
+                                    f'have; one of spec.md is written {form.format(number)}')
+
+        # each companion keeps its own form: the other's, read the same, is refused
+        for match in (SPEC_REFERENCE if document == 'transcoding' else OF_SPEC_REFERENCE).finditer(folded):
+            problems.append(f'{document}.md {key}: "{match.group(0)}" is the form of the other companion; this one '
+                            f'writes {clause_form.format("N")}')
+
+        for match in STRAY_SPEC_REFERENCE.finditer(folded):
+            if not VERSION_NUMBER.fullmatch(match.group(1)):
+                problems.append(f'{document}.md {key}: "{match.group(0)}" is a form neither companion writes; '
+                                f'this one writes {clause_form.format("N")}')
+
+        qualified = [match.group(1) for match in OF_SPEC_REFERENCE.finditer(folded)]
+        qualified += [match.group(2) for match in SPEC_REFERENCE.finditer(folded)]
+
+        # a record's number among them, "(`spec.md` 15.18, 0025)", names no section
+        for listed in qualified:
+            for number in re.findall(REFERENCE_NUMBER, listed):
+                if (not RECORD_NUMBER.fullmatch(number) and not VERSION_NUMBER.fullmatch(number)
+                        and unit_key(number) not in units['spec']):
+                    problems.append(f'{document}.md {key}: names {number} of spec.md, which spec.md does not have')
+
+
+# spec.md names a companion's section after that companion's name, "`debugging.md` 9.3", or before
+# it, "section 9.2 of `transcoding.md`": each is a unit that companion has
+COMPANION_BEFORE = re.compile(rf"`(debugging|transcoding)\.md`(?:'s)? (?:sections? )?"
+                              rf"({REFERENCE_NUMBER}(?:{LISTED} {REFERENCE_NUMBER})*)")
+COMPANION_AFTER = re.compile(rf'\b[Ss]ections? ({REFERENCE_NUMBER}(?:{LISTED} {REFERENCE_NUMBER})*){PARTS}?,? '
+                             rf'of `(debugging|transcoding)\.md`')
+
+for key, each in units['spec'].items():
+    folded = each['text']
+    toward = [(match.group(1), match.group(2)) for match in COMPANION_BEFORE.finditer(folded)]
+    toward += [(match.group(2), match.group(1)) for match in COMPANION_AFTER.finditer(folded)]
+
+    for named_companion, listed in toward:
+        for number in re.findall(REFERENCE_NUMBER, listed):
+            if not RECORD_NUMBER.fullmatch(number) and unit_key(number) not in units[named_companion]:
+                problems.append(f'spec.md {key}: names {number} of {named_companion}.md, which {named_companion}.md does not have')
+
 citeable = {document: {key for key, each in found.items() if each['kind'] in ('clause', 'item', 'row')}
             for document, found in units.items()}
 # what cites each unit, by its group and its name, or a place of durations by its id
