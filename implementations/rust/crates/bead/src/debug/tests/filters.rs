@@ -255,6 +255,25 @@ fn leaves_out_what_an_exclusion_names_which_wins_over_what_is_kept() {
 
 #[test]
 fn takes_a_filter_given_whole_its_values_checked_once_as_it_is_given() {
+    for pattern in ["get(", "get,ping", "get ping"] {
+        assert!(
+            heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
+                include: vec![pattern.to_owned()],
+                ..DebugFilter::default()
+            })))
+            .is_empty(),
+            "include {pattern}"
+        );
+        assert_eq!(
+            heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
+                exclude: vec![pattern.to_owned()],
+                ..DebugFilter::default()
+            }))),
+            heard(spec("")),
+            "exclude {pattern}"
+        );
+    }
+
     assert_eq!(
         heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
             directions: vec![DebugDirection::Tx],

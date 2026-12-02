@@ -192,6 +192,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The whole-filter twins hold parentheses and separators as literal patterns, and a lone surrogate
+  on the TypeScript and C# sides.
+
 - The credential twins hold an HS256 verification key's string to its issuer and algorithm, with
   no secret in it on the C# side.
 
