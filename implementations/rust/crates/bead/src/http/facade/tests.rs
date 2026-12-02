@@ -409,3 +409,17 @@ fn result_of(call_id: u32, payload: &[u8]) -> Vec<u8> {
     .expect("written")
     .to_vec()
 }
+
+#[tokio::test]
+async fn http_facade_diagnostics_hide_their_layers_and_the_server_accessor_returns_its_own_layers()
+{
+    let server = HttpServer::new(&HttpServerOptions::default()).expect("a server");
+    assert_eq!(format!("{server:?}"), "HttpServer { .. }");
+    assert!(std::ptr::eq(server.server().router(), server.router()));
+    assert!(std::ptr::eq(server.server().services(), server.services()));
+    assert!(std::ptr::eq(server.server().sessions(), server.sessions()));
+    let client = HttpClient::new(&HttpClientOptions::default()).expect("a client");
+    assert_eq!(format!("{client:?}"), "HttpClient { .. }");
+    client.dispose().await.expect("disposed");
+    server.dispose().await.expect("disposed");
+}

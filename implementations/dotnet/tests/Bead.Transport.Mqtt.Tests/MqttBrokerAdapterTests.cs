@@ -6,6 +6,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading.Channels;
 using Bead.Tests;
 using MQTTnet.Formatter;
 using MQTTnet.Formatter.V5;
@@ -24,6 +25,131 @@ namespace Bead.Transport.Mqtt.Tests;
 [Collection(MqttFixture.Collection)]
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
+    private sealed class DispatchContinuations : SynchronizationContext
+    {
+        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            _posted.Writer.TryWrite((callback, state));
+        }
+
+        public async Task RunOne()
+        {
+            var (callback, state) = await _posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+
+            callback(state);
+        }
+
+        public async Task Until(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(Patience, Cancelled);
+                if (_posted.Reader.TryRead(out var posted))
+                {
+                    posted.Callback(posted.State);
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unsubscribe_waits_for_MQTTnet_dispatch_or_its_link_end_after_its_UNSUBACK(bool isLost)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with
+            {
+                ClientOf = (client) =>
+                {
+                    client.ApplicationMessageReceivedAsync += async (_) =>
+                    {
+                        entered.TrySetResult();
+                        await released.Task.WaitAsync(Patience, Cancelled);
+                    };
+                    return client;
+                },
+            };
+        });
+        var (messages, downs) = HeardOf(adapter);
+        var link = await LinkUp((adapter, _script));
+        var subscribing = adapter.Subscribe(Inbox);
+
+        await SubAckOf((link, 1));
+        await subscribing.WaitAsync(Patience, Cancelled);
+        _script.IsHoldingUnsubscribes = true;
+        var continuations = new DispatchContinuations();
+        var caller = SynchronizationContext.Current;
+        Task leaving;
+
+        SynchronizationContext.SetSynchronizationContext(continuations);
+        try
+        {
+            leaving = adapter.Unsubscribe(Inbox);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(caller);
+        }
+
+        var unsubscribe = await link.Next<MqttUnsubscribePacket>();
+        var publish = new MqttPublishPacket
+        {
+            Topic = "bead/i/ada",
+            PayloadSegment = new byte[] { 7 },
+            QualityOfServiceLevel = MqttQualityOfServiceLevel.AtLeastOnce,
+            PacketIdentifier = 37,
+        };
+        var ack = new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] };
+
+        try
+        {
+            await link.Write([.. EncodedOf(publish), .. EncodedOf(ack)]);
+            await entered.Task.WaitAsync(Patience, Cancelled);
+            await continuations.RunOne();
+            await continuations.RunOne();
+            Assert.False(leaving.IsCompleted);
+            Assert.Empty(messages);
+            if (isLost)
+            {
+                link.End();
+                await Until(() =>
+                {
+                    return !downs.IsEmpty;
+                });
+            }
+            else
+            {
+                released.TrySetResult();
+            }
+
+            await continuations.Until(leaving);
+            await leaving.WaitAsync(Patience, Cancelled);
+            if (isLost)
+            {
+                Assert.False(adapter.IsLinked);
+                Assert.Single(downs);
+                Assert.Empty(messages);
+            }
+            else
+            {
+                Assert.Equal(new byte[] { 7 }, Assert.Single(messages).Payload.ToArray());
+                Assert.True(adapter.IsLinked);
+                Assert.Empty(downs);
+            }
+        }
+        finally
+        {
+            released.TrySetResult();
+            _script.IsHoldingUnsubscribes = false;
+        }
+    }
+
     // constants
 
     private const string Id = "ada";

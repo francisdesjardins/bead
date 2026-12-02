@@ -1647,3 +1647,6 @@ impl RelayRouter for Through {
         self.0.shared.transport.is_secure()
     }
 }
+
+#[cfg(test)]
+mod tests;

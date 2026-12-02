@@ -92,11 +92,14 @@ that reaches across the languages, and for every change to what every language's
 the spec, its conformance files, their tooling and the shared gates. When the others agree, one
 reviewer is bound to disagree.
 
-The workflow drafts the change, has one dissenter argue against it, and revises it with each
-objection answered. It writes a design, a shared part then one section per stage (`spec`,
-`typescript`, `csharp`, `rust`), and its reasons with the table of objections. A small round,
-one behaviour with a few files on each side and no new record, has no separate draft: the proposal
-is written whole once.
+The workflow drafts the change and has one dissenter argue against it. A verifier then reads each
+objection's proof and runs its probe again, and the revision answers each objection: accepted,
+accepted in part, refused with the passage its reason rests on, or not checked. It writes a design,
+a shared part then one section per stage (`spec`, `typescript`, `csharp`, `rust`), and its reasons
+with the table of objections. A small round, one behaviour with a few files on each side and no new
+record, has no separate draft: the proposal is written whole once. `split` gives a dimension a
+dissenter of its own, and `earlier` makes a repeat round, which checks the earlier answers first. A
+dissenter that returns nothing is launched once more.
 
 By hand:
 

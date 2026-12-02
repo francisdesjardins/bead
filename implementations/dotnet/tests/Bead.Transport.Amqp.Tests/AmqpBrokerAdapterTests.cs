@@ -29,6 +29,67 @@ namespace Bead.Transport.Amqp.Tests;
 [Collection(AmqpFixture.Collection)]
 public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 {
+    [Fact]
+    public async Task A_fixture_subscription_binds_its_own_exclusive_queue_and_reports_its_messages_under_the_requested_topic()
+    {
+        await using var adapter = AdapterOf();
+        var (messages, _) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+        const string queueName = "bead.i.fixture";
+        const string address = "/queues/bead.i.fixture";
+
+        _script.Holding = (frame) =>
+        {
+            return IsAttachOf(frame, address);
+        };
+        var subscribing = adapter.SubscribeThrough((Name, queueName));
+        var (declared, _) = await connection.NextRequest(2);
+        var (bound, _) = await connection.NextRequest(3);
+        var attaching = await connection.Next((frame) =>
+        {
+            return IsAttachOf(frame, address);
+        });
+
+        Assert.Equal(("PUT", "/queues/bead.i.fixture", "POST", "/bindings"), (declared.Method, declared.Path, bound.Method, bound.Path));
+        Assert.Equal(true, ((Map)declared.Body!)["exclusive"]);
+        var binding = (Map)bound.Body!;
+
+        Assert.Equal(((object)queueName, (object)"bead.s.interop"), (binding["destination_queue"], binding["binding_key"]));
+        Assert.False(subscribing.IsCompleted);
+        await connection.AnswerAttach(attaching);
+        await subscribing.WaitAsync(Patience, Cancelled);
+        await connection.Deliver((connection.LinkOf(address), ParcelOf([7])));
+        await Until(() =>
+        {
+            return messages.Count == 1;
+        });
+        var message = Assert.Single(messages);
+
+        Assert.Equal(Name, message.Topic);
+        Assert.Equal(new byte[] { 7 }, message.Payload.ToArray());
+        message.Settle();
+        await adapter.Stop();
+    }
+
+    [Fact]
+    public async Task Exposes_its_configured_delivery_policy_before_its_link_opens()
+    {
+        foreach (var delivery in new[] { BrokerDelivery.AtLeastOnce, BrokerDelivery.AtMostOnce })
+        {
+            await using var adapter = AdapterOf((options) =>
+            {
+                return options with { Delivery = delivery };
+            });
+
+            Assert.Equal(delivery, ((IBrokerAdapter)adapter).Delivery);
+            Assert.False(adapter.IsLinked);
+        }
+
+        await using var defaults = AdapterOf();
+
+        Assert.Equal(BrokerDelivery.AtLeastOnce, ((IBrokerAdapter)defaults).Delivery);
+    }
+
     // constants
 
     private const string Id = "ada";

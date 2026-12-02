@@ -1327,3 +1327,25 @@ async fn tells_each_step_of_a_request_and_once_answered_its_duration() {
 async fn tells_each_step_of_a_request_with_copies_and_once_answered_a_duration() {
     request_steps().await;
 }
+
+#[test]
+fn filter_diagnostics_name_their_refusal_and_source_without_calling_the_source() {
+    use super::FilterRefusal;
+    for (refusal, written) in [
+        (FilterRefusal::SelectorEmpty, "selector empty"),
+        (FilterRefusal::ValueEmpty, "value empty"),
+        (FilterRefusal::NamesNothing, "names nothing"),
+        (FilterRefusal::HoldsAParenthesis, "holds a parenthesis"),
+    ] {
+        assert_eq!(refusal.to_string(), written);
+    }
+    let source = DebugFilterSource::Function(Arc::new(|| panic!("formatting asks no source")));
+    assert_eq!(format!("{source:?}"), "Function");
+    let source = DebugFilterSource::Given(GivenFilter::Spec(String::new()));
+    assert_eq!(format!("{source:?}"), "Given(Spec(\"\"))");
+    let keeper = FilterKeeper::new(source).expect("an empty filter keeps everything");
+    assert_eq!(
+        format!("{keeper:?}"),
+        "FilterKeeper { source: Given(Spec(\"\")), .. }"
+    );
+}

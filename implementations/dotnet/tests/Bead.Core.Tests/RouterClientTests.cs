@@ -11,6 +11,93 @@ namespace Bead.Tests;
 public sealed partial class RouterClientTests
 {
     [Fact]
+    public async Task Holds_for_its_manager_the_failure_it_answered_in_a_resolver_s_place_and_none_its_resolver_answered()
+    {
+        using var scripted = new ScriptedRouter();
+        var targets = new List<AnswerTarget>();
+        var own = Failure.OfApplication(21, "nothing to echo");
+
+        scripted.Router.RegisterResolver(new ScriptedResolver(Service, (props) =>
+        {
+            var target = new AnswerTarget(props.ConnectionHandle, props.Header);
+
+            targets.Add(target);
+            Assert.Null(scripted.Router.AnsweredOf(target));
+            return props.Payload.Span[0] switch
+            {
+                1 => Task.FromException(new InvalidOperationException("the resolver failed")),
+                2 => scripted.Router.Respond(RouterAnswer.OfFailure(own), target),
+                _ => scripted.Router.Respond(RouterAnswer.OfPayload(new byte[] { 1 }), target),
+            };
+        }));
+        foreach (var value in new byte[] { 1, 2, 3 })
+        {
+            scripted.Transport.Deliver(new Envelope { Header = RequestHeaderOf((uint)value * 2), Payload = new byte[] { value } });
+            await scripted.Settle();
+        }
+
+        await scripted.Settle();
+        Assert.Equal(3, targets.Count);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.ProcedureFailed), scripted.Router.AnsweredOf(targets[0]));
+        Assert.Null(scripted.Router.AnsweredOf(targets[1]));
+        Assert.Null(scripted.Router.AnsweredOf(targets[2]));
+        Assert.Equal([Failure.OfProtocol(ProtocolCode.ProcedureFailed), own, null], scripted.Transport.Envelopes.Select((envelope) =>
+        {
+            return envelope.Failure;
+        }));
+        Assert.Equal(new byte[] { 1 }, scripted.Transport.Envelopes[2].Payload.ToArray());
+    }
+
+    [Fact]
+    public async Task A_client_transport_s_default_close_completes_without_sending_or_telling_a_close()
+    {
+        var bare = new BareTransport();
+        IRouterClientTransport transport = bare;
+        var closed = false;
+
+        transport.Close += (_, _) =>
+        {
+            closed = true;
+        };
+        await transport.CloseConnection().WaitAsync(Patience, Cancelled);
+        Assert.False(closed);
+        Assert.Empty(bare.Sent);
+    }
+
+    private sealed class BareTransport : IRouterClientTransport
+    {
+        public TimeProvider Clock { get; } = TimeProvider.System;
+
+        public List<TransportMessage> Sent { get; } = [];
+
+        public event Action<TransportMessage>? Message
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<bool, bool>? Close
+        {
+            add { }
+            remove { }
+        }
+
+        public Task Send(TransportMessage message)
+        {
+            Sent.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public void Pause()
+        {
+        }
+
+        public void Resume()
+        {
+        }
+    }
+
+    [Fact]
     public async Task Reports_an_application_error_without_sending_anything()
     {
         using var scripted = new ScriptedRouter();
