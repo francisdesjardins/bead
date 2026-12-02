@@ -120,7 +120,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are lower case alone. The spec states how its version moves, `idleTimeout`'s ceiling and
   record 0059. `spec/check.py` refuses a reference to a section its document does not have, from
   either companion or from `spec.md`, and a companion's reference to `spec.md` in any form but its
-  own.
+  own. Twin tests hold `linkCredit`'s default and debugging 2.1.
 - On the TypeScript side, a resolver's synchronous throw is reported as a later failure is, so the
   failures of resolvers are reported in the order they come, as on the other sides.
 - The TypeScript and C# WebSocket servers fail a 64-bit length with its top bit set at that length's

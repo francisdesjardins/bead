@@ -20,7 +20,7 @@ import { bytesOf, readEnvelope } from '../../shared/envelope';
 import { headerBytesOf } from '../../shared/header';
 import { connectionSessionOf } from '../../shared/call-session';
 import { toSessionToken } from '../../shared/identifiers';
-import { createServiceManager } from '../../shared/service-manager';
+import { createServiceManager, filterDebug } from '../../shared/service-manager';
 import type {
   Credential,
   Envelope,
@@ -64,6 +64,7 @@ import {
   EnvelopeKind,
   FailureError,
   FailureScope,
+  filterEnvelopeDebug,
   LIMIT_DEFAULTS,
   PLATFORM_CLOCK,
   ProgrammerError,
@@ -293,6 +294,8 @@ const createScriptedTransport = ({
     message: [message: ITransportMessage, connectionHandle: Handle];
   }>();
   const sent: ISentEnvelope[] = [];
+  // each envelope sent, as its bytes went
+  const raw: Uint8Array[] = [];
   const carried: (string | undefined)[] = [];
   const paces: string[] = [];
   const holds = new Map<Handle, IHold<ITransportMessage>>();
@@ -343,6 +346,7 @@ const createScriptedTransport = ({
     },
     send: ({ credential, data }, connectionHandle) => {
       carried.push(credential);
+      raw.push(bytesOf(data).slice());
 
       const sentEnvelope = {
         connectionHandle,
@@ -408,6 +412,7 @@ const createScriptedTransport = ({
     isPaused,
     open,
     paces,
+    raw,
     sent,
     transport,
   };
@@ -5676,6 +5681,67 @@ test.describe('createRouterServer, its metrics', () => {
       return `${family}${rest.replace('{}', `{${labels}}`).replace('{outcome', `{${labels},outcome`)}`;
     };
   };
+
+  // debugging 2.1
+  test('sends the same bytes for an answer and a notification whether they are traced, filtered and counted or nobody listens', async () => {
+    // the bytes a router hands its transport for an answer, a subscription's and a notification
+    // to it, traced, filtered and counted or not
+    const play = async (isWatched: boolean) => {
+      const { deliver, open, raw, transport } = createScriptedTransport();
+      const metricsRegistry = createMetricsRegistry();
+      using router = createRouterServer(transport, isWatched ? { metricsRegistry } : undefined);
+      const services = createServiceManager(router);
+      const heard: string[] = [];
+      const steps: string[] = [];
+
+      if (isWatched) {
+        // * an empty filter keeps every envelope, and every call
+        router.on(
+          'debug',
+          filterEnvelopeDebug(({ direction }) => {
+            heard.push(direction);
+          }, '')
+        );
+        services.on(
+          'debug',
+          filterDebug((_error, { direction, procedureName }) => {
+            steps.push(`${direction} ${procedureName}`);
+          }, '')
+        );
+      }
+
+      services.getRequestResolver(echo, { serializer: answering })((request, response) => {
+        return response(request.payload);
+      });
+
+      const notifying = services.getNotificationResolver(news, { serializer: answering })((
+        _request,
+        response
+      ) => {
+        return response('ok');
+      });
+
+      open(first);
+      deliver(first, requestOf(1, { payload: text.encode('hi') }));
+      await sleep(0);
+      deliver(first, subscribingOf(3));
+      await sleep(0);
+      await notifying.notify('news');
+
+      return { counted: countedOf(metricsRegistry), heard, raw, steps };
+    };
+
+    const plain = await play(false);
+    const watched = await play(true);
+
+    expect(watched.heard).toEqual(['rx', 'tx', 'rx', 'tx', 'tx']);
+    expect(watched.steps).toEqual(['rx echo', 'tx echo', 'rx news', 'tx news', 'tx news']);
+    expect(watched.counted).toContain(
+      'bead_notifications_sent_total{service="2",procedure="news",outcome="sent"} 1'
+    );
+    expect(plain.raw).toHaveLength(3);
+    expect(watched.raw).toEqual(plain.raw);
+  });
 
   // debugging 2.2 and 2.3
   test('a debug listener that throws on an envelope is reported with its connection, and the envelope and its call go on, every listener told', async () => {
