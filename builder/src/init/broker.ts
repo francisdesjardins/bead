@@ -431,11 +431,11 @@ export const brokerFilesOf = (project: IBrokerProject): ReadonlyMap<string, stri
   files.set(
     ENV_EXAMPLE_FILE,
     [
-      '# Every variable main and compose.yaml read, each without its value: .env holds the passwords,',
-      "# and a variable left out takes main's default. Another process's users on this service's",
-      '# brokers, `user:password` pairs parted by a space, go in the lines left commented.',
+      '# Every variable main and compose.yaml read, commented: .env holds the passwords init draws.',
+      "# Uncomment a line only with its value filled in; a variable left out takes main's default.",
+      "# Another process's users on this service's brokers are user:password pairs parted by a space.",
       ...variablesOf(project).map((variable) => {
-        return `${variable.name}=`;
+        return `# ${variable.name}=`;
       }),
       ...kinds.flatMap((kind) => {
         return [

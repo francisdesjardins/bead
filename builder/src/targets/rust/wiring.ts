@@ -31,7 +31,7 @@ import {
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
 import { HTTP_MODULE } from './http.ts';
-import { snakeIdentifierOf, toSnakeCase } from './names.ts';
+import { serviceFieldOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
 import { SERVED_MODULE } from './served.ts';
 import { ERROR } from './templates.ts';
 
@@ -55,6 +55,8 @@ export interface IRustWiringOptions {
 interface IWired {
   readonly name: string;
   readonly field: string;
+  readonly local: string;
+  readonly clientField: string;
   readonly path: (suffix: string) => string;
   readonly served: boolean;
   readonly resolved: readonly string[];
@@ -129,6 +131,8 @@ const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
     return {
       name: service.serviceName,
       field: snakeIdentifierOf(service.serviceName),
+      local: `${toSnakeCase(service.serviceName)}_service`,
+      clientField: serviceFieldOf(service.serviceName),
       path: (suffix) => {
         return `${module}${service.serviceName}${suffix}`;
       },
@@ -794,10 +798,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               .filter(({ called }) => {
                 return called;
               })
-              .map(({ name, field, path }) => {
+              .map(({ name, clientField, path }) => {
                 return {
                   summary: `The client side of \`${name}\`, over it.`,
-                  declaration: `pub ${field}: ${path('Client')},`,
+                  declaration: `pub ${clientField}: ${path('Client')},`,
                 };
               }),
           ]
@@ -921,31 +925,31 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;`
     );
 
-    for (const { field, path, served, resolved } of wired) {
+    for (const { field, local, path, served, resolved } of wired) {
       if (!served) {
         continue;
       }
 
-      made.push(`let ${field} = ${path('Server')}::new(&options.services.${field}.server)?;`);
+      made.push(`let ${local} = ${path('Server')}::new(&options.services.${field}.server)?;`);
 
       if (resolved.length > 0) {
         made.push(
-          `let ${field}_resolvers = (options.services.${field}.resolvers)(&${field});`,
+          `let ${local}_resolvers = (options.services.${field}.resolvers)(&${local});`,
           '',
           '// * one line a procedure: the compiler holds the record whole',
           ...resolved.map((procedure) => {
-            return `let ${field}_${toSnakeCase(procedure)} = ${field}_resolvers.${snakeIdentifierOf(procedure)};`;
+            return `let ${local}_${toSnakeCase(procedure)} = ${local}_resolvers.${snakeIdentifierOf(procedure)};`;
           }),
           '',
           ...resolved.map((procedure) => {
-            const resolver = `${field}_${toSnakeCase(procedure)}`;
+            const resolver = `${local}_${toSnakeCase(procedure)}`;
 
-            return `${field}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${local}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
           })
         );
       }
 
-      made.push(`${field}.offer(&server)?;`);
+      made.push(`${local}.offer(&server)?;`);
     }
   }
 
@@ -994,12 +998,12 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           ])
     );
 
-    for (const { field, path, called, commands } of wired) {
+    for (const { field, local, path, called, commands } of wired) {
       if (!called) {
         continue;
       }
 
-      const held = `${key}_${field}`;
+      const held = `${key}_${local}`;
       const client = isBrokerKind(transport.kind) ? `&${key}_client` : `${key}_client.client()`;
 
       made.push(
@@ -1032,8 +1036,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             .filter(({ served }) => {
               return served;
             })
-            .map(({ field }) => {
-              return `${INDENT}${field},`;
+            .map(({ field, local }) => {
+              return `${INDENT}${field}: ${local},`;
             }),
           '},',
         ]
@@ -1069,8 +1073,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                 .filter(({ called }) => {
                   return called;
                 })
-                .map(({ field }) => {
-                  return `${INDENT}${INDENT}${field}: ${key}_${field},`;
+                .map(({ local, clientField }) => {
+                  return `${INDENT}${INDENT}${clientField}: ${key}_${local},`;
                 }),
               `${INDENT}},`,
             ];

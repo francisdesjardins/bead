@@ -30,6 +30,9 @@ export const WIRING_GOLDEN = 'wiring/';
 /** The C# namespace of the wired output's services. */
 export const WIRING_NAMESPACE = 'Bead.Stations.V1';
 
+/** The names that exercise keywords, contextual words and the wiring's own bindings. */
+export const WIRING_NAMES = ['Class', 'Client', 'Options', 'Async', 'Object', 'Server'] as const;
+
 // helpers
 
 // the keys of each kind a target wires, in beadc.yaml's order
@@ -78,5 +81,37 @@ export const wiredOf = (
     input: { blueprint, sources: { blueprint: 'test/golden/wiring.blueprint.json' }, cut },
     cut,
     http: { prefix: '/api', document: documentOf(cut.gateway ?? cut.blueprint) },
+  };
+};
+
+/** A wired contract whose service names exercise each target's identifier rules. */
+export const keywordWiredOf = (): ITargetInput => {
+  const fixture = JSON.parse(readFileSync(WIRING_BLUEPRINT, 'utf8')) as IBlueprint;
+  const service = fixture.services[0];
+
+  if (service === undefined) {
+    throw new Error('the wiring fixture has no service');
+  }
+
+  const blueprint: IBlueprint = {
+    ...fixture,
+    services: WIRING_NAMES.map((name, index) => {
+      return {
+        ...service,
+        serviceName: name,
+        serviceId: index + 1,
+        procedures: service.procedures.slice(0, 1),
+      };
+    }),
+  };
+
+  return {
+    blueprint,
+    sources: { blueprint: 'test/golden/wiring.blueprint.json' },
+    cut: cutOf(blueprint, {
+      server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+      client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+      wiring: true,
+    }),
   };
 };
