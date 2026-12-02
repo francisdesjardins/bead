@@ -1168,6 +1168,23 @@ test('the broker scripts stop the container with exit 2 on a user or a name that
 
 // ── A second init ─────────────────────────────────────────────────────────────
 
+test('the TypeScript todo checks types before starting on the first and second init', async () => {
+  const folder = folderOf();
+  const version = beadcVersion();
+
+  for (const server of [['websocket'], ['websocket', 'mqtt']]) {
+    await initProject('demo', { folder, version, flags: { language: ['typescript'], server } });
+
+    const todo = readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+
+    expect(todo).toContain('```sh\nnpm run check\nnpm start\n```');
+
+    if (server.length > 1) {
+      expect(todo).toContain('`npm run check` names each option main still lacks.');
+    }
+  }
+});
+
 test("a second init adds a choice's files alone, to beadc.yaml and .env, and gives in BEADC-TODO.md each line it adds to a file the first wrote", () => {
   needsProtoc();
 

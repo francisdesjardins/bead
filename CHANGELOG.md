@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
+  check that reports missing options after a second init.
 - Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and
   Compose in effect; a setting is uncommented with its value filled in.
 - `beadc init` writes `.env` with owner-only permissions, including when a second init adds a

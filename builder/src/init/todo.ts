@@ -196,7 +196,9 @@ const additionsOf = (todo: ITodo): string[] => {
         '## What this init adds to the files the first one wrote',
         '',
         'Init writes over none of them. Each takes the lines marked `+`, which the choices added, each',
-        'run after the line it follows; the compiler names each option main still lacks.',
+        todo.language === 'typescript'
+          ? 'run after the line it follows; `npm run check` names each option main still lacks.'
+          : 'run after the line it follows; the compiler names each option main still lacks.',
         '',
         ...additions.flatMap(({ path, lines }) => {
           return [`\`${path}\`:`, '', ...fenced('diff', lines), ''];
@@ -265,7 +267,7 @@ export const todoText = (todo: ITodo): string => {
     ...additionsOf(todo),
     '## It runs',
     '',
-    ...fenced('sh', [start]),
+    ...fenced('sh', [...(todo.language === 'typescript' ? ['npm run check'] : []), start]),
     '',
     'Each resolver, each command and each hook fails its call until it is written: each holds a `TODO`.',
     '',
