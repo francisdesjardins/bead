@@ -1477,3 +1477,14 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         "what it failed with"
     );
 }
+
+#[tokio::test]
+async fn joined_transport_diagnostics_name_their_transport_parts() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("a memory transport");
+    let expected = format!("JoinedServerTransport {{ transports: [{memory:?}], .. }}");
+    let transport: Arc<dyn ServerTransport> = Arc::new(memory);
+    let joined = JoinedServerTransport::new(vec![transport]).expect("joined");
+    assert_eq!(format!("{joined:?}"), expected);
+    joined.stop().await.expect("stopped");
+}

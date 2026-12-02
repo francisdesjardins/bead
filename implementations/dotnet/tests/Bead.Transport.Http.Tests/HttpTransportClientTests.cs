@@ -3623,6 +3623,52 @@ public sealed partial class HttpTransportClientTests
         Assert.True(started.Connections.Reader.Count == 0);
     }
 
+    [Fact]
+    public async Task Sends_a_pathname_holding_a_space_percent_encoded_and_connects()
+    {
+        // * the platform encodes the space as the request goes: a server on the loopback reads it
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+
+        listener.Start();
+
+        var targets = new ConcurrentQueue<string>();
+        var serving = Task.Run(async () =>
+        {
+            for (var index = 0; index < 2; index += 1)
+            {
+                using var socket = await listener.AcceptTcpClientAsync(Cancelled);
+                using var stream = socket.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                var line = await reader.ReadLineAsync(Cancelled) ?? "";
+
+                targets.Enqueue(line);
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                {
+                }
+
+                var answer = line.StartsWith("POST", StringComparison.Ordinal)
+                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+            }
+        }, Cancelled);
+
+        try
+        {
+            await using var client = new HttpTransportClient(NotListening);
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = "bead path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            Assert.Equal(("POST /bead%20path HTTP/1.1", ReadyState.Open), (Assert.Single(targets), client.ReadyState));
+            await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
+            await serving.WaitAsync(Patience, Cancelled);
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
     // a socket here is a POST, which draws a connection
     [Fact]
     public async Task Refuses_a_second_connect_while_the_first_is_connecting_opening_one_socket_only()

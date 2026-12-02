@@ -140,3 +140,6 @@ pub fn share_leg_b_session() -> BeforeRequest {
         name: Some("shareLegBSession"),
     }
 }
+
+#[cfg(test)]
+mod tests;

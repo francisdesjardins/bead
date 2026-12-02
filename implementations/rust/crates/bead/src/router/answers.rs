@@ -327,3 +327,6 @@ pub(crate) fn send_result<S: Side>(
         ),
     );
 }
+
+#[cfg(test)]
+mod tests;

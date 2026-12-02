@@ -104,3 +104,13 @@ test.describe('assertTls', () => {
     expect(nodeTlsOf(undefined)).toEqual({});
   });
 });
+
+test('refuses TLS certificates with unreadable PEM or DER', () => {
+  for (const contents of ['not-base64!', 'nope', 'AAAA']) {
+    const pem = `-----BEGIN CERTIFICATE-----\n${contents}\n-----END CERTIFICATE-----\n`;
+    expect(refusalOf({ authorities: pem })).toBe('authorities reads as no certificate');
+    expect(refusalOf({ certificate: pem, key: PKI.clientKey })).toBe(
+      'certificate reads as no certificate'
+    );
+  }
+});
