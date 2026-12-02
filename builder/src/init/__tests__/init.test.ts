@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -930,6 +931,37 @@ test('writes beadc.sh executable, both wrappers filled and in LF', async () => {
 });
 
 // ── The brokers ───────────────────────────────────────────────────────────────
+
+test('writes broker passwords readable by their owner alone on each init', async () => {
+  test.skip(WINDOWS, 'Windows does not expose POSIX permission bits');
+
+  const folder = folderOf();
+  const version = beadcVersion();
+  const mask = process.umask(0o022);
+
+  try {
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: ['typescript'], server: ['mqtt'] },
+    });
+    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+
+    const password = readFileSync(join(folder, '.env'), 'utf8');
+
+    chmodSync(join(folder, '.env'), 0o600);
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: ['typescript'], server: ['mqtt'], client: ['mqtt'] },
+    });
+    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(folder, '.env'), 'utf8')).toContain(password);
+    expect(readFileSync(join(folder, '.env'), 'utf8')).toContain('BEAD_MQTT_CLIENT_PASSWORD=');
+  } finally {
+    process.umask(mask);
+  }
+});
 
 test("writes a broker's compose.yaml, its scripts LF, .env drawing each password and .env.example naming each variable, for the sides a service holds", () => {
   needsProtoc();

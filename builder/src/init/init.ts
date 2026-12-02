@@ -1198,7 +1198,11 @@ const commit = (
       const target = join(staged, ...path.split('/'));
 
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, planned.get(path)?.text ?? '');
+      writeFileSync(
+        target,
+        planned.get(path)?.text ?? '',
+        path === ENV_FILE ? { mode: 0o600 } : undefined
+      );
     }
 
     for (const path of order) {

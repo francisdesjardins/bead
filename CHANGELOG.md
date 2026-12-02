@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `beadc init` writes `.env` with owner-only permissions, including when a second init adds a
+  broker password.
 - `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
   equivalent forms on a second init.
 
