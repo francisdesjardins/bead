@@ -1323,7 +1323,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             var (_, lost) = HeardOf(cut);
             var linked = await LinkUp((cut, _script));
-            var toldAsItFailed = -1;
 
             _script.Holding = (frame) =>
             {
@@ -1333,10 +1332,12 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             var inFlight = cut.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 9 } });
 
             // the downs told as it failed, read where a participant reads them
-            _ = inFlight.ContinueWith(
+            // ! awaited, never read from a field: a continuation that cannot run inline is queued,
+            // and then races the test's own await
+            var toldAsItFailed = inFlight.ContinueWith(
                 (_) =>
                 {
-                    toldAsItFailed = lost.Count;
+                    return lost.Count;
                 },
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
@@ -1350,7 +1351,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             {
                 return inFlight;
             })).Message, StringComparison.Ordinal);
-            Assert.Equal((1, 1), (toldAsItFailed, lost.Count));
+            Assert.Equal((1, 1), (await toldAsItFailed, lost.Count));
             _script.Holding = (_) =>
             {
                 return false;

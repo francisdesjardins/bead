@@ -85,6 +85,7 @@ crate
   use debug::GivenFilter
   use debug::TracedEnvelope
   use debug::filter_debug
+  use debug::filter_envelope_debug
   use debug::parse_debug_filter
   use duration::DurationRefusal
   use duration::LONGEST_TIMER
@@ -773,6 +774,7 @@ crate::credentials
     derives Clone, Default
 crate::debug
   fn filter_debug(listener: crate::managers::service::DebugListener, source: DebugFilterSource) -> Result<crate::managers::service::DebugListener, ProgrammerError>
+  fn filter_envelope_debug(listener: crate::router::server::EnvelopeListener, source: DebugFilterSource) -> Result<crate::router::server::EnvelopeListener, ProgrammerError>
   enum DebugDirection #[non_exhaustive]
     Rx
     Tx

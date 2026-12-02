@@ -102,7 +102,7 @@ pub use debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDe
 pub use debug::{
     CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
     FilterGiven, FilterKeeper, FilterRefusal, GivenFilter, TracedEnvelope, filter_debug,
-    parse_debug_filter,
+    filter_envelope_debug, parse_debug_filter,
 };
 pub use duration::{DurationRefusal, LONGEST_TIMER, NEVER};
 pub use envelope::{

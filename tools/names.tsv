@@ -102,7 +102,7 @@ FailureOrigin	FailureOrigin [choice]	FailureOrigin [choice]	FailureOrigin [choic
 FailureScope	FailureScope [choice]	FailureScope [choice]	FailureScope [choice]	same
 failuresOf	failuresOf [function]	-	failures_of [function]	same
 filterDebug	filterDebug [function]	DebugFilters.FilterDebug [function]	filter_debug [function]	rendered: of (0007, 0044)
-filterEnvelopeDebug	filterEnvelopeDebug [function]	DebugFilters.FilterEnvelopeDebug [function]	-	rendered: of (0007, 0044)
+filterEnvelopeDebug	filterEnvelopeDebug [function]	DebugFilters.FilterEnvelopeDebug [function]	filter_envelope_debug [function]	rendered: of (0007, 0044)
 FilterRefusal	-	-	FilterRefusal [choice]	own: a Result's error, where the other sides throw (0044)
 GATEWAY_TIMEOUT	-	-	GATEWAY_TIMEOUT [constant]	own: a gateway's call timeout, 5 s, which the TypeScript side exports as its module's TIMEOUT; the root's names it apart (0052)
 GATEWAY_WINDOW	-	-	GATEWAY_WINDOW [constant]	own: a gateway's stream window, 16, which the TypeScript side exports as its module's WINDOW; the root's names it apart (0052)
