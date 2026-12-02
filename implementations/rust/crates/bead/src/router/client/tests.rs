@@ -135,4 +135,79 @@ async fn disposing_a_client_router_resumes_its_paused_transport_and_never_pauses
     assert!(!transport.is_paused());
     assert_eq!(transport.pauses(), [true, false]);
     assert_eq!(transport.held(), 0);
+
+    let inner = ScriptedClient::new(Arc::<SteppingClock>::clone(&clock));
+    let transport = Arc::new(Disposing {
+        inner,
+        router: Mutex::new(None),
+    });
+    let carried: Arc<dyn RouterClientTransport> = Arc::<Disposing>::clone(&transport);
+    let router = RouterClient::new(
+        carried,
+        &RouterClientOptions {
+            intake: Some(IntakeLimitsOptions {
+                maximum_untaken_envelopes: Some(1),
+                maximum_untaken_bytes: Some(1_048_576),
+            }),
+            ..RouterClientOptions::default()
+        },
+    )
+    .expect("a router");
+    *transport.router.lock().expect("the router") = Some(router.clone());
+    // * disposal enters the owner's queue within pause, before this message enters it: the
+    // disposal resumes the intake, while the message's later release resumes nothing
+    transport.inner.deliver(&Envelope::Cancel {
+        header: CancelHeader { call_id: 2 },
+    });
+    assert!(transport.inner.is_paused());
+    router.dispose().await;
+    router.settle().await;
+    transport.inner.deliver(&Envelope::Cancel {
+        header: CancelHeader { call_id: 4 },
+    });
+    clock.settle().await;
+    assert_eq!(transport.inner.pauses(), [true, false]);
+    assert!(!transport.inner.is_paused());
+    assert_eq!(transport.inner.held(), 0);
+    assert_eq!(transport.inner.envelopes(), []);
+}
+
+#[derive(Debug)]
+struct Disposing {
+    inner: Arc<ScriptedClient>,
+    router: Mutex<Option<RouterClient>>,
+}
+
+impl RouterClientTransport for Disposing {
+    fn send(&self, message: TransportMessage) -> Result<Sent, RouterError> {
+        self.inner.send(message)
+    }
+
+    fn listen(&self, listener: Arc<dyn ClientListener>) {
+        self.inner.listen(listener);
+    }
+
+    fn unlisten(&self, listener: &Arc<dyn ClientListener>) {
+        self.inner.unlisten(listener);
+    }
+
+    fn pause(&self) {
+        self.inner.pause();
+        let router = self.router.lock().expect("the router").take();
+        if let Some(router) = router {
+            drop(router.dispose());
+        }
+    }
+
+    fn resume(&self) {
+        self.inner.resume();
+    }
+
+    fn clock(&self) -> SharedClock {
+        self.inner.clock()
+    }
+
+    fn ready_state(&self) -> crate::transport::ReadyState {
+        self.inner.ready_state()
+    }
 }
