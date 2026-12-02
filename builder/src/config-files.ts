@@ -48,6 +48,40 @@ export const checkOutputPath = (
   }
 };
 
+/** Refuses document destinations that overwrite a source or a project's own file. */
+export const checkDocumentOutputs = (config: IConfig): void => {
+  const sources = [
+    ...('proto' in config.source ? config.source.proto : [config.source.blueprint]),
+    ...(config.sourceContract === undefined ? [] : [config.sourceContract.path]),
+  ].map(realPathOf);
+  const own = ['beadc.yaml', 'package.json', 'package-lock.json', 'tsconfig.json'].map((file) => {
+    return realPathOf(nodePath.join(config.folder, file)).toLowerCase();
+  });
+
+  for (const [key, target] of [
+    ['blueprint', config.blueprint],
+    ['openapi.out', config.openapi?.out],
+  ] as const) {
+    if (target === undefined) {
+      continue;
+    }
+
+    const actual = realPathOf(target);
+
+    if (
+      !target.endsWith('.json') ||
+      own.includes(actual.toLowerCase()) ||
+      sources.some((source) => {
+        return isInside(source, { target: actual, path: nodePath });
+      })
+    ) {
+      throw new InputError(
+        `${key}: ${shownOf(config.folder, target)} is due as a .json file outside the sources and the project's own files`
+      );
+    }
+  }
+};
+
 /** The `beadc.yaml` nearest `from`, upward, or none. */
 export const findConfig = (from: string): string | undefined => {
   for (let folder = nodePath.resolve(from); ;) {

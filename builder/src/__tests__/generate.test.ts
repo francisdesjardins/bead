@@ -96,6 +96,57 @@ const TWO_OUTPUTS = [
   '',
 ].join('\n');
 
+test('refuses document outputs over configuration, sources and project files before writing', () => {
+  for (const key of ['blueprint', 'openapi.out']) {
+    for (const output of [
+      'beadc.yaml',
+      'proto/echo/v1/echo.proto',
+      'proto/snapshot.json',
+      'contract/schema.json',
+      'src/main.ts',
+      'package.json',
+      'tsconfig.json',
+      'document.txt',
+    ]) {
+      const folder = projectOf(
+        `version: 1\nsource:\n  proto: [proto]\n  contract: { path: contract, version: 1.0.0 }\n${key === 'blueprint' ? `blueprint: ${output}` : `openapi: { out: ${output} }`}\noutputs:\n  - language: typescript\n    out: gen\n`
+      );
+      const file = join(folder, output);
+      const before = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+      if (output !== 'beadc.yaml') {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, 'held');
+      }
+
+      const checked = checkBlueprintFile(INTEROP, { file: 'interop.json' });
+
+      expect(() => {
+        writePlan(planOf(configOf(folder), checked), configOf(folder));
+      }, `${key}: ${output}`).toThrow(new RegExp(key.replace('.', '\\.'), 'u'));
+      expect(readFileSync(file, 'utf8')).toBe(output === 'beadc.yaml' ? before : 'held');
+      expect(existsSync(join(folder, 'gen'))).toBe(false);
+    }
+  }
+});
+
+test('the command line refuses a document destination over its config with exit 2', () => {
+  for (const key of ['blueprint', 'openapi']) {
+    const folder = projectOf(
+      `version: 1\nsource:\n  proto: [proto]\n${key === 'blueprint' ? 'blueprint: beadc.yaml' : 'openapi: { out: beadc.yaml }'}\n`
+    );
+    const before = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+    for (const command of ['generate', 'blueprint']) {
+      const result = spawnSync(process.execPath, [CLI, command], { cwd: folder, encoding: 'utf8' });
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`${key === 'blueprint' ? key : 'openapi.out'}: beadc.yaml`);
+      expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toBe(before);
+    }
+  }
+});
+
 test('refuses output junctions and nested links outside the project before writing any file', () => {
   const folder = projectOf(TWO_OUTPUTS, { 'spec/interop-blueprint.json': INTEROP });
   const outside = test.info().outputPath('outside');

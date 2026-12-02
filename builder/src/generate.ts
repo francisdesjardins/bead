@@ -41,7 +41,7 @@ import nodePath, { dirname, join, relative, sep } from 'node:path';
 import type { IChecked } from './check.ts';
 import { OPTIONS_ROOT } from './compile.ts';
 import { CONFIG_FILE, type IConfig, isInside, type Output } from './config.ts';
-import { checkOutputPath } from './config-files.ts';
+import { checkDocumentOutputs, checkOutputPath } from './config-files.ts';
 import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagnostics.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
@@ -401,6 +401,8 @@ const writeWhole = (path: string, content: string): void => {
  * would write at one path, and for protoc's refusal.
  */
 export const planOf = (config: IConfig, checked: IChecked): IPlan => {
+  checkDocumentOutputs(config);
+
   for (const [at, output] of (config.outputs ?? []).entries()) {
     checkOutputPath(config.folder, { target: output.out, key: `outputs[${String(at)}].out` });
   }

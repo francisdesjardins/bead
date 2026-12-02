@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `beadc` refuses a `blueprint` or `openapi.out` destination that overwrites a source or a project's
+  own file, or whose name does not end in `.json`, before writing.
 - `beadc generate` checks real output paths before writing, refusing a junction or symbolic link
   that leads outside its project, including below an output folder.
 - A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
