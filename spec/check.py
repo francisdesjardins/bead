@@ -226,6 +226,7 @@ AHEAD = {
             'transports': ('amqp',),
             'groups': ('amqpMessages', 'amqpPublishBounds'),
             'places': ('amqpBrokerAdapter',),
+            'units': (('spec', '15.37.2'),),
         },
     },
 }
