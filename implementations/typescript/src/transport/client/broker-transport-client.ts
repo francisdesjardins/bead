@@ -62,6 +62,8 @@ interface IAttempt {
   connection?: IBrokerConnection | undefined;
   /** What its connection handed on before its connect opened, heard once it has. */
   readonly early: ITransportMessage[];
+  /** What ended its connection while its connect was under way: that connect's failure, built. */
+  endedBy?: ConnectError | undefined;
   isEnded: boolean;
   isEndedEarly: boolean;
   isOpen: boolean;
@@ -114,12 +116,18 @@ const refusedOf = (refusal: BrokerRefusedError): ConnectError => {
   return new ConnectError(refusal.message, { cause: refusal });
 };
 
+// a connect whose connection may still end it: neither open, nor given up, nor ended already
+const isUnderWay = ({ isEnded, isEndedEarly, isOpen }: IAttempt): boolean => {
+  return !isOpen && !isEnded && !isEndedEarly;
+};
+
 /**
  * A client's transport over a broker participant (spec 15.18 to 15.22): `connect` publishes an OPEN
  * to the server's name, its half drawn anew, and takes the first ACCEPT naming it, sending at once
  * the PING of its third leg; any other ACCEPT is reset by its participant, and a REFUSE fails the
  * connect, a {@link ConnectError} whose `cause` is a {@link BrokerRefusedError}, as does a broker
- * that says nothing serves the name. Each
+ * that says nothing serves the name. Its broker's refusal of its OPEN, and what ends its connection
+ * as it opens, fail it too, named by what ended it (spec 15.21). Each
  * envelope crosses in DATA parcels, in parts past its server's bound, with the credential a request
  * presents, any field value; a server's DATA that carries one closes the connection with 1002. It is
  * secure while its participant's leg and its server's are; a reconnection opens a new connection
@@ -149,6 +157,8 @@ export const createBrokerTransportClient = (
   return createTransportClient<IBrokerPeer, IBrokerTransportClientConnectOptions>(
     (client, { report, tell }) => {
       let current: IAttempt | undefined;
+      // the attempt its connect returned open last, whose connection a refusal is told of
+      let lastOpened: IAttempt | undefined;
       // gives up on the connect in flight, so a dispose under it cannot leave it pending
       let giveUp: ((reason: Error) => void) | undefined;
       let isPeerSecure = false;
@@ -199,9 +209,14 @@ export const createBrokerTransportClient = (
 
                 return undefined;
               },
-              // its server closed it, or it was lost: CLOSED, clean by a CLOSE of 1000 alone
-              end: (wasClean) => {
+              // its server closed it, or it was lost: CLOSED, clean by a CLOSE of 1000 alone; ended as
+              // its connect is under way, that connect fails with what ended it, where it was told
+              end: (wasClean, why) => {
                 if (current !== attempt) {
+                  if (isUnderWay(attempt)) {
+                    attempt.endedBy ??= why;
+                  }
+
                   attempt.isEndedEarly = true;
 
                   return;
@@ -214,12 +229,22 @@ export const createBrokerTransportClient = (
                   tell(CLOSE_EVENT, [wasClean, false]);
                 }
               },
-              // * told unless another connection took its place, or its connect has not opened,
-              // which fails instead
+              // * told of the connection its connect returned open last, held or let go; what ends one
+              // while its connect is under way fails that connect, its cause, and one whose connect
+              // never opened, or that a later one's opening replaced, is reported nowhere (spec 15.15,
+              // 15.21)
               report: (error) => {
-                if (current === attempt || (current === undefined && attempt.isOpen)) {
+                if (lastOpened === attempt) {
                   report(error);
+
+                  return true;
                 }
+
+                if (isUnderWay(attempt)) {
+                  attempt.endedBy ??= new ConnectError(error.message, { cause: error });
+                }
+
+                return false;
               },
               subject: () => {
                 return `the connection to ${peer.id}`;
@@ -334,6 +359,8 @@ export const createBrokerTransportClient = (
                     },
                   });
 
+                  // * its OPEN's word that fails is judged by its participant, its refusal or what
+                  // ended its link, a ConnectError that fails it as it is
                   const published = await port.open(server, {
                     expiresAfter: timeLeft(),
                     opener,
@@ -354,8 +381,17 @@ export const createBrokerTransportClient = (
               { clock: port.clock, signal, timeout }
             );
 
+            // * what ended it as it opened names the connect's failure: its participant's stop; a
+            // refusal or a loss of its own, its cause; its link's loss or takeover; or else its
+            // server's CLOSE or RESET, its peer's GONE, or a parcel no subscriber took (spec 15.21)
             if (attempt.isEndedEarly || attempt.connection === undefined) {
-              throw new ConnectError('the server closed the connection as it opened');
+              if (stopped.aborted) {
+                throw new ConnectError(`the participant ${port.id} stopped as it connected`);
+              }
+
+              throw (
+                attempt.endedBy ?? new ConnectError('the server closed the connection as it opened')
+              );
             }
           } catch (reason) {
             // ! what the connect drew as it ended is let go: a later ACCEPT is reset, one taken is
@@ -374,6 +410,7 @@ export const createBrokerTransportClient = (
           }
 
           current = attempt;
+          lastOpened = attempt;
           attempt.isOpen = true;
           isPeerSecure = attempt.connection.peer.isSecure;
           client.socket = attempt.connection.peer;

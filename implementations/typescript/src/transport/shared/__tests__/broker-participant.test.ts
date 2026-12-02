@@ -200,6 +200,71 @@ const holdingCloseOf = (adapter: IBrokerAdapter) => {
   return { closes, held, holding };
 };
 
+/**
+ * An adapter that holds each parcel of the kinds `kinds` names, never handed on, until the test
+ * settles it, writing down its kind in `held`, refuses at once each of the kinds `refuses` names, as
+ * a PUBACK of 0x87 would, writing it down in `refused`, answers at once each of the kinds `unheard`
+ * names as taken by no subscriber, and calls `atPing` as a PING goes; every other publication as
+ * `adapter` does it. Each list is read at each publication.
+ */
+const holdingKindsOf = (
+  adapter: IBrokerAdapter,
+  {
+    atPing,
+    kinds,
+    refuses = [],
+    unheard = [],
+  }: {
+    atPing?: (() => void) | undefined;
+    kinds: number[];
+    refuses?: number[];
+    unheard?: number[];
+  }
+) => {
+  const held: number[] = [];
+  const refused: IParcel[] = [];
+  const settles: ((outcome: BrokerPublished | Error) => void)[] = [];
+  const holding = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+    publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      const read = readParcel(publication.payload);
+      const kind = 'parcel' in read ? read.parcel.kind : undefined;
+
+      if (kind === ParcelKind.PING) {
+        atPing?.();
+      }
+
+      if ('parcel' in read && kind !== undefined && refuses.includes(kind)) {
+        refused.push(read.parcel);
+
+        return Promise.reject(new GenericError('a PUBACK of 0x87, Not authorized'));
+      }
+
+      if (kind !== undefined && unheard.includes(kind)) {
+        return Promise.resolve(BROKER_PUBLISHED.NO_SUBSCRIBER);
+      }
+
+      if (kind === undefined || !kinds.includes(kind)) {
+        return adapter.publish(publication);
+      }
+
+      // * a parcel of a kind it holds, its broker's word on it held until the test settles it
+      held.push(kind);
+
+      return new Promise<BrokerPublished>((resolve, reject) => {
+        settles.push((outcome) => {
+          if (outcome instanceof Error) {
+            reject(outcome);
+          } else {
+            resolve(outcome);
+          }
+        });
+      });
+    },
+  });
+
+  return { held, holding, refused, settles };
+};
+
 /** What a peer's publication to the inbox of `id` meets over `broker`: a subscriber, or none. */
 const inboxOf = async (broker: IMemoryBroker, id: string) => {
   const peer = broker.adapter({ id: `${id}-peer` });
@@ -2001,18 +2066,39 @@ test.describe('broker participant', () => {
 
   // spec 15.1, 15.21
   test('reports a CLOSE its broker refuses once its client let its connection go, and nothing where no subscriber takes it, its stop or its link’s loss fails it, or another connection took its place', async () => {
-    for (const outcome of ['refused', 'no subscriber', 'stopped', 'link lost', 'connected again']) {
+    for (const outcome of [
+      'refused',
+      'no subscriber',
+      'stopped',
+      'link lost',
+      'connected again',
+      'connected again, let go too',
+      'a later connect failed',
+      'a later connect under way behind its ACCEPT',
+    ]) {
       const broker = createMemoryBroker();
       const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
       const adapter = broker.adapter({ id: 'ada' });
       const { closes, held, holding } = holdingCloseOf(adapter);
-      const participant = createBrokerParticipant({ adapter: held, reconnects: false });
+      // * an OPEN refused once the test asks it, and a PING that settles the held CLOSE once armed
+      const refuses: number[] = [];
+      const armed: { atPing?: (() => void) | undefined } = {};
+      const { holding: refusing } = holdingKindsOf(held, {
+        atPing: () => {
+          armed.atPing?.();
+        },
+        kinds: [],
+        refuses,
+      });
+      const participant = createBrokerParticipant({ adapter: refusing, reconnects: false });
       const lost = hearing(participant);
       const client = participant.transportClient();
       const reported: string[] = [];
+      const isOpenAsReported: boolean[] = [];
 
       client.on('error', ({ message }) => {
         reported.push(message);
+        isOpenAsReported.push(client.isOpen());
       });
 
       // its connect answered by the peer's ACCEPT, its third leg heard: the opener's half
@@ -2055,6 +2141,27 @@ test.describe('broker participant', () => {
       } else if (outcome === 'connected again') {
         // * its client connected anew, another connection in the place of the one let go
         await accepted();
+      } else if (outcome === 'connected again, let go too') {
+        // * the connection in its place let go in turn: the last its connect returned open
+        await accepted();
+        await client.disconnect();
+      } else if (outcome === 'a later connect failed') {
+        // * a later connect that never opened: the one let go is still the last returned open
+        refuses.push(ParcelKind.OPEN);
+
+        expect(
+          await client.connect({ server: 'interop' }).catch((reason: unknown) => {
+            return (reason as Error).message;
+          }),
+          outcome
+        ).toBe('its broker refused an OPEN: a PUBACK of 0x87, Not authorized');
+      } else if (outcome === 'a later connect under way behind its ACCEPT') {
+        // * its CLOSE refused as a later connect's third leg goes, before that connect returns
+        armed.atPing = () => {
+          armed.atPing = undefined;
+          closes.shift()?.(new GenericError('a PUBACK of 0x87, Not authorized'));
+        };
+        await accepted();
       }
 
       closes.shift()?.(
@@ -2064,24 +2171,522 @@ test.describe('broker participant', () => {
       );
       await closing;
 
-      // * its broker's refusal reported, naming it; nothing where none came, or where its stop,
-      // its link's loss or a connection in its place failed it (spec 15.1, 15.21)
-      if (outcome === 'refused') {
+      const isReported =
+        outcome === 'refused' ||
+        outcome === 'a later connect failed' ||
+        outcome === 'a later connect under way behind its ACCEPT';
+
+      // * its broker's refusal reported, naming it, of the connection its connect returned open
+      // last; nothing where none came, or where its stop, its link's loss or a connection in its
+      // place failed it (spec 15.1, 15.21)
+      if (isReported) {
         await until(() => {
           return reported.length > 0;
         }, 'its refusal reported');
-      } else {
-        await settled();
       }
 
+      await settled();
+
       expect(reported, outcome).toEqual(
-        outcome === 'refused'
-          ? ['its broker refused a CLOSE: a PUBACK of 0x87, Not authorized']
-          : []
+        isReported ? ['its broker refused a CLOSE: a PUBACK of 0x87, Not authorized'] : []
       );
+
+      // * reported while the later connect was under way, which opens after
+      if (outcome === 'a later connect under way behind its ACCEPT') {
+        expect([isOpenAsReported, client.isOpen()], outcome).toEqual([[false], true]);
+      }
 
       await Promise.all([participant.stop(), peer.adapter.stop()]);
     }
+  });
+
+  // spec 15.15, 15.21
+  test('lets go of the connection its connect drew once that connect failed, and reports nothing its broker refuses of that connection or of its OPEN, telling no close', async () => {
+    for (const path of [
+      'timed out',
+      'closed as it opened',
+      'cancelled as it opened',
+      'disposed as it opened',
+    ]) {
+      const broker = createMemoryBroker();
+      const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+      const controller = new AbortController();
+      const disposing: { client?: { [Symbol.asyncDispose]: () => Promise<void> } } = {};
+      // * its OPEN held past its connect's time; or the PING of the connection an ACCEPT drew,
+      // with the RESET that lets that connection go once its connect is cancelled or disposed
+      const kinds =
+        path === 'timed out'
+          ? [ParcelKind.OPEN]
+          : path === 'closed as it opened'
+            ? [ParcelKind.PING]
+            : [ParcelKind.PING, ParcelKind.RESET];
+      const { held, holding, settles } = holdingKindsOf(broker.adapter({ id: 'ada' }), {
+        atPing: () => {
+          if (path === 'cancelled as it opened') {
+            controller.abort(new Error('cancelled'));
+          } else if (path === 'disposed as it opened') {
+            void disposing.client?.[Symbol.asyncDispose]();
+          }
+        },
+        kinds,
+      });
+      const participant = createBrokerParticipant({ adapter: holding });
+      const told = hearing(participant);
+      const client = participant.transportClient();
+      const reported: string[] = [];
+      const closes: boolean[] = [];
+
+      disposing.client = client;
+      client.on('error', ({ message }) => {
+        reported.push(message);
+      });
+      client.on('close', (wasClean) => {
+        closes.push(wasClean);
+      });
+
+      const connecting = client
+        .connect({
+          server: 'interop',
+          signal: controller.signal,
+          timeout: path === 'timed out' ? 50 : Infinity,
+        })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+
+      if (path !== 'timed out') {
+        await until(() => {
+          return peer.heard.length === 1;
+        }, `its OPEN: ${path}`);
+
+        const opener = peer.heard[0]?.parcel?.opener ?? new Uint8Array(8);
+
+        // * its ACCEPT, and, closing it as it opens, a RESET behind it
+        void peer.adapter.publish({
+          payload: acceptOf({ opener } as IParcel, { acceptor: HALF, id: 'acceptor' }),
+          topic: ['bead', 'i', 'ada'],
+        });
+
+        if (path === 'closed as it opened') {
+          void peer.adapter.publish({
+            payload: writeParcel({ acceptor: HALF, kind: ParcelKind.RESET, opener, sequence: 0 }),
+            topic: ['bead', 'i', 'ada'],
+          });
+        }
+      }
+
+      // * its connect fails as 15.15 tells it apart: timed out, cancelled, disposed, or its
+      // connection closed as it opened
+      expect(await connecting, path).toMatchObject(
+        path === 'timed out'
+          ? { name: 'TimeoutError' }
+          : path === 'cancelled as it opened'
+            ? { name: 'CancelError' }
+            : {
+                message:
+                  path === 'disposed as it opened'
+                    ? 'the transport client was disposed as it connected'
+                    : 'the server closed the connection as it opened',
+                name: 'ConnectError',
+              }
+      );
+
+      await until(() => {
+        return held.length === kinds.length;
+      }, `what it holds: ${path}`);
+
+      expect(held, path).toEqual(kinds);
+
+      // * each refused once its connect failed: its OPEN's refusal a late failure of what its
+      // connect awaited, and its connection's, one whose connect never opened, each reported
+      // nowhere (spec 15.15, 15.21)
+      for (const _ of kinds) {
+        settles.shift()?.(new GenericError('a PUBACK of 0x87, Not authorized'));
+      }
+
+      await settled();
+
+      // and a connection its connect never returned tells no close
+      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
+  });
+
+  // spec 15.15, 15.21
+  test('reports nothing its broker refuses of a connection whose connect never opened, whether the refusal comes before that connect failed or as a dispose gives it up', async () => {
+    for (const path of [
+      'refused once it closed as it opened',
+      'refused as a dispose gives it up',
+    ]) {
+      const broker = createMemoryBroker();
+      const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+      const disposing: { client?: { [Symbol.asyncDispose]: () => Promise<void> } } = {};
+      const isClosed = path === 'refused once it closed as it opened';
+      // * its PING refused at once, behind its server's RESET that closes its connection as it opens
+      // and before its connect returns; or a dispose gives its connect up as its PING goes, refused
+      // at once
+      const { holding } = holdingKindsOf(broker.adapter({ id: 'ada' }), {
+        atPing: () => {
+          if (!isClosed) {
+            void disposing.client?.[Symbol.asyncDispose]();
+          }
+        },
+        kinds: [],
+        refuses: [ParcelKind.PING],
+      });
+      const participant = createBrokerParticipant({ adapter: holding });
+      const told = hearing(participant);
+      const client = participant.transportClient();
+      const reported: string[] = [];
+      const closes: boolean[] = [];
+
+      disposing.client = client;
+      client.on('error', ({ message }) => {
+        reported.push(message);
+      });
+      client.on('close', (wasClean) => {
+        closes.push(wasClean);
+      });
+
+      const connecting = client.connect({ server: 'interop' }).catch((reason: unknown) => {
+        return reason;
+      });
+
+      await until(() => {
+        return peer.heard.length === 1;
+      }, `its OPEN: ${path}`);
+
+      const opener = peer.heard[0]?.parcel?.opener ?? new Uint8Array(8);
+
+      void peer.adapter.publish({
+        payload: acceptOf({ opener } as IParcel, { acceptor: HALF, id: 'acceptor' }),
+        topic: ['bead', 'i', 'ada'],
+      });
+
+      if (isClosed) {
+        void peer.adapter.publish({
+          payload: writeParcel({ acceptor: HALF, kind: ParcelKind.RESET, opener, sequence: 0 }),
+          topic: ['bead', 'i', 'ada'],
+        });
+      }
+
+      expect(await connecting, path).toMatchObject({
+        message: isClosed
+          ? 'the server closed the connection as it opened'
+          : 'the transport client was disposed as it connected',
+        name: 'ConnectError',
+      });
+
+      await settled();
+
+      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
+  });
+
+  // spec 15.21
+  test('fails a connect naming what ended it, its cause, where its broker refuses its OPEN or its connection ends as it opens, and reports nothing', async () => {
+    for (const path of [
+      'OPEN refused',
+      'OPEN failed by its link loss',
+      'PING refused',
+      'PING taken by no subscriber',
+      'lost to a gap',
+      'closed with 1002',
+      'lost its link as it opened',
+      'stopped',
+      'stopped as its opening waits',
+      'closed by its server',
+    ]) {
+      const broker = createMemoryBroker();
+      const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+      const adapter = broker.adapter({ id: 'ada' });
+      const stopping: { participant?: { stop: () => Promise<void> } } = {};
+      // * its OPEN or its PING refused at once, its OPEN held, its PING taken by no subscriber, or,
+      // as its PING goes, its link lost or its participant stopped, at once or from a microtask
+      // once its ACCEPT was taken
+      const { held, holding, settles } = holdingKindsOf(adapter, {
+        atPing: () => {
+          if (path === 'stopped') {
+            void stopping.participant?.stop();
+          } else if (path === 'stopped as its opening waits') {
+            queueMicrotask(() => {
+              void stopping.participant?.stop();
+            });
+          } else if (path === 'lost its link as it opened') {
+            adapter.lose();
+          }
+        },
+        kinds: path === 'OPEN failed by its link loss' ? [ParcelKind.OPEN] : [],
+        refuses:
+          path === 'OPEN refused'
+            ? [ParcelKind.OPEN]
+            : path === 'PING refused'
+              ? [ParcelKind.PING]
+              : [],
+        unheard: path === 'PING taken by no subscriber' ? [ParcelKind.PING] : [],
+      });
+      const participant = createBrokerParticipant({ adapter: holding });
+      const told = hearing(participant);
+      const client = participant.transportClient();
+      const reported: string[] = [];
+      const closes: boolean[] = [];
+
+      stopping.participant = participant;
+      client.on('error', ({ message }) => {
+        reported.push(message);
+      });
+      client.on('close', (wasClean) => {
+        closes.push(wasClean);
+      });
+
+      const connecting = client.connect({ server: 'interop' }).catch((reason: unknown) => {
+        return reason;
+      });
+
+      if (path === 'OPEN failed by its link loss') {
+        // * its link lost as its OPEN's word is held: the connect fails at once
+        await until(() => {
+          return held.length === 1;
+        }, `its OPEN held: ${path}`);
+        adapter.lose();
+      } else if (path !== 'OPEN refused') {
+        await until(() => {
+          return peer.heard.length === 1;
+        }, `its OPEN: ${path}`);
+
+        const opener = peer.heard[0]?.parcel?.opener ?? new Uint8Array(8);
+
+        // * its ACCEPT, and behind it a parcel past the next awaited, a DATA carrying a credential,
+        // or its server's RESET
+        void peer.adapter.publish({
+          payload: acceptOf({ opener } as IParcel, { acceptor: HALF, id: 'acceptor' }),
+          topic: ['bead', 'i', 'ada'],
+        });
+
+        if (path === 'lost to a gap') {
+          void peer.adapter.publish({
+            payload: writeParcel({ acceptor: HALF, kind: ParcelKind.PING, opener, sequence: 3 }),
+            topic: ['bead', 'i', 'ada'],
+          });
+        } else if (path === 'closed with 1002') {
+          void peer.adapter.publish({
+            payload: writeParcel({
+              acceptor: HALF,
+              carried: Uint8Array.of(1),
+              credential: 'Bearer token',
+              kind: ParcelKind.DATA,
+              opener,
+              sequence: 2,
+            }),
+            topic: ['bead', 'i', 'ada'],
+          });
+        } else if (path === 'closed by its server') {
+          void peer.adapter.publish({
+            payload: writeParcel({ acceptor: HALF, kind: ParcelKind.RESET, opener, sequence: 0 }),
+            topic: ['bead', 'i', 'ada'],
+          });
+        }
+      }
+
+      const failed = (await connecting) as Error;
+
+      // * its OPEN's held word fails once its connect did: a late failure, dropped
+      if (path === 'OPEN failed by its link loss') {
+        settles.shift()?.(new GenericError('a PUBACK of 0x87, Not authorized'));
+      }
+
+      // * what ended it, named, its cause where it is a refusal or a loss of its own; its link's
+      // loss as a connect awaiting its answer fails; its server's close or its participant's stop
+      // in their own words, with no cause (spec 15.21)
+      const cause =
+        path === 'OPEN refused'
+          ? 'a PUBACK of 0x87, Not authorized'
+          : path === 'PING refused'
+            ? 'its broker refused a PING: a PUBACK of 0x87, Not authorized'
+            : path === 'lost to a gap'
+              ? 'the connection to acceptor is closed with 4000: a parcel lost: 2 was awaited, and 3 came'
+              : path === 'closed with 1002'
+                ? "the connection to acceptor is closed with 1002: a DATA toward its client carries a credential, which no server's does"
+                : undefined;
+      const words =
+        path === 'OPEN refused'
+          ? 'its broker refused an OPEN: a PUBACK of 0x87, Not authorized'
+          : path === 'OPEN failed by its link loss' || path === 'lost its link as it opened'
+            ? 'the link of ada went down as it connected'
+            : path === 'stopped' || path === 'stopped as its opening waits'
+              ? 'the participant ada stopped as it connected'
+              : path === 'PING taken by no subscriber' || path === 'closed by its server'
+                ? 'the server closed the connection as it opened'
+                : cause;
+
+      expect(
+        [failed.name, failed.message, (failed.cause as Error | undefined)?.message],
+        path
+      ).toEqual(['ConnectError', words, cause]);
+
+      // * its PING's refusal carries its broker's word beneath it
+      if (path === 'PING refused') {
+        expect(((failed.cause as Error).cause as Error | undefined)?.message, path).toBe(
+          'a PUBACK of 0x87, Not authorized'
+        );
+      }
+
+      await settled();
+
+      // and nothing reported, no close told
+      expect([reported, told, closes, client.isClosed()], path).toEqual([[], [], [], true]);
+
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
+  });
+
+  // spec 15.1, 15.18, 15.21
+  test('resets an ACCEPT that comes once its connect timed out, and tells no close', async () => {
+    const clock = createTestClock();
+    const broker = createMemoryBroker({ clock });
+    const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+    // * the RESET of its pair refused, as any parcel of no connection may be
+    const { holding, refused } = holdingKindsOf(broker.adapter({ id: 'ada' }), {
+      kinds: [],
+      refuses: [ParcelKind.RESET],
+    });
+    const participant = createBrokerParticipant({ adapter: holding, clock });
+    const told = hearing(participant);
+    const client = participant.transportClient();
+    const reported: string[] = [];
+    const closes: boolean[] = [];
+
+    client.on('error', ({ message }) => {
+      reported.push(message);
+    });
+    client.on('close', (wasClean) => {
+      closes.push(wasClean);
+    });
+
+    const connecting = client
+      .connect({ server: 'interop', timeout: 1_000 })
+      .catch((reason: unknown) => {
+        return reason;
+      });
+
+    await until(() => {
+      return peer.heard.length === 1;
+    }, 'its OPEN');
+
+    const opener = peer.heard[0]?.parcel?.opener ?? new Uint8Array(8);
+
+    // * its time out as its ACCEPT comes, its time first: the ACCEPT finds no connect, and the
+    // participant answers it with a RESET of its pair (spec 15.18)
+    await clock.tickAsync(1_000);
+
+    expect(await connecting).toMatchObject({ name: 'TimeoutError' });
+
+    await peer.adapter.publish({
+      payload: acceptOf({ opener } as IParcel, { acceptor: HALF, id: 'acceptor' }),
+      topic: ['bead', 'i', 'ada'],
+    });
+    await until(() => {
+      return told.length === 1;
+    }, 'its RESET refused');
+    await settled();
+
+    expect(
+      refused.map((parcel) => {
+        return [parcel.kind, hexadecimalOf(parcel.opener), hexadecimalOf(parcel.acceptor)];
+      })
+    ).toEqual([[ParcelKind.RESET, hexadecimalOf(opener), hexadecimalOf(HALF)]]);
+    // * its refusal reported by its participant, of no connection, as any parcel of none; its
+    // client tells nothing (spec 15.1, 15.21)
+    expect([reported, wordsOf(told), closes, client.isClosed()]).toEqual([
+      [],
+      ['its broker refused a RESET: a PUBACK of 0x87, Not authorized'],
+      [],
+      true,
+    ]);
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
+  });
+
+  // spec 15.15, 15.21
+  test('keeps open a connect whose signal the listener of its first message cancels, and tells no close', async () => {
+    const broker = createMemoryBroker();
+    const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
+    const controller = new AbortController();
+    // * a RESET refused, so that one sent would be reported
+    const { holding, refused } = holdingKindsOf(broker.adapter({ id: 'ada' }), {
+      kinds: [],
+      refuses: [ParcelKind.RESET],
+    });
+    const participant = createBrokerParticipant({ adapter: holding });
+    const told = hearing(participant);
+    const client = participant.transportClient();
+    const reported: string[] = [];
+    const closes: boolean[] = [];
+    const messages: Uint8Array[] = [];
+
+    client.on('error', ({ message }) => {
+      reported.push(message);
+    });
+    client.on('close', (wasClean) => {
+      closes.push(wasClean);
+    });
+    // * its first message's listener cancels the connect that opened it
+    client.on('message', ({ data }) => {
+      messages.push(data as Uint8Array);
+      controller.abort(new Error('cancelled'));
+    });
+
+    const connecting = client.connect({ server: 'interop', signal: controller.signal });
+
+    await until(() => {
+      return peer.heard.length === 1;
+    }, 'its OPEN');
+
+    const opener = peer.heard[0]?.parcel?.opener ?? new Uint8Array(8);
+
+    // * its ACCEPT, and a DATA behind it, heard before its connect returns
+    void peer.adapter.publish({
+      payload: acceptOf({ opener } as IParcel, { acceptor: HALF, id: 'acceptor' }),
+      topic: ['bead', 'i', 'ada'],
+    });
+    void peer.adapter.publish({
+      payload: writeParcel({
+        acceptor: HALF,
+        carried: Uint8Array.of(0xa1, 0x16, 0x00, 0x02, 0, 0, 0, 1),
+        kind: ParcelKind.DATA,
+        opener,
+        sequence: 2,
+      }),
+      topic: ['bead', 'i', 'ada'],
+    });
+
+    await connecting;
+    await until(() => {
+      return messages.length === 1 && controller.signal.aborted;
+    }, 'its first message heard, its signal aborted');
+    // * the abort's listeners run, then each turn they would post
+    await settled();
+
+    // * its connect opened stays open: its signal ended at its return (spec 15.15)
+    expect([client.isOpen(), messages.length, closes, reported, told, refused]).toEqual([
+      true,
+      1,
+      [],
+      [],
+      [],
+      [],
+    ]);
+    // and its peer hears no RESET
+    expect(
+      peer.heard.map(({ parcel }) => {
+        return parcel?.kind;
+      })
+    ).toEqual([ParcelKind.OPEN, ParcelKind.PING]);
+
+    await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
 
   test('reports a CLOSE its broker refuses once its server let its connection go, with its handle', async () => {

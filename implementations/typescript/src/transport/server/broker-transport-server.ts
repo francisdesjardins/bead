@@ -356,8 +356,11 @@ export const createBrokerTransportServer = (
 
                 replace();
               },
+              // told always, with its handle once drawn
               report: (error) => {
                 report(error, entry.handle ?? '');
+
+                return true;
               },
               subject: () => {
                 return entry.handle ?? `a half-open connection of ${id}`;
