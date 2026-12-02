@@ -165,6 +165,29 @@ impl Heard {
     }
 }
 
+// a listener that, as its link goes down, polls once a publication its link holds: whether it had
+// failed before that down was told
+#[derive(Default)]
+struct FailedFirst {
+    held: Mutex<Option<BoxFuture<Result<BrokerPublished, BrokerError>>>>,
+    failed: Mutex<Vec<bool>>,
+}
+
+impl BrokerListener for FailedFirst {
+    fn on_down(&self, _down: BrokerDown) {
+        if let Some(held) = self.held.lock().unwrap().as_mut() {
+            let is_failed = held
+                .as_mut()
+                .poll(&mut core::task::Context::from_waker(
+                    core::task::Waker::noop(),
+                ))
+                .is_ready();
+
+            self.failed.lock().unwrap().push(is_failed);
+        }
+    }
+}
+
 fn heard_of(adapter: &MqttBrokerAdapter) -> Arc<Heard> {
     let heard = Arc::new(Heard::default());
 
@@ -3989,13 +4012,23 @@ async fn tells_its_link_lost_once_and_nothing_of_a_lost_link_reaches_the_next_no
     let pending = spawn(adapter.publish(publication(inbox(), &[1])));
     let waiting = spawn(adapter.publish(publication(inbox(), &[2])));
     let sent = first.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+    let failed_first = Arc::new(FailedFirst::default());
 
+    *failed_first.held.lock().unwrap() = Some(adapter.publish(publication(inbox(), &[4])));
+    adapter.listen(Arc::<FailedFirst>::clone(&failed_first));
     first.cut();
     assert!(pending.await.unwrap().is_err(), "the one sent failed");
     assert!(waiting.await.unwrap().is_err(), "the one waiting failed");
     until(|| !heard.downs().is_empty()).await;
     rest(Duration::from_millis(50)).await;
     assert_eq!(heard.downs(), vec![down(false)], "lost");
+    // ! its loss told before what it held failed with it, so that a participant never takes that
+    // failure for its broker's refusal (spec 15.21)
+    assert_eq!(
+        *failed_first.failed.lock().unwrap(),
+        [false],
+        "told before what it held failed"
+    );
 
     // * the next link's quota is its own, and the former's message is acknowledged on none
     let second = link_up((&adapter, &script), (&one, None)).await;
@@ -4809,4 +4842,92 @@ async fn is_secure_over_mqtts_and_wss_and_over_mqtt_and_ws_to_the_loopback_alone
             "{url}: refused"
         );
     }
+}
+
+// what a call refused as it is asked said, as it was first polled
+fn refused_at_once<T: core::fmt::Debug>(asked: BoxFuture<Result<T, BrokerError>>) -> String {
+    match futures_util::FutureExt::now_or_never(asked) {
+        Some(Err(refused)) => refused.to_string(),
+        other => panic!("refused as it is asked: {other:?}"),
+    }
+}
+
+// spec 15.16, 15.24
+#[tokio::test]
+async fn refuses_as_it_is_asked_a_publish_or_a_subscribe_to_a_topic_that_is_not_of_tokens_and_sends_neither()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+
+    // * refused first, its link not up: no word of its topic
+    assert_eq!(
+        refused_at_once(adapter.publish(publication(topic(&["bead", "i", "a/b"]), &[0]))),
+        "a publication to a topic that is not of tokens",
+        "refused before its link"
+    );
+
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    // * each refused at once: the next PUBLISH its broker reads is the one after them
+    for refused in [
+        topic(&["bead", "i", "a/b"]),
+        topic(&["bead", "i", "+"]),
+        topic(&["bead", "i", ""]),
+    ] {
+        assert_eq!(
+            refused_at_once(adapter.publish(publication(refused.clone(), &[1]))),
+            "a publication to a topic that is not of tokens",
+            "{refused:?}"
+        );
+    }
+
+    let publishing = spawn(adapter.publish(publication(inbox(), &[2])));
+    let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+    link.send(puback(sent.identifier(), 0));
+    assert_eq!(
+        publishing.await.unwrap().unwrap(),
+        BrokerPublished::Taken,
+        "taken"
+    );
+
+    // and the next SUBSCRIBE its broker reads is the one after the refused, a group's among them
+    assert_eq!(
+        refused_at_once(
+            adapter.subscribe(&topic(&["bead", "i", "#"]), BrokerSubscription::default())
+        ),
+        "a subscription to a topic that is not of tokens",
+        "a wildcard refused"
+    );
+    assert_eq!(
+        refused_at_once(adapter.subscribe(&topic(&["bead", "s", "a.b"]), group("interop"))),
+        "a subscription to a topic that is not of tokens",
+        "a group's refused"
+    );
+
+    let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+    suback_of(&link, 1).await;
+    subscribing.await.unwrap().unwrap();
+    assert_eq!(
+        link.of(Kind::Publish)
+            .iter()
+            .filter_map(|sent| sent.publish().map(|publish| publish.topic.clone()))
+            .collect::<Vec<_>>(),
+        ["bead/i/ada"],
+        "the PUBLISH after the refused alone"
+    );
+    assert_eq!(
+        link.of(Kind::Subscribe)
+            .iter()
+            .flat_map(Scripted::filters)
+            .collect::<Vec<_>>(),
+        ["bead/i/ada"],
+        "the SUBSCRIBE after the refused alone"
+    );
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        ["bead/i/ada"],
+        "its subscription let go"
+    );
 }

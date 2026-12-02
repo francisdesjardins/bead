@@ -409,7 +409,7 @@ public sealed class ParticipantDebugEventTests
 
             // * what is sent, pinned up to its broker's turn, which their one scheduler queues behind
             // this one and routes there (decision 0045)
-            Assert.Equal(new long[] { 0, 1736 }, unheard);
+            Assert.Equal(new long[] { 0, 1752 }, unheard);
             pair.ClientParticipant.Debug += pair.Events.Enqueue;
             var heard = Allocated();
             Assert.True(heard[0] > unheard[0]);

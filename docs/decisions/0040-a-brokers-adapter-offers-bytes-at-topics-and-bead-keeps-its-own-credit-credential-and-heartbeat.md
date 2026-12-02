@@ -81,6 +81,28 @@ several participants needs `groups`. So a broker's library stays in its adapter,
 depends on none. The Rust side's handles' type is `transport_type`, and its messages and its link
 down come to a `BrokerListener` it hands `listen`.
 
+**An adapter refuses a topic that is not of tokens** (spec 15.16, 15.24). A publication or a
+subscription to a topic one of whose segments is no token is its caller's misuse: every adapter, the
+MQTT 5 one, the AMQP 1.0 one and the in-memory one, refuses it as it is asked, as 15.28 refuses a
+PUBLISH past Maximum Packet Size, its publication or its subscription failing at once and nothing
+thrown in its caller's turn: `a publication to a topic that is not of tokens`, `a subscription to a
+topic that is not of tokens`. It names no topic and sends nothing of it. No real broker refuses by
+shape, so the guard is the adapter's contract, which every path that publishes goes through, an
+application's own adapter among them; the in-memory one keeps it as an adapter, not to model a
+broker.
+
+**A parcel its adapter or its broker refuses is reported**, naming the refusal, whether or not it
+ends a connection (spec 15.1, 15.21): `its broker refused a {KIND}: {why}`, the parcel's kind in
+capitals and the adapter's message, which names a PUBACK's Reason Code, an AMQP outcome and its
+condition, a bound passed or the adapter's refusal; the adapter's own words never name a topic, and
+an AMQP condition carries its broker's description as it came. It goes to the connection's report
+where the parcel had one, and to the participant's otherwise. A refusal reaches the participant as a
+failed publication that carries an error; `no-subscriber` is an outcome, reported nothing, and so is
+a failure taken while its participant's stop is under way or its link is down, the stop or the loss
+reported instead. So an adapter tells its link's loss before it fails what that link held. Over AMQP
+1.0, a sending session its broker ends fails each publication it held, and reads alike on every
+side: `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+
 **Each side's core holds an in-memory broker** of that contract, with every optional capability:
 topics and subscriptions, alone and in groups, a group's members chosen in turn; each message copied
 as it is published and handed on in a later turn than its publish, in the order its publisher

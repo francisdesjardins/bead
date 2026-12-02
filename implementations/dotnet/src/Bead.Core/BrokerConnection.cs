@@ -15,10 +15,27 @@ internal interface IBrokerConnectionOwner
     void Delivered(BrokerConnection connection, TransportMessage message);
 
     /// <summary>
-    /// The connection ended: clean or not, and what it is reported for of its own, none when
-    /// nothing; a half-open one ends telling nothing.
+    /// The connection ended: clean or not, what it is reported for of its own, none when nothing,
+    /// and what ended it where nothing is reported; a half-open one ends telling nothing. Whether
+    /// it told what it is reported for.
     /// </summary>
-    void Ended(BrokerConnection connection, (bool IsClean, Exception? Reported) end);
+    bool Ended(BrokerConnection connection, BrokerConnectionEnd end);
+
+    /// <summary>What it is reported for of its own once it ended: a parcel of it its broker refused (spec 15.1, 15.21). Whether it told it.</summary>
+    bool Reported(BrokerConnection connection, Exception reason);
+}
+
+/// <summary>How a broker connection ended, as its owner is told.</summary>
+internal readonly record struct BrokerConnectionEnd
+{
+    /// <summary>Whether it ended clean.</summary>
+    public bool IsClean { get; init; }
+
+    /// <summary>What it is reported for of its own; none when nothing.</summary>
+    public Exception? Reported { get; init; }
+
+    /// <summary>What ended it where nothing is reported: a connect under way fails with it.</summary>
+    public ConnectException? Why { get; init; }
 }
 
 /// <summary>Where a broker connection stands.</summary>
@@ -337,7 +354,7 @@ internal sealed class BrokerConnection
         if (parcel.Kind == BrokerParcelKinds.Reset)
         {
             if (isDebugging) { TraceReceive(parcel, (incoming.Bytes, ParcelVerdict.Taken, incoming.Flags)); }
-            Ended((false, null));
+            Ended(new BrokerConnectionEnd { IsClean = false });
 
             return;
         }
@@ -527,6 +544,7 @@ internal sealed class BrokerConnection
 
         _unsent += bytes.Length;
 
+        var epoch = _participant.LinkEpoch;
         var published = _participant.Publish(new BrokerPublication { Topic = PeerInbox, Payload = bytes, ExpiresAfter = expiresAfter }, parcel);
 
         _ = published.ContinueWith(
@@ -535,13 +553,7 @@ internal sealed class BrokerConnection
                 _participant.Scheduler.Post(() =>
                 {
                     _unsent -= bytes.Length;
-
-                    // a parcel its broker refused, or no subscriber took: its peer's inbox is gone,
-                    // as a dropped socket
-                    if ((!done.IsCompletedSuccessfully || done.Result == BrokerPublished.NoSubscriber) && State != BrokerConnectionState.Closed)
-                    {
-                        Drop();
-                    }
+                    Published((parcel, done), epoch);
                 });
             },
             CancellationToken.None,
@@ -565,15 +577,19 @@ internal sealed class BrokerConnection
 
         var published = Publish((new BrokerParcel { Kind = BrokerParcelKinds.Close, Code = close.Code }, null));
 
-        Ended((close.IsClean, null));
+        Ended(new BrokerConnectionEnd { IsClean = close.IsClean });
 
         return published;
     }
 
-    /// <summary>Lets go of it at once, sending nothing, unclean: its link lost, its peer gone, or a half-open one forgotten.</summary>
-    public void Drop()
+    /// <summary>
+    /// Lets go of it at once, sending nothing, unclean: its link lost, its peer gone, or a half-open
+    /// one forgotten; <paramref name="why"/> what ended it where nothing is reported, which a connect
+    /// under way fails with.
+    /// </summary>
+    public void Drop(ConnectException? why = null)
     {
-        Ended((false, null));
+        Ended(new BrokerConnectionEnd { IsClean = false, Why = why });
     }
 
     /// <summary>Sends a RESET of its pair to its peer, unsequenced, and lets go of it, unclean.</summary>
@@ -585,7 +601,36 @@ internal sealed class BrokerConnection
         }
 
         Publish(new BrokerParcel { Kind = BrokerParcelKinds.Reset });
-        Ended((false, null));
+        Ended(new BrokerConnectionEnd { IsClean = false });
+    }
+
+    // * in its participant's turn, a parcel's outcome: one its broker refused, or no subscriber
+    // took, ends it as a dropped socket does, its peer's inbox gone; the refusal reported, naming it,
+    // to its owner, unless its stop or its link's loss failed it (spec 15.1, 15.21)
+    private void Published((BrokerParcel Parcel, Task<BrokerPublished> Done) outcome, long epoch)
+    {
+        var (parcel, done) = outcome;
+        var refused = _participant.RefusalOf(parcel, (done, epoch));
+
+        if (State == BrokerConnectionState.Closed)
+        {
+            // * traced once its owner told it alone (debugging 13.6)
+            if (refused is not null && _setup.Owner.Reported(this, refused) && _participant.IsDebugging)
+            {
+                _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = refused.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
+            }
+
+            return;
+        }
+
+        if (refused is not null)
+        {
+            Ended(new BrokerConnectionEnd { IsClean = false, Reported = refused });
+        }
+        else if (!done.IsCompletedSuccessfully || done.Result == BrokerPublished.NoSubscriber)
+        {
+            Drop();
+        }
     }
 
     // its parts' timer, on the clock's thread: judged in its participant's turn, lost when late
@@ -687,7 +732,7 @@ internal sealed class BrokerConnection
 
         if (!_isPaused && _held.Count == 0 && _closing is { } isClean)
         {
-            Ended((isClean, null));
+            Ended(new BrokerConnectionEnd { IsClean = isClean });
         }
     }
 
@@ -697,7 +742,7 @@ internal sealed class BrokerConnection
     {
         if (_held.Count == 0)
         {
-            Ended((isClean, null));
+            Ended(new BrokerConnectionEnd { IsClean = isClean });
 
             return;
         }
@@ -718,18 +763,18 @@ internal sealed class BrokerConnection
 
         var subject = ConnectionHandle ?? (_setup.Owner.IsOpener ? $"the connection to {_setup.PeerId}" : $"a half-open connection of {_setup.PeerId}");
 
-        Ended((false, new IOException(string.Create(CultureInfo.InvariantCulture, $"{subject} is closed with {lost.Code}: {lost.Why}"))));
+        Ended(new BrokerConnectionEnd { IsClean = false, Reported = new IOException(string.Create(CultureInfo.InvariantCulture, $"{subject} is closed with {lost.Code}: {lost.Why}")) });
     }
 
     // a CLOSE of a code sent, unclean, unreported: the heartbeat's own drop
     private void End((int Code, bool IsClean, Exception? Reported) end)
     {
         Publish(new BrokerParcel { Kind = BrokerParcelKinds.Close, Code = end.Code });
-        Ended((end.IsClean, end.Reported));
+        Ended(new BrokerConnectionEnd { IsClean = end.IsClean, Reported = end.Reported });
     }
 
     // its end, once: its heartbeat and its parts let go of, its participant and its owner told
-    private void Ended((bool IsClean, Exception? Reported) end)
+    private void Ended(BrokerConnectionEnd end)
     {
         if (State == BrokerConnectionState.Closed)
         {
@@ -750,10 +795,10 @@ internal sealed class BrokerConnection
             _participant.Depart((_setup.PeerId, -1));
         }
 
-        if (end.Reported is not null && _participant.IsDebugging)
+        // * traced once its owner told what it is reported for alone (debugging 13.6)
+        if (_setup.Owner.Ended(this, end) && end.Reported is { } reported && _participant.IsDebugging)
         {
-            _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = end.Reported.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
+            _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = reported.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
         }
-        _setup.Owner.Ended(this, end);
     }
 }

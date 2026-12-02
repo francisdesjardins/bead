@@ -10,18 +10,21 @@
 //! link (spec 15.12, 15.23).
 
 use core::fmt;
+use core::future::Future;
+use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::Poll;
 use core::time::Duration;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::broker::adapter::BrokerPublished;
-use crate::broker::parcel::{Parcel, flags, is_token, kinds, write_parcel};
+use crate::broker::adapter::{BrokerError, BrokerPublished};
+use crate::broker::parcel::{Parcel, flags, is_token, kind_named, kinds, write_parcel};
 use crate::broker::participant::{
     BrokerParticipant, BrokerRefusal, BrokerRefusedError, ConnectionOwner, End, Pair,
-    ParticipantState, Peer, PendingConnect, Setup, StopRecord, connect_error_of,
+    ParticipantState, Peer, PendingConnect, Setup, StopRecord,
 };
 use crate::broker::sequence::fits;
 use crate::clock::{Schedule, SharedClock, Timer};
@@ -98,6 +101,8 @@ struct Attempt {
     timer: Mutex<Option<Arc<dyn Timer>>>,
     opener: Mutex<Option<u64>>,
     pair: Mutex<Option<Pair>>,
+    // what ended its connection while it was under way: the connect error it fails with, built
+    ended_by: Mutex<Option<ConnectError>>,
 }
 
 struct ClientState {
@@ -105,6 +110,9 @@ struct ClientState {
     // the open connection, or the one its connect's ACCEPT opened; one this side let go of is none,
     // and its end tells nothing
     held: Option<Held>,
+    // the pair of the connection its connect returned open last, held or let go, whose refusals it
+    // tells
+    last_opened: Option<Pair>,
     // what came on it before its connect returned, told once it has, in order
     early: Option<Vec<TransportMessage>>,
     connecting: Option<Arc<Attempt>>,
@@ -307,30 +315,66 @@ impl ConnectionOwner for ClientInner {
         }
     }
 
-    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), (is_clean, reported): End) {
+    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) -> bool {
+        let End {
+            is_clean,
+            reported,
+            why,
+        } = end;
+
         {
             let mut state = locked(&self.state);
 
             if state.held.is_none_or(|held| held.pair != pair) {
-                return;
+                return false;
             }
 
             state.held = None;
 
-            // * one its connect has not returned yet tells nothing: the connect fails instead
+            // * one its connect has not returned yet tells nothing: the connect fails instead, as
+            // its link's loss fails one awaiting its answer, or in the words of what it is
+            // reported for, its cause (spec 15.21)
             if state.ready != ReadyState::Open {
-                return;
+                if let Some(attempt) = &state.connecting {
+                    *locked(&attempt.ended_by) = why.or_else(|| {
+                        reported.map(|reported| {
+                            ConnectError::caused(reported.to_string(), Arc::new(reported))
+                        })
+                    });
+                }
+
+                return false;
             }
 
             state.ready = ReadyState::Closed;
             state.early = None;
         }
 
+        let is_told = reported.is_some();
+
         if let Some(reported) = reported {
             self.report(&reported);
         }
 
         self.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+
+        is_told
+    }
+
+    // * told of the connection its connect returned open last, held or let go; one whose connect
+    // never opened is reported nowhere (spec 15.15, 15.21)
+    fn reported(
+        &self,
+        (pair, _handle): (Pair, Option<ConnectionHandle>),
+        error: &RouterError,
+    ) -> bool {
+        if locked(&self.state).last_opened != Some(pair) {
+            return false;
+        }
+
+        self.report(error);
+
+        true
     }
 }
 
@@ -394,10 +438,13 @@ async fn opening(
             } else {
                 0
             });
+            // * the incarnation it goes under, which a refusal of it is judged against
+            let incarnation = config.incarnation();
+
             open.opener = opener;
             open.sequence = 1;
             open.id = Some(config.id.clone());
-            open.incarnation = Some(config.incarnation());
+            open.incarnation = Some(incarnation);
             open.bound = Some(config.receive_bound);
 
             // * its time from its start: its OPEN lives in its broker what is left of it
@@ -411,10 +458,10 @@ async fn opening(
 
             config.trace_tx((&topic, &payload, &open), || None);
 
-            Some(config.publish((topic, payload, left)))
+            Some((config.publish((topic, payload, left)), incarnation))
         })
         .await;
-    let Ok(Some(published)) = opened else {
+    let Ok(Some((published, incarnation))) = opened else {
         let failed = if attempt.record.is_marked() {
             stopped()
         } else {
@@ -424,30 +471,52 @@ async fn opening(
         return client.settle((&attempt, Err(failed)));
     };
 
-    // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
-    match published.await {
-        Ok(BrokerPublished::NoSubscriber) => {
-            return client.settle((
-                &attempt,
-                Err(
-                    BrokerRefusedError::new(BrokerRefusal::new(BrokerRefusedError::NO_SUBSCRIBER))
-                        .connect_error(),
-                ),
-            ));
-        }
-        Err(_) if attempt.record.is_marked() => {
-            return client.settle((&attempt, Err(stopped())));
-        }
-        Err(error) => {
-            return client.settle((
-                &attempt,
-                Err(TransportError::Connect(connect_error_of(error))),
-            ));
-        }
-        Ok(_) => {}
-    }
+    let mut answer = answer;
+    let mut word = Some(published);
+    // * the first of its answer and its OPEN's word, its answer first where both came: a word that
+    // comes after its answer is late, dropped, and dropping it cancels nothing
+    let answered = loop {
+        let came = core::future::poll_fn(|context| {
+            if let Poll::Ready(answered) = Pin::new(&mut answer).poll(context) {
+                return Poll::Ready(Ok(answered));
+            }
 
-    let pair = match answer.await {
+            word.as_mut().map_or(Poll::Pending, |published| {
+                published.as_mut().poll(context).map(Err)
+            })
+        })
+        .await;
+        let said = match came {
+            Ok(answered) => break answered,
+            Err(said) => said,
+        };
+
+        word = None;
+
+        match said {
+            // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
+            Ok(BrokerPublished::NoSubscriber) => {
+                return client.settle((
+                    &attempt,
+                    Err(BrokerRefusedError::new(BrokerRefusal::new(
+                        BrokerRefusedError::NO_SUBSCRIBER,
+                    ))
+                    .connect_error()),
+                ));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let failed = judged((&participant, &attempt), (error, incarnation)).await;
+
+                // ! an answer taken before its word was judged came first: the word is late
+                match answer.try_recv() {
+                    Ok(answered) => break Ok(answered),
+                    Err(_) => return client.settle((&attempt, Err(failed))),
+                }
+            }
+        }
+    };
+    let pair = match answered {
         Ok(Ok(pair)) => pair,
         Ok(Err(error)) => return client.settle((&attempt, Err(error))),
         Err(_dropped) => {
@@ -464,21 +533,38 @@ async fn opening(
     let outcome = participant
         .run(move |state: &mut ParticipantState| {
             let is_open = state.is_open(pair);
-            let early = {
+            let (early, reply) = {
                 let mut held = locked(&opening.state);
                 let is_current = held
                     .connecting
                     .as_ref()
                     .is_some_and(|connecting| Arc::ptr_eq(connecting, &current));
 
-                if !is_current || !is_open {
+                // * its participant's stop come: no connection opens
+                if !is_current || !is_open || current.record.is_marked() {
                     return (false, is_open);
                 }
 
+                // ! decided here, under its state's lock: a timer or a signal that took its reply
+                // first leaves it unopened, and one that comes after finds none
+                let Some(reply) = locked(&current.reply).take() else {
+                    return (false, is_open);
+                };
+
                 held.connecting = None;
                 held.ready = ReadyState::Open;
-                held.early.take().unwrap_or_default()
+                held.last_opened = Some(pair);
+                (held.early.take().unwrap_or_default(), reply)
             };
+
+            let timer = locked(&current.timer).take();
+
+            if let Some(timer) = timer {
+                timer.cancel();
+            }
+
+            current.given_up.cancel();
+            reply.send(Ok(())).ok();
 
             // * after what came before its connect returned, in order, then each as it comes; held
             // as any other while its router paused it
@@ -492,19 +578,56 @@ async fn opening(
 
     match outcome {
         Ok((true, _)) => client.settle((&attempt, Ok(()))),
-        Ok((false, false)) if attempt.record.is_marked() => {
+        Ok((false, _)) if attempt.record.is_marked() => {
             client.settle((&attempt, Err(stopped())));
         }
-        Ok((false, false)) => client.settle((
-            &attempt,
-            Err(TransportError::Connect(ConnectError::new(
-                "the server closed the connection as it opened",
-            ))),
-        )),
+        // * what ended it as it opened names the connect's failure: a refusal or a loss of its own,
+        // its cause; its link's loss as it fails a connect awaiting its answer; or its server's
+        // close (spec 15.21)
+        Ok((false, false)) => {
+            let failed = locked(&attempt.ended_by).take().unwrap_or_else(|| {
+                ConnectError::new("the server closed the connection as it opened")
+            });
+
+            client.settle((&attempt, Err(TransportError::Connect(failed))));
+        }
         Ok((false, true)) | Err(_) => client.settle((
             &attempt,
             Err(TransportError::Connect(ConnectError::new(DISPOSED))),
         )),
+    }
+}
+
+// its OPEN's word failed, judged in its participant's turn against the incarnation it went under:
+// its broker's refusal, the adapter's error its cause; else its participant's stop; else its
+// link's loss, as a connect awaiting its answer fails (spec 15.21)
+async fn judged(
+    (participant, attempt): (&BrokerParticipant, &Arc<Attempt>),
+    (error, incarnation): (BrokerError, u128),
+) -> TransportError {
+    let refused = participant
+        .run(move |state: &mut ParticipantState| {
+            state
+                .config
+                .refusal_of((kinds::OPEN, &error), incarnation)
+                .map(|_| error)
+        })
+        .await;
+    let config = participant.config();
+
+    match refused {
+        Ok(Some(error)) => TransportError::Connect(ConnectError::caused(
+            format!("its broker refused {}: {error}", kind_named(kinds::OPEN)),
+            Arc::new(error),
+        )),
+        _ if attempt.record.is_marked() => {
+            TransportError::Connect(ConnectError::new(config.stopped_as_it_connected()))
+        }
+        Ok(None) => TransportError::Connect(ConnectError::new(format!(
+            "the link of {} went down as it connected",
+            config.id
+        ))),
+        Err(_) => TransportError::Connect(ConnectError::new(DISPOSED)),
     }
 }
 
@@ -536,6 +659,7 @@ impl BrokerTransportClient {
                 state: Mutex::new(ClientState {
                     ready: ReadyState::Uninitialized,
                     held: None,
+                    last_opened: None,
                     early: None,
                     connecting: None,
                     last_connect: None,
@@ -550,9 +674,11 @@ impl BrokerTransportClient {
     /// Connects through a server's name, started as it is called: open once the first ACCEPT naming
     /// its half came, its third leg sent, its participant linked first where it is not, anew once
     /// its stop settled. It fails naming the REFUSE it read, or `no-subscriber` when its broker says
-    /// nothing serves the name, or a dispose that gave up on it; past its timeout; once its signal
-    /// is cancelled; at once as its participant stops before it settled, stopped as it connected,
-    /// whether it awaits its answer or its participant's link; each ending closed. Its participant
+    /// nothing serves the name, or its broker's refusal of its OPEN, its cause, or what ended its
+    /// connection as it opened, in its words (spec 15.21), or a dispose that gave up on it; past its
+    /// timeout; once its signal is cancelled; at once as its participant stops before it opened,
+    /// stopped as it connected, whether it awaits its answer, its participant's link or its
+    /// opening; each ending closed. Its participant
     /// disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
     /// before anything moves, its state and its target kept (spec 15.21).
     pub fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
@@ -639,6 +765,7 @@ impl BrokerTransportClient {
                 timer: Mutex::new(None),
                 opener: Mutex::new(None),
                 pair: Mutex::new(None),
+                ended_by: Mutex::new(None),
             });
 
             state.connecting = Some(Arc::clone(&attempt));

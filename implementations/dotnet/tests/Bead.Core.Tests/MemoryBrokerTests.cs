@@ -382,7 +382,7 @@ public sealed class MemoryBrokerTests
         var broker = new MemoryBroker(new MemoryBrokerOptions { MaximumMessageBytes = 1, Scheduler = new SerialScheduler() });
         var (bob, _) = await LinkedOf((broker, "bob"));
 
-        Assert.Equal("a payload of 2 bytes, past the broker's maximumMessageBytes, 1 byte (Parameter 'published')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        Assert.Equal("a payload of 2 bytes, past the broker's maximumMessageBytes, 1 byte", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
             return bob.Publish(new BrokerPublication { Topic = Topic, Payload = "xy"u8.ToArray() });
         })).Message);
@@ -422,7 +422,7 @@ public sealed class MemoryBrokerTests
         {
             return ada.Start();
         })).Message);
-        Assert.Equal("a payload of 5 bytes, past the broker's maximumMessageBytes, 4 bytes (Parameter 'published')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        Assert.Equal("a payload of 5 bytes, past the broker's maximumMessageBytes, 4 bytes", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
             return bob.Publish(new BrokerPublication { Topic = inbox, Payload = "fives"u8.ToArray() });
         })).Message);
@@ -448,5 +448,72 @@ public sealed class MemoryBrokerTests
         cid.Lose();
         await scheduler.WhenIdle();
         Assert.False(cid.IsLinked);
+    }
+
+    [Fact]
+    public async Task Refuses_as_it_is_asked_and_never_hands_on_a_publication_or_a_subscription_to_a_topic_that_is_not_of_tokens()
+    {
+        var broker = new MemoryBroker();
+        var ada = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var bob = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "bob" });
+        var heard = new ConcurrentQueue<(string Topic, string Text)>();
+
+        // * a topic of tokens that one segment holding a `/` would stand for, were it taken
+        IReadOnlyList<string> split = ["bead", "i", "a", "b"];
+        IReadOnlyList<string> joined = ["bead", "i", "a/b"];
+
+        ada.Message += (message) =>
+        {
+            heard.Enqueue((string.Join('/', message.Topic), System.Text.Encoding.UTF8.GetString(message.Payload.Span)));
+            message.Settle();
+        };
+
+        // * refused as it is asked, its link not up: failed already, no word of its topic
+        var idle = bob.Publish(new BrokerPublication { Topic = joined, Payload = "idle"u8.ToArray() });
+
+        Assert.True(idle.IsFaulted);
+        Assert.Equal("a publication to a topic that is not of tokens", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return idle;
+        })).Message);
+
+        await ada.Start();
+        await bob.Start();
+
+        // * a subscription refused holds nothing: a publication to the topic it stands for finds none
+        foreach (var topic in new[] { joined, ["bead", "i", "+"] })
+        {
+            var subscribing = ada.Subscribe(topic);
+
+            Assert.True(subscribing.IsFaulted);
+            Assert.Equal("a subscription to a topic that is not of tokens", (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return subscribing;
+            })).Message);
+        }
+
+        Assert.Equal(BrokerPublished.NoSubscriber, await bob.Publish(new BrokerPublication { Topic = split, Payload = "none"u8.ToArray() }));
+
+        // * a publication refused goes nowhere: the subscriber's first message is the one after it
+        await ada.Subscribe(split);
+
+        foreach (var topic in new[] { joined, ["bead", "i", ""] })
+        {
+            Assert.Equal("a publication to a topic that is not of tokens", (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return bob.Publish(new BrokerPublication { Topic = topic, Payload = "lost"u8.ToArray() });
+            })).Message);
+        }
+
+        Assert.Equal(BrokerPublished.Taken, await bob.Publish(new BrokerPublication { Topic = split, Payload = "kept"u8.ToArray() }));
+        await BrokerPair.Until(
+            () =>
+            {
+                return !heard.IsEmpty;
+            },
+            "its first message");
+        await broker.Scheduler.WhenIdle();
+
+        Assert.Equal([("bead/i/a/b", "kept")], heard);
     }
 }

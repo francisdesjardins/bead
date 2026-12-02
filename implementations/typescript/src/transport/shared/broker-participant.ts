@@ -253,10 +253,16 @@ export interface IBrokerConnectionOwner {
   readonly connectionHandle?: (() => string | undefined) | undefined;
   /** An envelope came whole, with the credential its DATA carried. */
   envelope(message: { credential?: string | undefined; data: Uint8Array }): void;
-  /** It ended: clean by a CLOSE of 1000 alone. */
-  end(wasClean: boolean): void;
-  /** What it was lost or closed for of its own, before its end. */
-  report(error: Error): void;
+  /**
+   * It ended: clean by a CLOSE of 1000 alone; `why`, what ended it where nothing is reported: a
+   * connect under way fails with it.
+   */
+  end(wasClean: boolean, why?: ConnectError): void;
+  /**
+   * What it was lost or closed for of its own, before its end: whether it told it on `error`, which
+   * its participant's trace then tells as a `report` (debugging 13.6).
+   */
+  report(error: Error): boolean;
   /** How a report names it. */
   subject(): string;
 }
@@ -354,7 +360,9 @@ export interface IBrokerParticipantPort {
   }): Promise<void>;
   /**
    * Publishes an OPEN of `opener`'s half to a server's name, living `expiresAfter` milliseconds in
-   * its broker where its adapter offers a message's life (spec 15.18).
+   * its broker where its adapter offers a message's life (spec 15.18). A word that fails is a
+   * {@link ConnectError}: its broker's refusal, named, its cause, while the link it went on stands;
+   * otherwise its stop's or its link's loss, as a connect awaiting its answer fails (spec 15.21).
    */
   open(
     name: string,
@@ -363,6 +371,11 @@ export interface IBrokerParticipantPort {
   /** Refuses an OPEN with `status`, to the inbox it names. */
   refuse(open: IParcel, status: number): void;
   report(error: Error): void;
+  /**
+   * A RESET of `connection`'s pair to its peer's inbox, once it was forgotten: held to no
+   * `maximumUnsentBytes` of its own, as a REFUSE is not.
+   */
+  reset(connection: IBrokerConnection): void;
   /** Holds `names` for one server's transport of it; one another holds already is a {@link ProgrammerError}. */
   reserve(names: readonly string[]): void;
   serve(name: string, serving: IBrokerServing): void;
@@ -656,28 +669,48 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       : { payload, topic };
   };
 
-  // a publication on the link, whatever its broker says of it; a link down tells itself by `down`
+  // * a parcel on the link: none where it was refused, reported naming the refusal, to its
+  // connection where it has one, unless its stop or its link's loss failed it (spec 15.1, 15.21)
   const publish = (
     topic: BrokerTopic,
     payload: Uint8Array,
-    options?: {
+    {
+      expiresAfter,
+      parcel,
+      record,
+    }: {
       expiresAfter?: number | undefined;
-      parcel?: IParcel | undefined;
+      parcel: IParcelPrefix;
       record?: IConnectionRecord | undefined;
     }
   ): Promise<BrokerPublished | undefined> => {
-    if (options?.parcel !== undefined) {
-      traceParcel(options.parcel, {
+    const asked = epoch;
+
+    if (isDebugging()) {
+      traceParcel(parcel, {
         bytes: payload.length,
         direction: 'tx',
         topic,
-        connection: options.record?.ordinal,
-        connectionHandle: options.record?.handle(),
+        connection: record?.ordinal,
+        connectionHandle: record?.handle(),
       });
     }
     return adapter
-      .publish(publicationOf(topic, { expiresAfter: options?.expiresAfter, payload }))
-      .catch(() => {
+      .publish(publicationOf(topic, { expiresAfter, payload }))
+      .catch((reason: unknown) => {
+        if (isLinked && asked === epoch) {
+          const refused = new GenericError(
+            `its broker refused ${kindNamed(parcel.kind)}: ${toError(reason).message}`,
+            { cause: reason }
+          );
+
+          if (record === undefined) {
+            report(refused);
+          } else {
+            record.report(refused);
+          }
+        }
+
         return undefined;
       });
   };
@@ -803,8 +836,13 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     readonly peer: IBrokerPeer;
     /** Closed with a CLOSE of `code`, as its connection's `close`: whether its broker took it. */
     closeWith(code: number): Promise<boolean>;
-    /** Dropped as its link went down: unclean, unreported, nothing sent. */
-    drop(): void;
+    /**
+     * Dropped as its link went down, its peer gone or its participant stopped: unclean, unreported,
+     * nothing sent; `why` handed to its owner, what a connect under way fails with.
+     */
+    drop(why?: ConnectError): void;
+    /** What befell it of its own, given to its owner. */
+    report(error: Error): void;
     take(parcel: IParcel, bytes: number, options?: { flags?: number | undefined }): void;
     violate(
       read: { prefix: IParcelPrefix; reason: string },
@@ -852,10 +890,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       }
     };
 
-    const end = (wasClean: boolean): void => {
+    const end = (wasClean: boolean, why?: ConnectError): void => {
       if (!isEnded) {
         forget();
-        owner.end(wasClean);
+        owner.end(wasClean, why);
       }
     };
 
@@ -899,11 +937,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       unsentBytes += bytes.length;
 
-      const publishing = publish(
-        peerInbox,
-        bytes,
-        isDebugging() ? { ...options, parcel, record } : options
-      );
+      const publishing = publish(peerInbox, bytes, { ...options, parcel, record });
 
       void publishing.then((outcome) => {
         unsentBytes -= bytes.length;
@@ -949,18 +983,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       sendParcel({ code, kind: ParcelKind.CLOSE });
       forget();
-      const error = new GenericError(
-        `${owner.subject()} is closed with ${String(code)}: ${reason}`
+      record.report(
+        new GenericError(`${owner.subject()} is closed with ${String(code)}: ${reason}`)
       );
-      if (isDebugging()) {
-        debug({
-          event: 'report',
-          report: error.message,
-          connection: record.ordinal,
-          connectionHandle: record.handle(),
-        });
-      }
-      owner.report(error);
       owner.end(false);
     };
 
@@ -1154,8 +1179,19 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       },
       peer,
       closeWith,
-      drop: () => {
-        end(false);
+      drop: (why) => {
+        end(false, why);
+      },
+      // * traced once its owner told it, never where its owner dropped it (debugging 13.6)
+      report: (error) => {
+        if (owner.report(error) && isDebugging()) {
+          debug({
+            event: 'report',
+            report: error.message,
+            connection: record.ordinal,
+            connectionHandle: record.handle(),
+          });
+        }
       },
       take: (parcel, bytes, incoming: { flags?: number | undefined } | undefined) => {
         incomingOptions = incoming;
@@ -1339,7 +1375,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       opener,
       sequence: 0,
     };
-    void publish(topicOf('i', peerId), writeParcel(parcel), isDebugging() ? { parcel } : undefined);
+    void publish(topicOf('i', peerId), writeParcel(parcel), { parcel });
   };
 
   const refuse = (open: IParcel, status: number): void => {
@@ -1357,11 +1393,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       sequence: 1,
       status,
     };
-    void publish(
-      topicOf('i', open.id),
-      writeParcel(parcel),
-      isDebugging() ? { parcel } : undefined
-    );
+    void publish(topicOf('i', open.id), writeParcel(parcel), { parcel });
   };
 
   const takeAtInbox = (payload: Uint8Array): void => {
@@ -1606,7 +1638,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         opener,
         sequence: 0,
       };
-      void publish(topicOf('i', peer), writeParcel(parcel), isDebugging() ? { parcel } : undefined);
+      void publish(topicOf('i', peer), writeParcel(parcel), { parcel });
     }
   };
 
@@ -1873,15 +1905,18 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       return { acceptor: connection.acceptor, opener: connection.opener, peer: peer.id };
     });
 
-    for (const record of connections.values()) {
-      record.drop();
-    }
-
-    failAwaiting(
+    // * a connect under way fails in the same words, whether it awaits its answer or its connection
+    // ends with the link (spec 15.21)
+    const why =
       event?.isTakenOver === true
         ? `the link of ${id} was taken over by another link of its id as it connected`
-        : `the link of ${id} went down as it connected`
-    );
+        : `the link of ${id} went down as it connected`;
+
+    for (const record of connections.values()) {
+      record.drop(new ConnectError(why));
+    }
+
+    failAwaiting(why);
 
     // * what its link held or was asked ends with it
     for (const entry of names.values()) {
@@ -2111,13 +2146,35 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       };
       const payload = writeParcel(parcel);
       const topic = topicOf('s', name);
+      const asked = epoch;
+
       if (isDebugging()) {
         traceParcel(parcel, { direction: 'tx', topic, bytes: payload.length });
       }
-      return adapter.publish(publicationOf(topic, { expiresAfter, payload }));
+      // * its word judged against the link it went on: a refusal there, named, its cause; else
+      // what ended that link, its stop or its loss (spec 15.21)
+      return adapter
+        .publish(publicationOf(topic, { expiresAfter, payload }))
+        .catch((reason: unknown) => {
+          if (isLinked && asked === epoch) {
+            throw new ConnectError(
+              `its broker refused ${kindNamed(ParcelKind.OPEN)}: ${toError(reason).message}`,
+              { cause: reason }
+            );
+          }
+
+          throw new ConnectError(
+            current.isMarked
+              ? `the participant ${id} stopped as it connected`
+              : `the link of ${id} went down as it connected`
+          );
+        });
     },
     refuse,
     report,
+    reset: ({ acceptor, opener, peer }) => {
+      resetEach([{ acceptor, opener, peer: peer.id }]);
+    },
     reserve: (given) => {
       for (const name of given) {
         if (reserved.has(name)) {

@@ -86,10 +86,10 @@ fn reads_or_refuses_with_a_failure_every_mutation_of_a_vector(seed: u32) -> Resu
 fn finds_the_vectors_bytes() -> Result<(), String> {
     let seeds = seeds()?;
 
-    assert_eq!(seeds.len(), 275, "the vectors' bytes");
+    assert_eq!(seeds.len(), 279, "the vectors' bytes");
     assert_eq!(
         digest_of(seeds),
-        "107796c1b11a3cdb2a3a74f3c67472a51ec8771eac0ff3c5952f40dfeb1bc430",
+        "d3c46e0e4143b9ad145ecbbe74a8560ad3b7b94d66a0709926a6ded4b6e8f3ff",
         "the seeds in their order, as every side holds them"
     );
 
@@ -107,7 +107,7 @@ fn draws_what_the_other_sides_draw_for_a_seed() -> Result<(), String> {
     );
     assert_eq!(
         digest_of(&first_inputs(seeds()?, (1, 8))),
-        "b475a2244d28b1d3c7b57b630f84c239ab24cce7b529d08ffbbfee862db2177f",
+        "5ea69106a8b8600c41cbf2e83d828c4c2e53a6e5112f05c728a2da7e72c397f4",
         "the first eight inputs of a seed of 1, as every side draws them"
     );
 

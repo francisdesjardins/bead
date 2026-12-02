@@ -136,10 +136,10 @@ fn reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel(
 fn finds_the_parcels_bytes() -> Result<(), String> {
     let seeds = seeds()?;
 
-    assert_eq!(seeds.len(), 72, "the parcels' bytes");
+    assert_eq!(seeds.len(), 76, "the parcels' bytes");
     assert_eq!(
         digest_of(seeds),
-        "654a2c65cf1911a21e201cd09d3f1cb59af1688e318e7ddf1f2f0d3c73984d45",
+        "94237f6a5d105873d3590f7db7918f3ebbe35baab8dc46132210500593ed8563",
         "the seeds in their order, as every side holds them"
     );
 
@@ -150,7 +150,7 @@ fn finds_the_parcels_bytes() -> Result<(), String> {
 fn draws_what_the_other_sides_draw_for_a_seed() -> Result<(), String> {
     assert_eq!(
         digest_of(&first_inputs(seeds()?, (1, 8))),
-        "3c513c8adf6e27cc4fbb1042b4f0dcaf9d6279e50b20ef52831433284c2c1e88",
+        "1f7929a89c0f9db3bf83af63cb99d8acff4b9709d45b62fb7446d3a8880dfcb1",
         "the first eight inputs of a seed of 1, as every side draws them"
     );
 

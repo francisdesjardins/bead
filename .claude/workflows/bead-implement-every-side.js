@@ -23,7 +23,8 @@ export const meta = {
 // - parts: the stages to run, ['spec', 'typescript', 'csharp', 'rust'] by default, every side the
 //   protocol has; a design that leaves one out names the others, and says why;
 // - stages: { <key>: { task, effort? } }, a stage of the design's own (a folder the four do not
-//   cover) or one of the four replaced; each task says which files are the stage's alone;
+//   cover) or one of the four replaced; each task says which files are the stage's alone; a key of
+//   `parts` with no task here takes its design section, `## Stage: <key>`, as its task;
 // - first: the stages that run before the others, in order, ['spec'] by default;
 // - together: true runs every stage at once, when the design fixes every case they read;
 // - specEffort: 'high' by default, 'xhigh' for the spec's identity rules (CLAUDE.md, the agents' effort);
@@ -114,7 +115,9 @@ const taskOf = (key) => {
   if (DEFAULT_TASKS[key]) {
     return DEFAULT_TASKS[key];
   }
-  throw new Error(`no task for the stage ${key}: give it in args.stages`);
+  // * a stage the design names, `## Stage: <key>`, with no task given: its section is its task
+  return `# Your task: the stage ${key} (effort high)
+Implement your section of the design, \`## Stage: ${key}\`, and nothing else: the files it lists are yours alone, and what it says not to touch stays untouched. Run the gates it names, the names check over every file you write. ${INTEROP} Report the files, the tests by name and each gate's result.`;
 };
 
 const effortOf = (key) => {

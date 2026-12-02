@@ -98,14 +98,27 @@ export const topicOf = (topic: BrokerTopic): string => {
   return topic.join('.');
 };
 
-/** The address a topic is written to: its root's topic exchange, `/exchanges/bead/bead.i.ada`. */
-export const exchangeAddressOf = (topic: BrokerTopic): string => {
-  return `/exchanges/${topic[0] ?? ''}/${topicOf(topic)}`;
+// a segment of an address, percent-encoded but for RFC 3986's unreserved characters (§2.1, §2.3)
+const segmentOf = (text: string): string => {
+  return encodeURIComponent(text).replace(/[!'()*]/gu, (character) => {
+    return `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
+  });
 };
 
-/** The address a topic is read from: the queue of its name, `/queues/bead.i.ada`. */
+/**
+ * The address a topic is written to: its root's topic exchange, `/exchanges/bead/bead.i.ada`, each
+ * segment percent-encoded (RFC 3986 §2.1), which leaves a token as it is.
+ */
+export const exchangeAddressOf = (topic: BrokerTopic): string => {
+  return `/exchanges/${segmentOf(topic[0] ?? '')}/${segmentOf(topicOf(topic))}`;
+};
+
+/**
+ * The address a topic is read from: the queue of its name, `/queues/bead.i.ada`, percent-encoded
+ * (RFC 3986 §2.1).
+ */
 export const queueAddressOf = (topic: BrokerTopic): string => {
-  return `/queues/${topicOf(topic)}`;
+  return `/queues/${segmentOf(topicOf(topic))}`;
 };
 
 /**
