@@ -123,6 +123,31 @@ const playOf = (reads: readonly Uint8Array[]) => {
 };
 
 test.describe('createFrameMeter', () => {
+  test('stands between frames only after the whole head and payload, including between fragments', () => {
+    const meter = createFrameMeter({
+      maximumMessageBytes: MAXIMUM_MESSAGE_BYTES,
+      maximumMessageFrames: 16_384,
+      side: 'server',
+    });
+    const frames = [
+      frameOf({ fin: false, opcode: OPCODES.BINARY, payload: Uint8Array.of(1, 2) }),
+      frameOf({ fin: true, opcode: OPCODES.PING, payload: new Uint8Array() }),
+      frameOf({ fin: true, opcode: OPCODES.CONTINUATION, payload: Uint8Array.of(3) }),
+    ];
+
+    expect(meter.isBetweenFrames).toBe(true);
+    for (const frame of frames) {
+      for (const [index, byte] of frame.entries()) {
+        const read = meter.read(Uint8Array.of(byte));
+
+        expect(read.verdict).toBeUndefined();
+        expect(read.handed).toBe(1);
+        expect(meter.isBetweenFrames).toBe(index === frame.length - 1);
+      }
+    }
+    expect(meter.isPartway).toBe(false);
+  });
+
   test('fails with 1009 at its head a frame that takes its message past its bound, a continuation’s among them', () => {
     const meterOf = () => {
       return createFrameMeter({

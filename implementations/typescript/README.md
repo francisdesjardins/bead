@@ -1435,9 +1435,10 @@ GONE.
 `createMemoryBroker()` is a broker of one process, every capability an adapter may offer: each
 message copied as it is published and handed on in a later turn, in its publisher's order on its
 topic; groups; wills; a publication refused when no subscriber takes it; `maximumQueuedMessages` a
-subscriber, past which a message is dropped. A test asks `fault(MEMORY_BROKER_FAULTS.COPY)`, `HOLD`,
-`DROP` or `REDELIVER` of the next message, `adapter.lose()` of a link, and `adapter.takeOver()`, as
-a second link of its id would. The broker cases of
+subscriber, past which a message is dropped. Its adapters, as every adapter does, refuse as they are
+asked a publication or a subscription to a topic that is not of tokens (spec 15.24). A test asks
+`fault(MEMORY_BROKER_FAULTS.COPY)`, `HOLD`, `DROP` or `REDELIVER` of the next message,
+`adapter.lose()` of a link, and `adapter.takeOver()`, as a second link of its id would. The broker cases of
 [`spec/transports.json`](../../spec/transports.json), in both roles, and the conversations play over
 it.
 

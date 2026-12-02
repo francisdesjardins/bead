@@ -271,6 +271,18 @@ impl BrokerError {
     }
 }
 
+/// An adapter's refusal of a publication to a topic that is not of tokens, naming no topic, as
+/// spec 15.28 refuses one past its broker's bound (spec 15.24).
+pub(crate) fn publication_not_of_tokens() -> BrokerError {
+    BrokerError::failed("a publication to a topic that is not of tokens")
+}
+
+/// An adapter's refusal of a subscription to a topic that is not of tokens, naming no topic (spec
+/// 15.24).
+pub(crate) fn subscription_not_of_tokens() -> BrokerError {
+    BrokerError::failed("a subscription to a topic that is not of tokens")
+}
+
 impl From<ProgrammerError> for BrokerError {
     fn from(error: ProgrammerError) -> Self {
         Self::Refused(error)
@@ -353,7 +365,8 @@ pub trait BrokerAdapter: Send + Sync + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// A [`BrokerError`] for a refused subscription, an acknowledgement failure, or a lost link.
+    /// A [`BrokerError`] for a refused subscription, an acknowledgement failure, or a lost link;
+    /// as it is asked for a topic that is not of tokens, naming none of it (spec 15.16, 15.24).
     fn subscribe(
         &self,
         topic: &[String],
@@ -376,7 +389,9 @@ pub trait BrokerAdapter: Send + Sync + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// A [`BrokerError`] for a refused publication, a failed acknowledgement, or a lost link.
+    /// A [`BrokerError`] for a refused publication, a failed acknowledgement, or a lost link;
+    /// as it is asked for a topic that is not of tokens, naming none of it, and sending nothing
+    /// (spec 15.16, 15.24).
     fn publish(
         &self,
         publication: BrokerPublication,

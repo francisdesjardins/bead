@@ -249,8 +249,14 @@ inbox, every participant write the exchange and by its topic permissions any inb
 participants alone read its name's queue and its clients alone write its name, and no one write the
 default exchange; its queues are unbounded or hold `maximumConnections` × `maximumUnsentBytes`, one
 that drops losing connections by their gaps and one that rejects ending them; it sizes its
-`max_message_size` and its `session_max_per_connection` for its participants. `tools/amqp-broker.mjs`
-is its example: RabbitMQ by its digest, definitions and a password drawn per run, a container name
+`max_message_size` and its `session_max_per_connection` for its participants. Its topic permissions
+grant every token's inbox by one pattern, `^<root>[.]i[.][A-Za-z0-9_-]+$`, never a list of ids: a
+write its permissions refuse is no one transfer's outcome but a session error,
+`amqp:unauthorized-access`, which ends the session that sent it and fails each publication that
+session held, so a valid OPEN naming a token no user holds would end a server's inbox-sending
+session. The pattern keeps clear of braces, since RabbitMQ's topic authorisation expands
+`{username}`, `{vhost}` and `{client_id}` in one; the participant holds a token's length.
+`tools/amqp-broker.mjs` is its example: RabbitMQ by its digest, definitions and a password drawn per run, a container name
 and loopback ports of its own, its `heartbeat` 10.
 
 **The libraries' automation is off**: no reconnection or recovery, receivers that accept nothing on

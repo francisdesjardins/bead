@@ -15,6 +15,61 @@ namespace Bead.Tests;
 public sealed partial class RouterServerTests : IDisposable
 {
     [Fact]
+    public async Task A_server_transport_s_default_close_returns_false_without_sending_or_telling_a_close()
+    {
+        var bare = new BareTransport();
+        IRouterServerTransport transport = bare;
+        var closed = false;
+
+        transport.Close += (_, _) =>
+        {
+            closed = true;
+        };
+        Assert.False(await transport.CloseConnection(First).WaitAsync(Patience, Cancelled));
+        Assert.False(closed);
+        Assert.Empty(bare.Sent);
+    }
+
+    private sealed class BareTransport : IRouterServerTransport
+    {
+        public TimeProvider Clock { get; } = TimeProvider.System;
+
+        public List<TransportMessage> Sent { get; } = [];
+
+        public event Action<string>? Connection
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<TransportMessage, string>? Message
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<bool, string>? Close
+        {
+            add { }
+            remove { }
+        }
+
+        public Task Send(TransportMessage message, string connectionHandle)
+        {
+            Sent.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public void Pause(string connectionHandle)
+        {
+        }
+
+        public void Resume(string connectionHandle)
+        {
+        }
+    }
+
+    [Fact]
     public async Task Ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the_wire()
     {
         await using var transport = new Bead.Transport.WebSockets.WebSocketTransportServer();

@@ -28,6 +28,19 @@ mod elsewhere_bound;
 mod key_sets;
 mod values;
 
+#[test]
+fn prints_a_key_set_key_s_algorithm_without_its_key_material() {
+    let key = JwtSetKey {
+        algorithm: JwtAlgorithm::Hs256,
+        jwk: json!({ "kty": "oct", "k": "private-key-material", "kid": "private-key-id" })
+            .as_object()
+            .unwrap()
+            .clone(),
+    };
+
+    assert_eq!(format!("{key:?}"), "JwtSetKey { algorithm: Hs256, .. }");
+}
+
 #[tokio::test]
 async fn a_redacted_credential_has_no_token_to_resolve() {
     let (_clock, resolver) = resolver_of(&Credentials::default());

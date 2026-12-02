@@ -108,6 +108,11 @@ test.describe('amqp messages', () => {
     expect(topicOf(['bead', 'i', 'peer.1'])).toBe('bead.i.peer.1');
     expect(queueAddressOf(['bead', 's', 'interop'])).toBe('/queues/bead.s.interop');
     expect(exchangeAddressOf(['bead', 'i', 'server'])).toBe('/exchanges/bead/bead.i.server');
+    // each segment percent-encoded but for RFC 3986's unreserved characters, as the C# side writes it
+    expect(exchangeAddressOf(['b d', 'i', "a/b!'()*~"])).toBe(
+      '/exchanges/b%20d/b%20d.i.a%2Fb%21%27%28%29%2A~'
+    );
+    expect(queueAddressOf(['bead', 's', 'a?b'])).toBe('/queues/bead.s.a%3Fb');
     expect(largestPayload('/exchanges/bead/bead.i.server', MAXIMUM_MESSAGE_SIZE)).toBe(16_777_156);
     expect(largestPayload('/exchanges/bead/bead.i.peer', 4_096)).toBe(4_038);
   });

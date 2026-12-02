@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 
 namespace Bead.Tests;
 
@@ -8,6 +9,107 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class BrokerTransportClientTests
 {
+    private sealed class HeldContinuations : SynchronizationContext
+    {
+        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            _posted.Writer.TryWrite((callback, state));
+        }
+
+        public async Task RunOne()
+        {
+            var (callback, state) = await _posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+
+            callback(state);
+        }
+
+        public async Task Until(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(BrokerPair.Patience, Cancelled);
+                if (_posted.Reader.TryRead(out var posted))
+                {
+                    posted.Callback(posted.State);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Resets_a_connection_that_opens_before_its_disposed_connect_continuation_settles()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Scheduler = scheduler });
+        var (peer, heard) = await PeerOf(broker);
+        await using var client = participant.Client();
+        var continuations = new HeldContinuations();
+        var caller = SynchronizationContext.Current;
+        Task connecting;
+
+        await participant.Start();
+        SynchronizationContext.SetSynchronizationContext(continuations);
+        try
+        {
+            connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(caller);
+        }
+
+        var opener = await OpenerOf(heard);
+
+        await scheduler.WhenIdle();
+        await continuations.RunOne();
+        await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
+        await scheduler.WhenIdle();
+        using var released = new ManualResetEventSlim(false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        scheduler.Post(() =>
+        {
+            entered.SetResult();
+            released.Wait(BrokerPair.Patience, Cancelled);
+        });
+        await entered.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+        try
+        {
+            await continuations.RunOne();
+            Assert.Equal(ReadyState.Connecting, client.ReadyState);
+            await client.DisposeAsync();
+        }
+        finally
+        {
+            released.Set();
+        }
+
+        await continuations.Until(connecting);
+
+        var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return connecting;
+        });
+
+        Assert.Equal("the transport client was disposed as it connected", refused.Message);
+        await BrokerPair.Until(() =>
+        {
+            return heard.Count == 3;
+        }, "the peer receives the reset");
+        var parcels = heard.ToArray();
+        var reset = parcels[2];
+
+        Assert.Equal(new[] { BrokerParcelKinds.Open, BrokerParcelKinds.Ping, BrokerParcelKinds.Reset }, parcels.Select((parcel) =>
+        {
+            return parcel.Kind;
+        }));
+        Assert.Equal((opener, Half), (reset.Opener, reset.Acceptor));
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+    }
+
     private static CancellationToken Cancelled
     {
         get

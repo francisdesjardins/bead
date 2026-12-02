@@ -48,10 +48,10 @@ const seeds = seedsOf(
 
 test.describe('the envelope readers, fed mutations of the vectors', () => {
   test('finds the vectors bytes', () => {
-    expect(seeds.length).toBe(275);
+    expect(seeds.length).toBe(279);
     // * the seeds in their order, as every side holds them
     expect(digestOf(seeds)).toBe(
-      '107796c1b11a3cdb2a3a74f3c67472a51ec8771eac0ff3c5952f40dfeb1bc430'
+      'd3c46e0e4143b9ad145ecbbe74a8560ad3b7b94d66a0709926a6ded4b6e8f3ff'
     );
   });
 
@@ -65,7 +65,7 @@ test.describe('the envelope readers, fed mutations of the vectors', () => {
     ).toEqual([369, 689, 461, 695, 233, 504, 482, 210]);
     // * the first eight inputs of a seed of 1, as every side draws them
     expect(digestOf(firstInputs(seeds, { count: 8, seed: 1 }))).toBe(
-      'b475a2244d28b1d3c7b57b630f84c239ab24cce7b529d08ffbbfee862db2177f'
+      '5ea69106a8b8600c41cbf2e83d828c4c2e53a6e5112f05c728a2da7e72c397f4'
     );
   });
 

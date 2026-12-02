@@ -32,7 +32,7 @@ import {
   TRANSPORT_AMQP,
 } from '../amqp-broker-adapter';
 import { encodeMessage, largestPayload, LARGEST_UINT } from '../amqp-messages';
-import { ParcelKind, writeParcel } from '../broker-parcel';
+import { ParcelKind, readParcel, writeParcel } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../constants';
 import { CancelError, GenericError, ProgrammerError } from '../errors';
@@ -61,6 +61,7 @@ const INBOX = Object.freeze(['bead', 'i', ID]);
 const INBOX_QUEUE = '/queues/bead.i.ada';
 const NAME = Object.freeze(['bead', 's', 'interop']);
 const NAME_QUEUE = '/queues/bead.s.interop';
+const PEER_EXCHANGE = '/exchanges/bead/bead.i.peer';
 const PASSWORD = 'secret';
 
 // the fixture's certificate as a client's, under its key
@@ -963,13 +964,25 @@ test.describe('createAmqpBrokerAdapter', () => {
       return 'hold';
     };
 
-    const pending = settledOf(adapter.publish({ payload: Uint8Array.of(1), topic: INBOX }));
+    const publishing = adapter.publish({ payload: Uint8Array.of(1), topic: INBOX });
+    // ! the downs told as it failed, read where a participant reads them: its down told first, so
+    // that its participant reads the failure as its link's loss, never as a refusal (spec 15.21)
+    const toldAsItFailed = publishing.then(
+      () => {
+        return -1;
+      },
+      () => {
+        return downs.length;
+      }
+    );
+    const pending = settledOf(publishing);
 
     await first.until(() => {
       return first.deliveries.length > 0;
     });
     first.cut();
     expect(await pending).toBeInstanceOf(GenericError);
+    expect(await toldAsItFailed).toBe(1);
     await until(() => {
       return downs.length > 0;
     });
@@ -1555,7 +1568,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     };
   });
 
-  test('refuses each publication a sending session held as it ends, keeps its link, and begins another for the next (spec 15.33)', async () => {
+  test('reports its sending session ended by its broker as the refusal of each publication it held, naming its condition', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -1602,6 +1615,59 @@ test.describe('createAmqpBrokerAdapter', () => {
       BROKER_PUBLISHED.TAKEN
     );
     expect(link.deliveries[3]?.receiver.session).not.toBe(link.deliveries[2]?.receiver.session);
+    await adapter.stop();
+  });
+
+  // spec 15.16, 15.24
+  test('refuses as it is asked a message or a receiver to a topic that is not of tokens, and sends or attaches neither', async () => {
+    const adapter = adapterOf(script);
+    // the receivers it attached, its management's reply link aside
+    const receivers = (link: IAmqpScriptedLink): (string | undefined)[] => {
+      return link.attaches
+        .filter(({ address, role }) => {
+          return role === 'receiver' && address !== '/management';
+        })
+        .map(({ address }) => {
+          return address;
+        });
+    };
+
+    // * refused first, its link not up: no word of its topic
+    await expect(
+      adapter.publish({ payload: Uint8Array.of(0), topic: ['bead', 'i', 'a/b'] })
+    ).rejects.toThrow(new GenericError('a publication to a topic that is not of tokens'));
+
+    const link = await linkUp({ adapter, script });
+
+    // * each refused at once: the first message its broker reads is the one after them
+    for (const topic of [
+      ['bead', 'i', 'a/b'],
+      ['bead', 's', 'a.b'],
+      ['bead', 'i', ''],
+    ]) {
+      await expect(adapter.publish({ payload: Uint8Array.of(1), topic })).rejects.toThrow(
+        'a publication to a topic that is not of tokens'
+      );
+    }
+
+    expect(await adapter.publish({ payload: Uint8Array.of(2), topic: INBOX })).toBe(
+      BROKER_PUBLISHED.TAKEN
+    );
+    expect(
+      link.deliveries.map(({ message }) => {
+        return message.to;
+      })
+    ).toEqual(['/exchanges/bead/bead.i.ada']);
+
+    // and the first receiver it attaches is the one after the refused, an inbox's and a name's
+    await expect(adapter.subscribe(['bead', 'i', 'a/b'])).rejects.toThrow(
+      new GenericError('a subscription to a topic that is not of tokens')
+    );
+    await expect(adapter.subscribe(['bead', 's', '#'])).rejects.toThrow(
+      'a subscription to a topic that is not of tokens'
+    );
+    await adapter.subscribe(INBOX);
+    expect(receivers(link)).toEqual([INBOX_QUEUE]);
     await adapter.stop();
   });
 
@@ -1782,24 +1848,49 @@ test.describe('createAmqpBrokerAdapter', () => {
       );
     });
     const handed: Delivery[] = [];
+    let isOffering = false;
     const offer = (): void => {
-      while (waiting.length > 0 && name.sendable()) {
+      while (isOffering && waiting.length > 0 && name.sendable()) {
         handed.push(name.send(waiting.shift() as never));
       }
     };
 
     name.on('sendable', offer);
-    offer();
+    handed.push(name.send(waiting.shift() as never));
 
-    // the first taken, which fills the server: the name let go, every other left in its queue,
-    // unsent or detached unsettled
+    // * the first taken, half-open, which leaves the name held; its third leg fills the server
+    await link.until(() => {
+      return kindsTo(link, PEER_EXCHANGE).length === 1;
+    });
+
+    const delivered = link.deliveries.find(({ message }) => {
+      return message.to === PEER_EXCHANGE;
+    });
+    const accept = readParcel(
+      (delivered?.message.body as { content?: Uint8Array } | undefined)?.content ?? new Uint8Array()
+    );
+
+    inbox.send(
+      dataOf(
+        writeParcel({
+          acceptor: 'parcel' in accept ? accept.parcel.acceptor : new Uint8Array(8),
+          kind: ParcelKind.PING,
+          opener: Uint8Array.of(0xa1, 0, 0, 0, 0, 0, 0, 1),
+          sequence: 2,
+        })
+      )
+    );
+
+    // the name let go, every other left in its queue, unsent or detached unsettled
     await link.until(() => {
       return link.detached.some(({ address, role }) => {
         return address === NAME_QUEUE && role === 'receiver';
       });
     });
+    isOffering = true;
+    offer();
     await sleep(100);
-    expect(kindsTo(link, '/exchanges/bead/bead.i.peer')).toEqual([ParcelKind.ACCEPT]);
+    expect(kindsTo(link, PEER_EXCHANGE)).toEqual([ParcelKind.ACCEPT, ParcelKind.PONG]);
     expect(outcomeOf(handed[0] as Delivery)).toBe('accepted');
     expect(
       handed.filter((delivery) => {
@@ -2501,9 +2592,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     ).toBe(BROKER_PUBLISHED.TAKEN);
     await expect(
       adapter.publish({ expiresAfter: 1_000, payload: new Uint8Array(room + 1), topic: INBOX })
-    ).rejects.toThrow(
-      "a message of 1025 bytes to /exchanges/bead/bead.i.ada, past its sender's max-message-size, 1024 bytes"
-    );
+    ).rejects.toThrow("a message of 1025 bytes, past its sender's max-message-size, 1024 bytes");
     await sleep(50);
     expect(link.deliveries).toHaveLength(1);
 
@@ -3253,6 +3342,15 @@ test.describe('createAmqpBrokerAdapter', () => {
     ]);
   });
 
+  test('exposes its configured delivery policy before its link opens', () => {
+    for (const delivery of [undefined, 'at-least-once', 'at-most-once'] as const) {
+      const adapter = adapterOf(script, { delivery });
+
+      expect(adapter.delivery).toBe(delivery ?? 'at-least-once');
+      expect(adapter.isLinked).toBe(false);
+    }
+  });
+
   test('refuses a departure, offering no will (spec 15.32)', async () => {
     const adapter = adapterOf(script);
 
@@ -3578,7 +3676,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
       password: AMQP_PASSWORD,
       url,
     });
-    const sending = createAmqpBrokerAdapter({ id: 'peer.1', password: AMQP_PASSWORD, url });
+    const sending = createAmqpBrokerAdapter({ id: 'peer', password: AMQP_PASSWORD, url });
     const { downs, messages } = heardOf(receiving);
     const inbox = ['bead', 'i', 'busy'];
 

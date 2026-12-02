@@ -1713,6 +1713,29 @@ mod intake {
         assert_eq!(served.transport.held(&first), 0, "nothing held");
     }
 
+    #[tokio::test]
+    async fn disposing_a_client_router_resumes_its_paused_transport_and_never_pauses_it_again() {
+        let scripted = Scripted::with(&RouterClientOptions {
+            intake: Some(IntakeLimitsOptions {
+                maximum_untaken_envelopes: Some(2),
+                maximum_untaken_bytes: Some(1_048_576),
+            }),
+            ..RouterClientOptions::default()
+        });
+
+        for call_id in [2, 4] {
+            scripted.transport.deliver(&cancel_of(call_id));
+        }
+        assert!(scripted.transport.is_paused());
+        let disposed = scripted.router.dispose();
+        scripted.transport.deliver(&cancel_of(6));
+        disposed.await;
+        scripted.settle().await;
+        assert!(!scripted.transport.is_paused());
+        assert_eq!(scripted.transport.pauses(), [true, false]);
+        assert_eq!(scripted.transport.held(), 0);
+    }
+
     // spec 15.12.17: the twin of "a client pauses its transport while what its server sent is
     // untaken past a bound"
     #[tokio::test]

@@ -788,3 +788,101 @@ async fn refuses_a_start_of_a_link_up_already_and_a_publication_past_maximum_mes
     clock.settle().await;
     assert!(!cid.is_linked(), "lost");
 }
+
+// what `future` gives as it is first polled, none where it waits: a refusal as it is asked
+fn at_once<T>(mut future: crate::router::types::BoxFuture<T>) -> Option<T> {
+    match future.as_mut().poll(&mut core::task::Context::from_waker(
+        core::task::Waker::noop(),
+    )) {
+        core::task::Poll::Ready(given) => Some(given),
+        core::task::Poll::Pending => None,
+    }
+}
+
+fn tokens_of(tokens: &[&str]) -> Vec<String> {
+    tokens.iter().map(|token| (*token).to_owned()).collect()
+}
+
+// what a call refused as it is asked said
+fn refused_at_once<T: core::fmt::Debug>(
+    asked: crate::router::types::BoxFuture<Result<T, BrokerError>>,
+) -> String {
+    match at_once(asked) {
+        Some(Err(refused)) => refused.to_string(),
+        other => panic!("refused as it is asked: {other:?}"),
+    }
+}
+
+// spec 15.16, 15.24
+#[tokio::test]
+async fn refuses_as_it_is_asked_and_never_hands_on_a_publication_or_a_subscription_to_a_topic_that_is_not_of_tokens()
+ {
+    let (broker, clock) = broker_on(&MemoryBrokerOptions::default());
+    let ada = broker
+        .adapter(&MemoryBrokerAdapterOptions::new("ada"))
+        .expect("an adapter");
+    let bob = broker
+        .adapter(&MemoryBrokerAdapterOptions::new("bob"))
+        .expect("an adapter");
+    let (heard, _) = heard_by(&ada);
+    // * a topic of tokens that one segment holding a `/` would stand for, were it taken
+    let split = tokens_of(&["bead", "i", "a", "b"]);
+    let joined = tokens_of(&["bead", "i", "a/b"]);
+    let publication = |topic: &[String], payload: u8| {
+        BrokerPublication::new(topic.to_vec(), Bytes::from(vec![payload]))
+    };
+
+    // * refused first, its link not up: no word of its topic
+    assert_eq!(
+        refused_at_once(bob.publish(publication(&joined, 1))),
+        "a publication to a topic that is not of tokens",
+        "refused before its link"
+    );
+
+    for adapter in [&ada, &bob] {
+        adapter
+            .start(BrokerStart::default())
+            .await
+            .expect("started");
+    }
+
+    // * a subscription refused holds nothing: a publication to the topic it stands for finds none
+    for topic in [&joined, &tokens_of(&["bead", "i", "+"])] {
+        assert_eq!(
+            refused_at_once(ada.subscribe(topic, BrokerSubscription::default())),
+            "a subscription to a topic that is not of tokens",
+            "{topic:?}"
+        );
+    }
+
+    assert_eq!(
+        bob.publish(publication(&split, 2))
+            .await
+            .expect("published"),
+        BrokerPublished::NoSubscriber,
+        "none held"
+    );
+
+    // * a publication refused goes nowhere: the subscriber's first message is the one after it
+    ada.subscribe(&split, BrokerSubscription::default())
+        .await
+        .expect("subscribed");
+
+    for topic in [&joined, &tokens_of(&["bead", "i", ""])] {
+        assert_eq!(
+            refused_at_once(bob.publish(publication(topic, 3))),
+            "a publication to a topic that is not of tokens",
+            "{topic:?}"
+        );
+    }
+
+    assert_eq!(
+        bob.publish(publication(&split, 4))
+            .await
+            .expect("published"),
+        BrokerPublished::Taken,
+        "taken"
+    );
+    clock.settle().await;
+    assert_eq!(taken(&heard), ["04"], "the one after them alone");
+}

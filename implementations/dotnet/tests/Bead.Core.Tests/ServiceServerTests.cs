@@ -66,6 +66,30 @@ public sealed class ServiceServerTests
     // definition
 
     [Fact]
+    public async Task A_notifying_resolver_answers_an_admission_failure_with_its_code_and_detail()
+    {
+        await using var link = await ServiceLink.Open();
+        var greeter = GreeterOf();
+        var client = ClientOf(link);
+
+        greeter.On(GreeterProcedures.News, (_, response) =>
+        {
+            return response.Fail(AdmissionFailure.AccessDenied("news refused"));
+        });
+        greeter.Offer(link.Server);
+        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return client.NotificationOf(GreeterProcedures.News).Register("subscribe", (_) =>
+            {
+                return Task.CompletedTask;
+            })().WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal((ushort)ProtocolCode.AccessDenied, refused.Code);
+        Assert.Equal("news refused", refused.Detail);
+    }
+
+    [Fact]
     public async Task Admits_every_call_with_none()
     {
         await using var link = await ServiceLink.Open();

@@ -1070,17 +1070,20 @@ export interface IBrokerTransportServerOptions {
   /**
    * Whether it serves each name in a group, its broker handing each OPEN to one member, which a name
    * served by several participants needs (spec 15.18): it lets its names go while it holds
-   * `maximumConnections`, and takes them again once it holds fewer. Its adapter must offer groups.
+   * `maximumConnections` open connections, never counting a half-open one, and takes them again
+   * once it holds fewer. Its adapter must offer groups.
    */
   group?: boolean | undefined;
   /**
-   * The connections it holds at once, half-open ones among them; past them, an OPEN is refused 503
-   * `busy`. A whole number above 0. Defaults to {@link MAXIMUM_CONNECTIONS}.
+   * The connections it holds at once, half-open ones among them; past them, an OPEN takes the place
+   * of the oldest half-open connection, or is refused 503 `busy` where none is half-open (spec
+   * 15.18). A whole number above 0. Defaults to {@link MAXIMUM_CONNECTIONS}.
    */
   maximumConnections?: number | undefined;
   /**
-   * The connections one participant's id holds at once, proven by its third leg; past them, its
-   * OPEN is refused 503 `busy`. A whole number above 0. Defaults to
+   * The connections of one participant's id it holds at once, half-open ones among them; past
+   * them, its OPEN takes the place of that id's oldest half-open connection, or is refused 503
+   * `busy` where that id holds none (spec 15.18). A whole number above 0. Defaults to
    * {@link MAXIMUM_CONNECTIONS_PER_ADDRESS}.
    */
   maximumConnectionsPerAddress?: number | undefined;

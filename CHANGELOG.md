@@ -45,11 +45,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kind, each other process a user of its own. The rows are a 2-way covering set, which
   `tools/check-init.mjs --rows` holds. beadc's image job inits a project through each wrapper, with
   no network.
+- `node tools/ci-scope.mjs --run --quiet` holds what each command prints: a line for one that
+  passes, with its time, and the last 150 lines of one that fails.
 
 ### Changed
 
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
+- A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
+  AMQP 1.0, a sending session its broker ends reads alike on every side:
+  `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+- An adapter's refusal of a publication names no topic, and reads alike on every side: an MQTT 5
+  PUBACK's, `the broker of {id} refused a publication, PUBACK 0x87`, where the C# side named the
+  topic in words of its own; a PUBLISH or a message past its bound; an AMQP 1.0 `modified` outcome.
+  An adapter tells its link's loss before it fails what that link held, so a loss is never reported
+  as a refusal.
 - The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
   once all were asked; its addresses nest under `server`, beside `gateway`.
 - On the TypeScript side, a gateway's `start` is typed `ITransportServerAddress`, the shape it
@@ -175,6 +185,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each runtime holds the generated-code contract 10, `GENERATED_CODE_SUPPORTS_VERSION_10` and
   `GeneratedCode.SupportsVersion10`: a client's dispose disposes its transport once its router's own
   dispose ran. The Rust wiring names it; the TypeScript and C# wirings keep naming 9.
+- A broker client's connect whose OPEN its broker refuses fails with a connect error,
+  `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
+  threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
+  connect error in the adapter's words.
 
 ### Fixed
 
@@ -208,6 +222,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   later than the acknowledgements read after it, so a group member that stopped could see its name
   let go before an OPEN that came first. It then refused that OPEN 503 once its link was stopping,
   the REFUSE never went, and the client waited out its connect.
+- `beadc init`'s broker start scripts refuse a token past 64 characters, as spec 15.16 bounds one.
 - The C# AMQP 1.0 adapter holds a name while it attaches the name's receiver again, after its
   broker ended it. A subscription meanwhile is held at once, with no second receiver. An
   unsubscription or a stop meanwhile lets the name go at once and ends that receiver's session,
@@ -228,6 +243,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
   `the transport client is closed, not open`, or rejected as answered after a dispose though it
   never went.
+- A C# broker client's connect given up as its ACCEPT comes resets the connection that ACCEPT drew.
+  That connection was left open at both ends.
+- A broker client's connect whose connection ends as it opens fails naming what ended it, on every
+  side: its broker's refusal, or a loss of its own, in its words, as the cause; its link's loss or
+  takeover in the words a connect awaiting its answer gets; and
+  `the server closed the connection as it opened` stays for its server's CLOSE, RESET or departure.
+  Nothing of it is reported. Before, every such end failed in the server's words.
+- A broker client reports a refusal only for the connection its connect returned open last, held or
+  let go, on every side (spec 15.21). One of a connection whose connect did not open, or that a
+  later connection's opening replaced, is reported nowhere. The C# and Rust sides told a refusal
+  that came while a connect was under way, and dropped a refusal of a let-go connection while a
+  later connect was under way behind its ACCEPT. Every side told a refusal of a let-go connection
+  once a later connection had opened and been let go too.
+- A Rust broker client's connect is decided in its opening turn. A timeout or a cancel that comes
+  once the connection opened fails nothing. Before, it could fail a connect that had opened, tell a
+  close and report its RESET's refusal.
+- A broker client whose participant's stop began as its connect linked or opened fails that
+  connect, stopped as it connected, with no cause, on every side. The C# and Rust sides could open
+  the connection the stop then closed, and the C# side's failure carried a cancellation as its
+  cause.
+- A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
+  out. It awaited that word, then called the link's loss a refusal of its OPEN.
+- A broker participant traces a `report` only for what it or one of its transports tells on its
+  `error` (debugging 13.6). A refusal a client drops, and the end that fails a connect, traced one.
+
+### Security
+
+- An OPEN whose id is no token does not read, at every layout: its acceptor drops and reports it,
+  answering nothing, so no client of a name makes a server publish to a topic MQTT 5 forbids and
+  lose its broker link with every connection it held. The id no longer reaches a refusal's listener
+  raw. Every adapter refuses a topic that is not of tokens (spec 15.17, 15.24).
+- Over AMQP 1.0, a deployment grants write on every token's inbox by one pattern, never a list,
+  since a refused write ends the server's sending session with each publication it held. `beadc
+  init`'s RabbitMQ script and the fixture write it (spec 15.38).
+- Past `maximumConnections` or `maximumConnectionsPerAddress`, an OPEN takes the place of the
+  oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
+  every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
+  §3.4).
 
 ## [0.17.0] - 2026-11-24
 

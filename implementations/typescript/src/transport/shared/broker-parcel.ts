@@ -166,6 +166,16 @@ export const isToken = (id: string): boolean => {
   return TOKEN.test(id);
 };
 
+/**
+ * Whether each segment of `topic` is a token: a topic that is not of tokens is its caller's misuse,
+ * which every adapter refuses as it is asked (spec 15.16, 15.24).
+ */
+export const isOfTokens = (topic: readonly string[]): boolean => {
+  return topic.every((segment) => {
+    return isToken(segment);
+  });
+};
+
 /** Whether `bytes` are all zero: a half or an incarnation that names none. */
 export const isZero = (bytes: Uint8Array): boolean => {
   return bytes.every((byte) => {
@@ -297,9 +307,9 @@ const bodyOf = (
         return "a body shorter than its kind's";
       }
 
-      // an OPEN's id that is no token, or its bound under 1,024, is its acceptor's to refuse, 400
-      // (spec 15.18); an ACCEPT's does not read
-      if (kind === ParcelKind.ACCEPT && !isToken(id)) {
+      // * an OPEN's id or an ACCEPT's that is no token does not read: an OPEN's receive bound under
+      // 1,024 is its acceptor's to refuse, 400, its id then a token (spec 15.17, 15.18)
+      if (!isToken(id)) {
         return 'an id that is no token';
       }
 
@@ -418,16 +428,20 @@ const prefixFaultOf = ({ kind, opener, acceptor, sequence }: IParcelPrefix): str
 };
 
 // a parcel of a layout to come, read as every layout keeps it: its prefix, an OPEN's id, a
-// REFUSE whole
+// REFUSE whole; an OPEN whose id is no token does not read, whatever its layout (spec 15.17)
 const readOfLayoutToCome = (prefix: IParcelPrefix, bytes: Uint8Array): ParcelRead => {
   const body = bytes.subarray(PARCEL_PREFIX_BYTES);
 
   if (prefix.kind === ParcelKind.OPEN) {
     const id = idOf(createBodyReader(body));
 
-    return id === undefined
-      ? { prefix, reason: 'an OPEN whose id runs past its bytes', refused: 'does-not-read' }
-      : { parcel: { ...prefix, id } };
+    if (id === undefined) {
+      return { prefix, reason: 'an OPEN whose id runs past its bytes', refused: 'does-not-read' };
+    }
+
+    return isToken(id)
+      ? { parcel: { ...prefix, id } }
+      : { prefix, reason: 'an id that is no token', refused: 'does-not-read' };
   }
 
   if (prefix.kind !== ParcelKind.REFUSE) {
