@@ -4,7 +4,7 @@
 //! as the other sides collect one nothing references.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 
@@ -19,8 +19,10 @@ use crate::managers::service::{
 use crate::payloads::RawCodec;
 use crate::router::core::RequestResolverProps;
 use crate::router::server::RouterServerOptions;
-use crate::router::types::RouterAnswer;
+use crate::router::types::{BoxFuture, RouterAnswer, RouterError, TransportMessage};
 use crate::testing::pair::echo;
+use crate::testing::patience;
+use crate::transport::RouterClientTransport;
 
 // a counter of the times a resolver ran
 fn counting() -> (
@@ -314,9 +316,11 @@ async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_ho
 
         clock.settle().await;
         connecting.await.expect("connected");
-        transport
-            .disconnect(&crate::transport::TransportClientDisconnectOptions::default())
-            .expect("closed");
+        drop(
+            transport
+                .disconnect(&crate::transport::TransportClientDisconnectOptions::default())
+                .expect("closed"),
+        );
         clock.settle().await;
     }
 
@@ -324,4 +328,101 @@ async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_ho
 
     assert!(let_go(&kept.0).await, "the server's owner ended");
     assert!(let_go(&kept.1).await, "the client's owner ended");
+}
+
+// what was sent as a call was made within a telling, and the dispose made after it
+type Made = (usize, BoxFuture<()>);
+
+// the payloads of the requests `scripted`'s transport heard, in order
+fn requests_heard(scripted: &super::Scripted) -> Vec<Bytes> {
+    scripted
+        .transport
+        .envelopes()
+        .into_iter()
+        .filter_map(|envelope| match envelope {
+            Envelope::Request { payload, .. } => Some(payload),
+            Envelope::Result { .. }
+            | Envelope::Failure { .. }
+            | Envelope::Notification { .. }
+            | Envelope::Chunk { .. }
+            | Envelope::Credit { .. }
+            | Envelope::Cancel { .. } => None,
+        })
+        .collect()
+}
+
+// spec 9.1: its future settles once its job ran, behind a call made before it, outside a telling
+// and within one, where both wait for a later turn
+#[tokio::test]
+async fn an_awaited_dispose_settles_once_a_call_made_before_it_went() {
+    let request = || super::request_of((None, super::TIMEOUT));
+
+    // outside a telling
+    let scripted = super::Scripted::new();
+
+    scripted.settle().await;
+
+    let before = scripted
+        .router
+        .request(Bytes::from_static(b"outside"), request())
+        .expect("a call made before");
+
+    patience(super::PATIENCE, scripted.router.dispose())
+        .await
+        .expect("disposed in time");
+    assert_eq!(
+        requests_heard(&scripted),
+        [Bytes::from_static(b"outside")],
+        "heard by the time the dispose settled"
+    );
+    drop(before);
+
+    // within a telling: its router's error listener, told of bytes that are no envelope
+    let scripted = super::Scripted::new();
+    // what was sent as the call was made, and the dispose made after it
+    let made: Arc<Mutex<Vec<Made>>> = Arc::default();
+    let making = Arc::clone(&made);
+    let router = scripted.router.clone();
+    let transport = Arc::clone(&scripted.transport);
+
+    scripted.settle().await;
+    scripted
+        .router
+        .on_error(Arc::new(move |_error: &RouterError| {
+            let mut made = making.lock().expect("its lock");
+
+            if made.is_empty() {
+                drop(router.request(Bytes::from_static(b"within"), request()));
+                made.push((transport.sent().len(), router.dispose()));
+            }
+        }));
+    scripted.transport.deliver_message(&TransportMessage {
+        data: Bytes::from_static(&[0xff, 0xff, 0xff]),
+        ..TransportMessage::default()
+    });
+
+    // * told in a later turn of its router's: waited for until it was
+    let (sent_within, disposing) = patience(super::PATIENCE, async {
+        loop {
+            let popped = made.lock().expect("its lock").pop();
+
+            if let Some(made) = popped {
+                break made;
+            }
+
+            crate::testing::yield_now().await;
+        }
+    })
+    .await
+    .expect("made within the telling, in time");
+
+    assert_eq!(sent_within, 0, "nothing sent within the telling");
+    patience(super::PATIENCE, disposing)
+        .await
+        .expect("disposed in time");
+    assert_eq!(
+        requests_heard(&scripted),
+        [Bytes::from_static(b"within")],
+        "heard by the time the dispose settled"
+    );
 }

@@ -35,18 +35,33 @@ const drop = (client: ITransportClient<object, never>): void => {
   (client as ITransportClientInternal<object, never>)[dispose]();
 };
 
+/** How `settling` settled: `'resolved'`, or what it rejected with. */
+const outcomeOf = (settling: Promise<unknown>): Promise<unknown> => {
+  return settling.then(
+    () => {
+      return 'resolved';
+    },
+    (reason: unknown) => {
+      return reason;
+    }
+  );
+};
+
 /**
  * A transport with no socket: it records its calls, fails `failures` times, and opens otherwise;
- * `assertConnect` and `lifetime`, when given, are its own.
+ * `assertConnect` and `lifetime`, when given, are its own. With `holdsClose`, its disconnect is a
+ * clean close that waits on its server until `releaseClose`, then tells its `close`.
  */
 const createStubClient = (options?: {
   assertConnect?: (options: ITransportClientAddressOptions) => void;
   clock?: TestClock;
   failures?: number;
   hang?: boolean;
+  holdsClose?: boolean;
   lifetime?: AbortSignal;
 }) => {
   const calls: string[] = [];
+  const releases: (() => void)[] = [];
   let failuresLeft = options?.failures ?? 0;
   let failureCount = 0;
   let defineOptions: ITransportClientDefineOptions | undefined;
@@ -82,6 +97,17 @@ const createStubClient = (options?: {
       },
       disconnect: () => {
         calls.push('disconnect');
+
+        if (options?.holdsClose === true) {
+          return new Promise<void>((resolve) => {
+            releases.push(() => {
+              setReadyStateClosed(client);
+              given.tell('close', [true, false]);
+              resolve();
+            });
+          });
+        }
+
         setReadyStateClosed(client);
         return Promise.resolve();
       },
@@ -97,7 +123,16 @@ const createStubClient = (options?: {
     };
   });
 
-  return { calls, client, defineOptions: defineOptions as ITransportClientDefineOptions };
+  return {
+    calls,
+    client,
+    defineOptions: defineOptions as ITransportClientDefineOptions,
+    releaseClose: () => {
+      for (const release of releases.splice(0)) {
+        release();
+      }
+    },
+  };
 };
 
 const target = { host: 'h', port: 1 };
@@ -253,7 +288,7 @@ test.describe('createTransportClient', () => {
     expect(calls).toEqual(['connect:1']);
   });
 
-  test('"await using" disconnects an open client, and drops one never opened', async () => {
+  test('a dispose disconnects an open client, and drops one never opened', async () => {
     const opened = createStubClient();
     {
       await using client = opened.client;
@@ -293,6 +328,120 @@ test.describe('createTransportClient', () => {
 
     expect(client.isClosed()).toBe(true);
     expect(calls).toEqual(['connect:1', 'dispose']);
+  });
+
+  // spec 15.15
+  test('refuses a connect or a reconnect once disposed, its state kept, no reconnect told', async () => {
+    const clock = createTestClock();
+    const refusal = new ProgrammerError('the transport client is disposed');
+    const timed = { ...target, timeout: 100 };
+    let reconnects = 0;
+
+    {
+      const { calls, client } = createStubClient({ clock });
+
+      client.on('reconnect', () => {
+        reconnects += 1;
+      });
+      await client.connect(timed);
+      await client[Symbol.asyncDispose]();
+
+      // * refused ahead of what else it would refuse: a timeout out of bounds, a client closed
+      await expect(client.connect({ ...timed, timeout: 0.5 })).rejects.toThrow(refusal);
+      await expect(client.connect(timed)).rejects.toThrow(refusal);
+      await expect(client.reconnect({ delay: 0, tap: noop })).rejects.toThrow(refusal);
+
+      // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+      await clock.tickAsync(100 + 1_000 + 1);
+
+      expect([calls, reconnects, client.isClosed()]).toEqual([
+        ['connect:1', 'disconnect', 'dispose'],
+        0,
+        true,
+      ]);
+    }
+
+    // never connected: refused as disposed, not as never connected, uninitialized still
+    {
+      const { calls, client } = createStubClient({ clock });
+
+      await client[Symbol.asyncDispose]();
+
+      await expect(client.reconnect({ delay: 0 })).rejects.toThrow(refusal);
+      await expect(client.connect(timed)).rejects.toThrow(refusal);
+      expect([calls, client.isUninitialized()]).toEqual([['dispose'], true]);
+    }
+  });
+
+  // spec 15.15
+  test('a dispose cancels a reconnection under way, which reopens no connection', async () => {
+    const clock = createTestClock();
+    // its first attempt refused; the server takes connections again after it
+    const { calls, client } = createStubClient({ clock, failures: 2 });
+    const disposals: Promise<unknown>[] = [];
+
+    await expect(client.connect({ ...target, timeout: 100 })).rejects.toBeInstanceOf(ConnectError);
+
+    // * the dispose between two attempts, once the wait has begun
+    const reconnecting = outcomeOf(
+      client.reconnect({
+        delay: 50,
+        maximumAttempts: 3,
+        tap: () => {
+          queueMicrotask(() => {
+            disposals.push(outcomeOf(client[Symbol.asyncDispose]()));
+          });
+        },
+      })
+    );
+
+    // past the attempts left, each its delay and its connect's timeout, and 1 s
+    await clock.tickAsync(1_500);
+
+    const outcome = await reconnecting;
+
+    expect(outcome).toMatchObject(RECONNECTION_CANCELLED);
+    expect((outcome as Error).cause).toEqual(
+      new errors.DisconnectError('the transport client was disposed')
+    );
+    expect(await Promise.all(disposals)).toEqual(['resolved']);
+    expect([calls, client.isClosed()]).toEqual([['connect:1', 'connect:1', 'dispose'], true]);
+  });
+
+  // spec 15.15
+  test('a later dispose settles with the first, telling no second close', async () => {
+    const clock = createTestClock();
+    const { calls, client, releaseClose } = createStubClient({ clock, holdsClose: true });
+    const closes: unknown[][] = [];
+
+    client.on('close', (...params) => {
+      closes.push(params);
+    });
+    await client.connect(target);
+
+    // * the second made while the first's clean close waits on its server
+    const first = outcomeOf(client[Symbol.asyncDispose]());
+
+    await Promise.resolve();
+
+    const second = outcomeOf(client[Symbol.asyncDispose]());
+
+    expect(calls).toEqual(['connect:1', 'disconnect']);
+    releaseClose();
+    expect(await Promise.all([first, second])).toEqual(['resolved', 'resolved']);
+
+    // past 1 s on the test's clock
+    await clock.tickAsync(1_001);
+
+    expect(closes).toEqual([[true, false]]);
+
+    // a third, after both, settles with them
+    expect(await outcomeOf(client[Symbol.asyncDispose]())).toBe('resolved');
+    expect([calls, closes, client.isClosed()]).toEqual([
+      ['connect:1', 'disconnect', 'dispose'],
+      [[true, false]],
+      true,
+    ]);
   });
 });
 

@@ -384,11 +384,20 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// max-message-size, its credit its own: its inbox's
     /// <see cref="AmqpBrokerAdapterOptions.LinkCredit"/>, a name's 1, and none to a name's receiver
     /// that an unsubscription met as it attached. A departure is an <see cref="ArgumentException"/>,
-    /// the adapter offering no will; a link down, an <see cref="InvalidOperationException"/>.
+    /// the adapter offering no will; a link down, an <see cref="InvalidOperationException"/>; a topic
+    /// that is not of tokens, an <see cref="ArgumentException"/> naming no topic, nothing attached
+    /// (spec 15.24).
     /// </summary>
     public async Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
         ArgumentNullException.ThrowIfNull(topic);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and attaching nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(topic))
+        {
+            throw new ArgumentException(BrokerParcels.SubscriptionNotOfTokens);
+        }
 
         if (topic is [_, "d", ..])
         {
@@ -772,15 +781,22 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// <c>accepted</c>, <see cref="BrokerPublished.NoSubscriber"/> on <c>released</c>, an
     /// <see cref="IOException"/> on <c>rejected</c>, any other outcome, its session's end or its
     /// stop, one asked as its session ends going on the next; settled at most once, taken as it
-    /// goes; its life, in whole milliseconds rounded up, its header's ttl where one is asked. One
-    /// past its sender ATTACH's max-message-size is an <see cref="ArgumentException"/>, nothing
-    /// sent; a link down, an <see cref="InvalidOperationException"/>. Given up while it waits for
+    /// goes; its life, in whole milliseconds rounded up, its header's ttl where one is asked. One to
+    /// a topic that is not of tokens is an <see cref="ArgumentException"/> naming no topic, and one
+    /// past its sender ATTACH's max-message-size is one too, nothing sent either way; a link down, an <see cref="InvalidOperationException"/>. Given up while it waits for
     /// credit, it leaves unsent; given up once sent, its outcome is not read; either way its link is
     /// kept.
     /// </summary>
     public async Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         ArgumentNullException.ThrowIfNull(publication);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(publication.Topic))
+        {
+            throw new ArgumentException(BrokerParcels.PublicationNotOfTokens);
+        }
 
         var link = LinkOpen();
 
@@ -819,7 +835,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // every publication on it with it
             if (bytes > sending.Bound)
             {
-                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a message of {FailureException.ByteCountOf(bytes)} to {address}, past its sender's max-message-size, {FailureException.ByteCountOf(sending.Bound)}"), nameof(publication));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a message of {FailureException.ByteCountOf(bytes)}, past its sender's max-message-size, {FailureException.ByteCountOf(sending.Bound)}"));
             }
 
             message = AmqpMessages.MessageOf((address, publication.Payload), ttl);
@@ -829,7 +845,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             {
                 sender.Send(message, null, (ended, _, outcome, _) =>
                 {
-                    Read((link, (global::Amqp.Link)ended, address), (outcome, published));
+                    Read((link, (global::Amqp.Link)ended, isInbox), (outcome, published));
                 }, null);
 
                 break;
@@ -844,7 +860,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
             catch (AmqpException reason)
             {
-                throw new IOException($"its broker ended the session of the publications of {Id}: {AmqpEndpoints.ReasonOf(reason.Error)}", reason);
+                throw new IOException($"{SessionEndOf(isInbox)}: {AmqpEndpoints.ReasonOf(reason.Error)}", reason);
             }
 
             sending = await Asked((link, token), SendingOf((link, isInbox)));
@@ -1124,11 +1140,18 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         return maximum is 0 or > AmqpMessages.LargestBound ? AmqpMessages.LargestBound : (long)maximum;
     }
 
-    // a publication's outcome (spec 15.35): accepted taken, released no subscriber, every other
-    // refused; one its library gave as its link ended, the end's refusal
-    private static void Read((Incarnation Link, global::Amqp.Link Sender, string Address) sent, (Outcome? Outcome, TaskCompletionSource<BrokerPublished> Published) read)
+    // * what refuses each publication a sending session held as its broker ends it, naming the
+    // session by what it sends to, never a topic (spec 15.1, 15.33)
+    private string SessionEndOf(bool isInbox)
     {
-        var (link, sender, address) = sent;
+        return $"the broker of {Id} ended the session that sends to {(isInbox ? "inboxes" : "names")}";
+    }
+
+    // a publication's outcome (spec 15.35): accepted taken, released no subscriber, every other
+    // refused, naming no topic; one its library gave as its link ended, the end's refusal
+    private void Read((Incarnation Link, global::Amqp.Link Sender, bool IsInbox) sent, (Outcome? Outcome, TaskCompletionSource<BrokerPublished> Published) read)
+    {
+        var (link, sender, isInbox) = sent;
         var (outcome, published) = read;
 
         // ! none read once its stop's drain ended: its library releases what its sessions held as they
@@ -1143,7 +1166,18 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         if (sender.IsClosed)
         {
-            published.TrySetException(new IOException($"the session of the publication to {address} ended: {AmqpEndpoints.ReasonOf((outcome as Rejected)?.Error ?? sender.Error)}"));
+            // ! its connection lost under it: its library fails what its sessions held before it
+            // tells the connection's end, so the loss is told here first, its participant hearing its
+            // link down before what failed of it, which fails with the loss (spec 15.21)
+            if (link.Connection is { IsClosed: true } connection && !link.IsStopping)
+            {
+                End((link, new BrokerDown()), new IOException($"the link of {Id} was lost: {AmqpEndpoints.ReasonOf(connection.Error ?? sender.Error)}"));
+                published.TrySetException(new IOException(link.Ended?.Message));
+
+                return;
+            }
+
+            published.TrySetException(new IOException($"{SessionEndOf(isInbox)}: {AmqpEndpoints.ReasonOf((outcome as Rejected)?.Error ?? sender.Error)}"));
 
             return;
         }
@@ -1159,11 +1193,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
                 break;
             case Rejected rejected:
-                published.TrySetException(new IOException($"its broker refused the publication to {address}: rejected, {AmqpEndpoints.ReasonOf(rejected.Error)}"));
+                published.TrySetException(new IOException($"the broker of {Id} refused a publication, rejected: {AmqpEndpoints.ReasonOf(rejected.Error)}"));
+
+                break;
+            case Modified:
+                published.TrySetException(new IOException($"the broker of {Id} refused a publication, modified"));
 
                 break;
             default:
-                published.TrySetException(new IOException($"its broker refused the publication to {address}: {outcome?.Descriptor.Name ?? "no outcome"}"));
+                published.TrySetException(new IOException($"the broker of {Id} refused a publication, {outcome?.Descriptor.Name ?? "no outcome"}"));
 
                 break;
         }

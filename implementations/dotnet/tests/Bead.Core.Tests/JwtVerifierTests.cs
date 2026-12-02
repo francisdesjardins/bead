@@ -13,6 +13,19 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class JwtVerifierTests
 {
+    [Fact]
+    public void Prints_a_verification_key_s_issuer_and_algorithm_without_its_key_material()
+    {
+        var key = new JwtKey
+        {
+            Issuer = "https://issuer.example",
+            Algorithm = JwtAlgorithm.Hs256,
+            Jwk = JsonSerializer.SerializeToElement(new { kty = "oct", k = "private-key-material", kid = "private-key-id" }),
+        };
+
+        Assert.Equal("JwtKey { Issuer = https://issuer.example, Algorithm = Hs256 }", key.ToString());
+    }
+
     // constants
 
     // a vector that holds, whose HS256 key signs the tokens these tests write

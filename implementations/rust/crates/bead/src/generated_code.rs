@@ -1,8 +1,8 @@
 //! The contract between generated code and this runtime (decision 0018), a counter from 1: a
 //! generated file names the highest it needs, as a constant of its own, so a runtime too old for it
 //! fails its build, E0425 where the other sides fail with TS2724 and CS0117. The counter is one
-//! number a contract on every side, moved together: the Rust runtime meets the contracts 7, 8 and
-//! 9, and 5 where its gateway is built, and holds those alone, since no Rust code ever named an
+//! number a contract on every side, moved together: the Rust runtime meets the contracts 7, 8, 9
+//! and 10, and 5 where its gateway is built, and holds those alone, since no Rust code ever named an
 //! older one (decisions 0051 and 0052). It moves only when generated code needs something the
 //! runtime did not have. Before 1.0.0, an older constant goes once the code that names it no longer
 //! conforms through this runtime; from 1.0.0 it stays for the whole major. It names no release.
@@ -38,3 +38,9 @@ pub const GENERATED_CODE_SUPPORTS_VERSION_8: bool = true;
 /// The factories and option types the wiring of a service's transports, server and clients names,
 /// by the keys `beadc.yaml` gives them.
 pub const GENERATED_CODE_SUPPORTS_VERSION_9: bool = true;
+
+/// The runtime carries a client that disposes its transport, beside the contract 9.
+///
+/// A [`Client`](crate::Client)'s dispose disposes its transport once its router's own dispose ran,
+/// and gives what that dispose failed with, which a generated `bead_wiring.rs`'s stop gathers.
+pub const GENERATED_CODE_SUPPORTS_VERSION_10: bool = true;

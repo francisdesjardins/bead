@@ -338,8 +338,13 @@ participant holds in parts across its connections, `heldBytesBudget`, 268,435,45
 envelope's parts held to a body's rate, `minimumBodyBytesPerSecond` past `bodyGracePeriod` since
 its first part, on the clock given, at both ends, so an envelope begun and never finished frees what
 it held. `maximumConnections` and `maximumConnectionsPerAddress` count a broker server's connections,
-its half-open ones among them, by a participant's id, and `maximumUnsentBytes` bounds what waits for
-a broker at both ends of a connection. Each loss is reported, naming the bound and its value, as
+its half-open ones among them, by a participant's id; past either, an OPEN takes the place of the
+oldest half-open connection it counts, which is forgotten with a RESET of its pair, and is refused
+503 `busy` where none is half-open
+([RFC 4987 §3.4](https://www.rfc-editor.org/rfc/rfc4987#section-3.4);
+[0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md)). A
+group lets its names go for its open connections alone. `maximumUnsentBytes` bounds what waits for a
+broker at both ends of a connection. Each loss is reported, naming the bound and its value, as
 below.
 
 **A side fails a connection with 1009 past its `maximumMessageBytes`** (spec 15.3,
@@ -360,9 +365,11 @@ server's, as spec 15.1 lists it: a protocol error on it; a message it fails with
 an envelope past its `maximumBodyBytes`, an answer's or a batch's, and a connection a server drops
 behind a bound, each naming the bound in the spec's spelling and its value, the same words on every
 side; a batch that does not read, saying what of it does not; a Web Worker client's worker that
-errs, named by its message and where its script threw it; and a broker connection lost to a gap, a
-bound or a parcel that does not read, naming it, and a message a broker's participant takes that is
-no parcel, which it drops and which ends no connection (spec 15.17, 15.19, 15.20). It tells a
+errs, named by its message and where its script threw it; a broker connection lost to a gap, a
+bound, a parcel that does not read or a parcel its adapter or its broker refused, naming it; a
+message a broker's participant takes that is no parcel, and an OPEN to a server's name that does not
+read, which it drops and which end no connection; and a parcel of no connection its broker refused,
+naming the refusal (spec 15.17, 15.19, 15.20, 15.21). It tells a
 connection's own once, as the connection ends, its close or its drop begun, and before its close,
 which is then unclean; its close is told in a `finally`, so a listener's throw keeps nothing open.
 It never tells a peer that drops without its closing handshake, its TCP connection ended or reset,

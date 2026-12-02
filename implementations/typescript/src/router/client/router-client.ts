@@ -440,6 +440,8 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
+  // what its dispose gives, kept for a second
+  let disposed: Promise<void> | undefined;
 
   // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
   if (credentials.takesJwt) {
@@ -689,6 +691,36 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       );
   };
 
+  // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
+  // what it holds let go then, or — disposed within a telling — in a later turn, behind what that
+  // turn sends and what was made before it
+  const dispose = (): Promise<void> => {
+    // settled once what it holds was let go; a second gives the first's
+    if (disposed !== undefined) {
+      return disposed;
+    }
+
+    const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+    disposed = promise;
+    isDisposeMarked = true;
+    transport.off(MESSAGE_EVENT, onMessage);
+    transport.off(CLOSE_EVENT, onClose);
+    transport.off(RECONNECT_EVENT, onReconnect);
+    telling.defer(() => {
+      try {
+        sessionToken = undefined;
+        core[Symbol.dispose]();
+        dropNotifications();
+        resolve();
+      } catch (reason) {
+        reject(toError(reason));
+      }
+    });
+
+    return promise;
+  };
+
   const router: IRouterClient<Transport> = {
     ...createEventMethods(emitter, () => {
       return router;
@@ -827,18 +859,10 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       });
     },
     [Symbol.dispose]: () => {
-      // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
-      // what it holds let go then, or — disposed within a telling — in a later turn, behind what
-      // that turn sends and what was made before it
-      isDisposeMarked = true;
-      transport.off(MESSAGE_EVENT, onMessage);
-      transport.off(CLOSE_EVENT, onClose);
-      transport.off(RECONNECT_EVENT, onReconnect);
-      telling.defer(() => {
-        sessionToken = undefined;
-        core[Symbol.dispose]();
-        dropNotifications();
-      });
+      void dispose();
+    },
+    [Symbol.asyncDispose]: () => {
+      return dispose();
     },
   };
 

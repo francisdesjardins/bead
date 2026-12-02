@@ -31,7 +31,7 @@ import {
   VALIDATE_FEATURE,
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf } from '../../model/selection.ts';
+import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { csharpPathOf, protocPin } from '../../protoc.ts';
 import { csharpNamespaceOf } from '../names.ts';
 import {
@@ -101,6 +101,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
   name: 'csharp',
   features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
+  wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt', 'amqp']),
   generate: (input: ITargetInput, options: ICSharpOptions): readonly IGeneratedFile[] => {
     // * what the output holds: every procedure, both classes whole, where no cut is given
     const cut = input.cut ?? cutOf(input.blueprint, {});

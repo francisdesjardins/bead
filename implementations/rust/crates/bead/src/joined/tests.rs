@@ -495,9 +495,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the broker's, its handle drawn at its third leg
@@ -523,9 +525,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    broker_client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        broker_client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the WebSocket-typed one's, its listen, its refusal and its error among them
@@ -1472,4 +1476,15 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         "a stop that fails",
         "what it failed with"
     );
+}
+
+#[tokio::test]
+async fn joined_transport_diagnostics_name_their_transport_parts() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("a memory transport");
+    let expected = format!("JoinedServerTransport {{ transports: [{memory:?}], .. }}");
+    let transport: Arc<dyn ServerTransport> = Arc::new(memory);
+    let joined = JoinedServerTransport::new(vec![transport]).expect("joined");
+    assert_eq!(format!("{joined:?}"), expected);
+    joined.stop().await.expect("stopped");
 }

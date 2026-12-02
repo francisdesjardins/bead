@@ -1,4 +1,4 @@
-# alone: typescript 271, csharp 49, rust 75
+# alone: typescript 270, csharp 49, rust 75
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -44,13 +44,15 @@ CallSession	ICallSession [record]	CallSession [record]	CallSession [record]	same
 CancelError	CancelError [record]	-	CallError::Cancelled [variant]	rendered: error (0007, 0044)
 CancelHeader	ICancelHeader [record]	CancelHeader [record]	CancelHeader [record]	same
 ChunkHeader	IChunkHeader [record]	ChunkHeader [record]	ChunkHeader [record]	same
-Client	IClient [record], createClient [function]	IClient [record]	Client [record]	same
+Client	IClient [record], createClient [function]	Client [record]	Client [record]	same
 ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+ClientContract	-	IClient [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientErrorListener	-	-	ClientErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientLayers	IClientLayers [record]	-	-	differs: A facade's layers built by the application
 ClientListener	-	-	ClientListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
-ClientOptions	IClientOptions [record]	-	ClientOptions [record]	same
+ClientOptions	IClientOptions [record]	ClientOptions [record]	ClientOptions [record]	same
+ClientTransportLike	IClientTransportLike [record]	IClientTransport [record]	ClientTransport [record]	rendered: like (0007)
 Clock	IClock [record]	-	Clock [record]	same
 CLOSE_TIMEOUT	CLOSE_TIMEOUT [constant]	-	CLOSE_TIMEOUT [constant]	same
 CLOSING_BYTES	-	Violations.ClosingBytes [constant]	CLOSING_BYTES [constant]	rendered: constant (0007)
@@ -111,6 +113,7 @@ GENERATED_CODE_SUPPORTS_VERSION_6	GENERATED_CODE_SUPPORTS_VERSION_6 [constant]	G
 GENERATED_CODE_SUPPORTS_VERSION_7	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	GeneratedCode.SupportsVersion7 [constant]	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_9	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	GeneratedCode.SupportsVersion9 [constant]	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_10	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	GeneratedCode.SupportsVersion10 [constant]	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same
@@ -391,7 +394,6 @@ CallId	CallId [scalar]	-	-	alone
 CapacityError	-	-	CapacityError [record]	alone
 checkProtoRecords	checkProtoRecords [function]	ProtoRecords.Check [function]	check_proto_records [function]	rendered: verb (0007, 0044)
 CLIENT_FAILURES	CLIENT_FAILURES [constant]	-	-	alone
-ClientTransportLike	IClientTransportLike [record]	-	-	alone
 CLOSE_EVENT	CLOSE_EVENT [constant]	-	-	alone
 CloseConnection	-	-	CloseConnection [function type]	alone
 CloseEventLike	ICloseEventLike [record]	-	-	alone

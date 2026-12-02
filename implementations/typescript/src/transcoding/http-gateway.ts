@@ -101,6 +101,7 @@ import type {
   IHTTPRequestLike,
   IHTTPResponseLike,
   IHTTPServerLike,
+  ITransportServerAddress,
 } from '../transport/server/types';
 import { MAXIMUM_UNSENT_BYTES } from '../transport/server/websocket-transport-server';
 import { createHTTPBinding } from './binding';
@@ -227,7 +228,7 @@ export interface IHTTPGateway extends AsyncDisposable {
    * address, `localhost` where both loopbacks took it, and its port. Refused once disposed, then
    * for its address, then while it listens or binds.
    */
-  start: (options?: IHTTPGatewayStartOptions) => Promise<{ address: string; port: number }>;
+  start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>;
   /**
    * Closes its listener, and ends every exchange under way, each connection closed; a start that
    * binds gives its address first, and nothing listens once it settles.

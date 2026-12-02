@@ -21,9 +21,10 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createConnection, createServer } from 'node:net';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
+import { freePortOf } from './free-port.mjs';
 import {
   INTEROP,
   READINESS_USER,
@@ -387,20 +388,6 @@ const startInDocker = (broker, { folder, password }) => {
 
 // ── Natively ──────────────────────────────────────────────────────────────────
 
-// a port free on the loopback, as the system gives one
-const freePort = () => {
-  return new Promise((settle, fail) => {
-    const server = createServer();
-    server.on('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => {
-        settle(port);
-      });
-    });
-  });
-};
-
 const executableIn = (native, name) => {
   const path = join(native, process.platform === 'win32' ? `${name}.exe` : name);
 
@@ -414,9 +401,10 @@ const executableIn = (native, name) => {
 };
 
 const startNatively = async (broker, { folder, password, native }) => {
+  const taken = new Set();
   const configuration = {
-    mqttPort: await freePort(),
-    webSocketPort: await freePort(),
+    mqttPort: await freePortOf(taken),
+    webSocketPort: await freePortOf(taken),
     bind: '127.0.0.1',
   };
   const forward = folder.replaceAll('\\', '/');

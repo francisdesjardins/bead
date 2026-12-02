@@ -13,8 +13,21 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
-import { pascalOfSnake, upperFirst } from '../targets/names.ts';
-import { clientVariablesOf, serverVariablesOf } from './environment.ts';
+import {
+  csharpClientMemberOf,
+  csharpIdentifierOf,
+  pascalOfSnake,
+  upperFirst,
+} from '../targets/names.ts';
+import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import { brokerKindsOf } from './broker.ts';
+import {
+  brokerVariablesOf,
+  clientVariablesOf,
+  gatewayVariablesOf,
+  nameVariableOf,
+  serverVariablesOf,
+} from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
 import { CSHARP_VERSIONS } from './versions.ts';
 
@@ -50,7 +63,7 @@ const NATIVE: Readonly<Record<string, string>> = Object.freeze({
 // helpers
 
 const lowerFirst = (name: string): string => {
-  return `${name.slice(0, 1).toLowerCase()}${name.slice(1)}`;
+  return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
 };
 
 // the namespace prefix of a service's types, from its own namespace
@@ -75,6 +88,20 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   });
   const server = project.server ?? [];
   const client = project.client ?? [];
+  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
+    return side.some((transport) => {
+      return transport.kind === kind;
+    });
+  };
+  const every = [...server, ...client];
+  // * each Bead package the choices need, Bead.Core through each
+  const packages = [
+    ...(holds(every, 'websocket') ? ['Bead.Transport.WebSockets'] : []),
+    ...(holds(every, 'http') ? ['Bead.Transport.Http'] : []),
+    ...(holds(every, 'mqtt') ? ['Bead.Transport.Mqtt'] : []),
+    ...(holds(every, 'amqp') ? ['Bead.Transport.Amqp'] : []),
+    ...(project.gateway ? ['Bead.Transcoding.Http'] : []),
+  ];
   const bindingOf = (binding: IBinding): string => {
     return binding.encoding === 'proto' && binding.message !== undefined
       ? project.csharpTypeOf(binding.message)
@@ -95,6 +122,13 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
         return `new ${bindingOf(binding)}()`;
       }
     }
+  };
+  // what the calls send a procedure: init's own contract's Echo the text `bead`, so its answer
+  // shows the text crossed both ways; every other its request's default
+  const requestOf = (procedure: IProcedureEntry): string => {
+    return project.own && procedure.procedureName === 'echo'
+      ? '"bead"'
+      : defaultOf(procedure.request);
   };
   const failureOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
     return procedure.failures.length === 0
@@ -182,8 +216,10 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '  </PropertyGroup>',
       '',
       '  <ItemGroup>',
-      "    <!-- Bead.Core through its transport's package, each at the release beadc init wrote it from -->",
-      `    <PackageReference Include="Bead.Transport.WebSockets" Version="${project.version}" />`,
+      "    <!-- Bead.Core through each transport's package, each at the release beadc init wrote it from -->",
+      ...packages.map((name) => {
+        return `    <PackageReference Include="${name}" Version="${project.version}" />`;
+      }),
       ...(project.proto
         ? [
             `    <PackageReference Include="Bead.Protobuf" Version="${project.version}" />`,
@@ -445,7 +481,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               return [
                 '        try',
                 '        {',
-                `            var answer = await ${key}.${rpc}(${defaultOf(procedure.request)})();`,
+                `            var answer = await ${key}.${rpc}(${requestOf(procedure)})();`,
                 '',
                 `            Say($"${procedure.procedureName}: {answer}");`,
                 '        }',
@@ -511,6 +547,11 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       ? 'BeadWiring'
       : `global::${first.namespace === '' ? '' : `${first.namespace}.`}BeadWiring`;
   const data = server.length > 0 ? '<object>' : '';
+  const sockets = server.filter((transport) => {
+    return !isBrokerKind(transport.kind);
+  });
+  const brokers = brokerKindsOf(project);
+  const listening = sockets.length > 0 || project.gateway;
 
   files.set(
     'Program.cs',
@@ -548,13 +589,24 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             `        Server = new ${wiring}ServerTransports`,
             '        {',
             ...server.flatMap((transport) => {
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `            ${upperFirst(transport.key)} = new ${wiring}BrokerName { Name = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" },`,
+                ];
+              }
+
               const { host, port } = serverVariablesOf(transport.key, transport.kind);
+              const http = transport.kind === 'http';
 
               return [
-                `            ${upperFirst(transport.key)} = new ${wiring}WebSocketServer`,
+                `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Server`,
                 '            {',
-                '                Transport = new Bead.Transport.WebSockets.WebSocketTransportServerOptions(),',
-                `                Start = new TransportServerStartOptions { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${host.fallback}", Port = PortOf("${port.name}", ${port.fallback}) },`,
+                http
+                  ? '                Transport = new Bead.Transport.Http.HttpTransportServerOptions(),'
+                  : '                Transport = new Bead.Transport.WebSockets.WebSocketTransportServerOptions(),',
+                `                Start = new TransportServerStartOptions { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
                 '            },',
               ];
             }),
@@ -566,15 +618,62 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             `        Client = new ${wiring}ClientTransports`,
             '        {',
             ...client.flatMap((transport) => {
+              if (isBrokerKind(transport.kind)) {
+                const named = nameVariableOf(transport.key, project.name);
+
+                return [
+                  `            ${upperFirst(transport.key)} = new ${wiring}BrokerClient { Connect = new BrokerTransportClientConnectOptions { Server = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" } },`,
+                ];
+              }
+
               const { host, port } = clientVariablesOf(transport.key, transport.kind);
+              const http = transport.kind === 'http';
 
               return [
-                `            ${upperFirst(transport.key)} = new ${wiring}WebSocketClient`,
+                `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Client`,
                 '            {',
-                `                Connect = new Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${host.fallback}", Port = PortOf("${port.name}", ${port.fallback}) },`,
+                `                Connect = new Bead.Transport.${http ? 'Http.HttpTransportClientConnectOptions' : 'WebSockets.WebSocketTransportClientConnectOptions'} { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
                 '            },',
               ];
             }),
+            '        },',
+          ]
+        : []),
+      ...(brokers.length > 0
+        ? [
+            `        Brokers = new ${wiring}Brokers`,
+            '        {',
+            ...brokers.flatMap((kind) => {
+              const variables = brokerVariablesOf(kind, project.name);
+              const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
+              const sideOf = (side: 'server' | 'client'): string[] => {
+                const { user, password } = variables[side];
+                const named = side === 'server' ? 'Server' : 'Client';
+
+                return [
+                  `                ${named} = new ${wiring}${type}${named}`,
+                  '                {',
+                  `                    Adapter = new Bead.Transport.${type}.${type}BrokerAdapterOptions { Uri = new Uri(Environment.GetEnvironmentVariable("${variables.broker.name}") ?? "${String(variables.broker.fallback)}"), Id = Environment.GetEnvironmentVariable("${user.name}") ?? "${String(user.fallback)}", Password = SecretOf("${password.name}") },`,
+                  '                },',
+                ];
+              };
+
+              return [
+                `            ${type} = new ${wiring}${type}`,
+                '            {',
+                ...(holds(server, kind) ? sideOf('server') : []),
+                ...(holds(client, kind) ? sideOf('client') : []),
+                '            },',
+              ];
+            }),
+            '        },',
+          ]
+        : []),
+      ...(project.gateway
+        ? [
+            `        Gateway = new ${wiring}Gateway`,
+            '        {',
+            `            Start = new Bead.Transcoding.Http.HttpGatewayStartOptions { Address = Environment.GetEnvironmentVariable("${gatewayVariablesOf().host.name}") ?? "${String(gatewayVariablesOf().host.fallback)}", Port = PortOf("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)}) },`,
             '        },',
           ]
         : []),
@@ -583,7 +682,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '',
       ...(server.length > 0
         ? [
-            "// * every report: the router's, and the transport's errors and refusals",
+            "// * every report: the router's, the transport's errors and refusals, and the gateway's",
             'wiring.Server.Router.Error += (reason, connectionHandle) =>',
             '{',
             '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {reason.Message}\\n");',
@@ -596,23 +695,21 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             '{',
             '    Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\\n");',
             '};',
+            ...(project.gateway
+              ? [
+                  'wiring.Gateway.Error += (reason) =>',
+                  '{',
+                  '    Console.Error.Write($"gateway: {reason.Message}\\n");',
+                  '};',
+                ]
+              : []),
             '',
-            'var addresses = await wiring.Start();',
-            '',
-            ...server.map((transport) => {
-              return `Console.Out.Write($"${transport.key} listens at {addresses.${upperFirst(transport.key)}.Address}:{addresses.${upperFirst(transport.key)}.Port}\\n");`;
-            }),
           ]
-        : ['await wiring.Start();']),
-      ...client.flatMap((transport) => {
-        return calling.map((service) => {
-          return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${service.name});`;
-        });
-      }),
+        : []),
       ...(server.length > 0
         ? [
-            '',
-            '// * served until SIGINT or SIGTERM, then stopped',
+            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+            '// among them',
             'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
             '',
             'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
@@ -626,10 +723,30 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             '    stopping.TrySetResult();',
             '});',
             '',
-            'await stopping.Task;',
           ]
         : []),
-      'await wiring.Stop();',
+      ...(listening
+        ? [
+            'var addresses = await wiring.Start();',
+            '',
+            ...sockets.map((transport) => {
+              return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
+            }),
+            ...(project.gateway
+              ? [
+                  'Console.Out.Write($"gateway listens at {addresses.Gateway.Address}:{addresses.Gateway.Port}\\n");',
+                ]
+              : []),
+          ]
+        : ['await wiring.Start();']),
+      ...client.flatMap((transport) => {
+        return calling.map((service) => {
+          return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
+        });
+      }),
+      ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),
+      '',
+      '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
       '',
       'static int PortOf(string name, int fallback)',
       '{',
@@ -647,6 +764,23 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '',
       '    return port;',
       '}',
+      ...(brokers.length > 0
+        ? [
+            '',
+            '// a password has no default: main refuses to start without it, naming the variable',
+            'static string SecretOf(string name)',
+            '{',
+            '    var given = Environment.GetEnvironmentVariable(name);',
+            '',
+            '    if (string.IsNullOrEmpty(given))',
+            '    {',
+            '        throw new ArgumentException($"{name} is not set: the broker\'s password, which .env holds");',
+            '    }',
+            '',
+            '    return given;',
+            '}',
+          ]
+        : []),
       '',
     ].join('\n')
   );

@@ -17,18 +17,53 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each GitHub Release carries the TypeScript tarball and the eight C# packages, with SHA-256
   sums and build-provenance attestations. Rust libraries are consumed by Git tag.
 - `beadc init` writes a contract, or one service that compiles, starts and answers: its language,
-  its server, its client or both over WebSocket, its resolvers in one file or a file each, each
-  failing until it is written, and its contract its own or a folder under it at a version
-  `beadc.yaml` names. `beadc generate` writes the wiring the choices give, `createWiring`, and
-  each service's record of resolvers, whose every member the compiler requires.
+  its server, its client or both over WebSocket, HTTP, MQTT 5 or AMQP 1.0, a gateway beside its
+  server, its resolvers in one file or a file each, each failing until it is written, and its
+  contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
+  calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
+  the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
+  member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
+- In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
+  and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
+  shapes a broker's server transport and the gateway, and the wiring sets its own members again
+  over what it gives.
+- A service over MQTT 5 or AMQP 1.0 gets a `compose.yaml` that starts its broker on the loopback,
+  Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
+  the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
+  their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+- A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
+  its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
+  file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
+  each, `main` and the manifest among them.
+- The C# side's `Client<TTransport>`, a client over any transport, with `ClientOptions`.
 - CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
   empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
   each under its language's gates, then runs each client against each server, on Linux, on Windows
-  and on Node 24.9. The rows are a 2-way covering set, which `tools/check-init.mjs --rows` holds.
-  beadc's image job inits a project through each wrapper, with no network.
+  and on Node 24.9: on init's own contract, the client sends `Echo` the text `bead`, and checks it
+  comes back. A broker row runs against one broker a kind, the server row's where it holds that
+  kind, each other process a user of its own. The rows are a 2-way covering set, which
+  `tools/check-init.mjs --rows` holds. beadc's image job inits a project through each wrapper, with
+  no network.
+- `node tools/ci-scope.mjs --run --quiet` holds what each command prints: a line for one that
+  passes, with its time, and the last 150 lines of one that fails.
 
 ### Changed
 
+- A broker's server transport refuses a name its names give twice, as it refuses a name another
+  server transport of its participant serves (spec 15.16).
+- A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
+  AMQP 1.0, a sending session its broker ends reads alike on every side:
+  `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+- An adapter's refusal of a publication names no topic, and reads alike on every side: an MQTT 5
+  PUBACK's, `the broker of {id} refused a publication, PUBACK 0x87`, where the C# side named the
+  topic in words of its own; a PUBLISH or a message past its bound; an AMQP 1.0 `modified` outcome.
+  An adapter tells its link's loss before it fails what that link held, so a loss is never reported
+  as a refusal.
+- The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
+  once all were asked; its addresses nest under `server`, beside `gateway`.
+- On the TypeScript side, a gateway's `start` is typed `ITransportServerAddress`, the shape it
+  gives, as the other sides give a `TransportServerAddress`.
 - `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It
   no longer writes an output for every language.
 - `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
@@ -133,9 +168,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway let an idle pooled socket go after 4 s, as the other sides do, under every server's
   bound at its default; a `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells,
   as Kestrel and hyper send none.
+- A client transport's dispose is final on every side. It cancels a reconnection under way, and a
+  connect or a reconnect after it is refused, `the transport client is disposed`. A later dispose
+  settles with the first (spec 15.15). A client's later dispose settles with its first too, and
+  gives its outcome.
+- A client's router has an awaited dispose: TypeScript's `[Symbol.asyncDispose]`, which a router a
+  client's layers build must have, and C#'s `RouterClient.DisposeAsync`.
+- The Rust side has `ClientTransport`, and `Client` owns its transport's lifetime: `disconnect`,
+  `reconnect`, and a `dispose` that closes its transport after its router and gives its failure as
+  a `RouterError`.
+  - Each transport client's `dispose` is its clean close, then the drop; `close` goes. Its
+    `disconnect`, `reconnect` and `dispose` are reached through `RouterClientTransport` and
+    `ClientTransport`.
+  - `RouterClientTransport::disconnect` takes the disconnect's options and gives its end.
+  - The Rust wiring's `stop` gives a client's failure, under the generated-code contract 10.
+- Each runtime holds the generated-code contract 10, `GENERATED_CODE_SUPPORTS_VERSION_10` and
+  `GeneratedCode.SupportsVersion10`: a client's dispose disposes its transport once its router's own
+  dispose ran. The Rust wiring names it; the TypeScript and C# wirings keep naming 9.
+- A broker client's connect whose OPEN its broker refuses fails with a connect error,
+  `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
+  threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
+  connect error in the adapter's words.
 
 ### Fixed
 
+- beadc's wiring and init templates escape each language's reserved identifiers and keep service
+  bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
+
+- `beadc` refuses a `blueprint` or `openapi.out` destination that overwrites a source or a project's
+  own file, or whose name does not end in `.json`, before writing.
+- `beadc generate` checks real output paths before writing, refusing a junction or symbolic link
+  that leads outside its project, including below an output folder.
+- A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
+  check that reports missing options after a second init.
+- Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and
+  Compose in effect; a setting is uncommented with its value filled in.
+- `beadc init` writes `.env` with owner-only permissions, including when a second init adds a
+  broker password.
+- `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
+  equivalent forms on a second init.
+
+- The MQTT and AMQP broker tools remove their containers' anonymous Docker volumes at stop and
+  when a published port cannot be read.
 - A C# HTTP server sends a request's head once it waited 40 ms unanswered, even when the answer
   comes before the exchange's flow runs again. That answer used to go whole, with its length.
 - A C# joined transport keeps the first transport's clock as read and validated at construction,
@@ -164,6 +238,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   later than the acknowledgements read after it, so a group member that stopped could see its name
   let go before an OPEN that came first. It then refused that OPEN 503 once its link was stopping,
   the REFUSE never went, and the client waited out its connect.
+- `beadc init`'s broker start scripts refuse a token past 64 characters, as spec 15.16 bounds one.
 - The C# AMQP 1.0 adapter holds a name while it attaches the name's receiver again, after its
   broker ended it. A subscription meanwhile is held at once, with no second receiver. An
   unsubscription or a stop meanwhile lets the name go at once and ends that receiver's session,
@@ -179,6 +254,50 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript and C# sides, an AMQP 1.0 adapter gives a name's first receiver no credit when
   an unsubscription met it as it attached. Its broker could send it messages before its DETACH, and
   under at most once such a message was lost.
+- A call made just before a client's dispose, or within a telling of its router, goes before its
+  transport closes (spec 9.1). TypeScript's `createClient` and C#'s `Client<TTransport>`,
+  `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
+  `the transport client is closed, not open`, or rejected as answered after a dispose though it
+  never went.
+- A C# broker client's connect given up as its ACCEPT comes resets the connection that ACCEPT drew.
+  That connection was left open at both ends.
+- A broker client's connect whose connection ends as it opens fails naming what ended it, on every
+  side: its broker's refusal, or a loss of its own, in its words, as the cause; its link's loss or
+  takeover in the words a connect awaiting its answer gets; and
+  `the server closed the connection as it opened` stays for its server's CLOSE, RESET or departure.
+  Nothing of it is reported. Before, every such end failed in the server's words.
+- A broker client reports a refusal only for the connection its connect returned open last, held or
+  let go, on every side (spec 15.21). One of a connection whose connect did not open, or that a
+  later connection's opening replaced, is reported nowhere. The C# and Rust sides told a refusal
+  that came while a connect was under way, and dropped a refusal of a let-go connection while a
+  later connect was under way behind its ACCEPT. Every side told a refusal of a let-go connection
+  once a later connection had opened and been let go too.
+- A Rust broker client's connect is decided in its opening turn. A timeout or a cancel that comes
+  once the connection opened fails nothing. Before, it could fail a connect that had opened, tell a
+  close and report its RESET's refusal.
+- A broker client whose participant's stop began as its connect linked or opened fails that
+  connect, stopped as it connected, with no cause, on every side. The C# and Rust sides could open
+  the connection the stop then closed, and the C# side's failure carried a cancellation as its
+  cause.
+- A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
+  out. It awaited that word, then called the link's loss a refusal of its OPEN.
+- A broker participant traces a `report` only for what it or one of its transports tells on its
+  `error` (debugging 13.6). A refusal a client drops, and the end that fails a connect, traced one.
+
+### Security
+
+- An OPEN whose id is no token does not read, at every layout: its acceptor drops and reports it,
+  answering nothing, so no client of a name makes a server publish to a topic MQTT 5 forbids and
+  lose its broker link with every connection it held. The id no longer reaches a refusal's listener
+  raw. Every adapter refuses a topic that is not of tokens (spec 15.17, 15.24).
+- Over AMQP 1.0, a deployment grants write on every token's inbox by one pattern, never a list,
+  since a refused write ends the server's sending session with each publication it held. `beadc
+  init`'s RabbitMQ script and the fixture write it (spec 15.38).
+- Past `maximumConnections` or `maximumConnectionsPerAddress`, an OPEN takes the place of the
+  oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
+  every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
+  §3.4).
+
 ## [0.17.0] - 2026-11-24
 
 ### Added

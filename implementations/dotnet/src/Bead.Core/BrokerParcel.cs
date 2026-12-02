@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
@@ -195,6 +196,9 @@ internal static class BrokerParcels
         BrokerParcelCodes.Unanswered,
     ];
 
+    // base64url's alphabet, a token's characters (RFC 4648 §5)
+    private static readonly SearchValues<char> TokenCharacters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+
     // why a body does not read as its kind's, by its length
     private const string Shorter = "a body shorter than its kind's";
 
@@ -203,10 +207,31 @@ internal static class BrokerParcels
     /// <summary>Whether <paramref name="text"/> is a token: 1 to 64 characters of base64url's alphabet (RFC 4648 §5).</summary>
     public static bool IsToken(string? text)
     {
-        return text is { Length: > 0 and <= LongestToken } && text.All((character) =>
+        // ! allocates nothing: every publication's topic is judged by it (spec 15.24)
+        return text is { Length: > 0 and <= LongestToken } && !text.AsSpan().ContainsAnyExcept(TokenCharacters);
+    }
+
+    /// <summary>An adapter's refusal of a publication to a topic that is not of tokens, naming no topic (spec 15.24).</summary>
+    public const string PublicationNotOfTokens = "a publication to a topic that is not of tokens";
+
+    /// <summary>An adapter's refusal of a subscription to a topic that is not of tokens, naming no topic (spec 15.24).</summary>
+    public const string SubscriptionNotOfTokens = "a subscription to a topic that is not of tokens";
+
+    /// <summary>
+    /// Whether each segment of <paramref name="topic"/> is a token: a topic that is not of tokens is
+    /// its caller's misuse, which every adapter refuses as it is asked (spec 15.16, 15.24).
+    /// </summary>
+    public static bool IsOfTokens(IReadOnlyList<string> topic)
+    {
+        for (var at = 0; at < topic.Count; at += 1)
         {
-            return character is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_';
-        });
+            if (!IsToken(topic[at]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Whether <paramref name="layout"/> is one a parcel's first byte may be: 0xB1 to 0xBF.</summary>
@@ -434,7 +459,8 @@ internal static class BrokerParcels
     }
 
     // a layout to come, read as every layout keeps it: its prefix; an OPEN's id at the head of its
-    // body; a REFUSE whole
+    // body; a REFUSE whole; an OPEN whose id is no token does not read, whatever its layout (spec
+    // 15.17)
     private static BrokerParcelReading ReadToCome((BrokerParcel Prefix, ReadOnlyMemory<byte> Body, byte Kept) parcel)
     {
         var (prefix, body, kept) = parcel;
@@ -443,12 +469,16 @@ internal static class BrokerParcels
         {
             var span = body.Span;
 
-            if (span.Length >= 1 && span.Length >= 1 + span[0])
+            if (span.Length < 1 || span.Length < 1 + span[0])
             {
-                return new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0, Id = Encoding.Latin1.GetString(span.Slice(1, span[0])) }, null);
+                return Refused(prefix, "an OPEN whose id runs past its bytes");
             }
 
-            return Refused(prefix, "an OPEN whose id runs past its bytes");
+            var id = Encoding.Latin1.GetString(span.Slice(1, span[0]));
+
+            return IsToken(id)
+                ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0, Id = id }, null)
+                : Refused(prefix, "an id that is no token");
         }
 
         if (prefix.Kind != BrokerParcelKinds.Refuse)
@@ -480,9 +510,10 @@ internal static class BrokerParcels
                     var id = Encoding.Latin1.GetString(span.Slice(1, span[0]));
                     var bound = (long)BinaryPrimitives.ReadUInt32BigEndian(span[(1 + span[0] + 16)..]);
 
-                    // ! an OPEN's id that is no token, or its bound under 1,024, is its acceptor's to
-                    // refuse 400 (spec 15.18); an ACCEPT's does not read
-                    if (prefix.Kind == BrokerParcelKinds.Accept && !IsToken(id))
+                    // * an OPEN's id or an ACCEPT's that is no token does not read: an OPEN's receive
+                    // bound under 1,024 is its acceptor's to refuse, 400, its id then a token (spec
+                    // 15.17, 15.18)
+                    if (!IsToken(id))
                     {
                         return Refused(prefix, "an id that is no token");
                     }

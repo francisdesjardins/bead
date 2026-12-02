@@ -21,16 +21,17 @@ use crate::duration::hold;
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::ProcedureAddress;
 use crate::identity::procedures_taken_of;
-use crate::life::Life;
+use crate::life::{ClientLife, Life};
 use crate::ordered::Ordered;
 use crate::owner::{Owner, WeakOwner};
 use crate::platform::runtime_of;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_TIMEOUT, ClientListener, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
-    RouterClientTransport, Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
-    TransportClientReconnectOptions, TransportServerAddress, TransportServerClient, attempting,
-    first_of, hold_reconnection, is_field_value, refused_unless_open, tell_server,
+    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED,
+    ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, TransportServerAddress,
+    TransportServerClient, attempting, first_of, hold_reconnection, is_field_value,
+    refused_unless_open, tell_server,
 };
 
 #[cfg(test)]
@@ -706,6 +707,8 @@ struct ClientInner {
     runtime: Handle,
     state: Mutex<ClientState>,
     listeners: Listeners<dyn ClientListener>,
+    // its dispose, final (spec 15.15)
+    life: ClientLife,
 }
 
 // the client's end of a connection, as its server holds it
@@ -1005,10 +1008,19 @@ impl MemoryTransportClient {
             None => Arc::new(SystemClock::on(runtime.clone())),
         };
 
+        let life = {
+            let (runtime, clock) = (runtime.clone(), Arc::clone(&clock));
+
+            ClientLife::new(Box::new(move |future| {
+                crate::owner::spawn_counted((&runtime, &clock), future);
+            }))
+        };
+
         Ok(Self {
             inner: Arc::new(ClientInner {
                 clock,
                 runtime,
+                life,
                 state: Mutex::new(ClientState {
                     ready: ReadyState::Uninitialized,
                     current: None,
@@ -1041,6 +1053,10 @@ impl MemoryTransportClient {
         options: &MemoryTransportClientConnectOptions,
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
+
+        // * its dispose refuses first, before anything moves
+        inner.life.admit(locked(&inner.state).is_attempting)?;
+
         // held here, before anything moves or is kept for a reconnection
         let timeout = match options.timeout {
             Some(timeout) => hold("a connect's timeout", timeout)?,
@@ -1059,6 +1075,10 @@ impl MemoryTransportClient {
 
         let (attempt, reply) = {
             let mut state = locked(&inner.state);
+
+            // ! again under its lock: what a connect let through after its dispose opens, nothing
+            // would let go of
+            inner.life.admit(state.is_attempting)?;
 
             if !state.is_attempting
                 && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
@@ -1198,54 +1218,10 @@ impl MemoryTransportClient {
         Ok(reply)
     }
 
-    /// Closes its connection, its server told in a later turn.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError`] when it is not open.
-    #[expect(
-        clippy::same_name_method,
-        reason = "the router's disconnect, of its own accord, is this one with its default options, named as on the other sides"
-    )]
-    pub fn disconnect(
-        &self,
-        options: &TransportClientDisconnectOptions,
-    ) -> Result<(), TransportError> {
-        let inner = &self.inner;
-        let is_clean = options.is_clean.unwrap_or(true);
-        let is_quick = options.is_quick.unwrap_or(false);
-        let end = {
-            let mut state = locked(&inner.state);
-
-            if state.ready != ReadyState::Open || state.current.is_none() {
-                return Err(TransportError::ReadyState(ReadyStateError::new(
-                    state.ready,
-                    ReadyState::Open,
-                )));
-            }
-
-            state.ready = ReadyState::Closing;
-            state.held.clear();
-
-            let end = state.current.take().map(|(end, _)| end);
-
-            state.ready = ReadyState::Closed;
-
-            end
-        };
-
-        if let Some(end) = end {
-            end.close_later(is_clean);
-        }
-
-        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
-
-        Ok(())
-    }
-
-    /// Lets go of its connection at once, its server told as of a connection dropped, and of a
-    /// connect under way.
-    pub fn dispose(&self) {
+    /// The drop: lets go of its connection at once, its server told as of a connection dropped,
+    /// and of a connect under way, which fails as disposed. Not final: a reconnection drops the
+    /// connection it replaces by it.
+    pub(crate) fn drop_all(&self) {
         let inner = &self.inner;
 
         inner.give_up(TransportError::Connect(ConnectError::new(
@@ -1263,95 +1239,6 @@ impl MemoryTransportClient {
         if state.ready == ReadyState::Open {
             state.ready = ReadyState::Closed;
         }
-    }
-
-    /// Closes its connection cleanly when it is open, then lets go of everything.
-    pub fn close(&self) {
-        if self.ready_state() == ReadyState::Open {
-            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
-        }
-
-        self.dispose();
-    }
-
-    /// Reconnects to the server it connected to last, started as it is called.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError`] for a reconnection under way, a client never connected, one connecting
-    /// or closing, a fixed delay out of bounds (spec 1.4), or a signal cancelled already: each
-    /// refused before anything moves, in that order.
-    pub fn reconnect(
-        &self,
-        options: &TransportClientReconnectOptions,
-    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
-        let inner = &self.inner;
-        let target = {
-            let state = locked(&inner.state);
-
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-            drop(state);
-
-            target
-        };
-
-        if options
-            .signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-        }
-
-        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
-
-        if self.ready_state() == ReadyState::Open {
-            // dropped without a handshake, so no close reaches the listeners for a connection
-            // replaced
-            self.dispose();
-        }
-
-        locked(&inner.state).ready = ReadyState::Reconnecting;
-
-        let (reply, outcome) = oneshot::channel();
-        let client = self.clone();
-        let options = options.clone();
-
-        crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
-            let reconnected = client.reconnecting((target, options)).await;
-
-            if reconnected.is_err() {
-                locked(&client.inner.state).ready = ReadyState::Closed;
-            }
-
-            drop(reply.send(reconnected));
-        });
-
-        Ok(Box::pin(async move {
-            outcome
-                .await
-                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
-        }))
     }
 
     async fn reconnecting(
@@ -1449,12 +1336,41 @@ impl RouterClientTransport for MemoryTransportClient {
         self.inner.listeners.remove(listener);
     }
 
-    // not open, nothing
-    fn disconnect(&self) {
-        drop(Self::disconnect(
-            self,
-            &TransportClientDisconnectOptions::default(),
-        ));
+    // * its server told in a later turn: its future waits on nothing
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        let inner = &self.inner;
+        let is_clean = options.is_clean.unwrap_or(true);
+        let is_quick = options.is_quick.unwrap_or(false);
+        let end = {
+            let mut state = locked(&inner.state);
+
+            if state.ready != ReadyState::Open || state.current.is_none() {
+                return Err(TransportError::ReadyState(ReadyStateError::new(
+                    state.ready,
+                    ReadyState::Open,
+                )));
+            }
+
+            state.ready = ReadyState::Closing;
+            state.held.clear();
+
+            let end = state.current.take().map(|(end, _)| end);
+
+            state.ready = ReadyState::Closed;
+
+            end
+        };
+
+        if let Some(end) = end {
+            end.close_later(is_clean);
+        }
+
+        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
+
+        Ok(Box::pin(async {}))
     }
 
     // ! its state's lock alone, which it never holds as it tells a listener: what comes from now on
@@ -1502,5 +1418,110 @@ impl RouterClientTransport for MemoryTransportClient {
 
     fn ready_state(&self) -> ReadyState {
         locked(&self.inner.state).ready
+    }
+}
+
+impl ClientTransport for MemoryTransportClient {
+    // * refused before anything moves, in this order: its dispose, a reconnection under way, a
+    // client never connected, one connecting or closing, a fixed delay out of bounds (spec 1.4),
+    // and a signal cancelled already; its signal is joined with its dispose
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        let inner = &self.inner;
+        let target = {
+            let state = locked(&inner.state);
+
+            if inner.life.is_disposed() {
+                return Err(ClientLife::refused());
+            }
+
+            if state.ready == ReadyState::Reconnecting {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client is already reconnecting",
+                )));
+            }
+
+            let Some(target) = state.last_connect.clone() else {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client was never connected",
+                )));
+            };
+
+            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
+                return Err(TransportError::Refused(ProgrammerError::new(format!(
+                    "the transport client cannot reconnect while {}",
+                    state.ready.said()
+                ))));
+            }
+
+            // * a fixed delay out of bounds refused as it is given, before anything moves
+            hold_reconnection(options)?;
+            drop(state);
+
+            target
+        };
+
+        if options
+            .signal
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+        }
+
+        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
+
+        if self.ready_state() == ReadyState::Open {
+            // dropped without a handshake, so no close reaches the listeners for a connection
+            // replaced
+            self.drop_all();
+        }
+
+        locked(&inner.state).ready = ReadyState::Reconnecting;
+
+        let (reply, outcome) = oneshot::channel();
+        let client = self.clone();
+        // * its own signal joined with its dispose, which ends it as that signal does
+        let signal = inner.life.signal_of(options.signal.as_ref());
+        let options = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
+
+        crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
+            // ! cancelled as it ends, which lets its life forget it
+            let _ended = signal.drop_guard();
+            let reconnected = client.reconnecting((target, options)).await;
+
+            if reconnected.is_err() {
+                locked(&client.inner.state).ready = ReadyState::Closed;
+            }
+
+            drop(reply.send(reconnected));
+        });
+
+        Ok(Box::pin(async move {
+            outcome
+                .await
+                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
+        }))
+    }
+
+    // * its connection closed cleanly when open, its server told in a later turn, then everything
+    // let go: its close waits on nothing
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let client = self.clone();
+
+        self.inner.life.dispose(move || {
+            drop(RouterClientTransport::disconnect(
+                &client,
+                &TransportClientDisconnectOptions::default(),
+            ));
+            client.drop_all();
+
+            Box::pin(async { Ok(()) })
+        })
     }
 }

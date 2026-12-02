@@ -14,7 +14,7 @@ import { cutOf, type ISides } from '../../../model/selection.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { beadcVersion } from '../../../version.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
+import { keywordWiredOf, WIRING_GOLDEN, wiredOf, wiringSidesOf } from '../../__tests__/wired.ts';
 import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.ts';
 import {
   buffaPin,
@@ -371,9 +371,15 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
   );
 });
 
-test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over one WebSocket transport, the procedures it takes and the service's records", () => {
-  const { input } = wiredOf();
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
   const written = rustTarget.generate(input, DEFAULTS);
+  holdGolden({ folder: 'keyword-wiring/', written, specVersion: input.blueprint.specVersion });
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const written = rustTarget.generate(input, { ...DEFAULTS, http });
 
   expect(
     written
@@ -381,18 +387,127 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
         return file.name;
       })
       .toSorted()
-  ).toEqual(['bead_served.rs', 'bead_wiring.rs', 'mod.rs', 'services/__buffa.rs']);
+  ).toEqual(['bead_http.rs', 'bead_served.rs', 'bead_wiring.rs', 'mod.rs', 'services/__buffa.rs']);
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring names the runtime's contract 9, mounted beside the procedures served; the
-  // service's file, whose records stand on the callbacks of contract 7, keeps 7
+  // * the wiring names the runtime's contract 10, whose client's dispose disposes its transport
+  // after its router and gives its failure; the service's file, whose records stand on the
+  // callbacks of contract 7, keeps 7
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_9;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
     'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;'
+  );
+});
+
+test('the wiring sets its own members over what a shaping function gives', () => {
+  const { input, http } = wiredOf(rustTarget.wiring);
+  const wiring = contentOf(rustTarget.generate(input, { ...DEFAULTS, http }), 'bead_wiring.rs');
+  // the lines in their order, each once
+  const inOrder = (lines: readonly string[]): void => {
+    const at = lines.map((line) => {
+      return wiring.indexOf(line);
+    });
+
+    expect(
+      at.every((index) => {
+        return index >= 0;
+      }),
+      lines.join('\n')
+    ).toBe(true);
+    expect(at).toEqual(
+      [...at].sort((one, other) => {
+        return one - other;
+      })
+    );
+  };
+
+  // * the broker kind's transport: the shaping function first, then its names and their
+  // procedures assigned again, its procedures none
+  inOrder([
+    'let mut mqtt_broker_shaped = transports.brokers.mqtt.server.transport.as_ref().map_or_else(|| mqtt_broker_options.clone(), |shape| shape(&mqtt_broker_options));',
+    'mqtt_broker_shaped.names = mqtt_broker_options.names;',
+    'mqtt_broker_shaped.procedures = None;',
+    'mqtt_broker_shaped.procedures_by_name = mqtt_broker_options.procedures_by_name;',
+    'let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;',
+  ]);
+
+  // * the gateway: its transport, its routes, its document and its problem types assigned again
+  inOrder([
+    'let mut gateway_shaped = transports.gateway.gateway.as_ref().map_or_else(|| gateway_options.clone(), |shape| shape(&gateway_options));',
+    'gateway_shaped.transport = gateway_options.transport;',
+    'gateway_shaped.routes = gateway_options.routes;',
+    'gateway_shaped.document = gateway_options.document;',
+    'gateway_shaped.problem_types = gateway_options.problem_types;',
+    'let gateway = ::bead::HttpGateway::new(&gateway_shaped)?;',
+  ]);
+});
+
+test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
+  const { input } = wiredOf(rustTarget.wiring);
+  const { blueprint } = input;
+  // the stop's body of the wiring `sides` names, a line each, its comment out
+  const stopOf = (sides: ISides): readonly string[] => {
+    const wiring = contentOf(
+      rustTarget.generate({ ...input, cut: cutOf(blueprint, sides) }, DEFAULTS),
+      'bead_wiring.rs'
+    );
+    const body = wiring.slice(wiring.indexOf('pub async fn stop'));
+
+    return body
+      .slice(
+        body.indexOf('\n', body.indexOf('// ! every part is asked')) + 1,
+        body.indexOf('\n    }')
+      )
+      .split('\n')
+      .map((line) => {
+        return line.trim();
+      });
+  };
+
+  // * a client alone: its dispose is the stop's value, never bound and given by its name
+  expect(
+    stopOf({ client: { transports: [{ key: 'webSocket', kind: 'websocket' }] }, wiring: true })
+  ).toEqual(['self.clients.web_socket.client.dispose().await']);
+  // * a broker kind's client: its client's dispose disposes its transport, its participant after
+  expect(stopOf({ client: { transports: [{ key: 'mqtt', kind: 'mqtt' }] }, wiring: true })).toEqual(
+    [
+      'let mqtt_disposed = self.clients.mqtt.client.dispose().await;',
+      'self.participants.mqtt.client.dispose().await;',
+      '',
+      'mqtt_disposed',
+    ]
+  );
+  // * each client's in reverse key order, then the server's
+  expect(
+    stopOf({
+      server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+      client: {
+        transports: [
+          { key: 'webSocket', kind: 'websocket' },
+          { key: 'http', kind: 'http' },
+        ],
+      },
+      wiring: true,
+    })
+  ).toEqual([
+    'let http_disposed = self.clients.http.client.dispose().await;',
+    'let web_socket_disposed = self.clients.web_socket.client.dispose().await;',
+    '',
+    'let server = self.server.dispose().await;',
+    '',
+    'http_disposed.and(web_socket_disposed).and(server)',
+  ]);
+  // * a server alone
+  expect(
+    stopOf({ server: { transports: [{ key: 'webSocket', kind: 'websocket' }] }, wiring: true })
+  ).toEqual(['self.server.dispose().await']);
+  // * every kind and a gateway: each client's, then the gateway's, then the server's
+  expect(stopOf(wiringSidesOf(rustTarget.wiring)).at(-1)).toBe(
+    'mqtt_report_disposed.and(mqtt_disposed).and(http_disposed).and(web_socket_disposed).and(gateway).and(server)'
   );
 });
 

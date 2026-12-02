@@ -68,7 +68,7 @@ public sealed record MemoryTransportClientConnectOptions
 /// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and
 /// Closed, and connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
-public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDisposable
+public sealed class MemoryTransportClient : IClientTransport
 {
     private readonly TimeProvider _clock;
     // where what comes to it is told, one turn at a time, in order
@@ -88,6 +88,8 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
     private readonly TransportHold<(MemoryConnection Connection, TransportMessage Message)> _hold = new();
     // how its events are told: what a listener throws is reported through Error
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
 
     /// <summary>A transport client, not yet connected.</summary>
     public MemoryTransportClient(MemoryTransportClientOptions? options = null)
@@ -173,7 +175,8 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
 
     /// <summary>
     /// Connects to its server; settles once its server drew the connection and told it, in a turn
-    /// of the server's own. Refused with an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// of the server's own. Refused with an <see cref="ObjectDisposedException"/> once disposed, its
+    /// state kept, before anything else (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="MemoryTransportClientConnectOptions.Timeout"/> does not take, zero among them, or a port past its
     /// range, and with an <see cref="ArgumentException"/> for an address
     /// <see cref="MemoryTransportClientConnectOptions.Address"/> does not take, each of which leaves the state, and
@@ -317,11 +320,31 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
     /// <see cref="InvalidOperationException"/>, and so is a delay that throws, ending Closed; a fixed
     /// delay out of bounds is an <see cref="ArgumentOutOfRangeException"/> as it is called, after
     /// those and before the token; a misuse, such a delay or a token cancelled already leaves the
-    /// state as it was. What its tap throws passes through.
+    /// state as it was. What its tap throws passes through. Refused with an
+    /// <see cref="ObjectDisposedException"/> once disposed, before anything else, no reconnect
+    /// raised; its dispose cancels it, as its token does (spec 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    /// <summary>
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise lets go of what it holds, telling nothing: a connect under way fails with a
+    /// <see cref="ConnectException"/>. It is final (spec 15.15): a reconnection under way is
+    /// cancelled first, as its token does, ending Closed with an
+    /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
+    /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         MemoryTransportClientConnectOptions target;
         MemoryConnection? replaced;
@@ -411,13 +434,9 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
         }
     }
 
-    /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// lets go of what it holds, telling nothing: a connect under way fails with a
-    /// <see cref="ConnectException"/>. A reconnection under way is not stopped by it, only the
-    /// attempt it is making: cancel its token.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, or
+    // what it holds let go of
+    private async Task Disposing()
     {
         if (_readyState == ReadyState.Open)
         {
@@ -479,6 +498,12 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
     // only while the client reconnects, and leaves the state to its reconnection when it fails
     private async Task Connecting(MemoryTransportClientConnectOptions given, (CancellationToken Token, bool IsAttempt) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses (spec 15.15)
+        if (!call.IsAttempt)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
         ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
         AssertClient(given);
@@ -497,6 +522,14 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                connecting.Dispose();
+
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 connecting.Dispose();
@@ -737,7 +770,7 @@ public sealed class MemoryTransportClient : IRouterClientTransport, IAsyncDispos
     }
 
     // lets go of what it holds, telling nothing: a connect under way fails, an open client ends Closed
-    private void Drop()
+    internal void Drop()
     {
         CancellationTokenSource? connecting;
         MemoryConnection? connection;

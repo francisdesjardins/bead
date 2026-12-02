@@ -2536,35 +2536,117 @@ def accepted_on_the_openers_inbox(transport):
 @case(IN_MEMORY, MQTT, AMQP)
 def told_at_the_third_leg(transport):
     captures = Captures(transport)
-    first, second, third, fourth = (Connection(label, opener=half(n))
-                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
+    first, second, third = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'second', 'third'), 1))
 
-    # a half-open connection holds its place; past acceptTimeout, on the clock given, it is forgotten,
-    # its place freed, and its third leg, come late, draws nothing
+    # past acceptTimeout, on the clock given, a half-open connection is forgotten, telling nothing, its
+    # place freed, and its third leg, come late, draws nothing; the next OPEN's ACCEPT, read with no
+    # RESET before it, shows that it took no place still held (spec 15.18)
     return ('the server tells its router a connection once its client\'s first parcel names both halves, and an ACCEPT left unanswered past acceptTimeout opens nothing and frees its place',
             ['15.18', '15.23.2'], {'options': {'maximumConnections': 1, 'acceptTimeout': 1_000}}, [
                 *accepted(captures, first), until('halfOpen', 1), until('connections', 0),
                 *third_leg(first), until('connections', 1), until('halfOpen', 0),
                 publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
                 *accepted(captures, second), until('halfOpen', 1),
-                publish(PEER, 'name', open_of(third)), refused_open(third, 503),
                 armed(1_000), advance(1_000), until('halfOpen', 0),
                 publish(PEER, 'inbox', second.by_peer(Kind.PING)),
-                *accepted(captures, fourth), until('halfOpen', 1), until('connections', 0)])
+                *accepted(captures, third), until('halfOpen', 1), until('connections', 0)])
 
 
 @case(IN_MEMORY, MQTT, AMQP)
 def malformed_open(transport):
-    odd, low = Connection('odd', 'peer.1', opener=half(1)), Connection('low', opener=half(2))
+    low = Connection('low', opener=half(1))
 
-    # ! peer.1 is no token: its peer is an adapter, of the in-memory broker or of a user of a real
-    # broker, which takes any id, as a broker takes any name, where a participant refuses one as it
-    # is built
-    return ('an OPEN whose id is no token or whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing',
-            ['15.18'], {'peers': ['peer.1', PEER]}, [
-                publish('peer.1', 'name', open_of(odd)), refused_open(odd, 400),
+    return ('an OPEN whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing',
+            ['15.18'], {}, [
                 publish(PEER, 'name', open_of(low, bound=LEAST_BOUND - 1)), refused_open(low, 400),
                 until('halfOpen', 0), until('connections', 0)])
+
+
+# the ids, in hexadecimal, an OPEN names that are no token (spec 15.16): MQTT 5's wildcards, alone and
+# within a level; U+0000 and U+0001, which an MQTT 5 string may not hold; a level's separator, a
+# routing key's, and what RFC 3986 escapes; the empty id; one past the longest token; and a byte past
+# ASCII
+NO_TOKENS = [*(text(each) for each in ('+', '#', 'a+b')), '00', '01',
+             *(text(each) for each in ('a/b', 'a.b', '%', 'a b', 'a?b')), '',
+             text('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_A'), 'E9']
+assert len(NO_TOKENS[-2].split()) == 65
+
+
+def open_naming(opener, identifier, *, layout=PARCEL_LAYOUT):
+    """The bytes of an OPEN naming an id given in hexadecimal, which no writer writes where it is no
+    token; of a layout to come, with bytes of its own past its receive bound."""
+    named = f'{len(identifier.split()):02X}' + (f' {identifier}' if identifier else '')
+    rest = '  01 02 03 04' if layout != PARCEL_LAYOUT else ''
+    return raw_parcel(Kind.OPEN, opener, NO_HALF, 1, f'{named}  {INCARNATION}  {word(PEER_BOUND, 4)}{rest}',
+                      flags=Flag.SECURE, layout=layout)
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def open_id_no_token(transport):
+    captures, first = Captures(transport), Connection('first', opener=half(1))
+    opens = [*(open_naming(half(n), identifier) for n, identifier in enumerate(NO_TOKENS, 2)),
+             open_naming(half(len(NO_TOKENS) + 2), text('+'), layout=LAYOUT_TO_COME)]
+    steps = opened(captures, first)
+    ping = first.by_peer(Kind.PING)
+
+    # ! the PONG is the peer's next parcel: a server that an OPEN made lose its link closes first and,
+    # linked again, resets its peer before any PONG (spec 15.21); a REFUSE would go to the id's inbox,
+    # which no peer reads, so no step reads one
+    return ('an OPEN whose id is no token, at its layout or one to come, is dropped and reported, answered nothing, and the server keeps its link and its connections',
+            ['15.17', '15.18', '15.24'], {}, [
+                *steps,
+                *(step for sent in opens for step in (publish(PEER, 'name', sent), reported('does not read', 'no token'))),
+                publish(PEER, 'inbox', ping), reads(PEER, first.by_side(Kind.PONG, answers=ping['sequence'])),
+                until('connections', 1), until('halfOpen', 0)])
+
+
+@case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.31'], over_amqp=['15.33', '15.38'])
+def accept_to_no_reader(transport):
+    captures = Captures(transport)
+    first, nobody, second = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'nobody', 'second'), 1))
+    steps = opened(captures, first)
+
+    # ! nobody is a token no peer and no user holds: its ACCEPT finds no subscriber, and goes before
+    # second's on the same link, so halfOpen at 1 once second is accepted shows that nobody's
+    # connection ended by it, well before acceptTimeout. A deployment whose grant names its users'
+    # inboxes alone refuses that ACCEPT, and ends the session that sends it (spec 15.38)
+    return ('an OPEN naming a token no participant reads is accepted, its ACCEPT finds no subscriber and its half-open connection ends alone, reported nothing',
+            ['15.18', '15.21'], {}, [
+                *steps, publish(PEER, 'name', open_of(nobody, identity='nobody')),
+                *accepted(captures, second), until('halfOpen', 1), *third_leg(first)])
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def oldest_half_open_taken(transport):
+    captures = Captures(transport)
+    first, second, third, fourth = (Connection(label, opener=half(n))
+                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
+    steps = [*accepted(captures, first), *accepted(captures, second)]
+    sent, answer = accepted(captures, third)
+    late = first.by_peer(Kind.PING)
+
+    # ! first's RESET goes to the inbox before third's ACCEPT, and first's late PING draws nothing, so
+    # the peer's next parcel after it is second's PONG (spec 15.18, 15.21)
+    return ('past maximumConnections, an OPEN takes the place of the oldest half-open connection, which is forgotten with a RESET to its inbox, and an OPEN past every place held open is refused 503 busy',
+            ['15.18', '15.12.1'], {'options': {'maximumConnections': 2}}, [
+                *steps, until('halfOpen', 2), sent, reads(PEER, first.by_side(Kind.RESET)), answer, until('halfOpen', 2),
+                publish(PEER, 'inbox', late), *third_leg(second), *third_leg(third), until('connections', 2),
+                publish(PEER, 'name', open_of(fourth)), refused_open(fourth, 503)])
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def oldest_half_open_of_its_id_taken(transport):
+    captures = Captures(transport)
+    first, second = Connection('first', opener=half(1)), Connection('second', opener=half(2))
+    other = Connection('other', 'other', opener=half(3))
+    steps = [*accepted(captures, first), *accepted(captures, other)]
+    sent, answer = accepted(captures, second)
+
+    # other's PONG shows its half-open connection kept, though it is older than second's
+    return ('past maximumConnectionsPerAddress, an OPEN takes the place of its id\'s oldest half-open connection, never another id\'s',
+            ['15.18', '15.12.2'], {'options': {'maximumConnectionsPerAddress': 1}, 'peers': [PEER, 'other']}, [
+                *steps, sent, reads(PEER, first.by_side(Kind.RESET)), answer,
+                *third_leg(other), until('connections', 1), until('halfOpen', 1)])
 
 
 @case(IN_MEMORY, MQTT, AMQP)
@@ -2946,32 +3028,38 @@ def a_transfer(transport):
 @case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.27'], over_amqp=['15.34', '15.38'])
 def a_group_at_its_bound(transport):
     captures = Captures(transport)
-    first, second, third = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'second', 'third'), 1))
+    first, second, third, fourth = (Connection(label, opener=half(n))
+                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
 
     if transport == AMQP:
-        # ! the OPENs that come while the name is let go wait in its queue, and the server takes one
-        # each time it serves the name again, the others left there (spec 15.34, 15.38): a REFUSE of
-        # the third would be the next parcel its peer reads, ahead of its ACCEPT. Each ACCEPT is what
-        # shows the name served again, and the third's the second forgotten by its RESET: the server,
-        # full once more as it takes the next OPEN, holds the name and has room for about two round
-        # trips, less than a gauge's poll, so no gauge reads either
+        # ! the OPENs that come while the name is let go wait in its queue, which no participant
+        # consumes, and its broker hands them on in their order once the server serves the name again
+        # (spec 15.34, 15.38): the second is accepted, and the third, past maximumConnections, takes
+        # its half-open place, since a half-open connection never makes the server let its name go.
+        # The second's ACCEPT, its RESET and the third's ACCEPT go from one publisher to one inbox, so
+        # their order is fixed
         steps = [until('names', 1), *opened(captures, first), until('names', 0)]
         waiting, answered = accepted(captures, second)
         waiting_too, answered_too = accepted(captures, third)
-        return ('a server serving its name in a group leaves it while it holds maximumConnections, and each time it holds fewer serves one of the OPENs that waited in its name\'s queue, the others left there',
+        return ('a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and once it holds fewer serves the OPENs that waited in its name\'s queue, the newest taking the oldest half-open place',
                 ['15.18'], {'options': {'group': True, 'maximumConnections': 1}}, [
                     *steps, waiting, waiting_too,
                     publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
-                    answered, until('names', 0),
-                    publish(PEER, 'inbox', second.by_peer(Kind.RESET)),
-                    answered_too, until('names', 0)])
+                    answered, reads(PEER, second.by_side(Kind.RESET)), answered_too,
+                    *third_leg(third), until('connections', 1), until('names', 0)])
 
-    return ('a server serving its name in a group leaves it while it holds maximumConnections, and serves it again once it holds fewer',
+    steps = [until('names', 1), *accepted(captures, first), until('names', 1)]
+    sent, answer = accepted(captures, second)
+
+    # ! a half-open connection never makes the server let its name go: second's OPEN reaches it and
+    # takes first's place, first's RESET read before second's ACCEPT
+    return ('a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and serves it again once it holds fewer',
             ['15.18'], {'options': {'group': True, 'maximumConnections': 1}}, [
-                until('names', 1), *opened(captures, first), until('names', 0),
-                publish(PEER, 'name', open_of(second), refused='no-subscriber'),
-                publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
-                until('names', 1), *accepted(captures, third)])
+                *steps, sent, reads(PEER, first.by_side(Kind.RESET)), answer,
+                *third_leg(second), until('names', 0),
+                publish(PEER, 'name', open_of(third), refused='no-subscriber'),
+                publish(PEER, 'inbox', second.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
+                until('names', 1), *accepted(captures, fourth)])
 
 
 # ! a queue bound per subscriber is the in-memory broker's: a real broker's is its own, for every
@@ -3527,7 +3615,7 @@ def amqp_broker():
     return {
         '$comment': [
             "The RabbitMQ 4.4.0 the cases over AMQP 1.0 play against, which tools/amqp-broker.mjs starts for a run: its max_message_size, which every sender's ATTACH names; the topic exchange named the root, exchange, durable; the names whose queues it provisions, each a queue of the root, s and the name, bound to the exchange by its own name, so that nobody is a name no deployment provisioned; and its users, each authenticated by the run's password, its user name its id.",
-            "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of every user listed, peer.1's among them; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will.",
+            "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of any token, by one pattern; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will.",
         ],
         'maximumMessageSize': AMQP_BROKER_MESSAGE_SIZE,
         'exchange': AMQP_EXCHANGE,
@@ -3564,7 +3652,7 @@ document = {
         'Here an advance goes no further than the due its until timer named, and one meant to fire that timer ends on it: what a timer fired leads to, on the platform\'s threads, reads the clock, which must not have run past it. Here an until timer waits for the earliest timer armed to be due as it names, and the only one so due: one armed before it and not yet cleared, on the platform\'s threads, would fire first.',
         'options, where given, are the server\'s bounds by the names sections 15.3 and 15.12 give them, and its hosts, * among them, its origins, its trustedProxies and its unnamedProxies, for either transport; any other is its default, as defaults states them, in milliseconds for a time. connectionInactivityTimeout is the HTTP server\'s own connection timeout (spec 13.7), which its server layer holds, not its transport. limits, where given, are its router\'s, as in conversations.json.',
         'Shapes: token, 16 bytes in base64url without padding; delay-seconds, a number of seconds in ASCII digits; http-date, an IMF-fixdate (RFC 9110, section 5.6.7).',
-        "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others: an id that is no token among them, which the in-memory broker takes as a broker takes any name. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
+        "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
         "Over MQTT 5 (transport mqtt), the broker is a Mosquitto 2.1.2 as brokers.mqtt describes it, which tools/mqtt-broker.mjs starts for a run, its access control spec 15.31's for its users. Every participant is a link of the side's MQTT adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumPacketSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777188 (spec 15.30). Each peer subscribes as over a broker, and answers nothing of its own. The cases are played one at a time on a side, every participant of a case, its peers, its twin and a takeover's link among them, stopped clean before the next, since every case's participant under test has the same id, and a link left up would take the next case's over. Where no broker is given, BEAD_MQTT_URL unset, each case over MQTT 5 is skipped, saying so; BEAD_MQTT_REQUIRED=1 fails it instead.",
         "Over AMQP 1.0 (transport amqp), the broker is a RabbitMQ 4.4.0 as brokers.amqp describes it, which tools/amqp-broker.mjs starts for a run, its permissions spec 15.38's for its users. Every participant is a link of the side's AMQP 1.0 adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumMessageSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777156 (spec 15.37). Each peer subscribes as over a broker, but that in the client role it reads the server's name through a queue of its own, exclusive to its link and bound to the exchange by the name, so that each reads every OPEN, as each subscriber does over MQTT 5; it answers nothing of its own. Each case begins with every name's queue empty, the player purging what an earlier case left in one, an OPEN that waited among it. The cases are played one at a time on a side, every participant of a case, its peers and its twin among them, stopped clean before the next, its inbox ending with its connection, since every case's participant under test has the same id, and a link left up would hold the inbox of the next case's. Where no broker is given, BEAD_AMQP_URL unset, each case over AMQP 1.0 is skipped, saying so; BEAD_AMQP_REQUIRED=1 fails it instead.",
         'publish is what a peer, from, publishes in one turn, each in its order, none awaited before the next: to the server\'s name, to the inbox of the participant under test, or to its own departure, as its broker publishes its will; each a parcel by its fields, which its peer\'s codec writes, or bytes, for what no writer writes, in hexadecimal, a captured half put in by its {name}. retained true hands it on marked retained, as a broker hands a message it kept; refused no-subscriber is the broker\'s word on it, no subscriber taking it, the in-memory broker\'s refusal, MQTT 5\'s PUBACK of 0x10 or AMQP 1.0\'s released, where every other publication is taken. A case copies a parcel by publishing it twice, and reorders by publishing out of its sequence. A parcel\'s fields are vectors.json\'s, its envelope or its part what a DATA carries: envelope, as a send of conversations.json writes one, or, read, as conversations.json expects one; part, in hexadecimal. A half is its 8 bytes, a captured half\'s {name}, or, read, {"capture", "shape"}; an incarnation alike. A field a parcel is read without is one it does not have: a DATA read without credential carries none.',

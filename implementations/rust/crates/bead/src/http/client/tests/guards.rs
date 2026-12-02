@@ -67,7 +67,7 @@ async fn refuses_a_connect_while_open_reaching_no_server() {
         (ReadyState::Open, 1, 1),
         "no server reached"
     );
-    client.dispose();
+    client.inner.drop_all();
     server.stop().await;
 }
 
@@ -89,7 +89,7 @@ async fn refuses_a_second_connect_while_the_first_is_connecting_opening_one_sock
 
     assert!(fake.makes_no_call_of(1).await, "one socket only");
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -147,7 +147,7 @@ async fn reconnects_after_a_close() {
     .unwrap();
 
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    client.dispose();
+    client.inner.drop_all();
     server.stop().await;
 }
 
@@ -186,7 +186,7 @@ async fn reconnects_to_the_target_of_the_last_accepted_connect() {
         .await;
 
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    client.dispose();
+    client.inner.drop_all();
     server.stop().await;
 }
 
@@ -215,7 +215,7 @@ async fn keeps_no_token_of_a_connect_for_its_reconnections() {
     .unwrap();
 
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    client.dispose();
+    client.inner.drop_all();
     server.stop().await;
 }
 
@@ -288,7 +288,7 @@ async fn refuses_to_reconnect_while_a_connect_is_under_way_and_that_connect_stil
     settled(connecting).await.unwrap();
 
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -406,7 +406,7 @@ async fn raises_reconnect_once_as_it_starts_open_or_closed_and_not_on_a_misuse()
     .unwrap();
 
     assert_eq!(told.reconnects(), 2, "once each");
-    client.dispose();
+    client.inner.drop_all();
     server.stop().await;
 }
 

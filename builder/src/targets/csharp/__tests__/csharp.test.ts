@@ -17,7 +17,7 @@ import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.t
 import { csharpTarget, GENERATED_MARKER } from '../csharp.ts';
 import type { ICSharpOptions } from '../options.ts';
 import { SUBSETS_GOLDEN, SUBSETS_NAMESPACE, subsetsOf } from '../../__tests__/subsets.ts';
-import { WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
+import { keywordWiredOf, WIRING_GOLDEN, WIRING_NAMESPACE, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -165,6 +165,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           name.endsWith('.cs') &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('keyword-wiring/') &&
           !name.startsWith(WIRING_GOLDEN) &&
           (protoc || name.endsWith('Bead.cs'))
         );
@@ -287,11 +288,34 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
-test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
-  const { input } = wiredOf();
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
+  const written = csharpTarget.generate(input, {
+    namespace: 'Bead.KeywordWiring.V1',
+    messages: Messages.GENERATE,
+  });
+  const folder = join(GOLDEN, 'keyword-wiring');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: BeadWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(csharpTarget.wiring);
   const written = csharpTarget.generate(input, {
     namespace: WIRING_NAMESPACE,
     messages: Messages.GENERATE,
+    http,
   });
 
   if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
@@ -307,8 +331,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
         return file.name;
       })
       .sort()
-  ).toEqual(['BeadServed.cs', 'BeadWiring.cs', 'StationBead.cs']);
+  ).toEqual(['BeadHttp.cs', 'BeadServed.cs', 'BeadWiring.cs', 'StationBead.cs']);
   expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'BeadHttp.cs',
     'BeadServed.cs',
     'BeadWiring.cs',
     'StationBead.cs',
@@ -327,6 +352,34 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
   // callbacks of contract 7, keeps 7
   expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion9;');
   expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion7;');
+});
+
+test('the wiring sets its own members over what a shaping function gives', () => {
+  const { input, http } = wiredOf(csharpTarget.wiring);
+  const wiring = contentOf(
+    csharpTarget.generate(input, {
+      namespace: WIRING_NAMESPACE,
+      messages: Messages.GENERATE,
+      http,
+    }),
+    'BeadWiring.cs'
+  );
+
+  // * each broker kind's transport: the shaping function first, then its names and their
+  // procedures set again, its procedures none
+  for (const kind of ['mqtt', 'amqp']) {
+    expect(wiring).toContain(
+      `var ${kind}Shaped = options.Transports.Brokers.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Server.Transport is { } ${kind}Shape ? ${kind}Shape(${kind}Options) : ${kind}Options;`
+    );
+    expect(wiring).toContain(
+      `${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
+    );
+  }
+
+  // * the gateway: its transport, its routes, its document and its problem types set again
+  expect(wiring).toContain(
+    'Gateway = new global::Bead.Transcoding.Http.HttpGateway(gatewayShaped with { Transport = gatewayOptions.Transport, Routes = gatewayOptions.Routes, Document = gatewayOptions.Document, ProblemTypes = gatewayOptions.ProblemTypes });'
+  );
 });
 
 test("the goldens' .editorconfig is implementations/dotnet's, byte for byte", () => {

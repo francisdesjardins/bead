@@ -85,7 +85,7 @@ async fn a_dispose_between_the_open_and_the_end_of_connect_is_not_undone() {
 
     *hook.lock().unwrap() = Some(Box::new(move || {
         counting.fetch_add(1, Ordering::SeqCst);
-        disposing.dispose();
+        disposing.inner.drop_all();
     }));
 
     // its timeout armed, so that its end cancels it
@@ -108,7 +108,7 @@ async fn a_dispose_between_the_open_and_the_end_of_connect_is_not_undone() {
 
     settled(client.connect(&to(server.port))).await.unwrap();
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // each message its client tells, with the client's state as it came

@@ -484,10 +484,20 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// is its link's as its SUBSCRIBE goes, so that its stop lets it go whether or not its SUBACK
     /// came, until a SUBACK of 0x80 or more says its broker installed none; one whose SUBACK comes as
     /// its link stops fails with its stop. A group its broker offers none of is refused, naming why;
-    /// a link down, an <see cref="InvalidOperationException"/>.
+    /// a link down, an <see cref="InvalidOperationException"/>; a topic that is not of tokens, an
+    /// <see cref="ArgumentException"/> naming no topic, nothing sent (spec 15.24).
     /// </summary>
     public async Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
+        ArgumentNullException.ThrowIfNull(topic);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(topic))
+        {
+            throw new ArgumentException(BrokerParcels.SubscriptionNotOfTokens);
+        }
+
         var group = subscription?.Group;
 
         // ! a group its options say its broker offers none of is a programmer's error, one its
@@ -658,14 +668,22 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// <see cref="IOException"/> naming it on a code of 0x80 or more, whether or not PUBACK's table
     /// names it, and its link's loss on one under 0x80 it does not name (spec 15.29); of QoS 0 at
     /// most once, taken as it goes; RETAIN 0, its life in whole seconds rounded up where one is
-    /// asked, no other property. One whose packet would pass its CONNACK's Maximum Packet Size is an
-    /// <see cref="ArgumentException"/>, nothing sent; a link down, an
+    /// asked, no other property. One to a topic that is not of tokens is an
+    /// <see cref="ArgumentException"/> naming no topic, and one whose packet would pass its CONNACK's
+    /// Maximum Packet Size is one too, nothing sent either way; a link down, an
     /// <see cref="InvalidOperationException"/>. Given up while it waits for the quota, it leaves
     /// unsent, its link kept; given up once it may have gone, at either QoS, its link is retired.
     /// </summary>
     public async Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         ArgumentNullException.ThrowIfNull(publication);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(publication.Topic))
+        {
+            throw new ArgumentException(BrokerParcels.PublicationNotOfTokens);
+        }
 
         var link = LinkUp();
         var token = publication.CancellationToken;
@@ -681,7 +699,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // ([MQTT-3.2.2-15]), every connection of its participant with it
         if (bytes > link.PublicationBound)
         {
-            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a PUBLISH of {FailureException.ByteCountOf(bytes)} to {topic}, past its broker's Maximum Packet Size, {FailureException.ByteCountOf(link.PublicationBound)}"), nameof(publication));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a PUBLISH of {FailureException.ByteCountOf(bytes)}, past its broker's Maximum Packet Size, {FailureException.ByteCountOf(link.PublicationBound)}"));
         }
 
         var builder = new MqttApplicationMessageBuilder()
@@ -755,7 +773,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         if (code >= MqttPackets.FirstFailure)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the publication of {Id} to {topic}: PUBACK 0x{code:X2}"));
+            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused a publication, PUBACK 0x{code:X2}"));
         }
 
         return BrokerPublished.Taken;
@@ -1031,9 +1049,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new OperationCanceledException($"what the link of {Id} was asked was given up", reason, asked.Token);
         }
         // ! MQTTnet may fail what waits on a link as it goes down before its end is told, or refuse
-        // what is asked once it knows itself down: a lost link all the same
+        // what is asked once it knows itself down: a lost link all the same, failed once its end was
+        // told, so that its participant hears its link down before what failed of it (spec 15.21)
         catch (Exception reason) when (asked.Link.IsEnded || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException)
         {
+            await asked.Link.Told.Task;
+
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
         }
     }
@@ -1505,6 +1526,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             Down?.Invoke(down);
         }
 
+        link.Told.TrySetResult();
+
         foreach (var waiting in behind)
         {
             waiting.TrySetResult();
@@ -1583,6 +1606,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         public BrokerDown? Withheld { get; set; }
 
         public Exception? Ended { get; set; }
+
+        // its end told, its down first where it was up: what failed of it as it went down settles
+        // after it, MQTTnet failing it before its end is told; its stop ends it too, so it comes
+        public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // a packet its client cannot read, set before it ends it, so that its start fails with it,
         // never as a stop's end

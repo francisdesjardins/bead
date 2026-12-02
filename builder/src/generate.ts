@@ -41,6 +41,7 @@ import nodePath, { dirname, join, relative, sep } from 'node:path';
 import type { IChecked } from './check.ts';
 import { OPTIONS_ROOT } from './compile.ts';
 import { CONFIG_FILE, type IConfig, isInside, type Output } from './config.ts';
+import { checkDocumentOutputs, checkOutputPath } from './config-files.ts';
 import { diagnosticOf, type IDiagnostic, InputError, type IPlace } from './diagnostics.ts';
 import { generateMessages } from './messages.ts';
 import type { IBlueprint } from './model/blueprint.ts';
@@ -79,9 +80,10 @@ import { typescriptTarget } from './targets/typescript/typescript.ts';
 
 // constants
 
-// each language's official target, by the name `beadc.yaml` gives it
-const TARGETS: Readonly<Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http'>>> =
-  Object.freeze({ typescript: typescriptTarget, csharp: csharpTarget, rust: rustTarget });
+/** Each language's official target, by the name `beadc.yaml` gives it. */
+export const TARGETS: Readonly<
+  Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http' | 'wiring'>>
+> = Object.freeze({ typescript: typescriptTarget, csharp: csharpTarget, rust: rustTarget });
 
 // types
 
@@ -399,6 +401,21 @@ const writeWhole = (path: string, content: string): void => {
  * would write at one path, and for protoc's refusal.
  */
 export const planOf = (config: IConfig, checked: IChecked): IPlan => {
+  checkDocumentOutputs(config);
+
+  for (const [at, output] of (config.outputs ?? []).entries()) {
+    checkOutputPath(config.folder, { target: output.out, key: `outputs[${String(at)}].out` });
+  }
+
+  for (const [key, target] of [
+    ['blueprint', config.blueprint],
+    ['openapi.out', config.openapi?.out],
+  ] as const) {
+    if (target !== undefined) {
+      checkOutputPath(config.folder, { target, key });
+    }
+  }
+
   const { blueprint } = checked;
 
   if (blueprint === undefined) {
@@ -538,6 +555,10 @@ export const planOf = (config: IConfig, checked: IChecked): IPlan => {
     );
   }
 
+  for (const { path } of [...files, ...stale]) {
+    checkOutputPath(config.folder, { target: path, key: 'generate' });
+  }
+
   return { files, left, stale };
 };
 
@@ -587,6 +608,10 @@ export const differencesOf = (plan: IPlan): IFileDifference[] => {
  * from a Windows checkout gives as 0755.
  */
 export const writeEditorCopy = (folder: string): void => {
+  for (const file of BEADC_FILES) {
+    checkOutputPath(folder, { target: join(folder, EDITOR_COPY, file), key: EDITOR_COPY });
+  }
+
   for (const file of BEADC_FILES) {
     const copy = join(folder, ...EDITOR_COPY.split('/'), ...file.split('/'));
 
@@ -667,7 +692,9 @@ const routeFindingsOf = (
  * What `generate` holds `checked`'s blueprint to before a file is written: each feature it requires
  * that an output's target does not generate, a FEATURE_UNGENERATED, since a rule declared and played
  * by one side alone is never written (decision 0035); each output with a `gateway` whose target
- * writes no route table, an HTTP_UNGENERATED; the routes one gateway serves, HTTP_ROUTE_OVERLAP's
+ * writes no route table, an HTTP_UNGENERATED; each key of an output with `wiring` whose kind its
+ * target does not wire, a WIRING_UNGENERATED, placed at the key (decision 0058); the routes one
+ * gateway serves, HTTP_ROUTE_OVERLAP's
  * and HTTP_ROUTE_RESERVED's, held over the whole blueprint, as `openapi.out`'s document serves
  * every route (decision 0037); and what each output's sides select, SELECTOR_UNMATCHED,
  * SELECTION_EMPTY and GATEWAY_EMPTY (decision 0048).
@@ -677,7 +704,7 @@ export const ungeneratedOf = (
   options: {
     readonly checked: IChecked;
     readonly targets?: Readonly<
-      Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http'>>
+      Record<string, Pick<ITarget<unknown>, 'name' | 'features' | 'http' | 'wiring'>>
     >;
   }
 ): IDiagnostic[] => {
@@ -714,6 +741,29 @@ export const ungeneratedOf = (
           }),
         ];
   });
+  const wired = (config.outputs ?? []).flatMap((output, at) => {
+    const target = targets[output.language];
+
+    if (output.wiring !== true || target === undefined) {
+      return [];
+    }
+
+    return (['server', 'client'] as const).flatMap((side) => {
+      return (output[side]?.transports ?? []).flatMap((transport) => {
+        return transport.kind === undefined || target.wiring.has(transport.kind)
+          ? []
+          : [
+              diagnosticOf('WIRING_UNGENERATED', {
+                message: `outputs[${String(at)}].${side}.transports.${transport.key}: the ${target.name} target wires no ${transport.kind}, which the support matrix's row names (docs/support.md): take the key out, or give it to an output whose target wires it`,
+                place: {
+                  file: CONFIG_FILE,
+                  pointer: `/outputs/${String(at)}/${side}/transports/${transport.key}`,
+                },
+              }),
+            ];
+      });
+    });
+  });
   const routes = routeFindingsOf(blueprint, {
     prefix: config.http?.prefix ?? DEFAULT_PREFIX,
     placeOf: (pointer) => {
@@ -732,7 +782,7 @@ export const ungeneratedOf = (
     );
   });
 
-  return [...features, ...http, ...routes, ...selections];
+  return [...features, ...http, ...wired, ...routes, ...selections];
 };
 
 /**
@@ -741,6 +791,19 @@ export const ungeneratedOf = (
  * `beadc.yaml`.
  */
 export const writePlan = (plan: IPlan, config: IConfig): void => {
+  for (const { path } of [...plan.files, ...plan.stale]) {
+    checkOutputPath(config.folder, { target: path, key: 'generate' });
+  }
+
+  if ('proto' in config.source) {
+    for (const file of BEADC_FILES) {
+      checkOutputPath(config.folder, {
+        target: join(config.folder, EDITOR_COPY, file),
+        key: EDITOR_COPY,
+      });
+    }
+  }
+
   for (const file of plan.files) {
     if (!existsSync(file.path) || readFileSync(file.path, 'utf8') !== file.content) {
       writeWhole(file.path, file.content);

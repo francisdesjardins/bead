@@ -259,6 +259,9 @@ const VERSIONS = {
     protobuf: '^2.17.0',
     ws: '^8.23.0',
     wsTypes: '^8.18.2',
+    undici: '^8',
+    mqtt: '^5.16.1',
+    rhea: '^3.0.5',
     node: '>=24.9',
   },
   CSHARP_VERSIONS: { framework: 'net10.0', googleProtobuf: '3.36.2' },
@@ -267,7 +270,13 @@ const VERSIONS = {
 
 const SOURCES = {
   packageJson: JSON.stringify({
-    peerDependencies: { '@bufbuild/protobuf': '^2.17.0', ws: '^8.23.0' },
+    peerDependencies: {
+      '@bufbuild/protobuf': '^2.17.0',
+      mqtt: '^5.16.1',
+      rhea: '^3.0.5',
+      undici: '^8',
+      ws: '^8.23.0',
+    },
     devDependencies: {
       '@types/node': '^24.19.2',
       '@types/ws': '^8.18.2',

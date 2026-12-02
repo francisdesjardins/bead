@@ -80,6 +80,6 @@ pub(super) async fn play() {
             .expect("client reports")
             .is_empty()
     );
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("the server disposed");
 }

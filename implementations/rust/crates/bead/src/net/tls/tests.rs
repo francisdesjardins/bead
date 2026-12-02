@@ -135,3 +135,28 @@ fn writes_its_key_as_redacted_where_it_is_printed() {
         "read"
     );
 }
+
+#[test]
+fn client_tls_diagnostics_name_its_source_without_the_certificate_or_key() {
+    assert_eq!(
+        format!("{:?}", ClientTls::default()),
+        "Read(ReadTls { has_authorities: false, has_certificate: false })"
+    );
+    let config = crate::testing::tls::client_config().expect("a client config");
+    assert_eq!(format!("{:?}", ClientTls::Given(config)), "Given");
+}
+
+#[test]
+fn refuses_tls_certificates_with_unreadable_pem_or_der() {
+    for contents in ["not-base64!", "nope", "AAAA"] {
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{contents}\n-----END CERTIFICATE-----\n");
+        assert_eq!(
+            refusal_of(&tls_of((Some(pem.clone()), None), None)),
+            "authorities reads as no certificate"
+        );
+        assert_eq!(
+            refusal_of(&tls_of((None, Some(pem)), of("client.key"))),
+            "certificate reads as no certificate"
+        );
+    }
+}

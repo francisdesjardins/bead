@@ -139,3 +139,21 @@ fn fails_a_credential_its_transport_cannot_carry_destination_unreachable() {
         "a session's token crosses any transport"
     );
 }
+
+#[test]
+fn carriage_diagnostics_name_its_side_and_security_without_its_carried_credential() {
+    for side in [RouterSide::Client, RouterSide::Server] {
+        for is_secure in [false, true] {
+            let carriage = Carriage {
+                carried: Some("private bearer"),
+                takes: &|_| panic!("formatting calls no carriage policy"),
+                side,
+                is_secure,
+            };
+            assert_eq!(
+                format!("{carriage:?}"),
+                format!("Carriage {{ side: {side:?}, is_secure: {is_secure}, .. }}")
+            );
+        }
+    }
+}

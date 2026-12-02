@@ -10,6 +10,34 @@ namespace Bead.Transport.WebSockets.Tests;
 /// </summary>
 public sealed class FrameMeterTests
 {
+    [Fact]
+    public void Reports_each_frame_once_its_head_is_whole_with_its_end_opcode_final_bit_and_length()
+    {
+        var frames = new List<MeteredFrame>();
+        var meter = new FrameMeter(new FrameMeter.MeterOptions
+        {
+            IsServer = true,
+            MaximumMessageBytes = 1024,
+            Budget = new MessageBudget(4096),
+            Framed = frames.Add,
+        });
+        var first = FrameOf((0x02, new byte[] { 1, 2 }, false));
+        var ping = FrameOf((0x89, Array.Empty<byte>(), false));
+        var last = FrameOf((0x80, new byte[] { 3 }, false));
+        var bytes = first.Concat(ping).Concat(last).ToArray();
+
+        for (var at = 0; at < bytes.Length; at += 1)
+        {
+            Assert.Equal(1, meter.Read(bytes.AsSpan(at, 1)));
+            Assert.Equal((at >= 5 ? 1 : 0) + (at >= first.Length + 5 ? 1 : 0)
+                + (at >= first.Length + ping.Length + 5 ? 1 : 0), frames.Count);
+        }
+
+        Assert.Equal(new MeteredFrame(first.Length, 2, false, 2), frames[0]);
+        Assert.Equal(new MeteredFrame(first.Length + ping.Length, 9, true, 0), frames[1]);
+        Assert.Equal(new MeteredFrame(bytes.Length, 0, true, 1), frames[2]);
+    }
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // a masking key, as a client draws one (RFC 6455 §5.3)

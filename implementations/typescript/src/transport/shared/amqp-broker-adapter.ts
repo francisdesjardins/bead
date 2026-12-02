@@ -40,6 +40,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from './clock';
+import { isOfTokens } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
@@ -1833,6 +1834,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     },
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
+
+      // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+      // 15.24)
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a publication to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {
@@ -1851,7 +1859,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // ! counted before it goes: its broker ends the sending session on one past its bound
         return counted > bound
           ? new GenericError(
-              `a message of ${byteCountOf(counted)} to ${address}, past its sender's max-message-size, ${byteCountOf(bound)}`
+              `a message of ${byteCountOf(counted)}, past its sender's max-message-size, ${byteCountOf(bound)}`
             )
           : undefined;
       };
@@ -1998,6 +2006,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       await incarnation.stopping;
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a subscription to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {

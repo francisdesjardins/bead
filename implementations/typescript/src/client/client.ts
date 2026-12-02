@@ -111,6 +111,19 @@ export const createClient = <Transport extends IClientTransportLike>(
     options?.devtools === false
       ? undefined
       : announceToDevtools({ metricsRegistry: options?.metricsRegistry, router, services });
+  // what its dispose gives, kept for a second
+  let disposed: Promise<void> | undefined;
+
+  const dispose = async (): Promise<void> => {
+    lifetime.abort(new DisconnectError('the client was disposed'));
+    withdraw?.();
+
+    // * the reverse of the order they were built in, the services holding nothing of their own:
+    // its transport closes once its router's own dispose ran, behind what was made before it
+    // (spec 9.1)
+    await router[Symbol.asyncDispose]();
+    await transport[Symbol.asyncDispose]();
+  };
 
   return {
     router,
@@ -131,13 +144,16 @@ export const createClient = <Transport extends IClientTransportLike>(
         signal: signal === undefined ? lifetime.signal : AbortSignal.any([lifetime.signal, signal]),
       });
     },
-    [Symbol.asyncDispose]: async () => {
-      lifetime.abort(new DisconnectError('the client was disposed'));
-      withdraw?.();
+    [Symbol.asyncDispose]: () => {
+      // kept before anything moves, so a dispose made meanwhile settles with this one
+      if (disposed === undefined) {
+        const { promise, reject, resolve } = Promise.withResolvers<void>();
 
-      // the reverse of the order they were built in; the services hold nothing of their own
-      router[Symbol.dispose]();
-      await transport[Symbol.asyncDispose]();
+        disposed = promise;
+        dispose().then(resolve, reject);
+      }
+
+      return disposed;
     },
   };
 };

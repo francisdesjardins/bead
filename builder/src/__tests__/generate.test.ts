@@ -6,6 +6,8 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import nodePath, { dirname, join } from 'node:path';
@@ -17,6 +19,7 @@ import { checkBlueprintFile, checkRoots, type IChecked } from '../check.ts';
 import { type IConfig, parseConfig } from '../config.ts';
 import { InputError } from '../diagnostics.ts';
 import type { IBlueprint } from '../model/blueprint.ts';
+import type { TransportKind } from '../model/selection.ts';
 import {
   differencesOf,
   EDITOR_COPY,
@@ -92,6 +95,99 @@ const TWO_OUTPUTS = [
   '    importExtension: none',
   '',
 ].join('\n');
+
+test('refuses document outputs over configuration, sources and project files before writing', () => {
+  for (const key of ['blueprint', 'openapi.out']) {
+    for (const output of [
+      'beadc.yaml',
+      'proto/echo/v1/echo.proto',
+      'proto/snapshot.json',
+      'contract/schema.json',
+      'src/main.ts',
+      'package.json',
+      'tsconfig.json',
+      'document.txt',
+    ]) {
+      const folder = projectOf(
+        `version: 1\nsource:\n  proto: [proto]\n  contract: { path: contract, version: 1.0.0 }\n${key === 'blueprint' ? `blueprint: ${output}` : `openapi: { out: ${output} }`}\noutputs:\n  - language: typescript\n    out: gen\n`
+      );
+      const file = join(folder, output);
+      const before = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+      if (output !== 'beadc.yaml') {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, 'held');
+      }
+
+      const checked = checkBlueprintFile(INTEROP, { file: 'interop.json' });
+
+      expect(() => {
+        writePlan(planOf(configOf(folder), checked), configOf(folder));
+      }, `${key}: ${output}`).toThrow(new RegExp(key.replace('.', '\\.'), 'u'));
+      expect(readFileSync(file, 'utf8')).toBe(output === 'beadc.yaml' ? before : 'held');
+      expect(existsSync(join(folder, 'gen'))).toBe(false);
+    }
+  }
+});
+
+test('the command line refuses a document destination over its config with exit 2', () => {
+  for (const key of ['blueprint', 'openapi']) {
+    const folder = projectOf(
+      `version: 1\nsource:\n  proto: [proto]\n${key === 'blueprint' ? 'blueprint: beadc.yaml' : 'openapi: { out: beadc.yaml }'}\n`
+    );
+    const before = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+    for (const command of ['generate', 'blueprint']) {
+      const result = spawnSync(process.execPath, [CLI, command], { cwd: folder, encoding: 'utf8' });
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`${key === 'blueprint' ? key : 'openapi.out'}: beadc.yaml`);
+      expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toBe(before);
+    }
+  }
+});
+
+test('refuses output junctions and nested links outside the project before writing any file', () => {
+  const folder = projectOf(TWO_OUTPUTS, { 'spec/interop-blueprint.json': INTEROP });
+  const outside = test.info().outputPath('outside');
+
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, 'held.txt'), 'held');
+  symlinkSync(outside, join(folder, 'b'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  expect(() => {
+    generate(folder);
+  }).toThrow(/outputs\[1\]\.out.*outside/u);
+  expect(existsSync(join(folder, 'a'))).toBe(false);
+  expect(existsSync(join(outside, 'interop_bead.ts'))).toBe(false);
+  expect(readFileSync(join(outside, 'held.txt'), 'utf8')).toBe('held');
+
+  unlinkSync(join(folder, 'b'));
+  mkdirSync(join(folder, 'b'), { recursive: true });
+  symlinkSync(
+    outside,
+    join(folder, 'b', 'nested'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+
+  const config = configOf(folder);
+  const plan = planOf(config, checkedOf(config));
+
+  expect(() => {
+    writePlan(
+      {
+        ...plan,
+        files: [
+          ...plan.files,
+          { path: join(folder, 'b', 'nested', 'new.ts'), content: '', source: '' },
+        ],
+      },
+      config
+    );
+  }).toThrow(/outside/u);
+  expect(existsSync(join(folder, 'a'))).toBe(false);
+  expect(existsSync(join(outside, 'new.ts'))).toBe(false);
+});
 
 test("--check names a difference, a file missing and, under clean, a stale _bead.ts by its header, and leaves another generator's file and a person's alone", () => {
   const folder = projectOf(`${TWO_OUTPUTS}clean: true\n`, {
@@ -623,7 +719,12 @@ test("an output whose target generates no feature its blueprint requires is FEAT
   expect(ungeneratedOf(config, { checked })).toEqual([]);
 
   // * a target of a third language that judges nothing: refused, by the feature and the target
-  const judgesNothing = { name: 'elsewhere', features: new Set<string>(), http: false };
+  const judgesNothing = {
+    name: 'elsewhere',
+    features: new Set<string>(),
+    http: false,
+    wiring: new Set<TransportKind>(),
+  };
   const found = ungeneratedOf(config, {
     checked,
     targets: { typescript: judgesNothing, csharp: judgesNothing },
@@ -780,7 +881,12 @@ test("an output with a gateway whose target writes no route table is HTTP_UNGENE
   );
   const config = configOf(folder);
   const checked = checkedOf(config);
-  const routeless = { name: 'elsewhere', features: new Set(['validate']), http: false };
+  const routeless = {
+    name: 'elsewhere',
+    features: new Set(['validate']),
+    http: false,
+    wiring: new Set<TransportKind>(),
+  };
 
   expect(ungeneratedOf(config, { checked })).toEqual([]);
   expect(
@@ -799,6 +905,73 @@ test("an output with a gateway whose target writes no route table is HTTP_UNGENE
       ];
     })
   );
+});
+
+test('a key of a wiring whose kind its target does not wire is WIRING_UNGENERATED, placed at the key: an amqp key of a Rust output, naming the support matrix', () => {
+  const folder = routedProject(
+    [
+      'version: 1',
+      'source:',
+      '  proto: [proto]',
+      'outputs:',
+      '  - language: rust',
+      '    out: gen/rs',
+      '    messages: external',
+      '    server:',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '        amqp: { kind: amqp }',
+      '    client:',
+      '      transports:',
+      '        mqtt: { kind: mqtt }',
+      '        amqp: { kind: amqp }',
+      '    wiring: {}',
+      '',
+    ].join('\n'),
+    [['One', '/v1/{name}']]
+  );
+  const config = configOf(folder);
+  const found = ungeneratedOf(config, { checked: checkedOf(config) }).filter((diagnostic) => {
+    return diagnostic.rule === 'WIRING_UNGENERATED';
+  });
+
+  expect(
+    found.map((diagnostic) => {
+      return [diagnostic.severity, diagnostic.file, diagnostic.pointer];
+    })
+  ).toEqual([
+    ['error', 'beadc.yaml', '/outputs/0/server/transports/amqp'],
+    ['error', 'beadc.yaml', '/outputs/0/client/transports/amqp'],
+  ]);
+  expect(found[0]?.message).toBe(
+    "outputs[0].server.transports.amqp: the rust target wires no amqp, which the support matrix's row names (docs/support.md): take the key out, or give it to an output whose target wires it"
+  );
+
+  // * TypeScript and C# wire every kind
+  const wired = configOf(
+    routedProject(
+      [
+        'version: 1',
+        'source:',
+        '  proto: [proto]',
+        'outputs:',
+        '  - language: typescript',
+        '    out: gen/ts',
+        '    server:',
+        '      transports:',
+        '        amqp: { kind: amqp }',
+        '    wiring: {}',
+        '',
+      ].join('\n'),
+      [['One', '/v1/{name}']]
+    )
+  );
+
+  expect(
+    ungeneratedOf(wired, { checked: checkedOf(wired) }).filter((diagnostic) => {
+      return diagnostic.rule === 'WIRING_UNGENERATED';
+    })
+  ).toEqual([]);
 });
 
 test('writes the document openapi.out names, and embeds it byte for byte in each output with gateway: {}, its route table beside it; --check holds them, and clean takes a route table out', () => {

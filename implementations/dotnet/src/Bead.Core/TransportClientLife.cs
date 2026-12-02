@@ -1,0 +1,115 @@
+namespace Bead;
+
+/// <summary>
+/// The shared half of a transport client's end, whatever the transport, as the TypeScript side's
+/// <c>createTransportClient</c> keeps it for each: its dispose is final (spec 15.15, decision 0003).
+/// It marks the client, cancels a reconnection under way as that reconnection's token does, then
+/// runs what the transport's own dispose does; a connect or a reconnect after it is refused, and a
+/// later dispose settles with the first. What closing and letting go do is the transport's own.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage(
+    "Design",
+    "CA1001:Types that own disposable fields should be disposable",
+    Justification = "its dispose's source holds no timer and no wait handle: cancelled once at most, it needs no dispose")]
+internal sealed class TransportClientLife
+{
+    // what a reconnect and a dispose decide by: its first dispose, which every later one shares
+    private readonly Lock _gate = new();
+    private Task? _disposed;
+    // ! cancelled by its dispose, never let go of: each reconnection's token joins it, so its
+    // dispose ends one under way as that token does
+    private readonly CancellationTokenSource _disposal = new();
+
+    /// <summary>Whether it was disposed: a connect or a reconnect since is its application's misuse.</summary>
+    public bool IsDisposed
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _disposed is not null;
+            }
+        }
+    }
+
+    /// <summary>What a connect or a reconnect after its dispose is refused with: its application's misuse.</summary>
+    public static ObjectDisposedException Disposed()
+    {
+        return new ObjectDisposedException(null, "the transport client is disposed");
+    }
+
+    /// <summary>
+    /// Refuses a connect or a reconnect once disposed, with an <see cref="ObjectDisposedException"/>,
+    /// before anything moves.
+    /// </summary>
+    public void ThrowIfDisposed()
+    {
+        if (IsDisposed)
+        {
+            throw Disposed();
+        }
+    }
+
+    /// <summary>
+    /// Reconnects as <paramref name="reconnecting"/> does, refused first once disposed, its token
+    /// joined to its dispose, which ends it as that token does. A cancel the token given caused
+    /// carries that token, as one it alone would; one its dispose caused carries the joined token.
+    /// </summary>
+    public async Task Reconnect(TransportClientReconnectOptions? options, Func<TransportClientReconnectOptions, Task> reconnecting)
+    {
+        ThrowIfDisposed();
+
+        var given = options ?? new TransportClientReconnectOptions();
+
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(given.CancellationToken, _disposal.Token);
+
+        try
+        {
+            await reconnecting(given with { CancellationToken = ending.Token });
+        }
+        catch (OperationCanceledException cancelled) when (cancelled.CancellationToken == ending.Token && given.CancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(cancelled.Message, cancelled.InnerException, given.CancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Marks it disposed, cancels a reconnection under way, then runs <paramref name="disposing"/>:
+    /// its clean close of an open connection, then what it lets go of. A later dispose, during the
+    /// first or after it, settles with the first and gives its outcome.
+    /// </summary>
+    public Task Dispose(Func<Task> disposing)
+    {
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_gate)
+        {
+            if (_disposed is { } shared)
+            {
+                return shared;
+            }
+
+            _disposed = disposed.Task;
+        }
+
+        _ = Disposing((disposed, disposing));
+
+        return disposed.Task;
+    }
+
+    // its dispose's body, outside its gate: the reconnection cancelled, then the transport's own
+    // dispose, its end settled whatever that does
+    private async Task Disposing((TaskCompletionSource Disposed, Func<Task> Disposing) dispose)
+    {
+        try
+        {
+            await _disposal.CancelAsync();
+            await dispose.Disposing();
+            dispose.Disposed.SetResult();
+        }
+        catch (Exception reason)
+        {
+            dispose.Disposed.SetException(reason);
+        }
+    }
+}

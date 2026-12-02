@@ -6,6 +6,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading.Channels;
 using Bead.Tests;
 using MQTTnet.Formatter;
 using MQTTnet.Formatter.V5;
@@ -24,6 +25,131 @@ namespace Bead.Transport.Mqtt.Tests;
 [Collection(MqttFixture.Collection)]
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
+    private sealed class DispatchContinuations : SynchronizationContext
+    {
+        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            _posted.Writer.TryWrite((callback, state));
+        }
+
+        public async Task RunOne()
+        {
+            var (callback, state) = await _posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+
+            callback(state);
+        }
+
+        public async Task Until(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(Patience, Cancelled);
+                if (_posted.Reader.TryRead(out var posted))
+                {
+                    posted.Callback(posted.State);
+                }
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unsubscribe_waits_for_MQTTnet_dispatch_or_its_link_end_after_its_UNSUBACK(bool isLost)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with
+            {
+                ClientOf = (client) =>
+                {
+                    client.ApplicationMessageReceivedAsync += async (_) =>
+                    {
+                        entered.TrySetResult();
+                        await released.Task.WaitAsync(Patience, Cancelled);
+                    };
+                    return client;
+                },
+            };
+        });
+        var (messages, downs) = HeardOf(adapter);
+        var link = await LinkUp((adapter, _script));
+        var subscribing = adapter.Subscribe(Inbox);
+
+        await SubAckOf((link, 1));
+        await subscribing.WaitAsync(Patience, Cancelled);
+        _script.IsHoldingUnsubscribes = true;
+        var continuations = new DispatchContinuations();
+        var caller = SynchronizationContext.Current;
+        Task leaving;
+
+        SynchronizationContext.SetSynchronizationContext(continuations);
+        try
+        {
+            leaving = adapter.Unsubscribe(Inbox);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(caller);
+        }
+
+        var unsubscribe = await link.Next<MqttUnsubscribePacket>();
+        var publish = new MqttPublishPacket
+        {
+            Topic = "bead/i/ada",
+            PayloadSegment = new byte[] { 7 },
+            QualityOfServiceLevel = MqttQualityOfServiceLevel.AtLeastOnce,
+            PacketIdentifier = 37,
+        };
+        var ack = new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] };
+
+        try
+        {
+            await link.Write([.. EncodedOf(publish), .. EncodedOf(ack)]);
+            await entered.Task.WaitAsync(Patience, Cancelled);
+            await continuations.RunOne();
+            await continuations.RunOne();
+            Assert.False(leaving.IsCompleted);
+            Assert.Empty(messages);
+            if (isLost)
+            {
+                link.End();
+                await Until(() =>
+                {
+                    return !downs.IsEmpty;
+                });
+            }
+            else
+            {
+                released.TrySetResult();
+            }
+
+            await continuations.Until(leaving);
+            await leaving.WaitAsync(Patience, Cancelled);
+            if (isLost)
+            {
+                Assert.False(adapter.IsLinked);
+                Assert.Single(downs);
+                Assert.Empty(messages);
+            }
+            else
+            {
+                Assert.Equal(new byte[] { 7 }, Assert.Single(messages).Payload.ToArray());
+                Assert.True(adapter.IsLinked);
+                Assert.Empty(downs);
+            }
+        }
+        finally
+        {
+            released.TrySetResult();
+            _script.IsHoldingUnsubscribes = false;
+        }
+    }
+
     // constants
 
     private const string Id = "ada";
@@ -1693,6 +1819,62 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refuses_as_it_is_asked_a_PUBLISH_or_a_SUBSCRIBE_to_a_topic_that_is_not_of_tokens_and_sends_neither()
+    {
+        await using var adapter = AdapterOf();
+
+        // * refused first, its link not up: no word of its topic
+        Assert.Equal("a publication to a topic that is not of tokens", Assert.IsType<ArgumentException>(await FailureOf(() =>
+        {
+            return adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "a/b"], Payload = new byte[] { 0 } });
+        })).Message);
+
+        var link = await LinkUp((adapter, _script));
+
+        // * each refused as it is asked: the PUBLISH its broker reads is the one after them
+        string[][] refused = [["bead", "i", "a/b"], ["bead", "i", "+"], ["bead", "i", ""]];
+
+        foreach (var topic in refused)
+        {
+            var publishing = adapter.Publish(new BrokerPublication { Topic = topic, Payload = new byte[] { 1 } });
+
+            Assert.True(publishing.IsFaulted);
+            Assert.Equal("a publication to a topic that is not of tokens", Assert.IsType<ArgumentException>(await FailureOf(() =>
+            {
+                return publishing;
+            })).Message);
+        }
+
+        var published = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 2 } });
+        var publish = await link.Next<MqttPublishPacket>();
+
+        await PubAckOf((link, publish.PacketIdentifier, 0));
+        Assert.Equal(BrokerPublished.Taken, await published.WaitAsync(Patience, Cancelled));
+        Assert.Equal(["bead/i/ada"], link.PacketsOf<MqttPublishPacket>().Select((packet) =>
+        {
+            return packet.Topic;
+        }));
+
+        // and the SUBSCRIBE its broker reads is the one after the refused, a group's among them
+        Assert.Equal("a subscription to a topic that is not of tokens", Assert.IsType<ArgumentException>(await FailureOf(() =>
+        {
+            return adapter.Subscribe(["bead", "i", "#"]);
+        })).Message);
+        Assert.Equal("a subscription to a topic that is not of tokens", Assert.IsType<ArgumentException>(await FailureOf(() =>
+        {
+            return adapter.Subscribe(["bead", "s", "a.b"], new BrokerSubscription { Group = "interop" });
+        })).Message);
+
+        var subscribing = adapter.Subscribe(Inbox);
+        var subscribe = await SubAckOf((link, 1));
+
+        await subscribing.WaitAsync(Patience, Cancelled);
+        Assert.Equal("bead/i/ada", Assert.Single(subscribe.TopicFilters).Topic);
+        Assert.Single(link.PacketsOf<MqttSubscribePacket>());
+        await adapter.Stop();
+    }
+
+    [Fact]
     public async Task Reports_no_payload_room_where_its_CONNACK_s_Maximum_Packet_Size_cannot_hold_a_PUBLISH_to_the_topic_and_refuses_even_an_empty_publication_spec_15_28()
     {
         await using var adapter = AdapterOf();
@@ -1722,7 +1904,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         answer.MaximumPacketSize = 1;
         await LinkUp((adapter, _script), (answer, null));
 
-        Assert.EndsWith(", past its broker's Maximum Packet Size, 1 byte (Parameter 'publication')", Assert.IsType<ArgumentException>(await FailureOf(() =>
+        Assert.EndsWith(", past its broker's Maximum Packet Size, 1 byte", Assert.IsType<ArgumentException>(await FailureOf(() =>
         {
             return adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = Array.Empty<byte>() });
         })).Message, StringComparison.Ordinal);
@@ -2817,6 +2999,10 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             return pending;
         }));
+
+        // ! its down told before what failed of it, though MQTTnet fails it first: its participant
+        // reads the failure as its link's loss, never as a refusal (spec 15.21)
+        Assert.Single(downs);
         Assert.IsType<IOException>(await FailureOf(() =>
         {
             return waiting;

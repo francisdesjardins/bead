@@ -1,10 +1,37 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import nodePath, { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 
 import { CONFIG_FILE, type IConfig, parseConfig } from '../config.ts';
-import { checkContract, findConfig } from '../config-files.ts';
+import { checkContract, checkOutputPath, findConfig } from '../config-files.ts';
+
+test('holds an output under the real project through its nearest ancestor', () => {
+  const project = test.info().outputPath('project');
+  const outside = test.info().outputPath('outside');
+
+  mkdirSync(join(project, 'real'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(
+    join(project, 'real'),
+    join(project, 'inside'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  symlinkSync(outside, join(project, 'outside'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  for (const path of ['new/deep/output.json', 'inside/new/deep/output.json']) {
+    expect(() => {
+      checkOutputPath(project, { target: join(project, path), key: 'blueprint' });
+    }).not.toThrow();
+  }
+
+  expect(() => {
+    checkOutputPath(project, {
+      target: join(project, 'outside', 'new', 'output.json'),
+      key: 'blueprint',
+    });
+  }).toThrow(/blueprint: outside\/new\/output.json resolves outside/u);
+});
 
 test('finds the beadc.yaml nearest a folder, upward', () => {
   const project = test.info().outputPath('project');

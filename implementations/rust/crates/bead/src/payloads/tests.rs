@@ -159,3 +159,21 @@ fn says_its_reason_alone_a_refusal_s_words_of_serde_kept_in_its_cause() {
 
 mod rest;
 mod twins;
+
+#[test]
+fn a_typed_json_codecs_default_and_clone_keep_its_encoding_without_requiring_its_value_to_clone() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Count {
+        count: u32,
+    }
+    let codec = JsonOf::<Count>::default();
+    let cloned = codec.clone();
+    let value = Count { count: 7 };
+    for codec in [codec, cloned] {
+        assert_eq!(codec.encoding(), "json");
+        assert_eq!(format!("{codec:?}"), "JsonOf");
+        let written = codec.encode(&value).expect("written");
+        assert_eq!(written, Bytes::from_static(br#"{"count":7}"#));
+        assert_eq!(codec.decode(&written).expect("read"), value);
+    }
+}

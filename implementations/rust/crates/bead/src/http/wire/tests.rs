@@ -150,3 +150,24 @@ async fn settles_a_head_whose_stream_its_client_resets_before_an_answer_and_ends
     drop(session);
     patience(PATIENCE, driven).await.unwrap().ok();
 }
+
+#[test]
+fn http_wire_diagnostics_name_the_cut_reset_reason_and_body_completion_without_its_bytes() {
+    assert_eq!(Cut.to_string(), "the exchange is cut");
+    let reason: h2::Error = h2::Reason::CANCEL.into();
+    let expected = format!("the stream is reset: {reason}");
+    let reset = Reset(reason);
+    assert_eq!(reset.to_string(), expected);
+    assert!(reset.source().is_some());
+    assert_eq!(
+        format!("{:?}", AnswerBody::whole(None)),
+        "AnswerBody { is_whole: true, .. }"
+    );
+    assert_eq!(
+        format!(
+            "{:?}",
+            AnswerBody::whole(Some(Bytes::from_static(b"private payload")))
+        ),
+        "AnswerBody { is_whole: false, .. }"
+    );
+}

@@ -23,7 +23,8 @@ export const meta = {
 // - parts: the stages to run, ['spec', 'typescript', 'csharp', 'rust'] by default, every side the
 //   protocol has; a design that leaves one out names the others, and says why;
 // - stages: { <key>: { task, effort? } }, a stage of the design's own (a folder the four do not
-//   cover) or one of the four replaced; each task says which files are the stage's alone;
+//   cover) or one of the four replaced; each task says which files are the stage's alone; a key of
+//   `parts` with no task here takes its design section, `## Stage: <key>`, as its task;
 // - first: the stages that run before the others, in order, ['spec'] by default;
 // - together: true runs every stage at once, when the design fixes every case they read;
 // - specEffort: 'high' by default, 'xhigh' for the spec's identity rules (CLAUDE.md, the agents' effort);
@@ -81,11 +82,13 @@ You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You impl
 - **Do not stage, commit, branch or push.**
 - Temporary files go under ${OUT}/ and nowhere else; run builds and tests with \`${TMP}\`: cargo never empties \`target/*/incremental\`, and each feature set a Rust gate builds piles up there. \`${VENV}\` runs \`spec/check.py\` and the generators; the toolchain: ${TOOLCHAIN}.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
+- Read little of what a tool prints: \`node tools/ci-scope.mjs --run --quiet\` shows a line for each gate that passes and the end of one that fails; while you build and fix, \`cargo build|clippy|test -q --message-format short\`, \`dotnet build -v q -clp:NoSummary\` and \`yarn test <files> --reporter=dot\`, the whole output read only for a failure they do not explain.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - Parity: a test on one side has its twin on the other, named by the same sentence (\`Underscored_sentence\` in C#, \`snake_case_sentence\` in Rust); a difference that remains is a row of \`docs/support.md\` with the test that shows it.
 - A test that asserts something does not happen waits past the bound, the spec's window for its effect and every platform's granularity (Node's one-second check, Kestrel's heartbeat), so that it can fail on every side; a wait under one of them is a finding, raised in your report.
 - A test that reads a file outside its own project (another project's \`node_modules\`, \`examples/\`, \`spec/\`) holds only where its CI job has that file: read what that job installs in \`.github/workflows/ci.yml\`, and what the Dockerfile's \`test\` stage copies where the image runs the tests. A clone with every project installed hides the gap. Take the file from the project's own dependencies, or have the job and the stage carry it.
+- A gate whose Linux run checks what Windows cannot (a process stopped by SIGTERM, a signal, a permission) is run on Linux before it is called done, through the replay \`.claude/local/tools/\` keeps (Docker) or a probe in a Linux image, never left as a finding for CI: Windows ends the process and sees no race between the signal and its handler.
 ${args.notes ? `${args.notes}\n` : ''}`;
 
 const GENERATE = `regenerate every conformance file with \`${VENV}\` and each script of \`spec/generators/\` the README lists (never edit a generated file by hand)`;
@@ -113,7 +116,9 @@ const taskOf = (key) => {
   if (DEFAULT_TASKS[key]) {
     return DEFAULT_TASKS[key];
   }
-  throw new Error(`no task for the stage ${key}: give it in args.stages`);
+  // * a stage the design names, `## Stage: <key>`, with no task given: its section is its task
+  return `# Your task: the stage ${key} (effort high)
+Implement your section of the design, \`## Stage: ${key}\`, and nothing else: the files it lists are yours alone, and what it says not to touch stays untouched. Run the gates it names, the names check over every file you write. ${INTEROP} Report the files, the tests by name and each gate's result.`;
 };
 
 const effortOf = (key) => {
@@ -172,7 +177,9 @@ const SERIES = `build the design's commits, in its order, with its subjects, bod
 // * the gates and suites are what tools/ci-scope.mjs maps the branch's changes to, as CI on the
 // feature branch runs them: one table, never a list written out here
 const SCOPE =
-  SUITES === 'ci' ? '`node tools/ci-scope.mjs --run --gates`' : '`node tools/ci-scope.mjs --run`';
+  SUITES === 'ci'
+    ? '`node tools/ci-scope.mjs --run --gates --quiet`'
+    : '`node tools/ci-scope.mjs --run --quiet`';
 const SUITE_GATES =
   SUITES === 'ci'
     ? "the tests of what changed, by file (`yarn test <files>`), by project (`dotnet test --project tests/<project>`) and by Rust package (`cargo test -p <package> --all-features --locked`); the interop both ways when a transport or the interop moved (`dotnet test --project tests/Bead.Interop.Tests` with `BEAD_INTEROP_REQUIRED=1`, then `yarn test:interop`): the whole suites are GitHub's CI's, on the feature branch the session pushes once the series lands; say so in the report"

@@ -2,22 +2,37 @@
 
 // What the C# target prints for an output with `wiring` (decision 0058): one `BeadWiring.cs`,
 // beside `BeadServed.cs`, in the first service's namespace, `BeadWiring<TData>`. It makes each
-// server transport by its kind's factory, the caller's options given with the procedures
-// `ServedProcedures` gives its key; joins them (spec 15.14); makes the server and each service's
-// server class, registers each resolver of the service's record, one line a procedure, and offers
-// it; then makes one client a client transport, each service's client class over it, its command
-// resolvers registered from its record. `Start` starts each server transport in their order, then
-// connects each client; `Stop` and `DisposeAsync` run in reverse. Every decision is an option. Its
-// options are sealed classes of `required` members, so a transport or a resolver added to the
-// contract stops `Program.cs` compiling until it is given (CS9035). The wiring is written over
-// WebSocket; `config.ts` refuses another kind first (WIRING_KIND_AHEAD).
+// server transport that listens, WebSocket or HTTP, by its kind's constructor, the caller's options
+// given with the procedures `ServedProcedures` gives its key; each broker kind's links, one
+// participant a side, and one server transport a kind, each of its keys one of its names; joins
+// them, with the in-memory transport a gateway takes (spec 15.14); makes the server and each
+// service's server class, registers each resolver of the service's record, one line a procedure,
+// and offers it; makes the gateway over the in-memory transport; then makes one client a client
+// key, each service's client class over it, its command resolvers registered from its record.
+// `Start` starts each part in that order; `Stop` disposes each part, whatever an earlier one did,
+// then throws the first exception, and `DisposeAsync` is the stop. A shaping function a broker
+// kind's transport or the gateway takes is applied first, the wiring's own members set again over
+// what it gives. Every decision is an option. Its options are sealed classes of `required` members,
+// so a transport or a resolver added to the contract stops `Program.cs` compiling until it is given
+// (CS9035).
 
 // dependencies
 
 import type { IServiceEntry } from '../../model/blueprint.ts';
-import type { IWiredTransport, IWiringCut } from '../../model/selection.ts';
+import {
+  type BrokerKind,
+  type IWiredTransport,
+  type IWiringCut,
+  isBrokerKind,
+  wiringPlanOf,
+} from '../../model/selection.ts';
 import { INDENT } from '../lines.ts';
-import { C_SHARP_WIRING_PREFIX, upperFirst } from '../names.ts';
+import {
+  csharpClientMemberOf,
+  csharpIdentifierOf,
+  C_SHARP_WIRING_PREFIX,
+  upperFirst,
+} from '../names.ts';
 import { DEPRECATION_ID } from '../target.ts';
 
 // types
@@ -55,15 +70,59 @@ interface IMember {
   readonly declaration: string;
 }
 
+// what a kind of transport that listens, or of a client over a socket, is made by
+interface ISocketKind {
+  readonly name: string;
+  readonly server: string;
+  readonly client: string;
+  readonly clientOptions: string;
+  readonly connect: string;
+}
+
 // constants
 
 /** The file an output with `wiring` writes it in, beside the first service's file. */
 export const WIRING_FILE = 'BeadWiring.cs';
 
 const WEB_SOCKETS = 'global::Bead.Transport.WebSockets';
+const HTTP = 'global::Bead.Transport.Http';
+const GATEWAY = 'global::Bead.Transcoding.Http';
 const TASK = 'global::System.Threading.Tasks.Task';
 const VALUE_TASK = 'global::System.Threading.Tasks.ValueTask';
+const DISPATCH = 'global::System.Runtime.ExceptionServices.ExceptionDispatchInfo';
+const SHAPE = (options: string): string => {
+  return `global::System.Func<${options}, ${options}>`;
+};
 const DATA = '/// <typeparam name="TData">What a session of its server keeps.</typeparam>';
+
+const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.freeze({
+  websocket: {
+    name: 'WebSocket',
+    server: `${WEB_SOCKETS}.WebSocketTransportServer`,
+    client: `${WEB_SOCKETS}.WebSocketClient`,
+    clientOptions: `${WEB_SOCKETS}.WebSocketClientOptions`,
+    connect: `${WEB_SOCKETS}.WebSocketTransportClientConnectOptions`,
+  },
+  http: {
+    name: 'Http',
+    server: `${HTTP}.HttpTransportServer`,
+    client: `${HTTP}.BeadHttpClient`,
+    clientOptions: `${HTTP}.BeadHttpClientOptions`,
+    connect: `${HTTP}.HttpTransportClientConnectOptions`,
+  },
+});
+
+// each broker kind: its name in prose, its records' name and its adapter
+const BROKERS: Readonly<
+  Record<BrokerKind, { readonly name: string; readonly type: string; readonly adapter: string }>
+> = Object.freeze({
+  mqtt: { name: 'MQTT 5', type: 'Mqtt', adapter: 'global::Bead.Transport.Mqtt.MqttBrokerAdapter' },
+  amqp: {
+    name: 'AMQP 1.0',
+    type: 'Amqp',
+    adapter: 'global::Bead.Transport.Amqp.AmqpBrokerAdapter',
+  },
+});
 
 // helpers
 
@@ -127,17 +186,14 @@ const classOf = (
   ];
 };
 
-// the options of a server transport, and of a client's, by their kind
-const serverOptionsOf = (transport: IWiredTransport): string => {
-  return typeOf(
-    `${transport.kind === 'websocket' ? 'WebSocket' : upperFirst(transport.kind)}Server`
-  );
+// a socket kind's own: websocket's or http's
+const socketOf = (transport: IWiredTransport): ISocketKind => {
+  return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
 };
 
-const clientOptionsOf = (transport: IWiredTransport): string => {
-  return typeOf(
-    `${transport.kind === 'websocket' ? 'WebSocket' : upperFirst(transport.kind)}Client`
-  );
+// a local of the constructor's, by a key: its first letter lowered
+const localOf = (key: string): string => {
+  return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
 };
 
 // definition
@@ -146,16 +202,28 @@ const clientOptionsOf = (transport: IWiredTransport): string => {
 export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   const { wiring } = options;
   const wired = wiredOf(options);
+  const plan = wiringPlanOf(wiring);
   const servers = wiring.server ?? [];
   const clients = wiring.client ?? [];
   const serving = wiring.server !== undefined;
   const calling = wiring.client !== undefined;
+  const listening = plan.sockets.length > 0 || plan.gateway;
   const data = serving ? '<TData>' : '';
   const names = wired
     .map(({ name }) => {
       return `<c>${name}</c>`;
     })
     .join(', ');
+  const brokerServerOf = (kind: BrokerKind): boolean => {
+    return plan.brokerServers.some((broker) => {
+      return broker.kind === kind;
+    });
+  };
+  const brokerClientOf = (kind: BrokerKind): boolean => {
+    return plan.brokerClients.some((broker) => {
+      return broker.kind === kind;
+    });
+  };
   const lines: string[] = [
     '#nullable enable',
     // ! as each service's file: a deprecated procedure's resolver is read off its record here
@@ -177,7 +245,8 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           declaration: `public required ${typeOf('Services')}${data} Services { get; init; }`,
         },
         {
-          summary: 'Each transport, by the key <c>beadc.yaml</c> gives it.',
+          summary:
+            "Each transport, by the key <c>beadc.yaml</c> gives it; each broker kind's links, and the gateway.",
           declaration: `public required ${typeOf('Transports')} Transports { get; init; }`,
         },
       ]
@@ -240,24 +309,47 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   }
 
   lines.push(
-    ...classOf({ type: typeOf('Transports'), summary: 'Each transport the wiring makes.' }, [
-      ...(serving
-        ? [
-            {
-              summary: "The server's transports.",
-              declaration: `public required ${typeOf('ServerTransports')} Server { get; init; }`,
-            },
-          ]
-        : []),
-      ...(calling
-        ? [
-            {
-              summary: "The client's transports, a client each.",
-              declaration: `public required ${typeOf('ClientTransports')} Client { get; init; }`,
-            },
-          ]
-        : []),
-    ])
+    ...classOf(
+      {
+        type: typeOf('Transports'),
+        summary: "Each transport the wiring makes, each broker kind's links, and the gateway.",
+      },
+      [
+        ...(serving
+          ? [
+              {
+                summary: "The server's transports.",
+                declaration: `public required ${typeOf('ServerTransports')} Server { get; init; }`,
+              },
+            ]
+          : []),
+        ...(calling
+          ? [
+              {
+                summary: "The client's transports, a client each.",
+                declaration: `public required ${typeOf('ClientTransports')} Client { get; init; }`,
+              },
+            ]
+          : []),
+        ...(plan.brokers.length > 0
+          ? [
+              {
+                summary: "Each broker kind's links, one a side: what its keys share.",
+                declaration: `public required ${typeOf('Brokers')} Brokers { get; init; }`,
+              },
+            ]
+          : []),
+        ...(plan.gateway
+          ? [
+              {
+                summary:
+                  'The gateway, on the in-memory transport the server takes beside the others (spec 15.14).',
+                declaration: `public required ${typeOf('Gateway')} Gateway { get; init; }`,
+              },
+            ]
+          : []),
+      ]
+    )
   );
 
   if (serving) {
@@ -265,41 +357,291 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ...classOf(
         { type: typeOf('ServerTransports'), summary: "The server's transports, by their keys." },
         servers.map((transport) => {
+          return isBrokerKind(transport.kind)
+            ? {
+                summary: `The ${transport.kind} name <c>${transport.key}</c>.`,
+                declaration: `public required ${typeOf('BrokerName')} ${upperFirst(transport.key)} { get; init; }`,
+              }
+            : {
+                summary: `The ${transport.kind} transport <c>${transport.key}</c>.`,
+                declaration: `public required ${typeOf(`${socketOf(transport).name}Server`)} ${upperFirst(transport.key)} { get; init; }`,
+              };
+        })
+      )
+    );
+
+    for (const kind of ['websocket', 'http'] as const) {
+      if (
+        !plan.sockets.some((transport) => {
+          return transport.kind === kind;
+        })
+      ) {
+        continue;
+      }
+
+      const socket = SOCKETS[kind];
+
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf(`${socket.name}Server`),
+            summary: `${kind === 'http' ? 'An HTTP' : 'A WebSocket'} server transport: its options, and where it listens.`,
+          },
+          [
+            {
+              summary: 'Its options, but its procedures, which <c>beadc.yaml</c> gives.',
+              declaration: `public required ${socket.server}Options Transport { get; init; }`,
+            },
+            {
+              summary: 'Where it listens.',
+              declaration:
+                'public required global::Bead.TransportServerStartOptions Start { get; init; }',
+            },
+          ]
+        )
+      );
+    }
+
+    if (plan.brokerServers.length > 0) {
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf('BrokerName'),
+            summary: 'A key of a broker kind on the server: the name its broker serves it as.',
+          },
+          [
+            {
+              summary: 'The name, a token (spec 15.16).',
+              declaration: 'public required string Name { get; init; }',
+            },
+          ]
+        )
+      );
+    }
+  }
+
+  if (calling) {
+    lines.push(
+      ...classOf(
+        { type: typeOf('ClientTransports'), summary: "The client's transports, by their keys." },
+        clients.map((transport) => {
           return {
-            summary: `The ${transport.kind} transport <c>${transport.key}</c>.`,
-            declaration: `public required ${serverOptionsOf(transport)} ${upperFirst(transport.key)} { get; init; }`,
+            summary: `The ${transport.kind} client <c>${transport.key}</c>.`,
+            declaration: `public required ${typeOf(isBrokerKind(transport.kind) ? 'BrokerClient' : `${socketOf(transport).name}Client`)} ${upperFirst(transport.key)} { get; init; }`,
           };
         })
-      ),
+      )
+    );
+
+    for (const kind of ['websocket', 'http'] as const) {
+      if (
+        !clients.some((transport) => {
+          return transport.kind === kind;
+        })
+      ) {
+        continue;
+      }
+
+      const socket = SOCKETS[kind];
+
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf(`${socket.name}Client`),
+            summary: `${kind === 'http' ? 'An HTTP' : 'A WebSocket'} client: its options, and where it connects.`,
+          },
+          [
+            {
+              summary: 'Its options: its transport, its limits and its credential.',
+              declaration: `public ${socket.clientOptions}? Client { get; init; }`,
+            },
+            {
+              summary: 'Where it connects.',
+              declaration: `public required ${socket.connect} Connect { get; init; }`,
+            },
+          ]
+        )
+      );
+    }
+
+    if (plan.brokerClients.length > 0) {
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf('BrokerClient'),
+            summary:
+              "A client over a broker kind's link: its client's options, its transport's, and the name it connects to.",
+          },
+          [
+            {
+              summary: "Its client's options: its credential and its limits.",
+              declaration: 'public global::Bead.ClientOptions? Client { get; init; }',
+            },
+            {
+              summary: "Its transport's options.",
+              declaration:
+                'public global::Bead.BrokerTransportClientOptions? Transport { get; init; }',
+            },
+            {
+              summary: 'Where it connects: <c>Server</c>, the name it calls.',
+              declaration:
+                'public required global::Bead.BrokerTransportClientConnectOptions Connect { get; init; }',
+            },
+          ]
+        )
+      );
+    }
+  }
+
+  if (plan.brokers.length > 0) {
+    lines.push(
       ...classOf(
+        { type: typeOf('Brokers'), summary: "Each broker kind's links." },
+        plan.brokers.map((kind) => {
+          return {
+            summary: `${BROKERS[kind].name}'s links.`,
+            declaration: `public required ${typeOf(BROKERS[kind].type)} ${BROKERS[kind].type} { get; init; }`,
+          };
+        })
+      )
+    );
+
+    for (const kind of plan.brokers) {
+      const { name, type, adapter } = BROKERS[kind];
+
+      lines.push(
+        ...classOf(
+          { type: typeOf(type), summary: `${name}'s links, one a side, each one participant.` },
+          [
+            ...(brokerServerOf(kind)
+              ? [
+                  {
+                    summary: `The server's link: one transport, each ${kind} key one of its names.`,
+                    declaration: `public required ${typeOf(`${type}Server`)} Server { get; init; }`,
+                  },
+                ]
+              : []),
+            ...(brokerClientOf(kind)
+              ? [
+                  {
+                    summary: `The client's link: a client over it for each ${kind} key.`,
+                    declaration: `public required ${typeOf(`${type}Client`)} Client { get; init; }`,
+                  },
+                ]
+              : []),
+          ]
+        )
+      );
+
+      const link = [
         {
-          type: typeOf('WebSocketServer'),
-          summary: 'A WebSocket server transport: its options, and where it listens.',
+          summary: "Its adapter's options: the broker's URI, the user, its password, TLS.",
+          declaration: `public required ${adapter}Options Adapter { get; init; }`,
         },
+        {
+          summary: "Its participant's options.",
+          declaration: 'public global::Bead.BrokerParticipantOptions? Participant { get; init; }',
+        },
+      ];
+
+      if (brokerServerOf(kind)) {
+        lines.push(
+          ...classOf(
+            { type: typeOf(`${type}Server`), summary: `The server's link to an ${name} broker.` },
+            [
+              ...link,
+              {
+                summary:
+                  "Its transport's options, shaped from the ones the wiring makes of its keys, which then sets its names and their procedures again over what it gives.",
+                declaration: `public ${SHAPE('global::Bead.BrokerTransportServerOptions')}? Transport { get; init; }`,
+              },
+            ]
+          )
+        );
+      }
+
+      if (brokerClientOf(kind)) {
+        lines.push(
+          ...classOf(
+            { type: typeOf(`${type}Client`), summary: `The client's link to an ${name} broker.` },
+            link
+          )
+        );
+      }
+    }
+  }
+
+  if (plan.gateway) {
+    lines.push(
+      ...classOf(
+        { type: typeOf('Gateway'), summary: 'The gateway: its options, and where it listens.' },
         [
           {
-            summary: 'Its options, but its procedures, which <c>beadc.yaml</c> gives.',
-            declaration: `public required ${WEB_SOCKETS}.WebSocketTransportServerOptions Transport { get; init; }`,
+            summary:
+              'Its options, shaped from the ones the wiring makes, which then sets its transport, its routes, its document and its problem types again over what it gives.',
+            declaration: `public ${SHAPE(`${GATEWAY}.HttpGatewayOptions`)}? Gateway { get; init; }`,
           },
           {
             summary: 'Where it listens.',
-            declaration:
-              'public required global::Bead.TransportServerStartOptions Start { get; init; }',
+            declaration: `public required ${GATEWAY}.HttpGatewayStartOptions Start { get; init; }`,
           },
         ]
-      ),
+      )
+    );
+  }
+
+  // * what it gives: the addresses, nested as its options are, and the records of what it made
+  if (listening) {
+    lines.push(
       ...classOf(
         {
           type: typeOf('Addresses'),
-          summary: 'The address each server transport listens at, by its key.',
+          summary: plan.gateway
+            ? 'The address each listener listens at: each server transport by its key, and the gateway.'
+            : 'The address each listener listens at: each server transport by its key.',
         },
-        servers.map((transport) => {
-          return {
-            summary: `Where <c>${transport.key}</c> listens.`,
-            declaration: `public required global::Bead.TransportServerAddress ${upperFirst(transport.key)} { get; init; }`,
-          };
-        })
-      ),
+        [
+          ...(plan.sockets.length > 0
+            ? [
+                {
+                  summary: "The server's transports', by their keys.",
+                  declaration: `public required ${typeOf('ServerAddresses')} Server { get; init; }`,
+                },
+              ]
+            : []),
+          ...(plan.gateway
+            ? [
+                {
+                  summary: "The gateway's.",
+                  declaration:
+                    'public required global::Bead.TransportServerAddress Gateway { get; init; }',
+                },
+              ]
+            : []),
+        ]
+      )
+    );
+
+    if (plan.sockets.length > 0) {
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf('ServerAddresses'),
+            summary: 'The address each server transport listens at, by its key.',
+          },
+          plan.sockets.map((transport) => {
+            return {
+              summary: `Where <c>${transport.key}</c> listens.`,
+              declaration: `public required global::Bead.TransportServerAddress ${upperFirst(transport.key)} { get; init; }`,
+            };
+          })
+        )
+      );
+    }
+  }
+
+  if (serving) {
+    lines.push(
       ...classOf(
         {
           type: typeOf('Servers'),
@@ -320,33 +662,53 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  if (calling) {
+  if (plan.brokers.length > 0) {
     lines.push(
       ...classOf(
-        { type: typeOf('ClientTransports'), summary: "The client's transports, by their keys." },
-        clients.map((transport) => {
+        {
+          type: typeOf('Participants'),
+          summary: "Each broker kind's participants, a side each: their reports.",
+        },
+        plan.brokers.map((kind) => {
           return {
-            summary: `The ${transport.kind} client <c>${transport.key}</c>.`,
-            declaration: `public required ${clientOptionsOf(transport)} ${upperFirst(transport.key)} { get; init; }`,
+            summary: `${BROKERS[kind].name}'s.`,
+            declaration: `public required ${typeOf(`${BROKERS[kind].type}Participants`)} ${BROKERS[kind].type} { get; init; }`,
           };
         })
       ),
-      ...classOf(
-        {
-          type: typeOf('WebSocketClient'),
-          summary: 'A WebSocket client: its options, and where it connects.',
-        },
-        [
+      ...plan.brokers.flatMap((kind) => {
+        return classOf(
           {
-            summary: 'Its options: its transport, its limits and its credential.',
-            declaration: `public ${WEB_SOCKETS}.WebSocketClientOptions? Client { get; init; }`,
+            type: typeOf(`${BROKERS[kind].type}Participants`),
+            summary: `${BROKERS[kind].name}'s participants, one a side it holds.`,
           },
-          {
-            summary: 'Where it connects.',
-            declaration: `public required ${WEB_SOCKETS}.WebSocketTransportClientConnectOptions Connect { get; init; }`,
-          },
-        ]
-      ),
+          [
+            ...(brokerServerOf(kind)
+              ? [
+                  {
+                    summary: "The server's.",
+                    declaration:
+                      'public required global::Bead.BrokerParticipant Server { get; init; }',
+                  },
+                ]
+              : []),
+            ...(brokerClientOf(kind)
+              ? [
+                  {
+                    summary: "The client's.",
+                    declaration:
+                      'public required global::Bead.BrokerParticipant Client { get; init; }',
+                  },
+                ]
+              : []),
+          ]
+        );
+      })
+    );
+  }
+
+  if (calling) {
+    lines.push(
       ...classOf(
         { type: typeOf('Clients'), summary: 'Each client, by its transport.' },
         clients.map((transport) => {
@@ -363,10 +725,25 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             summary: `The client <c>${transport.key}</c>, and each service over it.`,
           },
           [
-            {
-              summary: 'The client.',
-              declaration: `public required ${WEB_SOCKETS}.WebSocketClient Client { get; init; }`,
-            },
+            ...(isBrokerKind(transport.kind)
+              ? [
+                  {
+                    summary: "Its transport, over its kind's client participant.",
+                    declaration:
+                      'public required global::Bead.BrokerTransportClient Transport { get; init; }',
+                  },
+                  {
+                    summary: 'The client.',
+                    declaration:
+                      'public required global::Bead.Client<global::Bead.BrokerTransportClient> Client { get; init; }',
+                  },
+                ]
+              : [
+                  {
+                    summary: 'The client.',
+                    declaration: `public required ${socketOf(transport).client} Client { get; init; }`,
+                  },
+                ]),
             ...wired
               .filter(({ called }) => {
                 return called;
@@ -374,7 +751,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               .map(({ name, qualified }) => {
                 return {
                   summary: `The client side of <c>${name}</c>, over it.`,
-                  declaration: `public required ${qualified('Client')} ${name} { get; init; }`,
+                  declaration: `public required ${qualified('Client')} ${csharpClientMemberOf(name)} { get; init; }`,
                 };
               }),
           ]
@@ -383,29 +760,82 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  // * the wiring: each factory called as it is, in order
+  // * the wiring: each constructor called as it is, in order
   const wiringType = `${C_SHARP_WIRING_PREFIX}${data}`;
+  const at = (line: string): string => {
+    return line === '' ? '' : `${INDENT}${INDENT}${line}`;
+  };
   const constructor: string[] = [
-    `${INDENT}${INDENT}global::System.ArgumentNullException.ThrowIfNull(options);`,
+    'global::System.ArgumentNullException.ThrowIfNull(options);',
     '',
-    `${INDENT}${INDENT}_options = options;`,
+    '_options = options;',
   ];
 
-  for (const transport of servers) {
+  for (const transport of plan.sockets) {
     const key = upperFirst(transport.key);
 
     constructor.push(
-      `${INDENT}${INDENT}_${transport.key}Transport = new ${WEB_SOCKETS}.WebSocketTransportServer(options.Transports.Server.${key}.Transport with { Procedures = ServedProcedures.${key} });`
+      `_${transport.key}Transport = new ${socketOf(transport).server}(options.Transports.Server.${key}.Transport with { Procedures = ServedProcedures.${key} });`
     );
   }
 
-  if (serving) {
+  // a kind's participant on a side, made over its adapter
+  const participantOf = (kind: BrokerKind, side: 'Server' | 'Client'): string => {
+    const links = `options.Transports.Brokers.${BROKERS[kind].type}.${side}`;
+
+    return `var ${kind}${side}Participant = new global::Bead.BrokerParticipant(new ${BROKERS[kind].adapter}(${links}.Adapter), ${links}.Participant);`;
+  };
+
+  for (const { kind, keys } of plan.brokerServers) {
+    const type = BROKERS[kind].type;
+
     constructor.push(
-      `${INDENT}${INDENT}Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${servers
-        .map((transport) => {
-          return `_${transport.key}Transport`;
+      '',
+      ...(kind === plan.brokerServers[0]?.kind
+        ? [
+            '// * one participant and one transport a broker kind, each of its keys one of its names',
+          ]
+        : []),
+      participantOf(kind, 'Server'),
+      `var ${kind}Options = new global::Bead.BrokerTransportServerOptions`,
+      '{',
+      `${INDENT}Names = [${keys
+        .map((key) => {
+          return `options.Transports.Server.${upperFirst(key)}.Name`;
         })
-        .join(', ')}]));`
+        .join(', ')}],`,
+      `${INDENT}ProceduresByName = new global::System.Collections.Generic.Dictionary<string, global::System.Collections.Generic.IReadOnlyCollection<global::Bead.ProcedureAddress>>`,
+      `${INDENT}{`,
+      ...keys.map((key) => {
+        return `${INDENT}${INDENT}[options.Transports.Server.${upperFirst(key)}.Name] = [.. ServedProcedures.${upperFirst(key)}],`;
+      }),
+      `${INDENT}},`,
+      '};',
+      '',
+      "// ! what a shaping function gives, the wiring's own members set again over it",
+      `var ${kind}Shaped = options.Transports.Brokers.${type}.Server.Transport is { } ${kind}Shape ? ${kind}Shape(${kind}Options) : ${kind}Options;`,
+      '',
+      `_${kind}BrokerTransport = ${kind}ServerParticipant.Server(${kind}Shaped with { Names = ${kind}Options.Names, Procedures = null, ProceduresByName = ${kind}Options.ProceduresByName });`
+    );
+  }
+
+  if (plan.gateway) {
+    constructor.push('_memory = new global::Bead.MemoryTransportServer();');
+  }
+
+  if (serving) {
+    const joined = [
+      ...plan.sockets.map((transport) => {
+        return `_${transport.key}Transport`;
+      }),
+      ...plan.brokerServers.map(({ kind }) => {
+        return `_${kind}BrokerTransport`;
+      }),
+      ...(plan.gateway ? ['_memory'] : []),
+    ];
+
+    constructor.push(
+      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]));`
     );
 
     for (const { name, qualified, served, resolved } of wired) {
@@ -413,43 +843,83 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const local = `${name.slice(0, 1).toLowerCase()}${name.slice(1)}`;
+      const local = localOf(name);
 
       constructor.push(
         '',
-        `${INDENT}${INDENT}var ${local} = new ${qualified('Server')}<TData>(options.Services.${name}.Server);`
+        `var ${local} = new ${qualified('Server')}<TData>(options.Services.${name}.Server);`
       );
 
       if (resolved.length > 0) {
         constructor.push(
-          `${INDENT}${INDENT}var ${local}Resolvers = options.Services.${name}.Resolvers(${local});`,
+          `var ${local}Resolvers = options.Services.${name}.Resolvers(${local});`,
           '',
-          `${INDENT}${INDENT}// * one line a procedure: the compiler holds the record whole`,
+          '// * one line a procedure: the compiler holds the record whole',
           ...resolved.map((procedure) => {
-            return `${INDENT}${INDENT}${local}.On(${qualified('Procedures')}.${procedure}, ${local}Resolvers.${procedure});`;
+            return `${local}.On(${qualified('Procedures')}.${procedure}, ${local}Resolvers.${procedure});`;
           })
         );
       }
 
-      constructor.push(`${INDENT}${INDENT}${local}.Offer(Server);`);
+      constructor.push(`${local}.Offer(Server);`);
     }
 
     constructor.push(
-      ...[
-        '',
-        `Services = new ${typeOf('Servers')}<TData>`,
-        '{',
-        ...wired
-          .filter(({ served }) => {
-            return served;
-          })
-          .map(({ name }) => {
-            return `${INDENT}${name} = ${name.slice(0, 1).toLowerCase()}${name.slice(1)},`;
-          }),
-        '};',
-      ].map((line) => {
-        return line === '' ? '' : `${INDENT}${INDENT}${line}`;
+      '',
+      `Services = new ${typeOf('Servers')}<TData>`,
+      '{',
+      ...wired
+        .filter(({ served }) => {
+          return served;
+        })
+        .map(({ name }) => {
+          return `${INDENT}${name} = ${localOf(name)},`;
+        }),
+      '};'
+    );
+  }
+
+  if (plan.gateway) {
+    constructor.push(
+      '',
+      `var gatewayOptions = new ${GATEWAY}.HttpGatewayOptions`,
+      '{',
+      `${INDENT}Transport = _memory,`,
+      `${INDENT}Routes = HttpRoutes.All,`,
+      `${INDENT}Document = HttpRoutes.OpenApiDocument.ToArray(),`,
+      `${INDENT}ProblemTypes = HttpRoutes.ProblemTypes,`,
+      '};',
+      '',
+      "// ! what a shaping function gives, the wiring's own members set again over it",
+      'var gatewayShaped = options.Transports.Gateway.Gateway is { } gatewayShape ? gatewayShape(gatewayOptions) : gatewayOptions;',
+      '',
+      `Gateway = new ${GATEWAY}.HttpGateway(gatewayShaped with { Transport = gatewayOptions.Transport, Routes = gatewayOptions.Routes, Document = gatewayOptions.Document, ProblemTypes = gatewayOptions.ProblemTypes });`
+    );
+  }
+
+  if (plan.brokerClients.length > 0) {
+    constructor.push(
+      '',
+      ...plan.brokerClients.map(({ kind }) => {
+        return participantOf(kind, 'Client');
       })
+    );
+  }
+
+  if (plan.brokers.length > 0) {
+    constructor.push(
+      '',
+      `Participants = new ${typeOf('Participants')}`,
+      '{',
+      ...plan.brokers.map((kind) => {
+        const sides = [
+          ...(brokerServerOf(kind) ? [`Server = ${kind}ServerParticipant`] : []),
+          ...(brokerClientOf(kind) ? [`Client = ${kind}ClientParticipant`] : []),
+        ];
+
+        return `${INDENT}${BROKERS[kind].type} = new ${typeOf(`${BROKERS[kind].type}Participants`)} { ${sides.join(', ')} },`;
+      }),
+      '};'
     );
   }
 
@@ -458,7 +928,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
     constructor.push(
       '',
-      `${INDENT}${INDENT}var ${transport.key}Client = new ${WEB_SOCKETS}.WebSocketClient(options.Transports.Client.${key}.Client);`
+      isBrokerKind(transport.kind)
+        ? `var ${transport.key}Client = new global::Bead.Client<global::Bead.BrokerTransportClient>(${transport.kind}ClientParticipant.Client(options.Transports.Client.${key}.Transport), options.Transports.Client.${key}.Client);`
+        : `var ${transport.key}Client = new ${socketOf(transport).client}(options.Transports.Client.${key}.Client);`
     );
 
     for (const { name, qualified, called, commands } of wired) {
@@ -466,18 +938,18 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         continue;
       }
 
-      const held = `${transport.key}${name}`;
+      const held = `${transport.key}${name}Service`;
 
       constructor.push(
-        `${INDENT}${INDENT}var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
+        `var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
       );
 
       if (commands.length > 0) {
         constructor.push(
-          `${INDENT}${INDENT}var ${held}Commands = options.Services.${name}.Commands(${held});`,
+          `var ${held}Commands = options.Services.${name}.Commands(${held});`,
           '',
           ...commands.map((procedure) => {
-            return `${INDENT}${INDENT}${held}.On(${qualified('Procedures')}.${procedure}, ${held}Commands.${procedure});`;
+            return `${held}.On(${qualified('Procedures')}.${procedure}, ${held}Commands.${procedure});`;
           })
         );
       }
@@ -486,67 +958,110 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
   if (calling) {
     constructor.push(
-      ...[
-        '',
-        `Clients = new ${typeOf('Clients')}`,
-        '{',
-        ...clients.flatMap((transport) => {
-          return [
-            `${INDENT}${upperFirst(transport.key)} = new ${typeOf(`${upperFirst(transport.key)}Services`)}`,
-            `${INDENT}{`,
-            `${INDENT}${INDENT}Client = ${transport.key}Client,`,
-            ...wired
-              .filter(({ called }) => {
-                return called;
-              })
-              .map(({ name }) => {
-                return `${INDENT}${INDENT}${name} = ${transport.key}${name},`;
-              }),
-            `${INDENT}},`,
-          ];
-        }),
-        '};',
-      ].map((line) => {
-        return line === '' ? '' : `${INDENT}${INDENT}${line}`;
-      })
+      '',
+      `Clients = new ${typeOf('Clients')}`,
+      '{',
+      ...clients.flatMap((transport) => {
+        return [
+          `${INDENT}${upperFirst(transport.key)} = new ${typeOf(`${upperFirst(transport.key)}Services`)}`,
+          `${INDENT}{`,
+          ...(isBrokerKind(transport.kind)
+            ? [`${INDENT}${INDENT}Transport = ${transport.key}Client.Transport,`]
+            : []),
+          `${INDENT}${INDENT}Client = ${transport.key}Client,`,
+          ...wired
+            .filter(({ called }) => {
+              return called;
+            })
+            .map(({ name }) => {
+              return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${transport.key}${name}Service,`;
+            }),
+          `${INDENT}},`,
+        ];
+      }),
+      '};'
     );
   }
 
+  // * the start, in its order: each transport that listens in key order, each broker kind's one
+  // transport, the in-memory one and the gateway over it, then each client in key order
   const start: string[] = [
-    ...servers.map((transport) => {
-      return `${INDENT}${INDENT}var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
+    ...plan.sockets.map((transport) => {
+      return `var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
     }),
+    ...plan.brokerServers.map(({ kind }) => {
+      return `await _${kind}BrokerTransport.Start();`;
+    }),
+    ...(plan.gateway
+      ? [
+          'await _memory.Start();',
+          'var gatewayAddress = await Gateway.Start(_options.Transports.Gateway.Start);',
+        ]
+      : []),
     ...clients.map((transport) => {
-      return `${INDENT}${INDENT}await Clients.${upperFirst(transport.key)}.Client.Connect(_options.Transports.Client.${upperFirst(transport.key)}.Connect);`;
+      const key = upperFirst(transport.key);
+
+      return isBrokerKind(transport.kind)
+        ? `await Clients.${key}.Transport.Connect(_options.Transports.Client.${key}.Connect);`
+        : `await Clients.${key}.Client.Connect(_options.Transports.Client.${key}.Connect);`;
     }),
-    ...(serving
+    ...(listening
       ? [
           '',
-          `${INDENT}${INDENT}return new ${typeOf('Addresses')}`,
-          `${INDENT}${INDENT}{`,
-          ...servers.map((transport) => {
-            return `${INDENT}${INDENT}${INDENT}${upperFirst(transport.key)} = ${transport.key},`;
-          }),
-          `${INDENT}${INDENT}};`,
+          `return new ${typeOf('Addresses')}`,
+          '{',
+          ...(plan.sockets.length > 0
+            ? [
+                `${INDENT}Server = new ${typeOf('ServerAddresses')} { ${plan.sockets
+                  .map((transport) => {
+                    return `${upperFirst(transport.key)} = ${transport.key}`;
+                  })
+                  .join(', ')} },`,
+              ]
+            : []),
+          ...(plan.gateway ? [`${INDENT}Gateway = gatewayAddress,`] : []),
+          '};',
         ]
       : []),
   ];
 
+  // * the stop's parts, in its order: each client in reverse key order, each client participant in
+  // reverse kind order, the gateway, the server, then each server participant in reverse kind order
+  const stopped = [
+    ...[...clients].reverse().map((transport) => {
+      return `Clients.${upperFirst(transport.key)}.Client`;
+    }),
+    ...[...plan.brokerClients].reverse().map(({ kind }) => {
+      return `Participants.${BROKERS[kind].type}.Client`;
+    }),
+    ...(plan.gateway ? ['Gateway'] : []),
+    ...(serving ? ['Server'] : []),
+    ...[...plan.brokerServers].reverse().map(({ kind }) => {
+      return `Participants.${BROKERS[kind].type}.Server`;
+    }),
+  ];
+
   lines.push(
     '',
-    `/// <summary>The wiring of ${names}: its server and each service offered on it, and each client with its services; <see cref="Start"/> starts each server transport then connects each client, <see cref="Stop"/> the reverse.</summary>`,
+    `/// <summary>The wiring of ${names}: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>`,
     ...(serving ? [DATA] : []),
     `public sealed class ${wiringType} : global::System.IAsyncDisposable`,
     '{',
     `${INDENT}private readonly ${typeOf('Options')}${data} _options;`,
-    ...servers.map((transport) => {
-      return `${INDENT}private readonly ${WEB_SOCKETS}.WebSocketTransportServer _${transport.key}Transport;`;
+    ...plan.sockets.map((transport) => {
+      return `${INDENT}private readonly ${socketOf(transport).server} _${transport.key}Transport;`;
     }),
+    ...plan.brokerServers.map(({ kind }) => {
+      return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}BrokerTransport;`;
+    }),
+    ...(plan.gateway
+      ? [`${INDENT}private readonly global::Bead.MemoryTransportServer _memory;`]
+      : []),
     '',
-    `${INDENT}/// <summary>Makes each transport by its kind's factory, the server and each service offered with its resolvers, and each client with its services.</summary>`,
+    `${INDENT}/// <summary>Makes each transport by its kind's constructor, one a broker kind, the server and each service offered with its resolvers, the gateway, and each client with its services.</summary>`,
     `${INDENT}public ${C_SHARP_WIRING_PREFIX}(${typeOf('Options')}${data} options)`,
     `${INDENT}{`,
-    ...constructor,
+    ...constructor.map(at),
     `${INDENT}}`,
     ...(serving
       ? [
@@ -558,6 +1073,20 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           `${INDENT}public ${typeOf('Servers')}<TData> Services { get; }`,
         ]
       : []),
+    ...(plan.gateway
+      ? [
+          '',
+          `${INDENT}/// <summary>The gateway, over the in-memory transport.</summary>`,
+          `${INDENT}public ${GATEWAY}.HttpGateway Gateway { get; }`,
+        ]
+      : []),
+    ...(plan.brokers.length > 0
+      ? [
+          '',
+          `${INDENT}/// <summary>Each broker kind's participants.</summary>`,
+          `${INDENT}public ${typeOf('Participants')} Participants { get; }`,
+        ]
+      : []),
     ...(calling
       ? [
           '',
@@ -566,32 +1095,47 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         ]
       : []),
     '',
-    serving
-      ? `${INDENT}/// <summary>Starts each server transport, then connects each client; gives each address.</summary>`
-      : `${INDENT}/// <summary>Connects each client.</summary>`,
-    serving
+    listening
+      ? `${INDENT}/// <summary>Starts each server transport in key order, each broker kind's, the in-memory one and the gateway over it, then connects each client in key order; gives each address.</summary>`
+      : `${INDENT}/// <summary>Starts each server transport, then connects each client in key order.</summary>`,
+    listening
       ? `${INDENT}public async ${TASK}<${typeOf('Addresses')}> Start()`
       : `${INDENT}public async ${TASK} Start()`,
     `${INDENT}{`,
-    ...start,
+    ...start.map(at),
     `${INDENT}}`,
     '',
-    `${INDENT}/// <summary>Disconnects each client, then stops the server.</summary>`,
+    `${INDENT}/// <summary>Disposes each client in reverse key order, each client participant, the gateway, the server, which stops its transports, then each server participant: every part asked, whatever an earlier one did; then throws the first exception any part threw.</summary>`,
     `${INDENT}public async ${TASK} Stop()`,
     `${INDENT}{`,
-    ...[...clients].reverse().map((transport) => {
-      return `${INDENT}${INDENT}await Clients.${upperFirst(transport.key)}.Client.Disconnect();`;
+    `${INDENT}${INDENT}// ! every part is asked, whatever an earlier one did: a part that throws leaves none running`,
+    `${INDENT}${INDENT}global::System.IAsyncDisposable[] parts =`,
+    `${INDENT}${INDENT}[`,
+    ...stopped.map((part) => {
+      return `${INDENT}${INDENT}${INDENT}${part},`;
     }),
-    ...(serving ? [`${INDENT}${INDENT}await Server.DisposeAsync();`] : []),
+    `${INDENT}${INDENT}];`,
+    `${INDENT}${INDENT}${DISPATCH}? first = null;`,
+    '',
+    `${INDENT}${INDENT}foreach (var part in parts)`,
+    `${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}try`,
+    `${INDENT}${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}${INDENT}await part.DisposeAsync();`,
+    `${INDENT}${INDENT}${INDENT}}`,
+    `${INDENT}${INDENT}${INDENT}catch (global::System.Exception exception)`,
+    `${INDENT}${INDENT}${INDENT}{`,
+    `${INDENT}${INDENT}${INDENT}${INDENT}first ??= ${DISPATCH}.Capture(exception);`,
+    `${INDENT}${INDENT}${INDENT}}`,
+    `${INDENT}${INDENT}}`,
+    '',
+    `${INDENT}${INDENT}first?.Throw();`,
     `${INDENT}}`,
     '',
-    `${INDENT}/// <summary>Disposes each client, then the server, which stops its transports.</summary>`,
+    `${INDENT}/// <summary>The stop: <see cref="Stop"/>.</summary>`,
     `${INDENT}public async ${VALUE_TASK} DisposeAsync()`,
     `${INDENT}{`,
-    ...[...clients].reverse().map((transport) => {
-      return `${INDENT}${INDENT}await Clients.${upperFirst(transport.key)}.Client.DisposeAsync();`;
-    }),
-    ...(serving ? [`${INDENT}${INDENT}await Server.DisposeAsync();`] : []),
+    `${INDENT}${INDENT}await Stop();`,
     `${INDENT}}`,
     '}',
     '',

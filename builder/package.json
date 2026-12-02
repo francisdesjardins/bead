@@ -11,6 +11,9 @@
     "directory": "builder"
   },
   "type": "module",
+  "imports": {
+    "#wiring-stub/*": "./test/runtime/wiring-stub/*.ts"
+  },
   "scripts": {
     "beadc": "node src/cli.ts",
     "buf:format": "buf format --diff --exit-code",
@@ -44,9 +47,11 @@
     "@types/node": "^24.19.4",
     "@types/ws": "^8.18.2",
     "c8": "12.0.0",
+    "mqtt": "5.16.1",
     "oxfmt": "0.79.0",
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "7.0.2009",
+    "rhea": "3.0.5",
     "typescript-7": "npm:typescript@7.0.2"
   },
   "dependenciesMeta": {
@@ -55,8 +60,9 @@
     }
   },
   "resolutions": {
-    "glob": "^14.0.3",
-    "minimatch": "^11.0.3"
+    "cross-spawn": "^7.1.0",
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8"
   },
   "engines": {
     "node": ">=24.9"

@@ -371,3 +371,22 @@ fn a_router_on_a_runtime_without_its_time_driver_is_refused() {
         "said why"
     );
 }
+
+struct DiagnosticState;
+impl super::Owned for DiagnosticState {}
+
+#[tokio::test]
+async fn owner_diagnostics_name_its_identity_without_its_state_or_deferred_jobs() {
+    let runtime = crate::platform::runtime_of(None, "a test's owner").expect("a runtime");
+    let clock: SharedClock = SteppingClock::new(crate::testing::instants::new_year());
+    let owner = super::Owner::spawn((&runtime, &clock), |_| DiagnosticState);
+    assert_eq!(
+        format!("{owner:?}"),
+        format!("Owner {{ id: {}, .. }}", owner.shared.id)
+    );
+    let weak = owner.downgrade();
+    assert_eq!(format!("{weak:?}"), "WeakOwner { .. }");
+    let deferred = super::Deferral::of(weak);
+    assert_eq!(format!("{deferred:?}"), "Deferral { .. }");
+    owner.run(|_| ()).await.expect("its queued job runs");
+}

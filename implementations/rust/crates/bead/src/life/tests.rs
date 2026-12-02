@@ -403,3 +403,17 @@ async fn is_kept_per_object() {
         .await
         .expect("disposed");
 }
+
+#[tokio::test]
+async fn lifecycle_diagnostics_name_the_ready_state_and_follow_its_start_and_stop() {
+    let life = life();
+    assert_eq!(format!("{life:?}"), "Life { ready: Uninitialized, .. }");
+    life.start(|| Box::pin(async { Ok(bound()) }))
+        .await
+        .expect("started");
+    assert_eq!(format!("{life:?}"), "Life { ready: Open, .. }");
+    life.stop(|| Box::pin(async { Ok(()) }))
+        .await
+        .expect("stopped");
+    assert_eq!(format!("{life:?}"), "Life { ready: Closed, .. }");
+}

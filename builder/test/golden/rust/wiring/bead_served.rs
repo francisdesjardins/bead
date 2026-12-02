@@ -10,6 +10,12 @@
 pub struct ServedProcedures {
     /// The procedures the transport `webSocket` takes: Station/report, Station/watch.
     pub web_socket: &'static [::bead::ProcedureAddress],
+    /// The procedures the transport `http` takes: Station/report, Station/watch.
+    pub http: &'static [::bead::ProcedureAddress],
+    /// The procedures the transport `mqtt` takes: Station/report, Station/watch.
+    pub mqtt: &'static [::bead::ProcedureAddress],
+    /// The procedures the transport `mqttReport` takes: Station/report.
+    pub mqtt_report: &'static [::bead::ProcedureAddress],
 }
 
 /// The procedures each transport of the server takes, by its key.
@@ -17,6 +23,17 @@ pub const SERVED_PROCEDURES: ServedProcedures = ServedProcedures {
     web_socket: &[
         ::bead::ProcedureAddress { service_id: 1, procedure_id: 1 },
         ::bead::ProcedureAddress { service_id: 1, procedure_id: 2 },
+    ],
+    http: &[
+        ::bead::ProcedureAddress { service_id: 1, procedure_id: 1 },
+        ::bead::ProcedureAddress { service_id: 1, procedure_id: 2 },
+    ],
+    mqtt: &[
+        ::bead::ProcedureAddress { service_id: 1, procedure_id: 1 },
+        ::bead::ProcedureAddress { service_id: 1, procedure_id: 2 },
+    ],
+    mqtt_report: &[
+        ::bead::ProcedureAddress { service_id: 1, procedure_id: 1 },
     ],
 };
 

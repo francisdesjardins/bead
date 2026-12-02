@@ -22,7 +22,7 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
+import { keywordWiredOf, WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -194,6 +194,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
           !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('keyword-wiring/') &&
           !name.startsWith(WIRING_GOLDEN)
         );
       })
@@ -304,9 +305,31 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
-test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over one WebSocket transport, the procedures it takes and the service's records", () => {
-  const { input } = wiredOf();
-  const written = typescriptTarget.generate(input, DEFAULTS);
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
+  const written = typescriptTarget.generate(input, { ...DEFAULTS });
+  const folder = join(GOLDEN, 'keyword-wiring');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(typescriptTarget.wiring);
+  const written = typescriptTarget.generate(input, {
+    ...DEFAULTS,
+    http: { ...http, runtime: DEFAULT_HTTP_RUNTIME },
+  });
 
   if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
     for (const file of written) {
@@ -321,8 +344,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
         return file.name;
       })
       .sort()
-  ).toEqual(['bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
+  ).toEqual(['bead_http.ts', 'bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
   expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'bead_http.ts',
     'bead_served.ts',
     'bead_wiring.ts',
     'station_bead.ts',

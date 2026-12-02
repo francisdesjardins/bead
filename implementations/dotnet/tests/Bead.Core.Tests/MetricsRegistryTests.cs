@@ -7,6 +7,16 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class MetricsRegistryTests
 {
+    [Fact]
+    public void Counts_a_protocol_failure_outside_a_resolvers_family_as_procedure_failed()
+    {
+        var registry = new MetricsRegistry();
+        var series = registry.Give(RouterSide.Server).DeclareResolver(Echo, false).Calls;
+        series.Start();
+        series.End((CallOutcome.Failure, Failure.OfProtocol(ProtocolCode.EnvelopeMalformed)), 7);
+        Assert.Contains("bead_server_call_handled_total{service=\"1\",procedure=\"echo\",type=\"request\",outcome=\"failure\",code=\"PROCEDURE_FAILED\"} 1", registry.Exposition().Text.Split('\n'));
+    }
+
     // constants
 
     private static readonly Procedure Echo = new() { ServiceId = 1, ProcedureId = 1, ProcedureName = "echo", ServiceRevision = 1 };

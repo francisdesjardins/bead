@@ -751,7 +751,7 @@ struct Faked {
 
 impl Drop for Faked {
     fn drop(&mut self) {
-        self.client.dispose();
+        self.client.inner.drop_all();
     }
 }
 
@@ -799,4 +799,89 @@ fn losing(lost: usize) -> ScriptOptions {
         })),
         ..ScriptOptions::default()
     }
+}
+
+#[tokio::test]
+async fn http_client_diagnostics_name_its_state_without_its_tls_or_connection() {
+    let clock: SharedClock = SteppingClock::new(crate::testing::instants::new_year());
+    let connector = Connector::new(ClientTls::default(), &RacingOptions::on(clock));
+    assert_eq!(format!("{connector:?}"), "Connector { .. }");
+    let client =
+        HttpTransportClient::new(&HttpTransportClientOptions::default()).expect("a client");
+    assert_eq!(
+        format!("{client:?}"),
+        "HttpTransportClient { ready_state: Uninitialized, .. }"
+    );
+    client.dispose().await.expect("disposed");
+    assert_eq!(
+        format!("{client:?}"),
+        "HttpTransportClient { ready_state: Uninitialized, .. }"
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_connect_whose_path_contains_a_space_before_opening_a_socket() {
+    let client =
+        HttpTransportClient::new(&HttpTransportClientOptions::default()).expect("a client");
+    let mut options = HttpTransportClientConnectOptions::new("127.0.0.1", 80);
+    options.pathname = Some("bead path".to_owned());
+    let refused = client
+        .connect(&options)
+        .await
+        .expect_err("the URI refuses a space");
+    assert!(matches!(&refused, TransportError::Connect(_)));
+    assert!(
+        refused
+            .to_string()
+            .contains("127.0.0.1 and /bead path make no URL")
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    client.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn refuses_a_tls_name_with_an_empty_label_after_its_loopback_socket_connects() {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("a listener");
+    let port = listener.local_addr().expect("bound").port();
+    let client = HttpTransportClient::new(&HttpTransportClientOptions {
+        client_config: Some(crate::testing::tls::client_config().expect("a client config")),
+        ..HttpTransportClientOptions::default()
+    })
+    .expect("a client");
+    let mut options = HttpTransportClientConnectOptions::new("a..localhost", port);
+    options.secured = Some(true);
+    let refused = client
+        .connect(&options)
+        .await
+        .expect_err("rustls refuses an empty DNS label");
+    let mut causes = Vec::new();
+    let mut error: &(dyn std::error::Error + 'static) = &refused;
+    let mut is_invalid_input = false;
+    loop {
+        causes.push(error.to_string());
+        is_invalid_input |= error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::InvalidInput);
+        let Some(source) = error.source() else {
+            break;
+        };
+        error = source;
+    }
+    assert!(is_invalid_input, "{causes:?}");
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    let (mut socket, _) = patience(PATIENCE, listener.accept())
+        .await
+        .expect("a connection within patience")
+        .expect("accepted");
+    let mut byte = [0];
+    assert_eq!(
+        socket
+            .read(&mut byte)
+            .await
+            .expect("closed without a TLS handshake"),
+        0
+    );
+    client.dispose().await.expect("disposed");
 }
