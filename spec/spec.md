@@ -1339,10 +1339,10 @@ connection a server drops behind a bound, each naming the bound and its value (s
 15.12); a batch that does not read, saying what of it does not (section 15.9); a Web Worker client's
 worker that errs, an exception its script did not catch, which ends no worker, named by its message
 and where its script threw it, its server told the close unclean; a broker connection lost to a gap,
-a bound, a parcel that does not read or a parcel its adapter or its broker refused, naming it; a
-message a broker's participant takes that is no parcel, and an OPEN to a server's name that does not
-read, which it drops and which end no connection; and a parcel of no connection its broker refused,
-naming the refusal (sections 15.17, 15.19, 15.20, 15.21) — and what
+a bound, a parcel that does not read or a parcel its adapter or its broker refused, naming it (a
+client's, as section 15.21 says); a message a broker's participant takes that is no parcel, and an
+OPEN to a server's name that does not read, which it drops and which end no connection; and a
+parcel of no connection its broker refused, naming the refusal (sections 15.17, 15.19, 15.20, 15.21) — and what
 a listener throws, as it throws: a connection's own once, as it ends, its close or its drop begun,
 so that no listener's throw keeps it open, and before its close, which is then unclean. A drop
 always ends its connection. What a connection's socket throws as its transport drops it, or as it
@@ -2244,7 +2244,8 @@ awaits: its credential's ask hears it by the signal it is asked with, whether th
 not, and what that telling throws or holds reaches neither the connect nor its refusal. What the
 connect draws as it ends, or after it ends, is let go, and its server told where the transport can
 tell it: over HTTP a `DELETE` of the connection drawn (section 15.4), over a WebSocket a close of
-the socket, in memory the close of its connection, over a Web Worker its `bead-close`. A credential
+the socket, in memory the close of its connection, over a Web Worker its `bead-close`, over a broker
+a RESET of its pair (section 15.21). A credential
 that settles after the attempt ends is never written, and a late failure is dropped. These bounds
 hold what the connect awaits; work its application's code does before it returns is its platform's.
 A client's dispose closes its open connection cleanly, as its disconnect does, then lets go of what
@@ -2395,8 +2396,18 @@ RESET, at once, unclean, whatever its order. A parcel of a pair its receiver doe
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
 is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
-takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). Each end
-PINGs a connection once
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends
+a client's connection while its connect is under way fails that connect and is not reported. A
+refusal or a loss of its own fails it in its own words, its cause; its link's loss or its takeover
+fails it as it fails a connect still awaiting its answer; and its server's CLOSE or RESET, its
+peer's GONE, or a parcel no subscriber takes fails it as its server's close. Of a client's
+connections, a refusal is reported only of the one its connect returned open last, whether its
+client holds it or let it go. A refusal of any other is dropped whenever it comes: one of a
+connection whose connect is under way or ended without opening, or of one that a later
+connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of
+its pair. Its client sends that RESET when the ACCEPT came first, and drops its refusal; otherwise
+its participant sends it, holding no connection of that pair, and reports its refusal as it reports
+any parcel of no connection (section 15.1). Each end PINGs a connection once
 nothing of it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001
 when nothing of it has come by `heartbeat` after that PING; any parcel answers, and a PING waits
 behind what was sent before it. The heartbeat runs on the platform's clock, as a WebSocket's does

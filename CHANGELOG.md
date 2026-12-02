@@ -183,6 +183,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Each runtime holds the generated-code contract 10, `GENERATED_CODE_SUPPORTS_VERSION_10` and
   `GeneratedCode.SupportsVersion10`: a client's dispose disposes its transport once its router's own
   dispose ran. The Rust wiring names it; the TypeScript and C# wirings keep naming 9.
+- A broker client's connect whose OPEN its broker refuses fails with a connect error,
+  `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
+  threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
+  connect error in the adapter's words.
 
 ### Fixed
 
@@ -237,6 +241,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
   `the transport client is closed, not open`, or rejected as answered after a dispose though it
   never went.
+- A C# broker client's connect given up as its ACCEPT comes resets the connection that ACCEPT drew.
+  That connection was left open at both ends.
+- A broker client's connect whose connection ends as it opens fails naming what ended it, on every
+  side: its broker's refusal, or a loss of its own, in its words, as the cause; its link's loss or
+  takeover in the words a connect awaiting its answer gets; and
+  `the server closed the connection as it opened` stays for its server's CLOSE, RESET or departure.
+  Nothing of it is reported. Before, every such end failed in the server's words.
+- A broker client reports a refusal only for the connection its connect returned open last, held or
+  let go, on every side (spec 15.21). One of a connection whose connect did not open, or that a
+  later connection's opening replaced, is reported nowhere. The C# and Rust sides told a refusal
+  that came while a connect was under way, and dropped a refusal of a let-go connection while a
+  later connect was under way behind its ACCEPT. Every side told a refusal of a let-go connection
+  once a later connection had opened and been let go too.
+- A Rust broker client's connect is decided in its opening turn. A timeout or a cancel that comes
+  once the connection opened fails nothing. Before, it could fail a connect that had opened, tell a
+  close and report its RESET's refusal.
+- A broker client whose participant's stop began as its connect opened fails that connect, stopped
+  as it connected, with no cause, on every side. The C# and Rust sides could open the connection the
+  stop then closed, and the C# side's failure carried a cancellation as its cause most of the time.
+- A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
+  out. It awaited that word, then called the link's loss a refusal of its OPEN.
 
 ### Security
 
