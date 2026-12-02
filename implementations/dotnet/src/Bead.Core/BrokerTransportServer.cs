@@ -552,12 +552,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         _listeners.Tell(Message, (message, connection.ConnectionHandle!));
     }
 
-    void IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
+    bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
     {
         ListenerGuard.TellError(Error, (reason, connection.ConnectionHandle ?? ""));
+
+        return true;
     }
 
-    void IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
+    bool IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
     {
         if (_accepting.Remove(connection, out var timer))
         {
@@ -588,6 +590,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
 
         Rejoin();
+
+        return end.Reported is not null;
     }
 
     /// <summary>

@@ -16,12 +16,13 @@ internal interface IBrokerConnectionOwner
 
     /// <summary>
     /// The connection ended: clean or not, what it is reported for of its own, none when nothing,
-    /// and what ended it where nothing is reported; a half-open one ends telling nothing.
+    /// and what ended it where nothing is reported; a half-open one ends telling nothing. Whether
+    /// it told what it is reported for.
     /// </summary>
-    void Ended(BrokerConnection connection, BrokerConnectionEnd end);
+    bool Ended(BrokerConnection connection, BrokerConnectionEnd end);
 
-    /// <summary>What it is reported for of its own once it ended: a parcel of it its broker refused (spec 15.1, 15.21).</summary>
-    void Reported(BrokerConnection connection, Exception reason);
+    /// <summary>What it is reported for of its own once it ended: a parcel of it its broker refused (spec 15.1, 15.21). Whether it told it.</summary>
+    bool Reported(BrokerConnection connection, Exception reason);
 }
 
 /// <summary>How a broker connection ended, as its owner is told.</summary>
@@ -613,13 +614,10 @@ internal sealed class BrokerConnection
 
         if (State == BrokerConnectionState.Closed)
         {
-            if (refused is not null)
+            // * traced once its owner told it alone (debugging 13.6)
+            if (refused is not null && _setup.Owner.Reported(this, refused) && _participant.IsDebugging)
             {
-                if (_participant.IsDebugging)
-                {
-                    _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = refused.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
-                }
-                _setup.Owner.Reported(this, refused);
+                _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = refused.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
             }
 
             return;
@@ -797,10 +795,10 @@ internal sealed class BrokerConnection
             _participant.Depart((_setup.PeerId, -1));
         }
 
-        if (end.Reported is not null && _participant.IsDebugging)
+        // * traced once its owner told what it is reported for alone (debugging 13.6)
+        if (_setup.Owner.Ended(this, end) && end.Reported is { } reported && _participant.IsDebugging)
         {
-            _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = end.Reported.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
+            _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = reported.Message, Connection = Ordinal, ConnectionHandle = TraceHandle });
         }
-        _setup.Owner.Ended(this, end);
     }
 }

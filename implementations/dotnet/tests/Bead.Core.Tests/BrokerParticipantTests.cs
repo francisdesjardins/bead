@@ -858,10 +858,18 @@ public sealed class BrokerParticipantTests
             var reported = new ConcurrentQueue<string>();
             var isOpenAsReported = new ConcurrentQueue<bool>();
             var lost = new ConcurrentQueue<string>();
+            var traced = new ConcurrentQueue<(string? Report, long? Connection)>();
 
             participant.Error += (reason) =>
             {
                 lost.Enqueue(reason.Message);
+            };
+            participant.Debug += (traceEvent) =>
+            {
+                if (traceEvent.Event == "report")
+                {
+                    traced.Enqueue((traceEvent.Report, traceEvent.Connection));
+                }
             };
             client.Error += (reason) =>
             {
@@ -982,6 +990,17 @@ public sealed class BrokerParticipantTests
             await scheduler.WhenIdle();
 
             Assert.Equal(isReported ? ["its broker refused a CLOSE: a PUBACK of 0x87, Not authorized"] : (string[])[], reported);
+
+            // and its trace tells a connection's report where it told one alone (debugging 13.6)
+            Assert.Equal(
+                reported,
+                traced.Where((trace) =>
+                {
+                    return trace.Connection is not null;
+                }).Select((trace) =>
+                {
+                    return trace.Report;
+                }));
 
             // * reported while the later connect was under way, which opens after
             if (outcome == "a later connect under way behind its ACCEPT")
@@ -1176,11 +1195,19 @@ public sealed class BrokerParticipantTests
             var reported = new ConcurrentQueue<string>();
             var told = new ConcurrentQueue<string>();
             var closes = new ConcurrentQueue<bool>();
+            var traced = new ConcurrentQueue<string?>();
 
             disposing = client;
             participant.Error += (reason) =>
             {
                 told.Enqueue(reason.Message);
+            };
+            participant.Debug += (traceEvent) =>
+            {
+                if (traceEvent.Event == "report")
+                {
+                    traced.Enqueue(traceEvent.Report);
+                }
             };
             client.Error += (reason) =>
             {
@@ -1280,9 +1307,10 @@ public sealed class BrokerParticipantTests
             Assert.Empty(reported);
             Assert.Empty(told);
 
-            // and a connection its connect never returned tells no close
+            // and a connection its connect never returned tells no close, and its trace no report
             Assert.Empty(closes);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
+            Assert.Empty(traced);
             await acceptor.Stop();
         }
     }
@@ -1327,11 +1355,19 @@ public sealed class BrokerParticipantTests
             var reported = new ConcurrentQueue<string>();
             var told = new ConcurrentQueue<string>();
             var closes = new ConcurrentQueue<bool>();
+            var traced = new ConcurrentQueue<string?>();
 
             disposing = client;
             participant.Error += (reason) =>
             {
                 told.Enqueue(reason.Message);
+            };
+            participant.Debug += (traceEvent) =>
+            {
+                if (traceEvent.Event == "report")
+                {
+                    traced.Enqueue(traceEvent.Report);
+                }
             };
             client.Error += (reason) =>
             {
@@ -1383,6 +1419,9 @@ public sealed class BrokerParticipantTests
             Assert.Empty(told);
             Assert.Empty(closes);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
+
+            // and its trace tells no report (debugging 13.6)
+            Assert.Empty(traced);
             await acceptor.Stop();
         }
     }
@@ -1463,11 +1502,19 @@ public sealed class BrokerParticipantTests
             var reported = new ConcurrentQueue<string>();
             var told = new ConcurrentQueue<string>();
             var closes = new ConcurrentQueue<bool>();
+            var traced = new ConcurrentQueue<string?>();
 
             stopping = participant;
             participant.Error += (reason) =>
             {
                 told.Enqueue(reason.Message);
+            };
+            participant.Debug += (traceEvent) =>
+            {
+                if (traceEvent.Event == "report")
+                {
+                    traced.Enqueue(traceEvent.Report);
+                }
             };
             client.Error += (reason) =>
             {
@@ -1586,11 +1633,12 @@ public sealed class BrokerParticipantTests
 
             await scheduler.WhenIdle();
 
-            // and nothing reported, no close told
+            // and nothing reported, no close told, its trace telling no report (debugging 13.6)
             Assert.Empty(reported);
             Assert.Empty(told);
             Assert.Empty(closes);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
+            Assert.Empty(traced);
             await acceptor.Stop();
         }
     }
@@ -1623,10 +1671,18 @@ public sealed class BrokerParticipantTests
         var reported = new ConcurrentQueue<string>();
         var told = new ConcurrentQueue<string>();
         var closes = new ConcurrentQueue<bool>();
+        var traced = new ConcurrentQueue<(string? Report, long? Connection)>();
 
         participant.Error += (reason) =>
         {
             told.Enqueue(reason.Message);
+        };
+        participant.Debug += (traceEvent) =>
+        {
+            if (traceEvent.Event == "report")
+            {
+                traced.Enqueue((traceEvent.Report, traceEvent.Connection));
+            }
         };
         client.Error += (reason) =>
         {
@@ -1680,6 +1736,9 @@ public sealed class BrokerParticipantTests
         Assert.Equal(["its broker refused a RESET: a PUBACK of 0x87, Not authorized"], told);
         Assert.Empty(closes);
         Assert.Equal(ReadyState.Closed, client.ReadyState);
+
+        // and its trace tells that report alone, naming no connection (debugging 13.6)
+        Assert.Equal([((string?)"its broker refused a RESET: a PUBACK of 0x87, Not authorized", (long?)null)], traced);
         await acceptor.Stop();
     }
 
@@ -1711,11 +1770,19 @@ public sealed class BrokerParticipantTests
         var reported = new ConcurrentQueue<string>();
         var told = new ConcurrentQueue<string>();
         var closes = new ConcurrentQueue<bool>();
+        var traced = new ConcurrentQueue<string?>();
         var messages = new ConcurrentQueue<byte[]>();
 
         participant.Error += (reason) =>
         {
             told.Enqueue(reason.Message);
+        };
+        participant.Debug += (traceEvent) =>
+        {
+            if (traceEvent.Event == "report")
+            {
+                traced.Enqueue(traceEvent.Report);
+            }
         };
         client.Error += (reason) =>
         {
@@ -1776,6 +1843,7 @@ public sealed class BrokerParticipantTests
         Assert.Empty(closes);
         Assert.Empty(reported);
         Assert.Empty(told);
+        Assert.Empty(traced);
         Assert.Empty(holding.Refused);
 
         // and its peer hears no RESET

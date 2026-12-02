@@ -615,7 +615,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         _listeners.Tell(Message, message);
     }
 
-    void IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
+    bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
     {
         // * told of the connection its connect returned open last, held or let go; one whose connect
         // never opened is reported nowhere (spec 15.15, 15.21)
@@ -623,20 +623,22 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         {
             if (_lastOpened != connection)
             {
-                return;
+                return false;
             }
         }
 
         ListenerGuard.TellError(Error, reason);
+
+        return true;
     }
 
-    void IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
+    bool IBrokerConnectionOwner.Ended(BrokerConnection connection, BrokerConnectionEnd end)
     {
         lock (_gate)
         {
             if (_connection != connection)
             {
-                return;
+                return false;
             }
 
             _connection = null;
@@ -647,7 +649,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             {
                 _endedAsItOpened = end.Why ?? (end.Reported is { } failed ? new ConnectException(failed.Message, failed) : null);
 
-                return;
+                return false;
             }
 
             _readyState = ReadyState.Closed;
@@ -661,6 +663,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
 
         _listeners.Tell(Close, (end.IsClean, false));
+
+        return end.Reported is not null;
     }
 
     // what is left of a connect's time since its start, a millisecond at least; none without end
