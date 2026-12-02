@@ -192,6 +192,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The local accessibility sweep passes its page URLs through Git Bash on Windows without path
+  conversion, while other scoped commands keep Git Bash's path handling.
 - beadc's wiring and init templates escape each language's reserved identifiers and keep service
   bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
 
