@@ -1237,6 +1237,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   gives every job's, for a release and a merge into `develop`. `--run` takes the same options and
   prints and runs each command from its folder, with the caller's environment, stopping at the
   first failure with its exit code and the command named; it exits 0 when every command passes.
+  `--quiet` holds what each command prints: a line for one that passes, with its time, and the
+  last 150 lines of one that fails.
   One table maps each path to the jobs that read it, a path no rule names reaching every job; CI's
   `scope` job applies it.
 - `node tools/caches.mjs [--repo <path>] [--min <size>]`: the ignored folders of the clone and

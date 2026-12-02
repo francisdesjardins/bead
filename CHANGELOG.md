@@ -45,6 +45,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kind, each other process a user of its own. The rows are a 2-way covering set, which
   `tools/check-init.mjs --rows` holds. beadc's image job inits a project through each wrapper, with
   no network.
+- `node tools/ci-scope.mjs --run --quiet` holds what each command prints: a line for one that
+  passes, with its time, and the last 150 lines of one that fails.
 
 ### Changed
 
