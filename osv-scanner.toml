@@ -7,3 +7,72 @@
 id = "GHSA-25mm-r35j-6hgm"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract asynchronously; read again once they move to tar 8"
+
+# tar's extraction (symlinks that escape their folder, PAX headers forged or misread, crashes and
+# deadlocks on a crafted archive), fixed only in tar 8, whose major release waits out its cooldown:
+# tar comes in only through node-gyp and cmake-js, which extract no archive but Node's own headers,
+# fetched from nodejs.org.
+[[IgnoredVulns]]
+id = "GHSA-3wwj-8j6r-q339"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-4pf9-5fpx-xmr6"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-6wwr-g865-f46r"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-72fp-85cc-g945"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-7c32-79xj-j3jp"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-98v3-7xjr-fg83"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-ffhw-4r4q-5cwv"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-gvrf-jx37-rjv5"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-hqgx-p3r3-2cfg"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-jmj2-9c5q-vw73"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-mhqm-9wj8-w7r4"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-mpg7-vg3p-wc3m"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-p96f-8xj2-g85p"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-qv2w-fc3h-pm27"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-rgjp-p5j7-w36x"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-wpwg-r92p-fjjh"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
