@@ -14,7 +14,7 @@ import { cutOf, type ISides } from '../../../model/selection.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { beadcVersion } from '../../../version.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
-import { WIRING_GOLDEN, wiredOf, wiringSidesOf } from '../../__tests__/wired.ts';
+import { keywordWiredOf, WIRING_GOLDEN, wiredOf, wiringSidesOf } from '../../__tests__/wired.ts';
 import { type IGeneratedFile, type ITargetInput, Messages } from '../../target.ts';
 import {
   buffaPin,
@@ -369,6 +369,12 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
   expect(table).toContain(
     'pub const HTTP_PROBLEM_TYPES: ::core::option::Option<&str> = ::core::option::Option::Some("https://example.com/problems/");'
   );
+});
+
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
+  const written = rustTarget.generate(input, DEFAULTS);
+  holdGolden({ folder: 'keyword-wiring/', written, specVersion: input.blueprint.specVersion });
 });
 
 test("writes the wired output of the wiring's blueprint as its goldens byte for byte: Wiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {

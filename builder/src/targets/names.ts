@@ -128,6 +128,106 @@ export const RUNTIME_TYPES: ReadonlySet<string> = new Set([
 
 // definition
 
+const TYPESCRIPT_KEYWORDS: ReadonlySet<string> = new Set([
+  'arguments',
+  'as',
+  'asserts',
+  'async',
+  'await',
+  'any',
+  'boolean',
+  'break',
+  'case',
+  'catch',
+  'class',
+  'const',
+  'continue',
+  'debugger',
+  'declare',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'enum',
+  'eval',
+  'export',
+  'extends',
+  'false',
+  'finally',
+  'for',
+  'from',
+  'function',
+  'get',
+  'if',
+  'implements',
+  'import',
+  'in',
+  'infer',
+  'instanceof',
+  'interface',
+  'is',
+  'keyof',
+  'let',
+  'module',
+  'namespace',
+  'never',
+  'new',
+  'null',
+  'number',
+  'object',
+  'of',
+  'package',
+  'private',
+  'protected',
+  'public',
+  'readonly',
+  'require',
+  'return',
+  'satisfies',
+  'set',
+  'static',
+  'string',
+  'super',
+  'switch',
+  'symbol',
+  'this',
+  'throw',
+  'true',
+  'try',
+  'type',
+  'typeof',
+  'undefined',
+  'unique',
+  'unknown',
+  'var',
+  'void',
+  'while',
+  'with',
+  'yield',
+]);
+
+/** A TypeScript binding, with `_` after a reserved or contextual word. */
+export const typescriptIdentifierOf = (name: string): string => {
+  return TYPESCRIPT_KEYWORDS.has(name) ? `${name}_` : name;
+};
+
+/** A service's TypeScript wiring key, clear of the client's own fields. */
+export const typescriptServiceKeyOf = (name: string): string => {
+  const key = lowerFirst(name);
+
+  return key === 'client' || key === 'transport' ? `${key}_` : typescriptIdentifierOf(key);
+};
+
+/** A C# identifier, verbatim so a reserved or contextual word stays a binding. */
+export const csharpIdentifierOf = (name: string): string => {
+  return `@${name}`;
+};
+
+/** A service's C# client member, clear of the client's own members. */
+export const csharpClientMemberOf = (name: string): string => {
+  return name === 'Client' || name === 'Transport' ? `${name}_` : name;
+};
+
 /** `name` with its first character raised: `getBook` gives `GetBook`. */
 export const upperFirst = (name: string): string => {
   return `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`;

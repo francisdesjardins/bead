@@ -192,6 +192,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- beadc's wiring and init templates escape each language's reserved identifiers and keep service
+  bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
+
+- `beadc` refuses a `blueprint` or `openapi.out` destination that overwrites a source or a project's
+  own file, or whose name does not end in `.json`, before writing.
+- `beadc generate` checks real output paths before writing, refusing a junction or symbolic link
+  that leads outside its project, including below an output folder.
+- A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
+  check that reports missing options after a second init.
+- Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and
+  Compose in effect; a setting is uncommented with its value filled in.
+- `beadc init` writes `.env` with owner-only permissions, including when a second init adds a
+  broker password.
+- `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
+  equivalent forms on a second init.
+
 - The joined server transport's tests check each type and clock is read once, in order, and that
   a failed read throws the same exception, on the TypeScript, C# and Rust sides.
 
