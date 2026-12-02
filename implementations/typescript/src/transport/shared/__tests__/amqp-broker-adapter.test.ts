@@ -3342,6 +3342,15 @@ test.describe('createAmqpBrokerAdapter', () => {
     ]);
   });
 
+  test('exposes its configured delivery policy before its link opens', () => {
+    for (const delivery of [undefined, 'at-least-once', 'at-most-once'] as const) {
+      const adapter = adapterOf(script, { delivery });
+
+      expect(adapter.delivery).toBe(delivery ?? 'at-least-once');
+      expect(adapter.isLinked).toBe(false);
+    }
+  });
+
   test('refuses a departure, offering no will (spec 15.32)', async () => {
     const adapter = adapterOf(script);
 

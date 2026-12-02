@@ -83,6 +83,25 @@ const codeOf = async (call: Promise<unknown>): Promise<number | undefined> => {
 // definition
 
 test.describe('createServiceServer', () => {
+  test('a notifying resolver answers an admission failure with its code and detail', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    greeter.on('news', (_request, response) => {
+      return response(null, {
+        ...connected.server.router.failures.accessDenied,
+        detail: 'news refused',
+      });
+    });
+    greeter.offer(connected.server);
+
+    await expect(client.notifications.news('subscribe', noop)()).rejects.toMatchObject({
+      code: ProtocolCode.ACCESS_DENIED,
+      detail: 'news refused',
+    });
+  });
+
   test.describe('admission', () => {
     test('admits every call with none', async () => {
       await using connected = await connectWorker();
