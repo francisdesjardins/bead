@@ -451,8 +451,9 @@ const assertAuthentication = ({
  * alike, its stop ended, no DISCONNECT; a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under
  * 0x80 its table does not name, or a SUBACK or an UNSUBACK of a count of codes other than one, is
  * one, awaited or not. Its link is up
- * as MQTT.js reads a CONNACK of 0x00 whose Maximum QoS is not 0, whatever comes after it; any other
- * CONNACK fails its start, naming its code, and sends nothing. Its leg is secure under TLS or to the
+ * as MQTT.js reads a CONNACK of 0x00 whose Session Present is 0 and Maximum QoS is not 0,
+ * whatever comes after it; any other CONNACK fails its start, naming its code or the property that
+ * fails it, and sends nothing. Its leg is secure under TLS or to the
  * loopback. It is refused as it is built given a URL that holds user information, before its scheme
  * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
  * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
@@ -1264,6 +1265,15 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
               new GenericError(
                 `its broker refused the link of ${id}: CONNACK ${reasonOf(code)}${name === undefined ? '' : `, ${name}`}`
               )
+            );
+
+            return;
+          }
+
+          // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+          if (packet.sessionPresent) {
+            fail(
+              new GenericError(`the broker of ${id} says Session Present 1 under Clean Start 1`)
             );
 
             return;

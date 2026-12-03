@@ -423,6 +423,34 @@ async fn fails_its_start_on_a_refusing_connack_naming_its_code_and_its_mqtt_5_na
     assert_eq!(heard.downs(), Vec::new(), "no down");
 }
 
+// spec 15.26; MQTT-3.2.2-4
+#[tokio::test]
+async fn fails_its_start_on_a_connack_whose_session_present_is_1_closing_its_network_connection_without_a_disconnect()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let starting = adapter.start(BrokerStart::default());
+    let link = script.link(PATIENCE).await.unwrap();
+
+    link.send(vec![0x20, 0x03, 0x01, 0x00, 0x00]);
+    let failed = starting.await.unwrap_err();
+
+    assert!(
+        message_of(&failed).contains("Session Present 1"),
+        "{failed}"
+    );
+    assert!(!adapter.is_linked(), "down");
+    assert!(link.closed(PATIENCE).await, "closed");
+    assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+    assert!(heard.downs().is_empty(), "no down");
+
+    link_up((&adapter, &script), (&Connack::default(), None)).await;
+    assert!(adapter.is_linked(), "up");
+    adapter.stop().await;
+    assert!(heard.downs().is_empty(), "no down");
+}
+
 // spec 15.26
 #[tokio::test]
 async fn fails_its_start_on_a_connack_whose_maximum_qos_is_0_naming_it() {

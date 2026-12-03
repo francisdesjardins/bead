@@ -213,6 +213,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Each MQTT 5 adapter refuses a CONNACK whose Session Present is 1 under Clean Start 1, closing
+  its network connection without a DISCONNECT (spec 15.26, MQTT-3.2.2-4).
+
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.
 - `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`

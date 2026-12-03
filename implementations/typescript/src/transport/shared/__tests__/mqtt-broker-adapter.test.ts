@@ -975,6 +975,26 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
+  // spec 15.26; MQTT-3.2.2-4
+  test('fails its start on a CONNACK whose Session Present is 1, closing its network connection without a DISCONNECT', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const starting = adapter.start();
+    const link = await script.link();
+
+    link.send({ cmd: 'connack', reasonCode: 0, sessionPresent: true });
+    await expect(starting).rejects.toThrow('Session Present 1');
+    expect(adapter.isLinked).toBe(false);
+    expect(await closedWithin(link)).toBe(true);
+    expect(cmdsOf(link)).toEqual(['connect']);
+    expect(downs).toEqual([]);
+
+    await linkUp({ adapter, script });
+    expect(adapter.isLinked).toBe(true);
+    await adapter.stop();
+    expect(downs).toEqual([]);
+  });
+
   test('fails its start on a CONNACK whose Maximum QoS is 0, naming it (spec 15.26)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);

@@ -311,9 +311,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// Start 1, Session Expiry 0, Receive Maximum 65,535, Topic Alias Maximum 0, its Maximum Packet
     /// Size and its Keep Alive, its will the GONE given, of QoS 1, RETAIN 0 and Will Delay 0, its User
     /// Name its id, and its Password the one given or its provider's answer, where its certificate
-    /// does not authenticate it; settles once its CONNACK said 0x00 with a Maximum QoS that is not 0, a
-    /// loss after it, before it settles, its link lost and <see cref="Down"/> told once. A CONNACK of
-    /// any other code, or of Maximum QoS 0, fails it naming it, a <see cref="IOException"/>, and sends
+    /// does not authenticate it; settles once its CONNACK said 0x00 with Session Present 0 and a
+    /// Maximum QoS that is not 0, a loss after it, before it settles, its link lost and
+    /// <see cref="Down"/> told once. A CONNACK of any other code, of Session Present 1 or of Maximum
+    /// QoS 0 fails it naming it, a <see cref="IOException"/>, and sends
     /// nothing; no password nor CONNACK within its connect timeout, a <see cref="TimeoutException"/>;
     /// a link up already, an <see cref="InvalidOperationException"/>. Refused with an
     /// <see cref="ObjectDisposedException"/> once disposed, before anything moves (decision 0003).
@@ -437,6 +438,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 var suffix = name is null ? "" : $", {name}";
 
                 throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the link of {Id}: CONNACK 0x{code:X2}{suffix}"));
+            }
+
+            // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+            if (connected.IsSessionPresent)
+            {
+                throw new IOException($"the broker of {Id} says Session Present 1 under Clean Start 1");
             }
 
             // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither,

@@ -2568,21 +2568,24 @@ whose CONNACK says Shared Subscription Available 0, or that answers a shared sub
 0x9E, offers no group: its adapter refuses one, and a name over it is served by one participant
 alone (section 15.18). Its connections' handles' type is `MQTT` (section 15.1).
 
-15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5;
-Clean Start 1 and a Session Expiry Interval of 0, so that its broker keeps no session past it and
-each link is a new incarnation (section 15.21); its participant's id as its Client Identifier; the
-deployment's authentication, a User Name, the id, with its password as its Password, or without one
-where its adapter is given neither a password nor a TLS client certificate, or none where its client
-certificate authenticates it; a Receive Maximum of 65,535; a Topic Alias Maximum of 0, so that its
-broker sends no alias; its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole
-seconds rounded up, as its Keep Alive. Where its adapter leaves a will, the will is its
-participant's GONE to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, so that its
-broker publishes it as it sees the link close without a clean end, a takeover by another link of
-its Client Identifier among them. A link is up once its CONNACK's Reason Code is 0x00 and its
-Maximum QoS is not 0, as that CONNACK is read, its packets judged in the order they came
-([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)); a CONNACK of
-any other Reason Code, or of a Maximum QoS of 0, fails its start whatever comes after it, as does
-no CONNACK within `connectTimeout` of its start, and a start that fails sends no DISCONNECT. Once
+15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5; Clean
+Start 1; a Session Expiry Interval it carries, or leaves at its default of 0, so that its broker
+keeps no session past it and each link is a new incarnation (section 15.21); its participant's id as
+its Client Identifier; the deployment's authentication, a User Name, the id, with its password as
+its Password, or without one where its adapter is given neither a password nor a TLS client
+certificate, or none where its client certificate authenticates it; a Receive Maximum of 65,535; a
+Topic Alias Maximum it carries, or leaves at its default of 0, so that its broker sends no alias;
+its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole seconds rounded up, as
+its Keep Alive. Where its adapter leaves a will, the will is its participant's GONE to its
+departure, of QoS 1 and RETAIN 0, with a Will Delay Interval it carries, or leaves at its default of
+0, so that its broker publishes it as it sees the link close without a clean end, a takeover by
+another link of its Client Identifier among them. A link is up once its CONNACK's Reason Code is
+0x00, its Session Present is 0 and its Maximum QoS is not 0, as that CONNACK is read, its packets
+judged in the order they came
+([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)); a CONNACK of any other
+Reason Code, of a Session Present of 1 ([MQTT-3.2.2-4]) or of a Maximum QoS of 0 fails its start
+whatever comes after it, as does no CONNACK within `connectTimeout` of its start. A start that fails
+closes its network connection and sends no DISCONNECT. Once
 up, a link that ends other than by its stop is lost, its down told once, before or after its start
 settles, and its start succeeds all the same; its stop ends it as it ends any link up. A
 subscription or a publication its application gives up once its packet may have gone and before its

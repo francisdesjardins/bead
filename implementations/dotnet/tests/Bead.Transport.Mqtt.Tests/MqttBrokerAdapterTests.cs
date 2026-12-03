@@ -967,6 +967,33 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Empty(downs);
     }
 
+    // spec 15.26; MQTT-3.2.2-4
+    [Fact]
+    public async Task Fails_its_start_on_a_CONNACK_whose_Session_Present_is_1_closing_its_network_connection_without_a_DISCONNECT()
+    {
+        await using var adapter = AdapterOf();
+        var (_, downs) = HeardOf(adapter);
+        var starting = adapter.Start();
+        var link = await _script.Link();
+        var answer = ScriptedLink.ConnAck();
+
+        answer.IsSessionPresent = true;
+        await link.Send(answer);
+        Assert.Contains("Session Present 1", (await FailureOf(() =>
+        {
+            return starting;
+        })).Message, StringComparison.Ordinal);
+        Assert.False(adapter.IsLinked);
+        await link.Closed.WaitAsync(Patience, Cancelled);
+        Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+        Assert.Empty(downs);
+
+        await LinkUp((adapter, _script));
+        Assert.True(adapter.IsLinked);
+        await adapter.Stop();
+        Assert.Empty(downs);
+    }
+
     [Fact]
     public async Task Fails_its_start_on_a_CONNACK_whose_Maximum_QoS_is_0_naming_it_spec_15_26()
     {
