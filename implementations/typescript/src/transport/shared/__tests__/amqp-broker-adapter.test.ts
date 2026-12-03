@@ -63,6 +63,14 @@ const NAME_QUEUE = '/queues/bead.s.interop';
 const PEER_EXCHANGE = '/exchanges/bead/bead.i.peer';
 const PASSWORD = 'secret';
 
+// the words that refuse a password in the clear off the machine, and a URL's user information
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere';
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+// a secret a URL's user information holds, which no refusal names
+const SECRET = 'probe-secret-7f3a';
+
 // the fixture's certificate as a client's, under its key
 const CERTIFIED = Object.freeze({ certificate: TLS_FIXTURE.cert, key: TLS_FIXTURE.key });
 
@@ -103,6 +111,17 @@ const refusalOf = (build: () => unknown): unknown => {
   }
 
   return undefined;
+};
+
+/** The words of the {@link ProgrammerError} that refuses an adapter of `options` as it is built. */
+const builtRefusalOf = (options: IAmqpBrokerAdapterOptions): string => {
+  const refusal = refusalOf(() => {
+    return createAmqpBrokerAdapter(options);
+  });
+
+  expect(refusal).toBeInstanceOf(ProgrammerError);
+
+  return (refusal as Error).message;
 };
 
 /** `adapter` started, its link the script's next. */
@@ -3372,8 +3391,10 @@ test.describe('createAmqpBrokerAdapter', () => {
   });
 
   test('is secure over amqps, and over amqp to the loopback alone', () => {
-    const secureOf = (url: string): boolean => {
-      return createAmqpBrokerAdapter({ id: ID, password: PASSWORD, url }).isSecure;
+    const secureOf = (given: string | { securedElsewhere: boolean; url: string }): boolean => {
+      const options = typeof given === 'string' ? { url: given } : given;
+
+      return createAmqpBrokerAdapter({ id: ID, password: PASSWORD, ...options }).isSecure;
     };
 
     expect(
@@ -3382,7 +3403,8 @@ test.describe('createAmqpBrokerAdapter', () => {
         'amqp://127.0.0.1:5672',
         'amqp://localhost',
         'amqp://[::1]:5672',
-        'amqp://broker.example:5672',
+        // * its password taken off the loopback, its leg still in the clear (spec 15.33)
+        { securedElsewhere: true, url: 'amqp://broker.example:5672' },
         // * its host read once, as a special scheme's host whatever its scheme (spec 13.4)
         'amqp://LOCALHOST',
         'amqp://127.1:5672',
@@ -3417,6 +3439,118 @@ test.describe('createAmqpBrokerAdapter', () => {
           ...given,
         });
       }).not.toThrow();
+    }
+  });
+
+  // spec 15.33
+  test('refuses a password or its provider over amqp off the loopback, after its password’s other refusals and its host’s', () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    const refused: string[] = [];
+
+    for (const url of ['amqp://broker.example', 'amqp://10.0.0.1']) {
+      for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+        refused.push(builtRefusalOf({ id: ID, url, ...given }));
+      }
+    }
+
+    expect(refused).toEqual(
+      Array.from({ length: 4 }, () => {
+        return IN_THE_CLEAR;
+      })
+    );
+    // * refused as it is built: its provider never asked
+    expect(asked).toBe(0);
+
+    // under TLS, or to a host on the loopback
+    for (const url of ['amqps://broker.example', 'amqp://127.0.0.1']) {
+      expect(() => {
+        return createAmqpBrokerAdapter({ id: ID, password: PASSWORD, url });
+      }).not.toThrow();
+    }
+
+    // * after its password's other refusals and its host's, in one order on every side
+    const ordered = [
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        passwordProvider: provider,
+        url: 'amqp://broker.example',
+      }),
+      builtRefusalOf({ id: ID, password: '', url: 'amqp://broker.example' }),
+      builtRefusalOf({ id: ID, password: PASSWORD, url: 'amqp://foo.123' }),
+    ];
+
+    expect(ordered).toEqual([
+      'a link takes a password or a password provider, not both',
+      'a password is a non-empty string holding no NUL',
+      'foo.123 is no host a URL can name',
+    ]);
+
+    for (const message of [...refused, ...ordered]) {
+      expect(message).not.toContain(PASSWORD);
+    }
+  });
+
+  // spec 15.33
+  test('takes a password over amqp off the loopback where its application says its leg is secured elsewhere, its leg still in the clear', () => {
+    const provider = (): string => {
+      return PASSWORD;
+    };
+
+    for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+      const adapter = createAmqpBrokerAdapter({
+        id: ID,
+        securedElsewhere: true,
+        url: 'amqp://broker.example',
+        ...given,
+      });
+
+      expect(adapter.isSecure).toBe(false);
+    }
+
+    // * false is unsaid: it refuses in the clear
+    expect(
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        securedElsewhere: false,
+        url: 'amqp://broker.example',
+      })
+    ).toBe(IN_THE_CLEAR);
+  });
+
+  // spec 15.33
+  test('refuses an amqp URL that holds user information before its scheme, naming nothing of it', () => {
+    const backslash = String.fromCharCode(92);
+    const cases: { holds?: string; url: string }[] = [
+      { url: `amqp://user:${SECRET}@broker.example` },
+      { url: 'amqp://@broker.example' },
+      // on the loopback
+      { url: `amqp://user:${SECRET}@127.0.0.1` },
+      { url: 'amqps://user@broker.example' },
+      { url: `amqp:user:${SECRET}@broker.example` },
+      // which the WebSocket refusal would take
+      { url: `ws://user:${SECRET}@broker.example` },
+      // * the second span alone: a network-path reference (RFC 3986 §4.2)
+      { url: '//user@broker.example:5672' },
+      { holds: backslash, url: `amqp://user:${SECRET}${backslash}@broker.example` },
+    ];
+
+    for (const { holds, url } of cases) {
+      if (holds !== undefined) {
+        expect(url).toContain(holds);
+      }
+
+      const message = builtRefusalOf({ id: ID, password: PASSWORD, url });
+
+      expect(message).toBe(USER_INFORMATION);
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(url);
     }
   });
 
