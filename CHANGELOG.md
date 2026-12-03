@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
+  except the two whose header runs past its message without a `CREDENTIAL` block. The details
+  pinned here are for a call id, a destination or a procedure of 0, a flag its kind does not
+  take, a value of 2⁵³ or more, and a header length that is not its blocks'. A side writes those
+  words (spec 7.6). The generator stops on any other step-7 refusal that has no detail.
 - Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
   the beads' colour. On the page, it stands still beside the text, its face following the section
   read, and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the
