@@ -23,7 +23,7 @@ internal interface IBrokerCaseBroker : IAsyncDisposable
 {
     /// <summary>
     /// The adapter of the participant <paramref name="id"/>, not started: the one under test, a
-    /// peer, or a twin.
+    /// peer, a twin, or a stranger.
     /// </summary>
     IBrokerAdapter AdapterOf(string id);
 
@@ -101,6 +101,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
     private Server<string>? _server;
     private BrokerTransportClient? _client;
     private Peer? _twin;
+    private Peer? _stranger;
     private Task? _connecting;
 
     private BrokerCasePlayer((JsonElement Entry, Func<BrokerCaseSetup, IBrokerCaseBroker> Broker) played)
@@ -135,7 +136,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
         {
             if (option.Name is not ("maximumConnections" or "maximumConnectionsPerAddress" or "acceptTimeout" or "names" or "group" or "maximumUnsentBytes"
                 or "heartbeat" or "heldBytesBudget" or "maximumEnvelopePartsBytes" or "minimumBodyBytesPerSecond" or "bodyGracePeriod" or "maximumQueuedMessages"
-                or "twin" or "wills" or "timeout"))
+                or "twin" or "wills" or "timeout" or "stranger"))
             {
                 throw new ArgumentException($"a case sets an option no test reads: {option.Name}", nameof(played));
             }
@@ -167,10 +168,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
             MaximumConnections = OptionOf((entry, "maximumConnections"))?.GetInt32() ?? 10_000,
             MaximumConnectionsPerAddress = OptionOf((entry, "maximumConnectionsPerAddress"))?.GetInt32() ?? 64,
             MaximumUnsentBytes = OptionOf((entry, "maximumUnsentBytes"))?.GetInt64(),
-            Names = OptionOf((entry, "names")) is { } names ? [.. names.EnumerateArray().Select((named) =>
-            {
-                return named.GetString()!;
-            })] : ["interop"],
+            Names = NamesOf(entry),
         });
         _server = new Server<string>(_transport, new ServerOptions
         {
@@ -296,7 +294,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
         }
         finally
         {
-            foreach (var peer in _peers.Values.Append(_twin).OfType<Peer>())
+            foreach (var peer in _peers.Values.Append(_twin).Append(_stranger).OfType<Peer>())
             {
                 try
                 {
@@ -356,6 +354,15 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
     private static JsonElement? OptionOf((JsonElement Entry, string Name) option)
     {
         return option.Entry.TryGetProperty("options", out var options) && options.TryGetProperty(option.Name, out var value) ? value : null;
+    }
+
+    // the names the server under test serves: the case's, or the interop service's alone
+    private static List<string> NamesOf(JsonElement entry)
+    {
+        return OptionOf((entry, "names")) is { } names ? [.. names.EnumerateArray().Select((named) =>
+        {
+            return named.GetString()!;
+        })] : ["interop"];
     }
 
     // the router's limits, the case's where it gives them, as conversations.json gives them
@@ -463,7 +470,8 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
 
     // the case's broker and peers, each linked with its inbox subscribed, and, in the client role,
     // the server's name and the client's departure; its twin, where it names one, subscribed to the
-    // name in its group; the server under test started
+    // name in its group; in the server role its stranger, where it names one, linked and refused
+    // each name both ways; the server under test started
     private static async Task<BrokerCasePlayer> Of((JsonElement Entry, Func<BrokerCaseSetup, IBrokerCaseBroker> Broker) played)
     {
         var entry = played.Entry;
@@ -511,6 +519,30 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
 
             if (player._transport is { } transport)
             {
+                // * a stranger its broker lets write the names but not read them is refused each,
+                // by its topic and by its shared subscription, as it asks it (spec 15.31); it stays
+                // linked through the steps, so a subscription its broker kept would take the OPENs
+                // they expect refused
+                if (OptionOf((entry, "stranger")) is { } stranger)
+                {
+                    var refused = PeerOf(player._broker.AdapterOf(stranger.GetString()!));
+
+                    player._stranger = refused;
+                    await refused.Adapter.Start();
+
+                    foreach (var name in NamesOf(entry))
+                    {
+                        await Assert.ThrowsAnyAsync<Exception>(() =>
+                        {
+                            return refused.Adapter.Subscribe([RootToken, "s", name]);
+                        });
+                        await Assert.ThrowsAnyAsync<Exception>(() =>
+                        {
+                            return refused.Adapter.Subscribe([RootToken, "s", name], new BrokerSubscription { Group = name });
+                        });
+                    }
+                }
+
                 await transport.Start();
             }
             else
