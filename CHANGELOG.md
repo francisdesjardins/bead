@@ -115,6 +115,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - a name under `.localhost.` at every server;
   - a field with no auth-scheme at the gateway;
   - what a WebSocket server reports as it fails a connection.
+- The spec and its companions say more of what every side does. A requester reserves a
+  subscription's call id once its server's failure ends it, and a field path's `true` and `false`
+  are lower case alone. The spec states how its version moves, `idleTimeout`'s ceiling and
+  record 0059. `spec/check.py` refuses a reference to a section its document does not have, from
+  either companion or from `spec.md`, and a companion's reference to `spec.md` in any form but its
+  own. Twin tests hold `linkCredit`'s default and debugging 2.1.
 - On the TypeScript side, a resolver's synchronous throw is reported as a later failure is, so the
   failures of resolvers are reported in the order they come, as on the other sides.
 - The TypeScript and C# WebSocket servers fail a 64-bit length with its top bit set at that length's
@@ -209,6 +215,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   broker password.
 - `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
   equivalent forms on a second init.
+
+- The joined server transport's tests check each type and clock is read once, in order, and that
+  a failed read throws the same exception, on the TypeScript, C# and Rust sides.
+
+- The Rust metrics registry copies its series under its lock and formats the exposition outside
+  it, so writing an exposition holds no count behind it.
+
+- The Rust side provides `filter_envelope_debug` over an envelope listener, with the same filters
+  as `filter_debug` and the other sides' wrappers.
+
+- The whole-filter twins hold parentheses and separators as literal patterns, and a lone surrogate
+  on the TypeScript and C# sides.
+
+- The credential twins hold an HS256 verification key's string to its issuer and algorithm, with
+  no secret in it on the C# side.
 
 - The MQTT and AMQP broker tools remove their containers' anonymous Docker volumes at stop and
   when a published port cannot be read.

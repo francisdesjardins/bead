@@ -1,4 +1,5 @@
-//! A participant's parcel trace, by the other sides' sentences (debugging 13).
+//! A participant's parcel trace, by the other sides' sentences (debugging 13), and the parcels it
+//! publishes, the same whether anyone listens or not (debugging 2.1).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -7,8 +8,8 @@ use bytes::Bytes;
 
 use super::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
 use crate::broker::adapter::{
-    BrokerAdapter, BrokerDown, BrokerListener, BrokerMessage, BrokerPublication, BrokerStart,
-    BrokerSubscription,
+    BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
+    BrokerMessage, BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
 use crate::broker::client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
@@ -24,11 +25,11 @@ use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions}
 use crate::clock::SharedClock;
 use crate::debug::DebugDirection;
 use crate::duration::NEVER;
-use crate::router::types::TransportMessage;
+use crate::router::types::{BoxFuture, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
-    RouterClientTransport, ServerTransport, TransportClientReconnectDelay,
-    TransportClientReconnectOptions,
+    RouterClientTransport, ServerTransport, TransportClientDisconnectOptions,
+    TransportClientReconnectDelay, TransportClientReconnectOptions,
 };
 
 type Events = Arc<Mutex<Vec<ParticipantDebugEvent>>>;
@@ -917,6 +918,239 @@ async fn reads_no_clock_and_builds_no_trace_while_nobody_watches_a_parcel_taken_
         "watched again"
     );
     pair.stop().await;
+}
+
+// what an adapter's participant published, each by its topic and its payload
+type Published = Arc<Mutex<Vec<(Vec<String>, Bytes)>>>;
+
+/// An in-memory adapter that keeps each publication its participant asks of it, in its order.
+#[derive(Debug)]
+struct Recording {
+    inner: MemoryBrokerAdapter,
+    published: Published,
+}
+
+impl BrokerAdapter for Recording {
+    fn transport_type(&self) -> &str {
+        self.inner.transport_type()
+    }
+
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> BrokerCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn delivery(&self) -> BrokerDelivery {
+        self.inner.delivery()
+    }
+
+    fn is_secure(&self) -> bool {
+        self.inner.is_secure()
+    }
+
+    fn receive_bound(&self, topic: &[String]) -> u64 {
+        self.inner.receive_bound(topic)
+    }
+
+    fn maximum_payload_bytes(&self, topic: &[String]) -> u64 {
+        self.inner.maximum_payload_bytes(topic)
+    }
+
+    fn listen(&self, listener: Arc<dyn BrokerListener>) {
+        self.inner.listen(listener);
+    }
+
+    fn unlisten(&self, listener: &Arc<dyn BrokerListener>) {
+        self.inner.unlisten(listener);
+    }
+
+    fn start(&self, options: BrokerStart) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.start(options)
+    }
+
+    fn subscribe(
+        &self,
+        topic: &[String],
+        options: BrokerSubscription,
+    ) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.subscribe(topic, options)
+    }
+
+    fn unsubscribe(&self, topic: &[String]) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.unsubscribe(topic)
+    }
+
+    fn publish(
+        &self,
+        publication: BrokerPublication,
+    ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
+        locked(&self.published).push((publication.topic.clone(), publication.payload.clone()));
+        self.inner.publish(publication)
+    }
+
+    fn stop(&self) -> BoxFuture<()> {
+        self.inner.stop()
+    }
+}
+
+/// What a pair of participants played: what the client's and the server's published, and how many
+/// events they told their listener.
+struct Played {
+    client: Vec<(Vec<String>, Bytes)>,
+    server: Vec<(Vec<String>, Bytes)>,
+    told: usize,
+}
+
+// a pair of participants over a broker of its own, which plays an OPEN, a DATA and a CLOSE, a
+// listener on each when watched
+async fn played(watched: bool) -> Played {
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let broker = MemoryBroker::new(&MemoryBrokerOptions {
+        clock: Some(Arc::clone(&shared)),
+        ..MemoryBrokerOptions::default()
+    })
+    .expect("a broker");
+    let (client_published, server_published) = (Published::default(), Published::default());
+    let participant_of = |id: &str, published: &Published| {
+        let inner = broker
+            .adapter(&MemoryBrokerAdapterOptions::new(id))
+            .expect("an adapter");
+
+        BrokerParticipant::new(
+            Arc::new(Recording {
+                inner,
+                published: Arc::clone(published),
+            }),
+            &BrokerParticipantOptions {
+                clock: Some(Arc::clone(&shared)),
+                heartbeat: Some(NEVER),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .expect("a participant")
+    };
+    let client_participant = participant_of("client", &client_published);
+    let server_participant = participant_of("server", &server_published);
+    let events = Events::default();
+
+    if watched {
+        client_participant.on_debug(hear(&events));
+        server_participant.on_debug(hear(&events));
+    }
+    assert_eq!(
+        (
+            client_participant.is_debugging(),
+            server_participant.is_debugging()
+        ),
+        (watched, watched),
+        "each participant watched or not"
+    );
+
+    let server = server_participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let client = client_participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+
+    server.start().await.expect("started");
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .await
+        .expect("connected");
+    settle(&clock, &clock).await;
+    client
+        .send(TransportMessage {
+            data: Bytes::from_static(&[1, 2, 3]),
+            ..TransportMessage::default()
+        })
+        .expect("sent");
+    settle(&clock, &clock).await;
+    client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .expect("open")
+        .await;
+    settle(&clock, &clock).await;
+    client_participant.stop().await;
+    server_participant.stop().await;
+
+    let told = locked(&events).len();
+    let client = locked(&client_published).clone();
+    let server = locked(&server_published).clone();
+
+    Played {
+        client,
+        server,
+        told,
+    }
+}
+
+// a parcel's bytes, the values its participant draws zeroed at their places (spec 15.17): its
+// opener's and its acceptor's halves, and an OPEN's or an ACCEPT's incarnation, after its id
+fn undrawn(payload: &Bytes) -> Vec<u8> {
+    let mut bytes = payload.to_vec();
+
+    if let Some(halves) = bytes.get_mut(4..20) {
+        halves.fill(0);
+    }
+    if matches!(bytes.get(1), Some(&kinds::OPEN | &kinds::ACCEPT))
+        && let Some(&length) = bytes.get(28)
+    {
+        let from = usize::from(length).saturating_add(29);
+
+        if let Some(incarnation) = bytes.get_mut(from..from.saturating_add(16)) {
+            incarnation.fill(0);
+        }
+    }
+    bytes
+}
+
+fn undrawn_of(published: &[(Vec<String>, Bytes)]) -> Vec<(Vec<String>, Vec<u8>)> {
+    published
+        .iter()
+        .map(|(topic, payload)| (topic.clone(), undrawn(payload)))
+        .collect()
+}
+
+fn kinds_of(published: &[(Vec<String>, Bytes)]) -> Vec<u8> {
+    published
+        .iter()
+        .filter_map(|(_topic, payload)| payload.get(1).copied())
+        .collect()
+}
+
+// debugging 2.1
+#[tokio::test]
+async fn publishes_the_same_parcels_whether_it_is_traced_or_nobody_listens() {
+    let plain = played(false).await;
+    let watched = played(true).await;
+
+    assert_eq!(plain.told, 0, "nobody listens to the plain pair");
+    assert!(watched.told > 0, "the watched pair traced");
+    assert_eq!(
+        kinds_of(&plain.client),
+        [kinds::OPEN, kinds::PING, kinds::DATA, kinds::CLOSE],
+        "the client's OPEN, PING, DATA and CLOSE"
+    );
+    assert_eq!(
+        kinds_of(&plain.server),
+        [kinds::ACCEPT, kinds::PONG],
+        "the server's ACCEPT and PONG"
+    );
+    assert_eq!(
+        undrawn_of(&watched.client),
+        undrawn_of(&plain.client),
+        "the client's parcels, but what it draws"
+    );
+    assert_eq!(
+        undrawn_of(&watched.server),
+        undrawn_of(&plain.server),
+        "the server's parcels, but what it draws"
+    );
 }
 
 #[tokio::test]

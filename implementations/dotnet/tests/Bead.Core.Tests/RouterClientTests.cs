@@ -1304,7 +1304,7 @@ public sealed partial class RouterClientTests
         });
     }
 
-    // spec 12.9.2
+    // spec 10.3, 12.9.2
     [Fact]
     public async Task A_failure_after_its_result_ends_the_subscription_no_call_unknown_the_notification_told_the_next_registration_asks_anew()
     {

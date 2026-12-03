@@ -35,6 +35,27 @@ pub fn filter_debug(
     }))
 }
 
+/// Keeps the envelopes `source` names, passing their direction and header to `listener` as given.
+///
+/// # Errors
+///
+/// A [`ProgrammerError`] for a filter whose first value is not a filter.
+pub fn filter_envelope_debug(
+    listener: crate::router::server::EnvelopeListener,
+    source: DebugFilterSource,
+) -> Result<crate::router::server::EnvelopeListener, ProgrammerError> {
+    let keeper = FilterKeeper::new(source)?;
+
+    Ok(Arc::new(move |direction, envelope| {
+        if keeper.keeps_envelope(EnvelopeAsked {
+            direction,
+            kind: envelope.header.kind(),
+        }) {
+            listener(direction, envelope);
+        }
+    }))
+}
+
 /// Which way a step or an envelope went: in, or out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

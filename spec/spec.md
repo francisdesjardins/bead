@@ -104,11 +104,18 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   no proxy, sections 13.4 and 15.12;
 - [0056](../docs/decisions/0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md):
   a WebSocket message held partway to a budget and a rate, its frames read at their heads, sections
-  15.3 and 15.12.
+  15.3 and 15.12;
+- [0059](../docs/decisions/0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md):
+  a client's dispose, which lets its router finish, then ends its transport for good, section
+  15.15.
 
 **Version: 0.18.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
-[`schemas/`](schemas/). The interop's blueprint,
+[`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
+0.x, without pre-releases
+([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the
+minor when an implementation that conforms to its last version must change to conform to this one,
+the patch when one that conforms passes unchanged. The interop's blueprint,
 [`interop-blueprint.json`](interop-blueprint.json), and what its service does,
 [`interop-service.json`](interop-service.json), are files of this version, which the conversations
 play. **Status: every section is written.**
@@ -586,13 +593,14 @@ for a request that opens a new call, and whatever its verifier settles to after 
 none, or a failure of its own — is dropped in silence: it opens no session, answers nothing, and
 reports nothing. A cancel for no call has crossed its answer, and is dropped in silence.
 
-10.3. A requester MUST reserve a call id in three cases: when it sends a cancel on it; when the last
-chunk of a result that came as a transfer completes it; and when a failure ends a call whose result
-was coming as a transfer. The reservation lasts as long as the call was given, 5 s when it was given
-no time or waited without end; once a result came in part as a transfer, at least as long as the
-transfer's inactivity, while the other end keeps the call abandoned. A call id reserved twice is
-reserved until the later end. A requester's draws skip a call id reserved, and an answer, a chunk or
-a notification on one is dropped in silence.
+10.3. A requester MUST reserve a call id in these cases: when it sends a cancel on it; when the last
+chunk of a result that came as a transfer completes it; when a failure ends a call whose result was
+coming as a transfer; and when a failure from its server ends a subscription it opened (section
+11.7, item 2). The reservation lasts as long as the call was given, 5 s when it was given no time or
+waited without end; once a result came in part as a transfer, at least as long as the transfer's
+inactivity, while the other end keeps the call abandoned. A call id reserved twice is reserved until
+the later end. A requester's draws skip a call id reserved, and an answer, a chunk or a notification
+on one is dropped in silence.
 
 10.4. The reservation is made in the same step as the cancel is sent, so no call drawn meanwhile
 takes the call id; and before the caller hears that its call ended, so a call made again in its
@@ -2839,8 +2847,12 @@ payload of a message to that topic within its own `maximumMessageSize`. Under it
 | `idleTimeout`        | 30 s       | its OPEN's idle-time-out, 1 ms to 1,073,741,823 ms: it counts its link lost silent for twice it                                                                                                                                                                                             |
 | `connectTimeout`     | 30 s       | how long its start waits for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion, for its answer; a name let go, for what it handed on to be settled and its DETACH; a name attached again, for its ATTACH's answer; and its stop |
 
-None of them is ever without end or 0. A Data section's payload is a `vbin32` of 4,294,967,295 bytes
-at most ([AMQP 1.0 §1.6.19](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-types-v1.0-os.html#type-binary)),
+None of them is ever without end or 0. An OPEN's `idle-time-out` is a uint of milliseconds
+([AMQP 1.0 §2.7.1](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-open)),
+and `idleTimeout` reaches 1,073,741,823 ms at most, twice it held in a platform's timer, every side
+keeping to it ([`docs/support.md`](../docs/support.md), "Leveled down"). A Data section's payload is
+a `vbin32` of 4,294,967,295 bytes at most
+([AMQP 1.0 §1.6.19](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-types-v1.0-os.html#type-binary)),
 and an OPEN names a receive bound on 4 bytes (section 15.17): `maximumMessageSize` reaches
 4,294,967,295 at most. A FLOW's `link-credit` is a uint, and `linkCredit` reaches 2,147,483,647 at
 most, every side keeping to what one library takes ([`docs/support.md`](../docs/support.md),
@@ -3207,21 +3219,25 @@ fails to judge, as an application's function that throws, is the side's own erro
 
 18.4. A field's path is its fields' names from the request's message, each as its `.proto`
 declares it, by `.`, an item by its index and a map's entry by its key; a wrapper's field is named
-alone, never its `value`; a `oneof`'s `required` names the oneof:
+alone, never its `value`; a `oneof`'s `required` names the oneof, in ABNF
+([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with its case-sensitive strings
+([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)):
 
 ```abnf
 field-path = element *( "." element )
 element    = name [ "[" subscript "]" ]
 name       = ( ALPHA / "_" ) *( ALPHA / DIGIT / "_" )
-subscript  = ( [ "-" ] 1*DIGIT ) / "true" / "false" / json-string [ "..." ]
+subscript  = ( [ "-" ] 1*DIGIT ) / %s"true" / %s"false" / json-string [ "..." ]
 ```
 
-`json-string` is a string in section 17.7's form, RFC 8785's. A string key is written whole when
-its UTF-8 holds in 64 bytes; otherwise its first 64 bytes, back to the start of the character the
-cut fell in, followed by `...` outside its quotation marks, which no key's own characters can
-write. So `items[2].name`, `labels["zz"]`, `labels["a\tb"]`, `by_id[-1]`, `flags[true]`,
-`labels["kkkk…k"...]`, `choice`. The rendering is Bead's own: protovalidate's `FieldPath` is a
-list of elements, and its implementations render a string differently.
+`ALPHA` and `DIGIT` are RFC 5234's core rules
+([Appendix B.1](https://www.rfc-editor.org/rfc/rfc5234#appendix-B.1)), and `json-string` is a string
+in section 17.7's form, RFC 8785's. A string key is written whole when its UTF-8 holds in 64 bytes;
+otherwise its first 64 bytes, back to the start of the character the cut fell in, followed by `...`
+outside its quotation marks, which no key's own characters can write. So `items[2].name`,
+`labels["zz"]`, `labels["a\tb"]`, `by_id[-1]`, `flags[true]`, `labels["kkkk…k"...]`, `choice`. The
+rendering is Bead's own: protovalidate's `FieldPath` is a list of elements, and its implementations
+render a string differently.
 
 18.5. A side judges every rule, its violations in this order: the message's fields, by
 their numbers, each by its `required`, then its `cel` rules in their order, then its type's rules

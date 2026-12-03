@@ -1,6 +1,7 @@
-//! What a client's router traces and counts: each envelope out and in, a debug listener that
-//! panics, the calls it refuses before they go, cancels and cannot hand over, the notifications it
-//! hears and the subscriptions it drops, and a call's duration on a coarse clock.
+//! What a client's router traces and counts: each envelope out and in, the same bytes whether
+//! anyone listens, a debug listener that panics, the calls it refuses before they go, cancels and
+//! cannot hand over, the notifications it hears and the subscriptions it drops, and a call's
+//! duration on a coarse clock.
 
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
@@ -14,8 +15,10 @@ use super::{
 };
 use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::constants::{CredentialScheme, ProcedureKind, ProtocolCode, SERVER_CONNECTION_HANDLE};
-use crate::debug::{DebugDirection, TracedEnvelope};
-use crate::envelope::{Credential, EnvelopeHeader, ResultHeader};
+use crate::debug::{
+    DebugDirection, DebugFilterSource, GivenFilter, TracedEnvelope, filter_envelope_debug,
+};
+use crate::envelope::{Credential, Envelope, EnvelopeHeader, ResultHeader};
 use crate::errors::CallError;
 use crate::identity::Procedure;
 use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
@@ -218,6 +221,88 @@ async fn a_debug_listener_that_throws_on_an_envelope_is_reported_and_the_envelop
     assert!(
         codes.iter().all(|code| code.contains("listener bug")),
         "reported as it panicked: {codes:?}"
+    );
+}
+
+// debugging 2.1
+#[tokio::test]
+async fn sends_the_same_bytes_for_a_call_whether_it_is_traced_filtered_and_counted_or_nobody_listens()
+ {
+    let registry = registry();
+    let plain = Scripted::new();
+    let watched = counted(&registry);
+    let told: Arc<Mutex<Vec<DebugDirection>>> = Arc::default();
+    let hearing = Arc::clone(&told);
+
+    // an empty filter keeps every envelope
+    watched.router.on_debug(
+        filter_envelope_debug(
+            Arc::new(move |direction: DebugDirection, _traced: &TracedEnvelope| {
+                locked(&hearing).push(direction);
+            }),
+            DebugFilterSource::Given(GivenFilter::Spec(String::new())),
+        )
+        .expect("a filter that keeps every envelope"),
+    );
+
+    // a call whose result announces a session, then one that presents it
+    for scripted in [&plain, &watched] {
+        let first = call_of(scripted, request_of((None, super::TIMEOUT))).expect("echo called");
+
+        scripted.settle().await;
+        scripted
+            .transport
+            .deliver(&result_of(1, Some(Credential::Opaque(token()))));
+        super::answered(first).await.expect("echo answered");
+
+        let mut presenting = request_of((None, super::TIMEOUT));
+
+        presenting.options.credential = Some(RequestCredential::Opaque);
+
+        let second = call_of(scripted, presenting).expect("echo called");
+
+        scripted.settle().await;
+
+        let (_kind, call_id) = *scripted.transport.calls().last().expect("its request");
+
+        scripted.transport.deliver(&result_of(call_id, None));
+        super::answered(second).await.expect("echo answered");
+        scripted.settle().await;
+    }
+
+    let bytes = |scripted: &Scripted| {
+        scripted
+            .transport
+            .sent()
+            .into_iter()
+            .map(|message| message.data)
+            .collect::<Vec<Bytes>>()
+    };
+
+    assert_eq!(bytes(&plain).len(), 2, "each request handed on");
+    assert!(
+        matches!(
+            plain.transport.envelopes().last(),
+            Some(Envelope::Request { header, .. })
+                if header.credential == Some(Credential::Opaque(token()))
+        ),
+        "the second presents the session's token"
+    );
+    assert_eq!(bytes(&watched), bytes(&plain), "the same bytes");
+    assert_eq!(
+        *locked(&told),
+        [
+            DebugDirection::Tx,
+            DebugDirection::Rx,
+            DebugDirection::Tx,
+            DebugDirection::Rx
+        ],
+        "every envelope traced"
+    );
+    assert!(
+        echo_counts_of(&registry).contains(&made_of("started_total{} 2")),
+        "both calls counted: {:?}",
+        echo_counts_of(&registry)
     );
 }
 

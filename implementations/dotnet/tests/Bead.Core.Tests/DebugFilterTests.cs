@@ -328,6 +328,18 @@ public sealed class DebugFilterTests
     [Fact]
     public void Takes_a_filter_given_whole_its_values_checked_once_as_it_is_given()
     {
+        foreach (var pattern in new[] { "get(", "get,ping", "get ping", "get\ud800" })
+        {
+            Assert.Empty(HeardOf((listener) =>
+            {
+                return DebugFilters.FilterDebug(listener, new DebugFilter { Include = [pattern] });
+            }, Events));
+            Assert.Equal(HeardOf("", Events), HeardOf((listener) =>
+            {
+                return DebugFilters.FilterDebug(listener, new DebugFilter { Exclude = [pattern] });
+            }, Events));
+        }
+
         Assert.Equal(
             ["getStatus tx request"],
             HeardOf(
