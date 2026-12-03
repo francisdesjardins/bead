@@ -177,6 +177,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway let an idle pooled socket go after 4 s, as the other sides do, under every server's
   bound at its default; a `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells,
   as Kestrel and hyper send none.
+- **Breaking:** a broker adapter is refused as it is built given a password or a password provider
+  over a leg in the clear to a host off the loopback: `mqtt` or `ws` over MQTT 5, `amqp` over AMQP
+  1.0. Its new `securedElsewhere` lifts that refusal where TLS terminates before the broker, or a
+  tunnel or a network keeps the leg confidential, and leaves the adapter's `isSecure` as its URL
+  says. An AMQP 1.0 adapter over `amqp` to a host off the loopback is built only where its
+  application sets `securedElsewhere`. A broker URL that holds user information is refused as it is
+  built on every side, the C# side's user-only URL among them, which it used to drop (spec 15.26,
+  15.33).
 - A client transport's dispose is final on every side. It cancels a reconnection under way, and a
   connect or a reconnect after it is refused, `the transport client is disposed`. A later dispose
   settles with the first (spec 15.15). A client's later dispose settles with its first too, and
@@ -335,6 +343,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
   every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
   §3.4).
+- A broker link's CONNECT and its SASL PLAIN carry a password off the machine under TLS alone,
+  unless its application says the leg is secured elsewhere (RFC 4616 §5). The TypeScript side no
+  longer sends a URL's password in its CONNECT, which passed none of Bead's password checks, and the
+  refusal of a URL's user information names nothing of it.
 
 ## [0.17.0] - 2026-11-24
 

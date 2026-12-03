@@ -143,7 +143,9 @@ group, whatever its side, consumes it, its broker handing each message to one. I
 **A link is one fresh connection, and its incarnation ends with it** (spec 15.33). Its OPEN names
 the id as its container-id, its virtual host as `vhost:<it>` and its `idleTimeout`, 30 s by default,
 as its idle-time-out, the link lost once nothing came for twice that. It authenticates by SASL PLAIN,
-the id its user, its password given or asked of its provider anew at each link's start
+the id its user, its password given or asked of its provider anew at each link's start, its
+password crossing off the machine under TLS or over a leg its application says is secured
+elsewhere, and its URL holding no user information
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 or by SASL EXTERNAL under a client certificate RabbitMQ maps to the id's user, its `tls` of
 [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s type: never both, and never

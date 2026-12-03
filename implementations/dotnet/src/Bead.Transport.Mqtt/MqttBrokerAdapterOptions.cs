@@ -17,8 +17,9 @@ public sealed record MqttBrokerAdapterOptions
     /// Its Password, under its id as User Name, as given: UTF-8 text, never empty and holding no NUL
     /// (spec 15.26). Refused with an <see cref="ArgumentException"/> as it is built when it is not,
     /// beside a <see cref="PasswordProvider"/>, and beside a TLS client certificate; taken beside a
-    /// <see cref="Tls"/> that names its authorities alone. With neither, its CONNECT carries its User
-    /// Name alone; none when none.
+    /// <see cref="Tls"/> that names its authorities alone. Refused too over <c>mqtt</c> or <c>ws</c>
+    /// to a host off the loopback, unless <see cref="SecuredElsewhere"/> says its leg is secured
+    /// elsewhere. With neither, its CONNECT carries its User Name alone; none when none.
     /// </summary>
     public string? Password { get; init; }
 
@@ -34,6 +35,19 @@ public sealed record MqttBrokerAdapterOptions
     /// None when none.
     /// </summary>
     public Func<CancellationToken, ValueTask<string>>? PasswordProvider { get; init; }
+
+    /// <summary>
+    /// Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+    /// its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+    /// §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26). Its
+    /// leg's security, <see cref="MqttBrokerAdapter.IsSecure"/>, stays as its URL says, so a bearer
+    /// credential still crosses it only where a server's application says so with its transport's
+    /// <see cref="BrokerTransportServerOptions.Secure"/>. A broker reached by a container's or a
+    /// service's name is off the loopback (spec 13.4): its application says its leg is secured
+    /// elsewhere only where it knows that the network between them keeps what crosses it
+    /// confidential. False unless told.
+    /// </summary>
+    public bool SecuredElsewhere { get; init; }
 
     /// <summary>
     /// Its leg's TLS, over <c>mqtts</c> or <c>wss</c> alone (spec 15.26, 15.39): its client
@@ -82,7 +96,7 @@ public sealed record MqttBrokerAdapterOptions
     private bool PrintMembers(StringBuilder builder)
     {
         // ! a password reaches no log, no exception's message and no debugger (spec 15.1)
-        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
+        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
 
         return true;
     }

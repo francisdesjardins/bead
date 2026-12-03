@@ -51,6 +51,14 @@ const INBOX = Object.freeze(['bead', 'i', ID]);
 const NAME = Object.freeze(['bead', 's', 'interop']);
 const PASSWORD = 'secret';
 
+// the words that refuse a password in the clear off the machine, and a URL's user information
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere';
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+// a secret a URL's user information holds, which no refusal names
+const SECRET = 'probe-secret-7f3a';
+
 // the fixture's certificate as a client's, under its key
 const CERTIFIED = Object.freeze({ certificate: TLS_FIXTURE.cert, key: TLS_FIXTURE.key });
 
@@ -94,6 +102,17 @@ const refusalOf = (build: () => unknown): unknown => {
   }
 
   return undefined;
+};
+
+/** The words of the {@link ProgrammerError} that refuses an adapter of `options` as it is built. */
+const builtRefusalOf = (options: IMqttBrokerAdapterOptions): string => {
+  const refusal = refusalOf(() => {
+    return createMqttBrokerAdapter(options);
+  });
+
+  expect(refusal).toBeInstanceOf(ProgrammerError);
+
+  return (refusal as Error).message;
 };
 
 /** What `pending` fails with, or nothing. */
@@ -3711,6 +3730,155 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
+  // spec 15.26
+  test('refuses a password or its provider over mqtt or ws off the loopback, after its password’s other refusals and its host’s', () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    const refused: string[] = [];
+
+    for (const url of [
+      'mqtt://broker.example:1883',
+      'mqtt://10.0.0.1:1883',
+      'ws://broker.example/mqtt',
+      'ws://10.0.0.1/mqtt',
+    ]) {
+      for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+        refused.push(builtRefusalOf({ id: ID, url, ...given }));
+      }
+    }
+
+    expect(refused).toEqual(
+      Array.from({ length: 8 }, () => {
+        return IN_THE_CLEAR;
+      })
+    );
+    // * refused as it is built: its provider never asked
+    expect(asked).toBe(0);
+
+    // under TLS, or to a host on the loopback
+    for (const url of [
+      'mqtts://broker.example',
+      'wss://broker.example/mqtt',
+      'mqtt://127.0.0.1',
+      'mqtt://localhost',
+      'mqtt://[::1]',
+    ]) {
+      expect(() => {
+        return createMqttBrokerAdapter({ id: ID, password: PASSWORD, url });
+      }).not.toThrow();
+    }
+
+    // * after its password's other refusals and its host's, in one order on every side
+    const ordered = [
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        passwordProvider: provider,
+        url: 'mqtt://broker.example',
+      }),
+      builtRefusalOf({ id: ID, password: '', url: 'mqtt://broker.example' }),
+      builtRefusalOf({ id: ID, password: PASSWORD, url: 'mqtt://foo.123:1883' }),
+    ];
+
+    expect(ordered).toEqual([
+      'a link takes a password or a password provider, not both',
+      'a password is a non-empty string holding no NUL',
+      'foo.123 is no host a URL can name',
+    ]);
+
+    for (const message of [...refused, ...ordered]) {
+      expect(message).not.toContain(PASSWORD);
+    }
+  });
+
+  // spec 15.26
+  test('takes a password over mqtt or ws off the loopback where its application says its leg is secured elsewhere, its leg still in the clear', () => {
+    const provider = (): string => {
+      return PASSWORD;
+    };
+
+    for (const url of ['mqtt://broker.example', 'ws://10.0.0.1/mqtt']) {
+      for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+        const adapter = createMqttBrokerAdapter({ id: ID, securedElsewhere: true, url, ...given });
+
+        expect(adapter.isSecure).toBe(false);
+      }
+    }
+
+    // * false is unsaid: it refuses in the clear, and never under TLS
+    expect(
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        securedElsewhere: false,
+        url: 'mqtt://broker.example',
+      })
+    ).toBe(IN_THE_CLEAR);
+    expect(
+      createMqttBrokerAdapter({
+        id: ID,
+        password: PASSWORD,
+        securedElsewhere: false,
+        url: 'mqtts://broker.example',
+      }).isSecure
+    ).toBe(true);
+  });
+
+  // spec 15.26
+  test('refuses a URL that holds user information before its scheme, naming nothing of it', () => {
+    const backslash = String.fromCharCode(92);
+    const tab = String.fromCharCode(9);
+    const nbsp = String.fromCharCode(0xa0);
+    const bom = String.fromCharCode(0xfeff);
+    const cases: { holds?: string; url: string }[] = [
+      { url: `mqtt://user:${SECRET}@broker.example:1883` },
+      { url: 'mqtt://user@broker.example' },
+      { url: 'mqtt://@broker.example:1883' },
+      { url: `mqtt://:${SECRET}@broker.example` },
+      // on the loopback
+      { url: `mqtt://user:${SECRET}@127.0.0.1:1883` },
+      { url: `mqtt://user:${SECRET}@[::1]junk:1884` },
+      { url: `ws://user:${SECRET}@broker.example/mqtt` },
+      { holds: backslash, url: `ws:${backslash}${backslash}user:${SECRET}@broker.example/mqtt` },
+      { url: `MQTT://user:${SECRET}@broker.example` },
+      // which its scheme would refuse
+      { url: `http://user:${SECRET}@broker.example` },
+      { url: `mqtt:user:${SECRET}@broker.example` },
+      { holds: tab, url: `mqtt:/${tab}/user:${SECRET}@broker.example` },
+      { url: `ws:user:${SECRET}@broker.example/mqtt` },
+      // * the second span alone: a network-path reference (RFC 3986 §4.2)
+      { url: '//user@broker.example:1883' },
+      { url: ' //user@broker.example:1883' },
+      { holds: nbsp, url: `${nbsp}//user@broker.example:1883` },
+      { holds: bom, url: `${bom}//user@broker.example:1883` },
+      // * the first span alone
+      { url: `a/b://user:${SECRET}@broker.example` },
+      { url: `mqtt://user:${SECRET}@broker example:1883` },
+      { holds: backslash, url: `mqtt://user:${SECRET}${backslash}@broker.example` },
+    ];
+
+    for (const { holds, url } of cases) {
+      if (holds !== undefined) {
+        expect(url).toContain(holds);
+      }
+
+      const message = builtRefusalOf({ id: ID, password: PASSWORD, url });
+
+      expect(message).toBe(USER_INFORMATION);
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(url);
+    }
+
+    // * an @ in its query is no user information
+    expect(() => {
+      return createMqttBrokerAdapter({ id: ID, url: 'ws://127.0.0.1:9001/mqtt?x=a@b' });
+    }).not.toThrow();
+  });
+
   test('refuses a TLS client certificate in a page, whose browser chooses it', () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
 
@@ -4356,7 +4524,6 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
       const away = createMqttBrokerAdapter({
         connectTimeout: 2_000,
         id: ID,
-        password: PASSWORD,
         url: 'mqtt://bead.invalid:1883',
       });
 

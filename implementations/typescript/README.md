@@ -1493,7 +1493,15 @@ and the adapter refuses one there; with neither, its CONNECT carries its User Na
 certificate. A password is UTF-8 text, never empty and holding no NUL. The adapter is refused as it
 is built given one that is not, a password and a provider both, or either beside a certificate; a
 password beside the authorities alone is taken. It is refused too given a `tls` over `mqtt` or
-`ws`, or one the WebSocket client would refuse. Its start fails on an answer that is not a password.
+`ws`, or one the WebSocket client would refuse. A password crosses off the machine under TLS, or
+over a leg its application says is secured elsewhere: after the refusals above and its host's, the
+adapter is refused given a password or a provider over `mqtt` or `ws` to a host off the loopback,
+unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
+the broker, or a tunnel or a network that keeps what crosses it confidential, and it leaves
+`isSecure` as the URL says. A broker reached by a container's or a service's name is off the
+loopback. The broker's URL holds no user information, since the id is its user and the password
+its own: an adapter given one is refused before its scheme is judged, in words that name nothing
+of it. Its start fails on an answer that is not a password.
 Its provider is asked with a signal its start's own signal, its stop and its
 `connectTimeout` abort, and that is aborted once its start ends, linked or not: an ask that outlives
 the `connectTimeout`, or that a stop meets, fails that start whether or not it hears its signal, a
@@ -1574,7 +1582,9 @@ id, `password` as given or what `passwordProvider` hands at each link's start, o
 under a TLS client certificate, `tls: { certificate, key }`, over `amqps`, never ANONYMOUS: the
 adapter is refused as it is built given neither, the authorities alone counting as neither. Its
 password is given, asked and refused as an MQTT 5
-link's is. Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
+link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
+`securedElsewhere: true` says its leg is secured elsewhere, and its URL holds no user information.
+Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
 provider, its broker's OPEN and its sessions, and its inbox's subscription as long for its
 declaration, its binding and its receiver. On it a session holds its inbox's receiver, one each name
 it serves, one sends to inboxes and one to names, each sender to the anonymous terminus; a name past
