@@ -1386,8 +1386,9 @@ PER_FRAME = 128
 
 def frame(opcode, payload='', *, fin=False, length=None):
     """A frame the peer sends: its payload given, and the length its head announces where a case has
-    it announce more, the rest never sent."""
-    assert length is None or length > len(octets(payload)), 'a length announced is past the payload given'
+    it announce more, the rest never sent. The length is a count a double holds exactly, since a
+    player may read it as JSON's number (RFC 8259 §6)."""
+    assert length is None or len(octets(payload)) < length < 1 << 64 and float(length) == length,         'a length announced is past the payload given, and a count below 2**64 a double reads exactly'
     return {'opcode': opcode, 'fin': fin, 'payload': payload, **({'length': length} if length is not None else {})}
 
 
@@ -1743,10 +1744,12 @@ websocket = [
          beat('socket'), until('messageBytes', charged([HEADER_FRAME, BEAT_FRAME])),
          message('socket', frames=[frame(CONTINUATION, ECHO_PAYLOAD, fin=True)]),
          heard('socket', envelope=result(1, '"x"')), until('messageBytes', 0)]),
-    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them',
+    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them',
      ['15.3'], {}, [
          *upgrade(), message('socket', frames=[frame(CONTINUATION, text('x'), fin=True)]),
-         heard('socket', close=PROTOCOL_ERROR), reported(on='socket')]),
+         heard('socket', close=PROTOCOL_ERROR), reported(on='socket'),
+         *upgrade('topbit'), message('topbit', frames=[frame(BINARY, fin=True, length=1 << 63)]),
+         heard('topbit', close=PROTOCOL_ERROR), reported(on='topbit')]),
     # 15.3: FF and FE are never UTF-8 (RFC 3629 §1), written as a frame since a text is a JSON string,
     # which holds no octet past UTF-8
     ('a text message that is not UTF-8 fails its connection with 1007', ['15.3'], {}, [

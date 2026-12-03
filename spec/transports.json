@@ -17477,7 +17477,7 @@
       ]
     },
     {
-      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them",
+      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them",
       "clauses": [
         "15.3"
       ],
@@ -17520,6 +17520,45 @@
         {
           "reported": [],
           "on": "socket"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "status": 101,
+            "fields": {
+              "upgrade": "websocket",
+              "sec-websocket-accept": "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+            }
+          },
+          "on": "topbit"
+        },
+        {
+          "send": {
+            "frames": [
+              {
+                "opcode": 2,
+                "fin": true,
+                "payload": "",
+                "length": 9223372036854775808
+              }
+            ]
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "close": 1002
+          },
+          "on": "topbit"
+        },
+        {
+          "reported": [],
+          "on": "topbit"
         }
       ]
     },

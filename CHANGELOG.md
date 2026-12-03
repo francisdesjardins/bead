@@ -228,6 +228,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
   overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
   `UNTESTED_OPEN` is 62.
+- `spec/transports.json`'s case of a frame that breaks RFC 6455 also sends a 64-bit length with
+  its top bit set, which fails its connection with 1002 ahead of the 1009 its length would draw
+  (spec 15.3). The C# player reads a frame's announced length as unsigned.
 
 ### Fixed
 

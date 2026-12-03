@@ -385,7 +385,7 @@ public sealed class TransportsTests
     {
         var (opcode, isFinal, payload, announced) = frame;
         var bytes = new List<byte> { (byte)((isFinal ? 0x80 : 0) | opcode) };
-        var told = announced ?? payload.Length;
+        var told = announced ?? (ulong)payload.Length;
 
         if (told < 126)
         {
@@ -403,7 +403,7 @@ public sealed class TransportsTests
         {
             var length = new byte[8];
 
-            BinaryPrimitives.WriteUInt64BigEndian(length, (ulong)told);
+            BinaryPrimitives.WriteUInt64BigEndian(length, told);
             bytes.Add(0x80 | 127);
             bytes.AddRange(length);
         }
@@ -1249,7 +1249,7 @@ public sealed class TransportsTests
                         frame.GetProperty("opcode").GetInt32(),
                         frame.GetProperty("fin").GetBoolean(),
                         BytesOf(frame.GetProperty("payload").GetString()!),
-                        frame.TryGetProperty("length", out var length) ? length.GetInt64() : null);
+                        frame.TryGetProperty("length", out var length) ? length.GetUInt64() : null);
                 })]);
             }
             else
@@ -1628,7 +1628,7 @@ public sealed class TransportsTests
     private sealed record Heard(int Kind, byte[] Bytes);
 
     /// <summary>A frame the peer sends: its opcode, whether it ends its message, its payload, and the length its head announces where it is past that payload.</summary>
-    private sealed record PeerFrame(int Opcode, bool IsFinal, byte[] Payload, long? Announced);
+    private sealed record PeerFrame(int Opcode, bool IsFinal, byte[] Payload, ulong? Announced);
 
     /// <summary>A response on an exchange's socket: its head, then its body, each read as it comes.</summary>
     private sealed record Response(Task<Head> Head, Task<byte[]> Body)
