@@ -95,7 +95,9 @@ omission a compile error on every side: C# 11's `required` members (CS9035), Typ
   duplicate as an error. Spec 9.12 refuses a procedure outside its ranges as a side builds it.
 - **The Compose Specification's interpolation**, `${VAR:-default}` and `${VAR:?error}`.
   RabbitMQ's definitions imported at boot, a password hashed by `rabbit_password_hashing_sha256`;
-  Mosquitto's `mosquitto_passwd -b`, and its ACL's `pattern` lines (`mosquitto.conf(5)`).
+  Mosquitto's `mosquitto_passwd -b`, whose `$7$` line its dynamic security plugin takes as a
+  client's `encoded_password`, and that plugin's roles and default access (Mosquitto's dynamic
+  security documentation).
 - **gitattributes(5)**'s `text eol=lf`, which holds whatever `core.autocrlf` is.
 - **Yarn's `npmMinimalAgeGate`**, `3d` in every `.yarnrc.yml` of the repository.
 
@@ -389,11 +391,29 @@ Each start script takes an empty list.
     RabbitMQ's `["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]`. Each broker
     reads its users before it listens, so a port that listens is a broker that authenticates.
 - **`broker/mosquitto.conf`** and **`broker/mosquitto-start.sh`**. The script runs before
-  Mosquitto starts. It checks each user and name as a token, writes the password file by
-  `mosquitto_passwd -b`, and writes spec 15.31's ACL: `tools/mqtt-broker.mjs`'s four `pattern`
-  lines, `topic read bead/s/<name>` for each server user and name, and `topic write bead/s/<name>`
-  for each client user and name. It gives both files to `mosquitto` at `0600`, then `exec`s
-  `mosquitto`.
+  Mosquitto starts. It checks each user and name as a token, hashes each password by
+  `mosquitto_passwd -b`, and writes the dynamic security plugin's file, spec 15.31's access
+  control: its four default accesses written out, the roles `participant`, `server` and `client`,
+  and no admin user. It gives the file to `mosquitto` at `0600`, then `exec`s `mosquitto`.
+
+  The plugin grants a SUBSCRIBE only when its filter falls within a role's ACL topic, `%u` read as
+  the user's name, so a link reads what its grants cover. The plugin's file is written as Mosquitto
+  2.1.2's source reads it. Two of its keys are named by no page of Mosquitto's documentation:
+  `defaultACLAccess` as an object of booleans (`plugins/dynamic-security/config.c:38-44`), and a
+  client's `encoded_password` (`clients.c:156-163`). The image's digest holds that version. A later
+  image that read them another way fails a check: every link's CONNACK holds `encoded_password`.
+  `check-init`'s refusal step and the fixture's readiness check hold `subscribe` false: read as
+  true, every filter is granted. `check-init`'s runs and the MQTT 5 cases hold
+  `publishClientReceive` true, since a server would receive no OPEN. No check tells
+  `publishClientSend` false or `unsubscribe` true from a misread; each is also the plugin's
+  documented default. The documented way creates an admin with `mosquitto_ctrl dynsec init`, then
+  sends every role to the running broker on `$CONTROL/dynamic-security/v1`. That leaves the
+  healthcheck passing on a listening port before the grants exist, and an admin able to change
+  every grant while the broker runs. From 2.1 the plugin writes a default file with a client
+  granted `#` when none exists, so the script writes its own before the broker starts. Init's
+  servers serve each name ungrouped. A name served in a group relies on the refusal at the
+  SUBSCRIBE, since a member that may subscribe but not read would drop its share of the OPENs.
+
 - **`broker/rabbitmq.conf`** and **`broker/rabbitmq-start.sh`**. The script runs before RabbitMQ
   boots. It checks each user and name as a token, then writes `/tmp/bead/definitions.json`: each
   user, its password salted and hashed by `rabbit_password_hashing_sha256` with the image's

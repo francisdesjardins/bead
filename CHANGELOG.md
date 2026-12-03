@@ -37,6 +37,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
   the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
   their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+  Mosquitto runs under its dynamic security plugin, which refuses a subscription that matches a
+  name's topic, its shared form and any wildcard among it, to a user it does not let read every
+  name the filter matches, SUBACK 0x87.
 - A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
   its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
   file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
@@ -55,6 +58,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
+  subscription that matches a name's topic, its shared subscription among it, from a link it does
+  not let read every name the filter matches, as record 0038 places who may accept on subscribing a
+  name. A check made only at delivery lets such a link join the name's group and drop its share of
+  the OPENs. Init's servers serve each name ungrouped; a name served in a group relies on the
+  refusal. `tools/mqtt-broker.mjs` runs Mosquitto under its dynamic security plugin.
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
 - A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over

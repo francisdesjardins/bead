@@ -2647,8 +2647,9 @@ its SUBACK's Reason Code is 0x01, Granted QoS 1; it is refused on 0x00 or 0x02, 
 its filter kept for its stop, and on any code of 0x80 or more, whether or not SUBACK's table names
 it
 ([MQTT 5.0 §2.4, §3.9.3, §4.13.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
-A SUBACK says a subscription is installed, never that its subscriber may read what it matches: its
-broker's access control decides what it delivers (section 15.31). An UNSUBSCRIBE names one filter,
+A SUBACK says a subscription is installed. Of a filter that matches a name's topic it also says
+that its subscriber may read every name whose topic it matches; of any other it says nothing of what
+its broker's access control delivers (section 15.31). An UNSUBSCRIBE names one filter,
 the one its SUBSCRIBE named, whether or not its SUBACK came: its broker, reading a link's packets in
 their order, removes it all the same
 ([MQTT 5.0 §3.10.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A
@@ -2724,15 +2725,26 @@ by a TLS client certificate, and MUST tie its Client Identifier to the identity 
 that no participant links as another, takes its link over and has its broker publish its will; it
 takes ids past the 1 to 23 characters of `0-9 a-z A-Z` every broker of MQTT 5.0 takes. Its access
 control, by that id, lets a participant alone read its inbox and its will alone write its
-departure; lets every participant write any inbox and read any departure; lets read a server's name
-only the participants its server's application runs, granted on the name's own topic
-`<root>/s/<name>`, through which its broker delivers the name's shared subscription; and lets write
-it only its clients. A publication to a topic whose every subscriber its access control forbids is
-taken all the same, its PUBACK 0x00, so a connect to a name no participant may read waits its time
-(section 15.15). Such a broker installs a subscription its subscriber may not read: a client that
-subscribes `<root>/i/#` makes every publication to an inbox taken, so a "no subscriber" from it
-proves no inbox gone, and a half-open connection to an id nobody reads waits for its place to be
-taken (section 15.18) or for its `acceptTimeout`. A server's participant's queues in its broker are
+departure; lets every participant write any inbox and read any departure; lets subscribe a server's
+name, by its topic `<root>/s/<name>` and by its shared subscription `$share/<name>/<root>/s/<name>`
+(section 15.25), and read it, only the participants its server's application runs; and lets write
+it only its clients. It MUST judge, as the SUBSCRIBE asks it, every subscription whose Topic Filter,
+a shared subscription's `$share/<ShareName>/` aside, matches a name's topic: one from a link it does
+not let read every name whose topic that filter matches is refused, its SUBACK's Reason Code 0x87
+Not authorized or another of 0x80 or more, and installs nothing
+([MQTT 5.0 §3.9.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A check made
+only as it delivers does not hold it: its broker hands each message of a shared subscription to the
+one member it picks
+([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), and a member
+whose read it then denies drops that OPEN, its PUBACK 0x00, while its client's connect waits its
+time (section 15.15). A server's participant so refused holds no subscription to its name (section
+15.27), and its server does not start. An OPEN to a name that no link reading it subscribes finds no
+subscriber, PUBACK 0x10 (section 15.28). A publication to any other topic whose every subscriber its
+access control forbids is taken all the same, its PUBACK 0x00. A broker that judges such a
+subscription only as it delivers installs one its subscriber may not read: a client that subscribes
+`<root>/i/#` makes every publication to an inbox taken, so a "no subscriber" from it proves no inbox
+gone, and a half-open connection to an id nobody reads waits for its place to be taken (section
+15.18) or for its `acceptTimeout`. A server's participant's queues in its broker are
 lifted, or hold
 `maximumConnections` × `maximumUnsentBytes` at least: a queue that overruns drops, and loses
 connections by their gaps (section 15.19). Its receive maximum toward a server's participant bounds
