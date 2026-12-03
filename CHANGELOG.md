@@ -120,7 +120,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are lower case alone. The spec states how its version moves, `idleTimeout`'s ceiling and
   record 0059. `spec/check.py` refuses a reference to a section its document does not have, from
   either companion or from `spec.md`, and a companion's reference to `spec.md` in any form but its
-  own. Twin tests hold `linkCredit`'s default and debugging 2.1.
+  own. A participant's stop tells each name it lets go after its CLOSEs, one its adapter lets go at
+  once included, unless it heard its link lost first. A server transport's stop that its
+  participant stays linked through does the same. Twin tests hold `linkCredit`'s default and
+  debugging 2.1.
 - On the TypeScript side, a resolver's synchronous throw is reported as a later failure is, so the
   failures of resolvers are reported in the order they come, as on the other sides.
 - The TypeScript and C# WebSocket servers fail a 64-bit length with its top bit set at that length's
@@ -195,6 +198,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
   threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
   connect error in the adapter's words.
+- `docs/support.md` states six more open differences of a broker's server transport: the order of
+  `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
+  overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
+  `UNTESTED_OPEN` is 60.
 
 ### Fixed
 
@@ -311,6 +318,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   out. It awaited that word, then called the link's loss a refusal of its OPEN.
 - A broker participant traces a `report` only for what it or one of its transports tells on its
   `error` (debugging 13.6). A refusal a client drops, and the end that fails a connect, traced one.
+- The C# side's participant tells a name its adapter lets go at once, as an AMQP 1.0 adapter does
+  for a name whose receiver is attached again, after its stop's CLOSEs, on its own stop and on a
+  server transport's, in the order the TypeScript and Rust sides tell it.
 
 ### Security
 

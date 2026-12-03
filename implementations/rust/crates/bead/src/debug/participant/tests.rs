@@ -90,8 +90,21 @@ struct TracePair {
     accept: Parcel,
 }
 
+/// How a pair is built beyond what every pair shares.
+#[derive(Default)]
+struct TracePairOptions {
+    /// The server's participant over an adapter that says each name let go at once.
+    is_at_once: bool,
+    /// The server's transport in a group of this many connections at most.
+    maximum_connections: Option<u64>,
+}
+
 impl TracePair {
     async fn of() -> Self {
+        Self::with(&TracePairOptions::default()).await
+    }
+
+    async fn with(options: &TracePairOptions) -> Self {
         let clock = SteppingClock::new(crate::testing::instants::new_year());
         let server_clock = SteppingClock::new(crate::testing::instants::new_year());
         let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
@@ -119,9 +132,16 @@ impl TracePair {
             },
         )
         .expect("a participant");
+        let adapter: Arc<dyn BrokerAdapter> = if options.is_at_once {
+            Arc::new(AtOnce {
+                inner: server_adapter.clone(),
+            })
+        } else {
+            Arc::new(server_adapter.clone())
+        };
         // * a separate clock: the client's reading counter measures its participant alone
         let server_participant = BrokerParticipant::new(
-            Arc::new(server_adapter.clone()),
+            adapter,
             &BrokerParticipantOptions {
                 clock: Some(Arc::<SteppingClock>::clone(&server_clock)),
                 heartbeat: Some(NEVER),
@@ -140,8 +160,15 @@ impl TracePair {
 
         server_participant.on_debug(hear(&server_events));
 
+        let mut server_options = BrokerTransportServerOptions::new(["interop"]);
+
+        if let Some(maximum_connections) = options.maximum_connections {
+            server_options.is_in_group = Some(true);
+            server_options.maximum_connections = Some(maximum_connections);
+        }
+
         let server = server_participant
-            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .server(&server_options)
             .expect("a server");
         let client = client_participant
             .client(&BrokerTransportClientOptions::default())
@@ -237,6 +264,58 @@ fn incoming(events: &Events) -> Vec<ParticipantDebugEvent> {
 
 fn verdicts(events: &Events) -> Vec<Option<ParcelVerdict>> {
     incoming(events).iter().map(|event| event.verdict).collect()
+}
+
+// the events a participant told from a mark on
+fn told_from(events: &Events, from: usize) -> Vec<ParticipantDebugEvent> {
+    locked(events).get(from..).unwrap_or_default().to_vec()
+}
+
+// a CLOSE a participant sent as it stops
+fn is_close(event: &ParticipantDebugEvent) -> bool {
+    event.kind.as_deref() == Some("CLOSE")
+        && event.direction == Some(DebugDirection::Tx)
+        && event.code == Some(1001)
+}
+
+// each name told held or let go, by its name, its holding and its group
+fn names_told(
+    told: &[ParticipantDebugEvent],
+) -> Vec<(Option<String>, Option<bool>, Option<String>)> {
+    told.iter()
+        .filter(|event| event.event == "names")
+        .map(|event| (event.name.clone(), event.is_held, event.group.clone()))
+        .collect()
+}
+
+// a server transport's stop: its CLOSE, then its name let go once, no link event, and its
+// participant still linked, holding no name
+fn assert_told_its_name_let_go_and_no_link_event(pair: &TracePair, from: usize) {
+    let told = told_from(&pair.server_events, from);
+    let close = told.iter().position(is_close).expect("its CLOSE");
+    let names = told
+        .iter()
+        .position(|event| event.event == "names")
+        .expect("its name let go");
+
+    assert!(close < names, "its CLOSE, then its name let go");
+    assert_eq!(
+        names_told(&told),
+        [(Some("interop".to_owned()), Some(false), None)],
+        "its name let go, once"
+    );
+    assert!(
+        told.iter().all(|event| event.event != "link"),
+        "no link event of its own"
+    );
+    assert!(
+        pair.server_participant.is_linked(),
+        "its participant still linked"
+    );
+    assert!(
+        pair.server_participant.names().is_empty(),
+        "none held once its transport stopped"
+    );
 }
 
 #[expect(
@@ -724,6 +803,126 @@ async fn tells_each_name_its_stop_lets_go_once_its_broker_let_it_go_after_its_cl
     pair.stop().await;
 }
 
+// debugging 13.5
+#[tokio::test]
+async fn tells_each_name_its_stop_lets_go_once_its_adapter_let_it_go_at_once_after_its_closes_and_before_its_stopped()
+ {
+    let pair = TracePair::with(&TracePairOptions {
+        is_at_once: true,
+        ..TracePairOptions::default()
+    })
+    .await;
+    let from = locked(&pair.server_events).len();
+
+    pair.server_participant.stop().await;
+
+    let told = told_from(&pair.server_events, from);
+    let at = |found: &dyn Fn(&ParticipantDebugEvent) -> bool| told.iter().position(found);
+    let close = at(&is_close).expect("its CLOSE");
+    let names = at(&|event| event.event == "names").expect("its name let go");
+    let stopped =
+        at(&|event| event.event == "link" && event.state == Some("stopped")).expect("its stopped");
+
+    assert!(
+        close < names && names < stopped,
+        "its CLOSE, then its name let go, then its stopped"
+    );
+    assert_eq!(
+        names_told(&told),
+        [(Some("interop".to_owned()), Some(false), None)],
+        "its name let go, once"
+    );
+    assert!(
+        pair.server_participant.names().is_empty(),
+        "none held once stopped"
+    );
+    pair.stop().await;
+}
+
+// debugging 13.5
+#[tokio::test]
+async fn tells_each_name_its_server_s_transport_lets_go_as_it_stops_once_its_adapter_let_it_go_at_once_after_its_closes_and_tells_no_link_event()
+ {
+    let pair = TracePair::with(&TracePairOptions {
+        is_at_once: true,
+        ..TracePairOptions::default()
+    })
+    .await;
+    let from = locked(&pair.server_events).len();
+
+    assert!(pair.server.stop().await.is_ok(), "its transport stopped");
+    // * the stop's own effects are told in its turns: once they settled, no link event can follow
+    settle(&pair.clock, &pair.server_clock).await;
+    assert_told_its_name_let_go_and_no_link_event(&pair, from);
+    pair.stop().await;
+}
+
+// debugging 13.5
+#[tokio::test]
+async fn tells_each_name_its_server_s_transport_lets_go_as_it_stops_once_its_broker_let_it_go_after_its_closes_and_tells_no_link_event()
+ {
+    let pair = TracePair::of().await;
+    let from = locked(&pair.server_events).len();
+
+    assert!(pair.server.stop().await.is_ok(), "its transport stopped");
+    // * the stop's own effects are told in its turns: once they settled, no link event can follow
+    settle(&pair.clock, &pair.server_clock).await;
+    assert_told_its_name_let_go_and_no_link_event(&pair, from);
+    pair.stop().await;
+}
+
+// debugging 13.5
+#[tokio::test]
+async fn tells_a_name_its_server_s_transport_lets_go_at_maximum_connections_while_its_participant_stays_linked_then_tells_it_held_again_below_it()
+ {
+    // * the pair's client fills the group as the pair is built: its events are read from the first
+    let pair = TracePair::with(&TracePairOptions {
+        maximum_connections: Some(1),
+        ..TracePairOptions::default()
+    })
+    .await;
+    let held = |is_held: bool| {
+        (
+            Some("interop".to_owned()),
+            Some(is_held),
+            Some("interop".to_owned()),
+        )
+    };
+
+    assert_eq!(
+        names_told(&locked(&pair.server_events)),
+        [held(true), held(false)],
+        "its name held, then let go at maximumConnections"
+    );
+    assert!(
+        pair.server_participant.is_linked(),
+        "its participant linked"
+    );
+    assert!(
+        pair.server_participant.names().is_empty(),
+        "none held at maximumConnections"
+    );
+
+    // * one settle reaches the read: the connection's end frees the group, which takes the name again
+    pair.client_participant.stop().await;
+    settle(&pair.clock, &pair.server_clock).await;
+    assert_eq!(
+        names_told(&locked(&pair.server_events)).last(),
+        Some(&held(true)),
+        "its name held again below maximumConnections"
+    );
+    assert!(
+        pair.server_participant.is_linked(),
+        "its participant still linked"
+    );
+    assert_eq!(
+        pair.server_participant.names(),
+        std::iter::once("interop".to_owned()).collect(),
+        "its name held again"
+    );
+    pair.stop().await;
+}
+
 #[tokio::test]
 async fn tells_a_takeover_once_after_clearing_names_and_connections_and_tells_no_later_link_transition()
  {
@@ -988,6 +1187,81 @@ impl BrokerAdapter for Recording {
         publication: BrokerPublication,
     ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
         locked(&self.published).push((publication.topic.clone(), publication.payload.clone()));
+        self.inner.publish(publication)
+    }
+
+    fn stop(&self) -> BoxFuture<()> {
+        self.inner.stop()
+    }
+}
+
+/// An in-memory adapter that says each name let go at once, as an AMQP 1.0 adapter does for a name
+/// whose receiver it attaches again (spec 15.24, 15.33). It still asks the broker beneath.
+#[derive(Debug)]
+struct AtOnce {
+    inner: MemoryBrokerAdapter,
+}
+
+impl BrokerAdapter for AtOnce {
+    fn transport_type(&self) -> &str {
+        self.inner.transport_type()
+    }
+
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> BrokerCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn delivery(&self) -> BrokerDelivery {
+        self.inner.delivery()
+    }
+
+    fn is_secure(&self) -> bool {
+        self.inner.is_secure()
+    }
+
+    fn receive_bound(&self, topic: &[String]) -> u64 {
+        self.inner.receive_bound(topic)
+    }
+
+    fn maximum_payload_bytes(&self, topic: &[String]) -> u64 {
+        self.inner.maximum_payload_bytes(topic)
+    }
+
+    fn listen(&self, listener: Arc<dyn BrokerListener>) {
+        self.inner.listen(listener);
+    }
+
+    fn unlisten(&self, listener: &Arc<dyn BrokerListener>) {
+        self.inner.unlisten(listener);
+    }
+
+    fn start(&self, options: BrokerStart) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.start(options)
+    }
+
+    fn subscribe(
+        &self,
+        topic: &[String],
+        options: BrokerSubscription,
+    ) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.subscribe(topic, options)
+    }
+
+    fn unsubscribe(&self, topic: &[String]) -> BoxFuture<Result<(), BrokerError>> {
+        // * the broker beneath acts as it is asked, so dropping its future cancels nothing
+        drop(self.inner.unsubscribe(topic));
+
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn publish(
+        &self,
+        publication: BrokerPublication,
+    ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
         self.inner.publish(publication)
     }
 
