@@ -47,7 +47,12 @@ import {
 import { ParcelKind, readParcel } from '../../shared/broker-parcel';
 import { HELD_BYTES_BUDGET } from '../../shared/broker-sequence';
 import { ConnectError } from '../../shared/errors';
-import type { BrokerTopic, IBrokerMessage, IBrokerSubscription } from '../../shared/types';
+import type {
+  BrokerTopic,
+  IBrokerAdapter,
+  IBrokerMessage,
+  IBrokerSubscription,
+} from '../../shared/types';
 import { BROKER_PUBLISHED, createMemoryBroker } from '../../shared/memory-broker';
 import { createMqttBrokerAdapter, type IMqttBrokerAdapter } from '../../shared/mqtt-broker-adapter';
 import { createTestClock, duesOn, type TestClock } from '../../shared/__tests__/fixtures';
@@ -215,6 +220,7 @@ interface ICase {
     maximumUnsentBytes?: number;
     messageBytesBudget?: number;
     names?: string[];
+    stranger?: string;
     timeout?: number;
     twin?: string;
     wills?: true;
@@ -436,6 +442,7 @@ const OPTION_KEYS: Readonly<
     'group',
     'timeout',
     'twin',
+    'stranger',
   ]),
   broker: new Set([
     'maximumConnections',
@@ -452,6 +459,7 @@ const OPTION_KEYS: Readonly<
     'maximumQueuedMessages',
     'timeout',
     'twin',
+    'stranger',
     'wills',
   ]),
   // the in-memory broker's queue is its own: Mosquitto's is every client's
@@ -469,6 +477,7 @@ const OPTION_KEYS: Readonly<
     'group',
     'timeout',
     'twin',
+    'stranger',
     'wills',
   ]),
   http: new Set([
@@ -1499,6 +1508,7 @@ const playBrokerCase = async (
   let connecting: Promise<{ error: unknown } | { value: void }> | undefined;
   let peers: (IBrokerPeers & AsyncDisposable) | undefined;
   let twin: (IBrokerPeers & AsyncDisposable) | undefined;
+  let stranger: IBrokerAdapter | undefined;
 
   const expectNothingReported = (when: string): void => {
     expect(reports, when).toEqual([]);
@@ -1584,6 +1594,25 @@ const playBrokerCase = async (
 
         for (const name of names) {
           await twinAdapter.subscribe(['bead', 's', name], { group: name });
+        }
+      }
+
+      // * a stranger its broker lets write the names but not read them asks each by its topic and
+      // by its shared subscription, and is refused as it asks (spec 15.31). It stays linked through
+      // the steps: a subscription its broker kept would take the OPENs they expect refused
+      if (options.stranger !== undefined) {
+        stranger = await world.adapterOf(options.stranger);
+        await stranger.start();
+
+        for (const name of names) {
+          await expect(
+            stranger.subscribe(['bead', 's', name]),
+            `the stranger's subscription to ${name}`
+          ).rejects.toThrow();
+          await expect(
+            stranger.subscribe(['bead', 's', name], { group: name }),
+            `the stranger's subscription to ${name} in its group`
+          ).rejects.toThrow();
         }
       }
 
@@ -1866,6 +1895,7 @@ const playBrokerCase = async (
   } finally {
     await peers?.[Symbol.asyncDispose]();
     await twin?.[Symbol.asyncDispose]();
+    await stranger?.stop();
     await server?.[Symbol.asyncDispose]();
     await client?.[Symbol.asyncDispose]();
     await participant?.[Symbol.asyncDispose]();
