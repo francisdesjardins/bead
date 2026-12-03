@@ -1386,8 +1386,9 @@ PER_FRAME = 128
 
 def frame(opcode, payload='', *, fin=False, length=None):
     """A frame the peer sends: its payload given, and the length its head announces where a case has
-    it announce more, the rest never sent."""
-    assert length is None or length > len(octets(payload)), 'a length announced is past the payload given'
+    it announce more, the rest never sent. The length is a count a double holds exactly, since a
+    player may read it as JSON's number (RFC 8259 §6)."""
+    assert length is None or len(octets(payload)) < length < 1 << 64 and float(length) == length,         'a length announced is past the payload given, and a count below 2**64 a double reads exactly'
     return {'opcode': opcode, 'fin': fin, 'payload': payload, **({'length': length} if length is not None else {})}
 
 
