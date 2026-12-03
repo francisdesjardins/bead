@@ -198,6 +198,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
   threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
   connect error in the adapter's words.
+- `docs/support.md` states six more open differences of a broker's server transport: the order of
+  `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
+  overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
+  `UNTESTED_OPEN` is 60.
 
 ### Fixed
 
