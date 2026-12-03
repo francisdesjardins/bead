@@ -704,6 +704,11 @@ const DOTNET_ENV = {
   UseSharedCompilation: 'false',
 };
 
+// every C# row of one run takes the packages packed by that run, under its work folder
+export const csharpEnvOf = (work) => {
+  return { ...DOTNET_ENV, NUGET_PACKAGES: mkdtempSync(join(work, 'nuget-packages-')) };
+};
+
 // the TypeScript tarball, as a release packs it, under `release`
 const packTypeScript = (root, release, version, logs) => {
   const folder = join(root, 'implementations/typescript');
@@ -1480,6 +1485,9 @@ const main = async () => {
     return mirrorRust(ROOT, work, version);
   });
   const toolchain = process.env.RUSTUP_TOOLCHAIN ?? toolchainOf(ROOT);
+  const csharpEnv = once(() => {
+    return csharpEnvOf(work);
+  });
   const context = {
     root: ROOT,
     work,
@@ -1495,7 +1503,7 @@ const main = async () => {
     mirror,
     envOf: (row) => {
       if (row.language === 'csharp') {
-        return { ...DOTNET_ENV, NUGET_PACKAGES: join(work, 'nuget-packages') };
+        return csharpEnv();
       }
       if (row.language === 'rust') {
         const { url } = mirror();

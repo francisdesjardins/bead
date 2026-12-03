@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
@@ -11,6 +12,7 @@ import {
   connectOf,
   COOLED_DAYS,
   cooledOf,
+  csharpEnvOf,
   envOf,
   flagsOf,
   linksOf,
@@ -490,6 +492,30 @@ describe('a run', () => {
 // ── Resolution ────────────────────────────────────────────────────────────────
 
 describe('the resolution', () => {
+  test('a reused work folder gives each run a fresh NuGet cache for its repacked version', () => {
+    const work = mkdtempSync(join(tmpdir(), 'bead-init-cache-test-'));
+
+    try {
+      const first = csharpEnvOf(work);
+      const cached = join(first.NUGET_PACKAGES, 'bead', '1.0.0', 'bead.dll');
+
+      mkdirSync(join(first.NUGET_PACKAGES, 'bead', '1.0.0'), { recursive: true });
+      writeFileSync(cached, 'first pack');
+
+      const second = csharpEnvOf(work);
+
+      assert.notEqual(second.NUGET_PACKAGES, first.NUGET_PACKAGES);
+      assert.equal(existsSync(second.NUGET_PACKAGES), true);
+      assert.equal(existsSync(join(second.NUGET_PACKAGES, 'bead', '1.0.0', 'bead.dll')), false);
+      assert.equal(readFileSync(cached, 'utf8'), 'first pack');
+      assert.equal(second.MSBUILDDISABLENODEREUSE, '1');
+      assert.equal(second.DOTNET_CLI_USE_MSBUILD_SERVER, '0');
+      assert.equal(second.UseSharedCompilation, 'false');
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   test('npm takes no version published past the commit’s date less 3 days', () => {
     assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-24T15:00:00.000Z');
   });
