@@ -2597,9 +2597,29 @@ provider hears its signal, a later answer serving nothing, and its provider's si
 that start ends, linked or not. A password is UTF-8 text, never empty and holding no NUL
 ([`docs/support.md`](../docs/support.md), "Leveled down"): its adapter is refused as it is built
 given one that is not, a password and a provider both, or either beside a TLS client certificate,
-and its start fails on a provider's answer that is not. Its Keep Alive in force is the shorter of
-its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's where its CONNACK names
-none or 0: a client may send a PINGREQ at any time, and
+and its start fails on a provider's answer that is not. Its password crosses off the machine under
+TLS, or over a leg its application says is secured elsewhere ([RFC 4616
+§5](https://www.rfc-editor.org/rfc/rfc4616#section-5)): its adapter is refused as it is built given
+a password or a provider over `mqtt` or `ws` to a host off the loopback, judged as section 13.4
+judges a client's URL, after its password's other refusals and its host's, unless its application
+says that its leg is secured elsewhere. Its application says so where TLS terminates before its
+broker, or where a tunnel or a network keeps what crosses its leg confidential ([MQTT 5.0
+§5.4.12.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). That word lifts this
+refusal alone: its leg stays secure or in the clear as its URL says (sections 13.4, 15.22). A host
+on the loopback is judged as section 13.4 judges it, with that section's residual over a dialer the
+client does not own (item 2). Its URL holds no user information, since its User Name is its id and
+its Password its own. Its adapter is refused as it is built, before its scheme is judged and in
+words that name nothing of its URL, given a URL whose text holds an `@` in either of two spans, its
+tabs and line breaks removed as the [URL
+Standard](https://url.spec.whatwg.org/#concept-basic-url-parser) removes them. The first follows its
+first `:`, or is the whole text where it holds none. The second follows its scheme ([RFC 3986
+§3.1](https://www.rfc-editor.org/rfc/rfc3986#section-3.1)) where the text opens with one once its
+leading C0 controls, spaces, U+00A0 and U+FEFF are set aside, and opens the text otherwise, so that
+`//user@host` is read as the network-path reference of [RFC 3986
+§4.2](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). Each span starts past the run of `/` and
+`\` that opens it and ends before the next `/`, `?` or `#`. Its Keep Alive in force is the shorter
+of its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's where its CONNACK
+names none or 0: a client may send a PINGREQ at any time, and
 one that sends within the shorter never passes the Server Keep Alive it uses ([MQTT-3.1.2-21],
 [MQTT-3.2.2-21],
 [MQTT 5.0 §3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a
@@ -2750,9 +2770,13 @@ authenticates it, and never ANONYMOUS: its adapter is refused as it is built giv
 password nor a client certificate, since PLAIN's password is one octet at least
 ([RFC 4616 §2](https://www.rfc-editor.org/rfc/rfc4616#section-2)). Its password is given or asked,
 and refused, as an MQTT 5 link's is (section 15.26), asked before its connection opens and within
-the `connectTimeout` that bounds its start. On it a participant holds a session for its inbox's
-receiver, one for each name it serves, holding that name's receiver, one sending to inboxes and one
-sending to names, each sending one to the anonymous terminus
+the `connectTimeout` that bounds its start. PLAIN carries its password in the clear unless something
+beneath it keeps it confidential ([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)):
+its adapter is refused as it is built given a password or a provider over `amqp` to a host off the
+loopback, unless its application says that its leg is secured elsewhere, as section 15.26 says. Its
+URL holds no user information, as section 15.26 says. On it a participant holds a session for its
+inbox's receiver, one for each name it serves, holding that name's receiver, one sending to inboxes
+and one sending to names, each sending one to the anonymous terminus
 ([Anonymous Terminus v1.0](https://docs.oasis-open.org/amqp/anonterm/v1.0/anonterm-v1.0.html)); a
 name past what its broker's channel-max leaves is refused. It declares its inbox through its
 broker's management on that connection
