@@ -12,9 +12,9 @@
 // `Start` starts each part in that order; `Stop` disposes each part, whatever an earlier one did,
 // then throws the first exception, and `DisposeAsync` is the stop. A shaping function a broker
 // kind's transport or the gateway takes is applied first, the wiring's own members set again over
-// what it gives. Every decision is an option. Its options are sealed classes of `required` members,
-// so a transport or a resolver added to the contract stops `Program.cs` compiling until it is given
-// (CS9035).
+// what it gives. Every decision is an option. Its services and transports are sealed classes of
+// `required` members, so a transport or a resolver added to the contract stops `Program.cs`
+// compiling until it is given (CS9035).
 
 // dependencies
 
@@ -231,15 +231,23 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ...(options.namespace === '' ? [] : ['', `namespace ${options.namespace};`]),
   ];
 
-  // * the options: a record of services and a record of transports, every member required
+  // * the options: required services and transports, and the server's optional native options
   lines.push(
     ...classOf(
       {
         type: typeOf('Options'),
-        summary: `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).`,
+        summary: `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`,
         data: serving,
       },
       [
+        ...(serving
+          ? [
+              {
+                summary: "The server's options: its credentials, limits and registry among them.",
+                declaration: 'public global::Bead.ServerOptions? ServerOptions { get; init; }',
+              },
+            ]
+          : []),
         {
           summary: 'Each service, by its name.',
           declaration: `public required ${typeOf('Services')}${data} Services { get; init; }`,
@@ -835,7 +843,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ];
 
     constructor.push(
-      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]));`
+      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]), options.ServerOptions);`
     );
 
     for (const { name, qualified, served, resolved } of wired) {

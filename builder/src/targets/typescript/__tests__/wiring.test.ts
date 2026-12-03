@@ -23,6 +23,7 @@ import {
   listeners,
   refusing,
   reset,
+  serverOptions,
 } from '../../../../test/runtime/wiring-stub/record.ts';
 import { wiredOf } from '../../__tests__/wired.ts';
 import { Messages } from '../../target.ts';
@@ -123,7 +124,7 @@ const listenerOf = (): IListener => {
 };
 
 // the golden's wiring, written over the stand-ins, and made with every part labelled
-const wiringOf = async (ports: IPorts): Promise<IRunning> => {
+const wiringOf = async (ports: IPorts, given?: object): Promise<IRunning> => {
   const { input, http } = wiredOf(typescriptTarget.wiring);
   const folder = test.info().outputPath('wired');
 
@@ -149,6 +150,7 @@ const wiringOf = async (ports: IPorts): Promise<IRunning> => {
   };
 
   return wired.createWiring({
+    serverOptions: given,
     services: {
       station: {
         server: {},
@@ -210,6 +212,19 @@ const portsOf = async (): Promise<IPorts> => {
 test.beforeEach(() => {
   reset();
   listeners.make = listenerOf;
+});
+
+test('a wiring gives its server the supplied options', async () => {
+  const given = { limits: { maximumAnsweringCalls: 7 } };
+  const wiring = await wiringOf(await portsOf(), given);
+
+  expect(serverOptions.received).toBe(given);
+  await wiring.stop();
+
+  const defaults = await wiringOf(await portsOf());
+
+  expect(serverOptions.received).toBeUndefined();
+  await defaults.stop();
 });
 
 test('a stop after a failed start settles and frees each port the start bound', async () => {

@@ -11,8 +11,8 @@ use bead::{
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
     BrokerTransportServerOptions, ClientOptions, HttpClientOptions, HttpGatewayOptions,
     HttpGatewayStartOptions, HttpTransportClientConnectOptions, HttpTransportServerOptions,
-    MqttBrokerAdapter, MqttBrokerAdapterOptions, TransportServerStartOptions,
-    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    MqttBrokerAdapter, MqttBrokerAdapterOptions, RouterLimitsOptions, ServerOptions,
+    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
     WebSocketTransportServerOptions,
 };
 use bead_goldens::wiring::bead_wiring::{
@@ -174,10 +174,41 @@ fn options_of(ports: &Ports, shapes: Shapes) -> WiringOptions {
         },
     };
 
+    wiring_options(services, transports)
+}
+
+// * a const caller holds the generated constructor's const qualification
+const fn wiring_options(services: WiringServices, transports: WiringTransports) -> WiringOptions {
     WiringOptions::new(services, transports)
 }
 
 // ── The wiring ────────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wiring_gives_its_server_the_supplied_options() {
+    let ports = ports().expect("the ports of a run");
+    let mut options = options_of(&ports, Shapes::default());
+    let mut limits = RouterLimitsOptions::default();
+
+    limits.maximum_answering_calls = Some(7);
+
+    let mut server_options = ServerOptions::default();
+
+    server_options.limits = Some(limits);
+    options.server_options = Some(server_options);
+
+    let wiring = Wiring::new(&options).expect("its wiring");
+
+    assert_eq!(wiring.server().router().limits().maximum_answering_calls, 7);
+    wiring.stop().await.expect("its stop");
+
+    let defaults = Wiring::new(&options_of(&ports, Shapes::default())).expect("its defaults");
+    assert_eq!(
+        defaults.server().router().limits().maximum_answering_calls,
+        bead::LIMIT_DEFAULTS.maximum_answering_calls
+    );
+    defaults.stop().await.expect("its stop");
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound() {

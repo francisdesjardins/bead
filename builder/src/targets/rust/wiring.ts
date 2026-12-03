@@ -12,9 +12,9 @@
 // order; `stop` disposes each part, whatever an earlier one did, then gives the first error of
 // each client's dispose, the gateway's stop and the server's, in that order. A shaping function a
 // broker kind's transport or the gateway takes is applied first, the wiring's own fields assigned
-// again over what it gives. Every decision is an option. Its options are records whose every
-// field is public and required, built by a struct literal, so a transport or a resolver added to
-// the contract stops `main` compiling until it is given (E0063); `WiringOptions` alone is
+// again over what it gives. Every decision is an option. Its services and transports are records
+// whose every field is public and required, built by a struct literal, so a transport or a resolver
+// added to the contract stops `main` compiling until it is given (E0063); `WiringOptions` alone is
 // `#[non_exhaustive]`, made by `new`. AMQP 1.0 is no Rust binding's (docs/support.md, Rust's AMQP
 // 1.0 binding): generate refuses an `amqp` key first (WIRING_UNGENERATED).
 
@@ -223,13 +223,19 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   };
   const lines: string[] = [];
 
-  // * the options: a record of services and a record of transports, every field required
+  // * the options: required services and transports, and the server's optional native options
   lines.push(
     `/// What the wiring of ${names} is given: each service's options and resolvers, and each`,
-    "/// transport's options, every field required (decision 0058).",
+    "/// transport's options (decision 0058).",
     DEBUG,
     '#[non_exhaustive]',
     'pub struct WiringOptions {',
+    ...(serving
+      ? [
+          `${INDENT}/// The server's options: its credentials, limits and registry among them.`,
+          `${INDENT}pub server_options: ::core::option::Option<::bead::ServerOptions>,`,
+        ]
+      : []),
     `${INDENT}/// Each service, by its name.`,
     `${INDENT}pub services: WiringServices,`,
     `${INDENT}/// Each transport, by the key \`beadc.yaml\` gives it; each broker kind's links, and the gateway.`,
@@ -240,7 +246,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     `${INDENT}/// The options of a wiring of \`services\` over \`transports\`.`,
     `${INDENT}#[must_use]`,
     `${INDENT}pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {`,
-    `${INDENT}${INDENT}Self { services, transports }`,
+    ...(serving
+      ? [`${INDENT}${INDENT}Self { server_options: None, services, transports }`]
+      : [`${INDENT}${INDENT}Self { services, transports }`]),
     `${INDENT}}`,
     '}',
     ...structOf(
@@ -922,7 +930,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           return `${ARC}::new(${part}.clone())`;
         })
         .join(', ')}];`,
-      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;`
+      'let server_defaults = ::bead::ServerOptions::default();',
+      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), options.server_options.as_ref().unwrap_or(&server_defaults))?;`
     );
 
     for (const { field, local, path, served, resolved } of wired) {

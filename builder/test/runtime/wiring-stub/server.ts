@@ -4,14 +4,19 @@
 
 // dependencies
 
-import { disposeOf } from './record.ts';
+import { disposeOf, serverOptions } from './record.ts';
 
 // definition
 
-export const createServer = (options: {
-  readonly transport: { readonly transports: readonly { readonly stop: () => Promise<void> }[] };
-}): { readonly [Symbol.asyncDispose]: () => Promise<void> } => {
+export const createServer = (
+  options: {
+    readonly transport: { readonly transports: readonly { readonly stop: () => Promise<void> }[] };
+  },
+  given?: object
+): { readonly [Symbol.asyncDispose]: () => Promise<void> } => {
   const recorded = disposeOf('server');
+
+  serverOptions.received = given;
 
   return {
     [Symbol.asyncDispose]: async () => {

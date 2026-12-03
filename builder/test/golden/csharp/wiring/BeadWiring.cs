@@ -7,10 +7,13 @@
 
 namespace Bead.Stations.V1;
 
-/// <summary>What the wiring of <c>Station</c> is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).</summary>
+/// <summary>What the wiring of <c>Station</c> is given: each service's options and resolvers, and each transport's options (decision 0058).</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
+    /// <summary>The server's options: its credentials, limits and registry among them.</summary>
+    public global::Bead.ServerOptions? ServerOptions { get; init; }
+
     /// <summary>Each service, by its name.</summary>
     public required BeadWiringServices<TData> Services { get; init; }
 
@@ -431,7 +434,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         _amqpBrokerTransport = amqpServerParticipant.Server(amqpShaped with { Names = amqpOptions.Names, Procedures = null, ProceduresByName = amqpOptions.ProceduresByName });
         _memory = new global::Bead.MemoryTransportServer();
-        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]));
+        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.ServerOptions);
 
         var @stationService = new global::Bead.Stations.V1.StationServer<TData>(options.Services.Station.Server);
         var @stationServiceResolvers = options.Services.Station.Resolvers(@stationService);

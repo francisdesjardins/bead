@@ -2,10 +2,12 @@
 // Do not edit: regenerate with beadc.
 
 /// What the wiring of `Station` is given: each service's options and resolvers, and each
-/// transport's options, every field required (decision 0058).
+/// transport's options (decision 0058).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct WiringOptions {
+    /// The server's options: its credentials, limits and registry among them.
+    pub server_options: ::core::option::Option<::bead::ServerOptions>,
     /// Each service, by its name.
     pub services: WiringServices,
     /// Each transport, by the key `beadc.yaml` gives it; each broker kind's links, and the gateway.
@@ -16,7 +18,7 @@ impl WiringOptions {
     /// The options of a wiring of `services` over `transports`.
     #[must_use]
     pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {
-        Self { services, transports }
+        Self { server_options: None, services, transports }
     }
 }
 
@@ -393,7 +395,8 @@ impl Wiring {
         let mqtt_broker_transport = mqtt_server_participant.server(&mqtt_broker_shaped)?;
         let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
         let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
-        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), &::bead::ServerOptions::default())?;
+        let server_defaults = ::bead::ServerOptions::default();
+        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server_options.as_ref().unwrap_or(&server_defaults))?;
         let station_service = super::services::StationServer::new(&options.services.station.server)?;
         let station_service_resolvers = (options.services.station.resolvers)(&station_service);
 

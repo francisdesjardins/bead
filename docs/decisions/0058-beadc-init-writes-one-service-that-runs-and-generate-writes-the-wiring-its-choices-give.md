@@ -483,30 +483,34 @@ connection clean where it is open, then lets go: TypeScript's `[Symbol.asyncDisp
 it disposes the server: TypeScript's `[Symbol.asyncDispose]` is `stop`, and C#'s `DisposeAsync`
 calls `Stop`. The wiring decides no port, host, TLS, credential, name or limit: each is an option.
 
-Its options are a record of services and a record of transports, both required, every member of
-the transports required, and its keys under `server` and `client` alone. A service takes its
+Its options hold a record of services and a record of transports, both required, every member of
+the transports required, and its keys under `server` and `client` alone. Where it serves, the
+wiring also takes the native server options in optional `serverOptions`, C#'s `ServerOptions`,
+Rust's `server_options`, and passes them whole to the server. A service takes its
 server's options, a factory of its `<Name>Resolvers` over its server class, a factory of its
 `<Name>CommandResolvers` over its client class where its client holds a command, and its client's
 options. On the TypeScript side, `createWiring<Data>(options: IWiringOptions<Data>):
 IWiring<Data>`, an `AsyncDisposable` holding `server`, `services`, `clients`, `start` and `stop`. On
-the C# side, `new BeadWiring<TData>(BeadWiringOptions<TData>)`, each record a sealed class of
-`required` members, holding `Server`, `Services`, `Clients`, `Start()`, `Stop()` and
-`DisposeAsync()`. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a
+the C# side, `new BeadWiring<TData>(BeadWiringOptions<TData>)` holds `Server`, `Services`, `Clients`,
+`Start()`, `Stop()` and `DisposeAsync()`. Its service and transport records are sealed classes of
+`required` members. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a
 `::bead::ProgrammerError`; `start`, which gives a `WiringStartError`, `Start` a server transport's,
 the gateway's or the in-memory transport's `RouterError`, or `Connect` a client's
 `TransportError`; and `stop`, which gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`,
-made by `new(services, transports)`; a service's factories are
+made by `const fn new(services, transports)`; a service's factories are
 `Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>` and the same over `&HelloClient`;
 every option type taken by `&` is `Clone`.
 
 The records, by kind. `<Key>` is the key in PascalCase, and `?` marks an optional member: C#'s
 nullable without `required`, TypeScript's optional property, Rust's plain field with its
-`Default`. `<Kind>` is `Mqtt` or `Amqp`, and the adapter's options are that kind's
+`Default`. The top-level Rust `server_options` is `Option<ServerOptions>`, initialized to `None`;
+server construction borrows the supplied value or the native default. `<Kind>` is `Mqtt` or `Amqp`, and the adapter's options are that kind's
 (`IMqttBrokerAdapterOptions`, `MqttBrokerAdapterOptions`, and so on); AMQP 1.0's records are absent
 on the Rust side.
 
 | Record (where)                                | TypeScript                                                                                                                                                                                                               | C#                                                                                                                                                         | Rust                                                                                                                                  |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Core server, top-level options                | `serverOptions?: IServerOptions`                                                                                                                                                                                         | `ServerOptions?: Bead.ServerOptions`                                                                                                                       | `server_options: Option<bead::ServerOptions>`                                                                                         |
 | WebSocket server, `server.<key>`              | `{ transport: Omit<IWebSocketTransportServerOptions, 'procedures'>; start: ITransportServerStartOptions }`                                                                                                               | `BeadWiringWebSocketServer { Transport; Start }`                                                                                                           | `WiringWebSocketServer { transport, start }`                                                                                          |
 | WebSocket client, `client.<key>`              | `{ client: IWebSocketClientOptions; connect }`                                                                                                                                                                           | `BeadWiringWebSocketClient { Client?; Connect }`                                                                                                           | `WiringWebSocketClient { client, connect }`                                                                                           |
 | HTTP server, `server.<key>`                   | `{ transport: Omit<IHTTPTransportServerOptions, 'procedures'>; start: ITransportServerStartOptions }`                                                                                                                    | `BeadWiringHttpServer { Transport: HttpTransportServerOptions; Start }`                                                                                    | `WiringHttpServer { transport: HttpTransportServerOptions, start }`                                                                   |
@@ -526,7 +530,7 @@ on the Rust side.
   every Rust function takes them. A record that holds one implements `Debug` by hand, naming no function.
 - A server-only output's records are these without `client`, `brokers.<kind>.client` and
   `clients`, and a client-only output's without `server`, `brokers.<kind>.server`, `gateway`,
-  `participants.<kind>.server` and the server.
+  `participants.<kind>.server`, the core server options and the server.
 - A broker kind's participants are a record of their own, which holds the sides that kind holds:
   one kind may be the server's alone where another is both sides'.
 
@@ -772,3 +776,12 @@ Thirteen objections: twelve accepted, one in part, none refused.
 | **O11.** `WIRING_KEY_RESERVED` rests on the wrong reason. The flat addresses record collides by construction, and a broker key named `gateway` collides with nothing.                                       | **Accepted.** The addresses nest as the options do, `{ server: { <key> }, gateway }`, on three sides and on step 3's record, which is unreleased. The refusal goes. TypeScript's gateway `start` is typed `ITransportServerAddress`. Ran on three sides.                                                                                                                                                                                                                                                                                                                                         |
 | **O12.** Default broker names by key position depend on order, nothing writes them, and their length is unbounded.                                                                                          | **Accepted.** `init.name` names the one key a kind that init writes, and a key added by hand takes its name from main. `init.name` is bounded to 57 characters, so every token derived from it fits 64.                                                                                                                                                                                                                                                                                                                                                                                          |
 | **O13.** The 3-day `--before` is right, but its bound is Yarn's `npmMinimalAgeGate`, not Dependabot's cooldown, and nothing ties them.                                                                      | **Accepted.** Verified: every `.yarnrc.yml` sets `3d`. `cooledOf`'s comment names Yarn's gate, its days are exported, and a test holds them equal to each side's gate.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+### The short round: server options and client router reports
+
+One dissenter examined the three wiring generators, their main templates and their tests at xhigh
+effort. Its one objection is checked by an independent compiler probe.
+
+| Objection                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **TM-1.** Optional Rust server options need not replace the public `const` constructor with `fn`. | **Accepted.** Compiler probes show the avoidable E0015 break. A server-bearing `WiringOptions` holds `Option<ServerOptions>`, initialized to `None`, and retains `pub const fn new(services, transports)`. Server construction borrows the supplied value or the native default. The native wiring tests check the supplied limit and omission, and a `const` caller checks the generated constructor. |

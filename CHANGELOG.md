@@ -205,6 +205,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Generated wiring passes the caller's native server options to its server on every target.
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.
 - `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`

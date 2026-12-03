@@ -288,6 +288,28 @@ public sealed class WiringTests
     // definition
 
     [Fact]
+    public async Task A_wiring_gives_its_server_the_supplied_options()
+    {
+        var ports = new Ports { WebSocket = PortOf(), Http = PortOf(), Gateway = PortOf(), Nothing = PortOf() };
+        var options = OptionsOf(ports, new Shapes());
+        await using var wiring = new BeadWiring<object>(new BeadWiringOptions<object>
+        {
+            Services = options.Services,
+            Transports = options.Transports,
+            ServerOptions = new ServerOptions
+            {
+                Limits = new RouterLimits { MaximumAnsweringCalls = 7 },
+            },
+        });
+
+        Assert.Equal(7, wiring.Server.Router.Limits.MaximumAnsweringCalls);
+
+        await using var defaults = new BeadWiring<object>(options);
+
+        Assert.Equal(RouterLimits.Default.MaximumAnsweringCalls, defaults.Server.Router.Limits.MaximumAnsweringCalls);
+    }
+
+    [Fact]
     public async Task A_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound()
     {
         var ports = new Ports { WebSocket = PortOf(), Http = PortOf(), Gateway = PortOf(), Nothing = PortOf() };

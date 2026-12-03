@@ -13,6 +13,8 @@ import type { IAmqpBrokerAdapterOptions } from "@francisdesjardins/bead/amqp-bro
 import { createAmqpBrokerAdapter } from "@francisdesjardins/bead/amqp-broker-adapter";
 import type { IHTTPGateway, IHTTPGatewayOptions, IHTTPGatewayStartOptions } from "@francisdesjardins/bead/http-gateway";
 import { createHTTPGateway } from "@francisdesjardins/bead/http-gateway";
+import type { IServer, IServerOptions } from "@francisdesjardins/bead/server";
+import { createServer } from "@francisdesjardins/bead/server";
 import type { StationClientOptions, StationCommandResolvers, StationResolvers, StationServerOptions } from "./station_bead.ts";
 import { StationClient, StationServer } from "./station_bead.ts";
 import type { IWebSocketTransportServerOptions } from "@francisdesjardins/bead/websocket-transport-server";
@@ -26,8 +28,6 @@ import type { IWebSocketTransportClientConnectOptions } from "@francisdesjardins
 import type { HTTPClient, IHTTPClientOptions } from "@francisdesjardins/bead/http-client";
 import { createHTTPClient } from "@francisdesjardins/bead/http-client";
 import type { IHTTPTransportClientConnectOptions } from "@francisdesjardins/bead/http-transport-client";
-import type { IServer } from "@francisdesjardins/bead/server";
-import { createServer } from "@francisdesjardins/bead/server";
 import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
 import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
 import { SERVED_PROCEDURES } from "./bead_served.ts";
@@ -142,9 +142,13 @@ export interface IWiringGateway {
 }
 
 /**
- * What the wiring of Station is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).
+ * What the wiring of Station is given: each service's options and resolvers, and each transport's options (decision 0058).
  */
 export interface IWiringOptions<Data> {
+  /**
+   * The server's options: its credentials, limits and registry among them.
+   */
+  readonly serverOptions?: IServerOptions;
   /**
    * Each service, by its name.
    */
@@ -408,7 +412,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   const memory = createMemoryTransportServer();
   const server = createServer<IJoinedTransportServer, Data>({
     transport: joinTransports([webSocketTransport, httpTransport, mqttBrokerTransport, amqpBrokerTransport, memory]),
-  });
+  }, options.serverOptions);
 
   const stationService = new StationServer<Data>(services.station.server);
   const stationResolvers = services.station.resolvers(stationService);
