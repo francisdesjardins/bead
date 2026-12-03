@@ -320,6 +320,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'typescript', 'site'],
   },
   {
+    why: "the builder's TypeScript goldens, which the TypeScript job runs",
+    patterns: ['builder/test/golden/typescript/**'],
+    areas: ['builder', 'typescript'],
+  },
+  {
     why: "the builder's C# goldens, which the .NET job compiles",
     patterns: ['builder/test/golden/csharp/**'],
     areas: ['builder', 'dotnet'],

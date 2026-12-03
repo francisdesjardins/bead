@@ -10,9 +10,9 @@
 // in-memory transport; then makes one client a client key, each service's client class over it,
 // its command resolvers registered from its record. `start` starts each part in that order; `stop`
 // disposes each part, whatever an earlier one did, then rejects with the first error. Every
-// decision is an option: no port, host, TLS, credential, name or limit is the wiring's. Its options
-// are records whose every member is required, so a transport or a resolver added to the contract
-// stops `main` compiling until it is given (TS2741).
+// decision is an option: no port, host, TLS, credential, name or limit is the wiring's. Its
+// services and transports are records whose every member is required, so a transport or a resolver
+// added to the contract stops `main` compiling until it is given (TS2741).
 
 // dependencies
 
@@ -346,16 +346,42 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print();
   }
 
-  // * the options: a record of services and a record of transports, every member required
+  // * the options: required services and transports, and the server's optional native options
   f.print(
     f.jsDoc(
-      `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).`
+      `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`
     )
   );
   // the data a session keeps, a server's alone
   const data = serving ? '<Data>' : '';
 
   f.print(f.export('interface', 'IWiringOptions'), `${data} {`);
+  if (serving) {
+    // * what the server's options reach, and what stays each transport's own; over HTTP, the
+    // whole envelope's settings
+    const reach = [
+      "The server's options: its credentials, its limits, its registry and its timeouts among them.",
+      "Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the",
+      "exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that",
+      "part's own options, which main sets beside them.",
+    ];
+    const http = [
+      'HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up',
+      'to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the',
+      "envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every",
+      "client of the wiring's other transports alike (spec 12.2).",
+    ];
+    const overHTTP = servers.some((transport) => {
+      return transport.kind === 'http';
+    });
+
+    f.print(f.jsDoc([...reach, ...(overHTTP ? ['', ...http] : [])].join('\n'), '  '));
+    f.print(
+      '  readonly server?: Omit<',
+      fromPackage('IServerOptions', 'server', { typeOnly: true }),
+      ", 'clock'>;"
+    );
+  }
   f.print(f.jsDoc('Each service, by its name.', '  '));
   f.print('  readonly services: {');
 
@@ -802,7 +828,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       fromPackage('joinTransports', 'joined-transport-server'),
       `([${joined.join(', ')}]),`
     );
-    f.print('  });');
+    f.print('  }, options.server);');
 
     for (const { service, key, served, resolved } of wired) {
       if (!served) {

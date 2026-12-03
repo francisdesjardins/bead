@@ -369,9 +369,12 @@ TypeScript tarball, or the C# packages, downloaded into `bead-release/` and chec
   and `BEAD_<KIND>_CLIENT_USER` for a broker kind, `<init.name>-server` and `<init.name>-client`
   by default, one user a process and side. A broker's passwords, `BEAD_<KIND>_SERVER_PASSWORD` and
   `_CLIENT_PASSWORD`, have no default: `main` refuses to start without them, naming each. A
-  service of both sides calls its own server. `main` makes the wiring, starts it,
-  prints every report and each address, runs the calls, then serves until SIGINT or SIGTERM. A
-  client alone exits after its calls.
+  service of both sides calls its own server. `main` makes the wiring, subscribes every report
+  source it prints, then starts it, prints each address, runs the calls, and serves until SIGINT
+  or SIGTERM. It prints, on stderr, each router's reports, each transport's errors, the server
+  transport's refusals, each client participant's reports and the gateway's. A client's line names
+  its key, and a participant's its kind. A server participant's reports are ahead. A client alone
+  exits after its calls.
 
 **A broker's files.** A service that holds `mqtt` or `amqp` on either side gets `compose.yaml`,
 one broker a kind by the digest the repository's tools pin, on the loopback alone at its kind's
@@ -399,9 +402,17 @@ options are. `stop` disposes each client, each client participant, the gateway, 
 each server participant, every part asked whatever an earlier one did, then gives the first error.
 A shaping function a broker kind's transport or the gateway takes, on the C# and Rust sides, is
 applied first, and the wiring sets its own members again over what it gives. The wiring decides no
-port, host, TLS, credential, name or limit: each is an option `main` gives. A transport added to
-`beadc.yaml` adds a member its options require, so `main` stops compiling until it gives it. The
-wiring names the generated code's contract 9. The Rust side's names contract 10, since its `stop`
+port, host, TLS, credential, name or limit: each is an option `main` gives. A wiring that serves
+takes the server's options as its member `server` (`Server` on the C# side), less their clock on
+the TypeScript side, and passes them to its server; left out, the server takes the runtime's
+defaults. Their limits bound the router alone. Each socket transport's message, body and unsent
+bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound
+are that part's own options, which `main` sets beside them. HTTP carries no transfer, so over HTTP
+the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To
+carry more over HTTP, `main` raises the chunk to the envelope's bound and the window to twice the
+chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec
+12.2). A transport added to `beadc.yaml` adds a member its options require, so `main` stops
+compiling until it gives it. The wiring names the generated code's contract 9. The Rust side's names contract 10, since its `stop`
 gathers each client's failure: it leaves each client's transport to that client's dispose, and
 gives what the dispose fails with.
 

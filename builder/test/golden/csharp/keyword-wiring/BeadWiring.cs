@@ -7,10 +7,13 @@
 
 namespace Bead.KeywordWiring.V1;
 
-/// <summary>What the wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c> is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).</summary>
+/// <summary>What the wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c> is given: each service's options and resolvers, and each transport's options (decision 0058).</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
+    /// <summary>The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that part's own options, which main sets beside them. A clock given must be its transports'.</summary>
+    public global::Bead.ServerOptions? Server { get; init; }
+
     /// <summary>Each service, by its name.</summary>
     public required BeadWiringServices<TData> Services { get; init; }
 
@@ -252,7 +255,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         _options = options;
         _webSocketTransport = new global::Bead.Transport.WebSockets.WebSocketTransportServer(options.Transports.Server.WebSocket.Transport with { Procedures = ServedProcedures.WebSocket });
-        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport]));
+        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport]), options.Server);
 
         var @classService = new global::Bead.KeywordWiring.V1.ClassServer<TData>(options.Services.Class.Server);
         var @classServiceResolvers = options.Services.Class.Resolvers(@classService);

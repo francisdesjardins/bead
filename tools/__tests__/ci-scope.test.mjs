@@ -326,6 +326,7 @@ const CASES = [
   ['spec/vectors.json', AREAS],
   ['site/__tests__/deploy.test.mjs', ['commits']],
   ['site/src/content.fr.html', ['commits', 'typescript', 'site']],
+  ['builder/test/golden/typescript/keyword-wiring/bead_wiring.ts', ['builder', 'typescript']],
   ['builder/test/golden/csharp/InteropBead.cs', ['builder', 'dotnet']],
   ['builder/test/golden/rust/lib.rs', ['builder', 'rust']],
   [

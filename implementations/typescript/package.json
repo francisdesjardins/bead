@@ -214,7 +214,7 @@
     "test:browser": "playwright test --config playwright.browser.config.ts",
     "test:demo": "playwright test --config playwright.demo.config.ts",
     "test:devtools": "playwright test --config playwright.devtools.config.ts",
-    "type-check": "node node_modules/typescript-7/bin/tsc --noEmit && node node_modules/typescript-7/bin/tsc --noEmit -p tsconfig.validations.json",
+    "type-check": "node node_modules/typescript-7/bin/tsc --noEmit && node node_modules/typescript-7/bin/tsc --noEmit -p tsconfig.validations.json && node node_modules/typescript-7/bin/tsc --noEmit -p goldens/tsconfig.json",
     "verify:all": "yarn check && yarn test",
     "protobuf:check": "node tools/check-protobuf.mjs",
     "protobuf:generate": "node tools/check-protobuf.mjs --write",

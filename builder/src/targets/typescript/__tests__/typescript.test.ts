@@ -10,6 +10,7 @@ import { hasError } from '../../../diagnostics.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { generateMessages } from '../../../messages.ts';
 import { checkValue, type IBlueprint } from '../../../model/blueprint.ts';
+import { cutOf } from '../../../model/selection.ts';
 import { applyPatch, blueprintCases } from '../../../model/__tests__/patch.ts';
 import { RULES, Severity } from '../../../rules.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../../version.ts';
@@ -368,6 +369,27 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
   );
 });
 
+test("a client-only wiring declares no server member and imports no server's options", () => {
+  const { input } = wiredOf(typescriptTarget.wiring);
+  const wiring = contentOf(
+    typescriptTarget.generate(
+      {
+        ...input,
+        cut: cutOf(input.blueprint, {
+          client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+          wiring: true,
+        }),
+      },
+      DEFAULTS
+    ),
+    'bead_wiring.ts'
+  );
+
+  expect(wiring).toContain('export interface IWiringOptions {');
+  expect(wiring).not.toContain('server?:');
+  expect(wiring).not.toContain('IServerOptions');
+});
+
 test('a server class refuses a resolver of a procedure it does not serve', () => {
   const tsc = fileURLToPath(
     new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
@@ -420,7 +442,7 @@ test('a server class refuses a resolver of a procedure it does not serve', () =>
   );
 });
 
-test('a wiring refuses a record missing a resolver and options missing a transport', () => {
+test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
   const tsc = fileURLToPath(
     new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
   );
@@ -428,6 +450,8 @@ test('a wiring refuses a record missing a resolver and options missing a transpo
   const directives = [
     "    // @ts-expect-error watch's resolver is missing\n",
     "    // @ts-expect-error the client's transports are missing\n",
+    "        // @ts-expect-error the server's clock is its transports'\n",
+    "        // @ts-expect-error the server's sessions are its layers' on this side\n",
   ];
 
   for (const directive of directives) {
@@ -435,6 +459,7 @@ test('a wiring refuses a record missing a resolver and options missing a transpo
   }
 
   // * the same uses without their directives, beside them: each is refused, by its missing member
+  // or its excess one
   const folder = test.info().outputPath('consumer');
   const probe = join(folder, 'use-wiring.ts');
 
@@ -465,9 +490,15 @@ test('a wiring refuses a record missing a resolver and options missing a transpo
   );
 
   expect(refused.status).not.toBe(0);
-  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(2);
+  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(4);
   expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
   expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
+  expect(refused.stdout).toMatch(
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
+  );
+  expect(refused.stdout).toMatch(
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'sessions'/u
+  );
 });
 
 test("an accepted case's output differs from the interop's by its patch alone: SPEC_VERSION_NEWER's header, NOTIFICATION_RESULT's codec", () => {

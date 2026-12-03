@@ -36,12 +36,16 @@ export const refusing = new Set<string>();
 /** What makes each listener, which a test gives: the platform's sockets are the test's. */
 export const listeners: { make?: () => IListener } = {};
 
+/** The complete options given to the server's factory. */
+export const serverOptions: { received: unknown } = { received: undefined };
+
 // definition
 
 /** Clears the record, between two tests. */
 export const reset = (): void => {
   disposed.length = 0;
   refusing.clear();
+  serverOptions.received = undefined;
 };
 
 /** A part's dispose: recorded, then refused where a test has it refuse. */
