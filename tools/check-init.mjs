@@ -1079,15 +1079,18 @@ const launch = (project, variables) => {
 
 // a serving process stopped: on Linux by SIGTERM, exit 0 within STOP_MS; on Windows its process
 // ended. What went wrong, or undefined
-const stopped = async (process_) => {
+export const stopped = async (process_, { windows = WINDOWS } = {}) => {
   if (process_.isDone()) {
     return 'it had ended before its stop';
   }
-  if (WINDOWS) {
+  if (windows) {
     process_.child.kill();
-    await process_.endedWithin(STOP_MS);
 
-    return undefined;
+    const end = await process_.endedWithin(STOP_MS);
+
+    return end === undefined
+      ? `it did not exit within ${String(STOP_MS / 1000)} s of its kill`
+      : undefined;
   }
   process_.child.kill('SIGTERM');
 

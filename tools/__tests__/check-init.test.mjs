@@ -28,6 +28,7 @@ import {
   selectedOf,
   showsAll,
   STOP_MS,
+  stopped,
   titleOf,
   variablesOf,
   versionsOf,
@@ -323,6 +324,56 @@ describe('what a run shows', () => {
 
   test('a server stopped by SIGTERM has 15 s to exit', () => {
     assert.equal(STOP_MS, 15_000);
+  });
+
+  test('a Windows server whose kill returns false and which does not exit fails its stop', async () => {
+    const signals = [];
+    const waits = [];
+    const process_ = {
+      isDone: () => false,
+      child: {
+        kill: (signal) => {
+          signals.push(signal);
+
+          return false;
+        },
+      },
+      endedWithin: async (ms) => {
+        waits.push(ms);
+
+        return undefined;
+      },
+    };
+
+    assert.equal(
+      await stopped(process_, { windows: true }),
+      'it did not exit within 15 s of its kill'
+    );
+    assert.deepEqual(signals, [undefined]);
+    assert.deepEqual(waits, [STOP_MS]);
+    assert.equal(process_.isDone(), false);
+  });
+
+  test('a Windows server whose exit follows its kill passes its stop', async () => {
+    let killed = false;
+    const process_ = {
+      isDone: () => false,
+      child: {
+        kill: () => {
+          killed = true;
+
+          return true;
+        },
+      },
+      endedWithin: async (ms) => {
+        assert.equal(killed, true);
+        assert.equal(ms, STOP_MS);
+
+        return { code: null, signal: 'SIGTERM' };
+      },
+    };
+
+    assert.equal(await stopped(process_, { windows: true }), undefined);
   });
 });
 

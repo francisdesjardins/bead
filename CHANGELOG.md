@@ -198,6 +198,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `check-init` refuses a Windows server that does not exit within 15 s of its kill.
+
 - beadc's wiring and init templates escape each language's reserved identifiers and keep service
   bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
 
