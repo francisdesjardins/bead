@@ -198,10 +198,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The local accessibility sweep passes its page URLs through Git Bash on Windows without path
+  conversion, while other scoped commands keep Git Bash's path handling.
 - `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`
   reads the packages that run packs, including a repack of the same version.
 - `check-init` refuses a Windows server that does not exit within 15 s of its kill.
-
 - beadc's wiring and init templates escape each language's reserved identifiers and keep service
   bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
 

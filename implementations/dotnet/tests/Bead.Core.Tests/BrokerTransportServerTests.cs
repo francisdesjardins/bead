@@ -7,46 +7,63 @@ namespace Bead.Tests;
 /// <summary>A broker's server transport (spec 15.18, 15.22): its handles, drawn at the third leg, and the credential it never carries.</summary>
 public sealed class BrokerTransportServerTests
 {
-    [Fact]
-    public async Task Lets_be_a_pause_and_a_resume_its_router_asks_of_a_connection_gone_its_participant_holding_a_paused_one_in_order()
-    {
-        await using var pair = await BrokerPair.Of();
-        await using var client = await pair.Connect();
-        var handle = Assert.Single(pair.Opened);
-        var heard = new ConcurrentQueue<byte>();
-
-        pair.Server.Message += (message, _) =>
-        {
-            heard.Enqueue(message.Bytes.Span[0]);
-        };
-        pair.Server.Pause(handle);
-        foreach (var value in new byte[] { 1, 2 })
-        {
-            await client.Send(new TransportMessage(new byte[] { value }, false));
-        }
-
-        await pair.Scheduler.WhenIdle();
-        Assert.Empty(heard);
-        pair.Server.Resume(handle);
-        await BrokerPair.Until(() =>
-        {
-            return heard.Count == 2;
-        }, "the held envelopes arrive");
-        Assert.Equal(new byte[] { 1, 2 }, heard);
-
-        await client.CloseConnection();
-        await pair.Scheduler.WhenIdle();
-        pair.Server.Pause(handle);
-        pair.Server.Resume(handle);
-        Assert.Empty(pair.Server.Clients);
-    }
-
     private static CancellationToken Cancelled
     {
         get
         {
             return TestContext.Current.CancellationToken;
         }
+    }
+
+    /// <summary>A pause holds messages in order; pause and resume let a closed handle be.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(30)]
+    public async Task Lets_be_a_pause_and_a_resume_its_router_asks_of_a_connection_gone_its_participant_holding_a_paused_one_in_order(int payloadBytes)
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = await pair.Connect();
+        var handle = Assert.Single(pair.Opened);
+        var log = new ConcurrentQueue<string>();
+        var errors = new ConcurrentQueue<Exception>();
+
+        pair.Server.Message += (message, connectionHandle) =>
+        {
+            Assert.Equal(handle, connectionHandle);
+            log.Enqueue($"{message.Bytes.Span[0]} {message.Bytes.Length}");
+        };
+        pair.Server.Close += (isClean, connectionHandle) =>
+        {
+            Assert.Equal(handle, connectionHandle);
+            log.Enqueue($"closed {isClean}");
+        };
+        pair.Server.Error += (error, _) =>
+        {
+            errors.Enqueue(error);
+        };
+        pair.Server.Pause(handle);
+
+        foreach (var first in new byte[] { 1, 2 })
+        {
+            var payload = new byte[payloadBytes];
+            payload[0] = first;
+            await client.Send(new TransportMessage(payload, false));
+        }
+
+        await pair.Scheduler.WhenIdle();
+        Assert.Empty(log);
+        pair.Server.Resume(handle);
+        await pair.Scheduler.WhenIdle();
+        Assert.Equal([$"1 {payloadBytes}", $"2 {payloadBytes}"], log);
+
+        await client.CloseConnection();
+        await pair.Scheduler.WhenIdle();
+        pair.Server.Pause(handle);
+        pair.Server.Resume(handle);
+        await pair.Scheduler.WhenIdle();
+        Assert.Empty(pair.Server.Clients);
+        Assert.Equal([$"1 {payloadBytes}", $"2 {payloadBytes}", "closed True"], log);
+        Assert.Empty(errors);
     }
 
     [Fact]
