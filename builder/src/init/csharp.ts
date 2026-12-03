@@ -689,6 +689,28 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           '',
         ];
       }),
+      ...client.flatMap((transport) => {
+        return [
+          `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
+          '{',
+          `    Console.Error.Write($"${transport.key}: {reason.Message}\\n");`,
+          '};',
+          '',
+        ];
+      }),
+      ...brokers
+        .filter((kind) => {
+          return holds(client, kind);
+        })
+        .flatMap((kind) => {
+          return [
+            `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
+            '{',
+            `    Console.Error.Write($"${kind} client participant: {reason.Message}\\n");`,
+            '};',
+            '',
+          ];
+        }),
       ...(server.length > 0
         ? [
             "// * the server's router reports, its transport's errors and refusals, and the gateway's",

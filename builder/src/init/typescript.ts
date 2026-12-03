@@ -660,14 +660,38 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       '  },',
       '});',
       '',
+      ...(client.length > 0
+        ? [
+            "// * each client's router reports and its transport's errors, under its key, and each broker",
+            "// kind's client participant's reports",
+          ]
+        : []),
       ...client.flatMap((transport) => {
         return [
           `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
           `  process.stderr.write(\`${transport.key}: \${error.message}\\n\`);`,
           '});',
-          '',
         ];
       }),
+      ...client.flatMap((transport) => {
+        return [
+          `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
+          `  process.stderr.write(\`${transport.key}: \${error.message}\\n\`);`,
+          '});',
+        ];
+      }),
+      ...brokers
+        .filter((kind) => {
+          return holds(client, kind);
+        })
+        .flatMap((kind) => {
+          return [
+            `wiring.participants.${kind}.client.on('error', (error) => {`,
+            `  process.stderr.write(\`${kind} client participant: \${error.message}\\n\`);`,
+            '});',
+          ];
+        }),
+      ...(client.length > 0 ? [''] : []),
       ...(server.length > 0
         ? [
             "// * the server's router reports, its transport's errors and refusals, and the gateway's",

@@ -361,10 +361,10 @@ each notification and print each one until the client stops.
    variable main gives it, and that name joins the broker's names in `compose.yaml`
    (`BEAD_BROKER_NAMES`), by a line `BEADC-TODO.md` gives.
 
-2. It calls `createWiring`, subscribes the server's router when present and each client's router,
-   then calls `start` and prints each address. Each router report goes to stderr; a client's
-   line names its key. TypeScript and C# also print server transport errors and refusals, and
-   every side prints gateway errors where it holds a gateway.
+2. It calls `createWiring`, subscribes every report source it prints, then calls `start` and
+   prints each address. It prints, on stderr, each router's reports, each transport's errors, the
+   server transport's refusals, each client participant's reports and the gateway's. A client's
+   line names its key, and a participant's its kind. A server participant's reports are ahead.
 3. On the client side, it runs the calls.
 4. On the server side, it serves until `SIGINT` or `SIGTERM`, then stops: TypeScript by
    `process.once`, C# by `PosixSignalRegistration`, Rust by `tokio::signal::ctrl_c()` everywhere
@@ -702,6 +702,7 @@ before its tag. Nothing init wrote is edited.
 - a service in a page;
 - removing a choice by init;
 - Rust's init over AMQP 1.0, after Rust's AMQP 1.0 binding;
+- main printing each server participant's reports;
 - the joined server placing whole envelopes on a connection whose transport carries no transfer, so
   that an HTTP client and a WebSocket client at their defaults both reach one wiring past 1 MiB.
 

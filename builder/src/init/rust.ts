@@ -570,8 +570,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const clientOptions = project.services.filter((service) => {
     return service.calling;
   });
-  // * what main names: the routers' reports and their types, Arc where a callback is
-  // handed, and each transport's options
+  // * what main names: the routers' and the transports' reports and their types, Arc where a
+  // callback or a listener is handed, and each transport's options
   const usesArc =
     server.length > 0 ||
     client.length > 0 ||
@@ -582,7 +582,9 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       );
     });
   const beadUses = [
-    ...(server.length > 0 ? ['ConnectionHandle'] : []),
+    ...(server.length > 0 ? ['ConnectionHandle', 'ServerListener', 'TransportServerRefusal'] : []),
+    ...(client.length > 0 ? ['ClientListener'] : []),
+    ...(holds(client, 'websocket') || holds(client, 'http') ? ['RouterClientTransport'] : []),
     ...(every.length > 0 ? ['RouterError'] : []),
     ...(sockets.length > 0 ? ['TransportServerStartOptions'] : []),
     ...(holds(server, 'websocket') ? ['WebSocketTransportServerOptions'] : []),
@@ -638,6 +640,36 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '    let handle = connection_handle.map_or("no connection", |handle| &**handle);',
             '',
             '    eprintln!("{handle}: {error}");',
+            '}',
+            '',
+          ]
+        : []),
+      ...(client.length > 0
+        ? [
+            "// a client transport's reports, a line each, under its key",
+            "struct ClientReports(&'static str);",
+            '',
+            'impl ClientListener for ClientReports {',
+            '    fn on_error(&self, error: &RouterError) {',
+            '        eprintln!("{}: {error}", self.0);',
+            '    }',
+            '}',
+            '',
+          ]
+        : []),
+      ...(server.length > 0
+        ? [
+            "// the server transport's reports: its refusals, and its errors as the router's",
+            'struct ServerReports;',
+            '',
+            'impl ServerListener for ServerReports {',
+            '    fn on_refusal(&self, refusal: &TransportServerRefusal) {',
+            '        eprintln!("refused {} {}", refusal.status, refusal.reason);',
+            '    }',
+            '',
+            '    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
+            '        report(error, connection_handle);',
+            '    }',
             '}',
             '',
           ]
@@ -896,9 +928,23 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           '',
         ];
       }),
+      ...client.flatMap((transport) => {
+        return [
+          `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.transport().listen(Arc::new(ClientReports("${transport.key}")));`,
+        ];
+      }),
+      ...brokers
+        .filter((kind) => {
+          return holds(client, kind);
+        })
+        .map((kind) => {
+          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {error}")));`;
+        }),
+      ...(client.length > 0 ? [''] : []),
       ...(server.length > 0
         ? [
             '    wiring.server().router().on_error(Arc::new(report));',
+            '    wiring.server().transport().listen(Arc::new(ServerReports));',
             ...(project.gateway
               ? [
                   '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {error}")));',

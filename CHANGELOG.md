@@ -29,7 +29,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
   member the compiler requires. The wiring takes the server's options as `server`, less their
   clock on the TypeScript side; each transport's bounds and the gateway's limits and body bound
-  stay their own options. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  stay their own options. `main` prints each router's reports, each transport's errors, the server
+  transport's refusals, each client participant's reports and the gateway's, a client's line naming
+  its key. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
   key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
 - In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
   and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
@@ -229,7 +231,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Generated mains print each client router's reports, labelled by its client key.
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.
 - `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`
