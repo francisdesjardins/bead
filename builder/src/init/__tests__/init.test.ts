@@ -1232,7 +1232,7 @@ test("the broker scripts grant what the tools' brokers grant", async () => {
   const tools = new URL('../../../../tools/', import.meta.url);
   const mqtt = (await import(new URL('mqtt-broker.mjs', tools).href)) as {
     readonly IMAGE: string;
-    readonly aclOf: (broker: unknown) => string;
+    readonly dynamicSecurityOf: (broker: unknown, encoded: string) => string;
   };
   const amqp = (await import(new URL('amqp-broker.mjs', tools).href)) as {
     readonly IMAGE: string;
@@ -1249,21 +1249,42 @@ test("the broker scripts grant what the tools' brokers grant", async () => {
   // * each image by the digest the tools pin
   expect(BROKER_IMAGES).toEqual({ mqtt: mqtt.IMAGE, amqp: amqp.IMAGE });
 
-  // * Mosquitto's four pattern lines, byte for byte, as printf writes them
-  const printed = /printf '(pattern [^']+)'/u.exec(MOSQUITTO_START)?.[1] ?? '';
+  // * Mosquitto's participant role, ACL by ACL, as the fixture's dynamic security file grants it
+  const fixture = JSON.parse(mqtt.dynamicSecurityOf({ users: [], strangers: [] }, 'encoded')) as {
+    readonly roles: readonly {
+      readonly rolename: string;
+      readonly acls: readonly { readonly acltype: string; readonly topic: string }[];
+    }[];
+  };
+  const aclsOf = (rolename: string): readonly string[] => {
+    return (
+      fixture.roles
+        .find((role) => {
+          return role.rolename === rolename;
+        })
+        ?.acls.map((acl) => {
+          return `${acl.acltype} ${acl.topic}`;
+        }) ?? []
+    );
+  };
+  const participant = /\{"rolename": "participant", "acls": \[(.*)\]\},\n/u.exec(MOSQUITTO_START);
 
-  expect(printed.replaceAll('%%', '%').split('\\n').filter(Boolean)).toEqual(
-    mqtt
-      .aclOf({ users: [] })
-      .split('\n')
-      .filter((line) => {
-        return line.startsWith('pattern ');
-      })
-  );
+  expect(
+    [...(participant?.[1] ?? '').matchAll(/\$\(acl (?:''|,) (\w+) '([^']+)'\)/gu)].map((match) => {
+      return `${match[1]} ${match[2]}`;
+    })
+  ).toEqual(aclsOf('participant'));
 
-  // * a server user reads each name, a client user writes each name, as the interop's do
-  expect(MOSQUITTO_START).toContain("printf 'topic read bead/s/%s\\n'");
-  expect(MOSQUITTO_START).toContain("printf 'topic write bead/s/%s\\n'");
+  // * a server user subscribes each name by its topic and by its shared subscription, a client
+  // user writes each name, as the interop's do
+  for (const acl of [...aclsOf('ts-server').slice(0, 2), ...aclsOf('client').slice(0, 1)]) {
+    const [acltype, topic] = acl.split(' ');
+    const written = (topic ?? '')
+      .replaceAll('interop-ts', '$name')
+      .replace(/^\$share/u, '\\$share');
+
+    expect(MOSQUITTO_START, acl).toContain(`$(acl , ${acltype} "${written}")`);
+  }
 
   // * RabbitMQ's patterns: grantsOf's for a server user and a client user, each dot written [.],
   // each list the script builds in its place
@@ -1313,6 +1334,36 @@ test("the broker scripts grant what the tools' brokers grant", async () => {
     )
   ).toEqual(['^bead[.]i[.][A-Za-z0-9_-]+\\$', '^bead[.]i[.][A-Za-z0-9_-]+\\$|^($queues)\\$']);
   expect(RABBITMQ_START).not.toContain('inboxes');
+});
+
+test("Mosquitto's start script writes the dynamic security file its plugin loads before it starts, with no admin, its four default accesses written out, and no read granted by delivery", async () => {
+  const { MOSQUITTO_CONF, MOSQUITTO_START } = await import('../broker.ts');
+  const lines = MOSQUITTO_CONF.split('\n');
+
+  expect(lines).toContain('global_plugin /usr/lib/mosquitto_dynamic_security.so');
+  expect(lines).toContain('plugin_opt_config_file /mosquitto/config/dynamic-security.json');
+  expect(MOSQUITTO_CONF).not.toMatch(/^(?:acl_file|password_file) /mu);
+
+  // ! a key left out takes a default no check read: each of the four is written
+  expect(MOSQUITTO_START).toContain(
+    '"defaultACLAccess": {"publishClientSend": false, "publishClientReceive": true, "subscribe": false, "unsubscribe": true},'
+  );
+
+  // * every read judged at the SUBSCRIBE: no role grants a receive, which a delivery would judge
+  expect(MOSQUITTO_START.match(/publishClientReceive/gu)).toHaveLength(1);
+  expect(MOSQUITTO_START).not.toContain('allowwildcardsubs');
+
+  // * no admin, nothing granted on $CONTROL, so no grant changes while the broker runs
+  expect(MOSQUITTO_START).not.toMatch(/\$CONTROL|mosquitto_ctrl|"admin"/u);
+
+  // * the file written and owned before the broker takes the script's place
+  const written = MOSQUITTO_START.indexOf('cat > /mosquitto/config/dynamic-security.json');
+
+  expect(written).toBeGreaterThan(0);
+  expect(
+    MOSQUITTO_START.indexOf('chmod 0600 /mosquitto/config/dynamic-security.json')
+  ).toBeGreaterThan(written);
+  expect(MOSQUITTO_START.indexOf('exec mosquitto -c')).toBeGreaterThan(written);
 });
 
 test('the broker scripts stop the container with exit 2 on a user or a name that is no token or is longer than 64 characters', async () => {

@@ -57,6 +57,7 @@ use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
+use crate::judgement::security::holds_user_information;
 use crate::mqtt::link::{
     Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open, ready_reset,
 };
@@ -100,6 +101,12 @@ const RECEIVE_MAXIMUM: u16 = 65_535;
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD: &str = "a password is a non-empty string holding no NUL";
 
+// ! no word of the URL it refuses: its user information may carry a secret
+const HOLDS_USER_INFORMATION: &str =
+    "a broker's URL holds no user information: its id is its user, and its password its own";
+
+const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
+
 /// How an MQTT 5 adapter links: its broker, its id, how it authenticates, its bounds and its
 /// timeouts.
 #[derive(Clone)]
@@ -112,7 +119,9 @@ pub struct MqttBrokerAdapterOptions {
     pub id: String,
     /// Its Password, under its id as User Name, as given: UTF-8 text, never empty and holding no
     /// NUL (spec 15.26). Refused as it is built when it is not, beside a `password_provider`, and
-    /// beside a client certificate. With neither, its CONNECT carries its User Name alone.
+    /// beside a client certificate; and over `mqtt` or `ws` to a host off the loopback, unless
+    /// `secured_elsewhere` says its leg is secured elsewhere. With neither, its CONNECT carries its
+    /// User Name alone.
     pub password: Option<String>,
     /// What hands its Password at each link's start, before its network connection opens, given a
     /// signal cancelled as its start ends, linked or not: so that one that expires renews with each
@@ -120,6 +129,15 @@ pub struct MqttBrokerAdapterOptions {
     /// connect timeout, or as a stop meets it, a later answer serving nothing; what it fails with
     /// fails its start, its cause; an answer that is no password fails it, refused.
     pub password_provider: Option<CredentialProvider>,
+    /// Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated
+    /// before its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT
+    /// 5.0 §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec
+    /// 15.26). Its leg's security, `is_secure`, stays as its URL says, so a bearer credential still
+    /// crosses it only where a server's application says so with its transport's `secure`. A
+    /// broker reached by a container's or a service's name is off the loopback (spec 13.4): its
+    /// application says its leg is secured elsewhere only where it knows that the network between
+    /// them keeps what crosses it confidential. Unsaid, as `Some(false)`, when none.
+    pub secured_elsewhere: Option<bool>,
     /// The authorities its `mqtts` or `wss` connection judges its broker by and the client
     /// certificate it presents, which its broker ties to its id (spec 15.39), read as it is built:
     /// rustls's over aws-lc-rs, the platform's verifier judging its broker, when none. Refused over
@@ -156,6 +174,7 @@ impl MqttBrokerAdapterOptions {
             id: id.into(),
             password: None,
             password_provider: None,
+            secured_elsewhere: None,
             tls: None,
             maximum_packet_size: None,
             keep_alive: None,
@@ -177,6 +196,7 @@ impl fmt::Debug for MqttBrokerAdapterOptions {
             .field("id", &self.id)
             .field("has_password", &self.password.is_some())
             .field("has_password_provider", &self.password_provider.is_some())
+            .field("secured_elsewhere", &self.secured_elsewhere)
             .field("has_tls", &self.tls.is_some())
             .field("maximum_packet_size", &self.maximum_packet_size)
             .field("keep_alive", &self.keep_alive)
@@ -311,7 +331,11 @@ impl MqttBrokerAdapter {
     /// IO driver; for an id that is no Client Identifier, a URL none of its four schemes names, a
     /// `tls` over `mqtt` or `ws`, or one that does not read (spec 15.39), a password that is none, a
     /// password beside its provider or either beside a client certificate, a Maximum Packet Size
-    /// outside 1 to 268,435,460, or a Keep Alive or a connect timeout spec 1.4 does not hold.
+    /// outside 1 to 268,435,460, or a Keep Alive or a connect timeout spec 1.4 does not hold. A
+    /// URL that holds user information is refused before its scheme is judged, in words that name
+    /// nothing of it; a password or its provider over `mqtt` or `ws` to a host off the loopback,
+    /// after its password's other refusals and its host's, unless `secured_elsewhere` says its leg
+    /// is secured elsewhere (spec 15.26).
     pub fn new(options: &MqttBrokerAdapterOptions) -> Result<Self, ProgrammerError> {
         Self::resolving(None, options)
     }
@@ -360,6 +384,11 @@ impl MqttBrokerAdapter {
         }
 
         let url = &options.url;
+
+        if holds_user_information(url) {
+            return Err(refused(HOLDS_USER_INFORMATION));
+        }
+
         let address = address_of(url).ok_or_else(|| {
             refused(format!(
                 "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not {url}"
@@ -377,6 +406,16 @@ impl MqttBrokerAdapter {
         let read = tls.map(read_tls).transpose()?.unwrap_or_default();
         let has_certificate = tls.is_some_and(|tls| tls.certificate.is_some());
         let secret = secret_of((options, has_certificate))?;
+
+        // * a password crosses off the machine under TLS, or where its application says its leg is
+        // secured elsewhere (spec 15.26)
+        if !matches!(secret, Secret::None)
+            && !address.is_secure()
+            && options.secured_elsewhere != Some(true)
+        {
+            return Err(refused(IN_THE_CLEAR));
+        }
+
         let runtime = platform::socket_runtime_of(options.runtime.as_ref(), "an MQTT 5 adapter")?;
         #[expect(
             clippy::disallowed_methods,

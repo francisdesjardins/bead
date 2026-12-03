@@ -12,7 +12,38 @@ const SECURE_SCHEMES: ReadonlySet<string> = new Set(['https:', 'wss:']);
 // which it removes, and what ends a host or opens its userinfo
 const AROUND_A_HOST = /[\t\n\r/?#\\@]/u;
 
+// what the URL Standard removes from a URL's text before it parses: a tab and a line break
+const TAB_OR_NEWLINE = /[\t\n\r]/gu;
+
+// a scheme and its colon, as a URL's text opens with one (RFC 3986 §3.1)
+const SCHEME = /^[A-Za-z0-9+.-]+:/u;
+
+// what ends an authority: a path, a query or a fragment
+const PAST_AN_AUTHORITY = /[/?#]/u;
+
 // helpers
+
+/**
+ * Whether a code point is set aside before a URL's text: a C0 control, a space, U+00A0 or U+FEFF;
+ * every side names these alone, never its platform's trim.
+ */
+const isLeading = (code: number): boolean => {
+  return code <= 0x20 || code === 0xa0 || code === 0xfeff;
+};
+
+/** Whether the span of `text` from `start` holds an `@`: past its run of `/` and `\`, to its end. */
+const spanHoldsAt = (text: string, start: number): boolean => {
+  let from = start;
+
+  while (text[from] === '/' || text[from] === '\\') {
+    from += 1;
+  }
+
+  const rest = text.slice(from);
+  const end = rest.search(PAST_AN_AUTHORITY);
+
+  return (end === -1 ? rest : rest.slice(0, end)).includes('@');
+};
 
 /** Whether a parsed host is on the loopback: `localhost`, a name in `.localhost`, 127.0.0.0/8, `::1`. */
 const isLoopback = (host: string | undefined): boolean => {
@@ -45,6 +76,35 @@ export const urlHostOf = (url: string): string | undefined => {
   } catch {
     return undefined;
   }
+};
+
+/**
+ * Whether a broker's `url` holds user information, read from its text before any parser does (spec
+ * 15.26): its tabs and line breaks removed, as the URL Standard removes them, an `@` in either of
+ * two spans. The first follows its first `:`, or opens the text where it holds none. The second
+ * follows its scheme (RFC 3986 §3.1) where the text opens with one once its leading C0 controls,
+ * spaces, U+00A0 and U+FEFF are set aside, and opens the text otherwise, so that `//user@host` is
+ * read as a network-path reference (RFC 3986 §4.2). Each span starts past the run of `/` and `\`
+ * that opens it and ends before the next `/`, `?` or `#`.
+ */
+export const holdsUserInformation = (url: string): boolean => {
+  const text = url.replace(TAB_OR_NEWLINE, '');
+  const colon = text.indexOf(':');
+
+  if (spanHoldsAt(text, colon + 1)) {
+    return true;
+  }
+
+  let leading = 0;
+
+  while (leading < text.length && isLeading(text.charCodeAt(leading))) {
+    leading += 1;
+  }
+
+  const rest = text.slice(leading);
+  const scheme = SCHEME.exec(rest);
+
+  return spanHoldsAt(rest, scheme === null ? 0 : scheme[0].length);
 };
 
 /**

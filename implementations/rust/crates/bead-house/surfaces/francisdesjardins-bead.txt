@@ -1563,6 +1563,7 @@ crate::judgement::proxies
 crate::judgement::security
   fn is_loopback_host(host: &str) -> bool
   fn is_secure(is_tls: bool, host: Option<&str>) -> bool
+  fn holds_user_information(url: &str) -> bool
 crate::judgement::url_host
   fn url_host_of(input: &str) -> Option<String>
 crate::jwt_verifier
@@ -1938,6 +1939,7 @@ crate::mqtt::adapter
     pub id: String #[cfg(feature = "mqtt")]
     pub password: Option<String> #[cfg(feature = "mqtt")]
     pub password_provider: Option<CredentialProvider> #[cfg(feature = "mqtt")]
+    pub secured_elsewhere: Option<bool> #[cfg(feature = "mqtt")]
     pub tls: Option<TlsOptions> #[cfg(feature = "mqtt")]
     pub maximum_packet_size: Option<u32> #[cfg(feature = "mqtt")]
     pub keep_alive: Option<Duration> #[cfg(feature = "mqtt")]

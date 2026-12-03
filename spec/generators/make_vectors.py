@@ -186,7 +186,7 @@ header_refusals = [
     ('a kind of 0x0F, never one', ['3.2', '5.1.5'], 'A1 0F 00 02  00 00 00 03', MALFORMED, None),
     ('a kind to come, 0x17', ['3.3', '5.1.6'], 'A1 17 00 02  00 00 00 03', KIND_UNSUPPORTED, None),
     ('a kind to come, 0x7F', ['3.3', '5.1.6'], 'A1 7F 00 02  00 00 00 03', KIND_UNSUPPORTED, None),
-    ('a call id of 0', ['3.5', '5.1.7'], 'A1 11 00 02  00 00 00 00', MALFORMED, None),
+    ('a call id of 0', ['3.5', '5.1.7'], 'A1 11 00 02  00 00 00 00', MALFORMED, 'a call id is never 0'),
     # a kept bit, which 4.2 refuses on every kind, kept bits included
     ('the kept bit 0x01 on a request, 16 bytes after its procedure', ['4.1', '4.2', '4.2.1'], f'A1 10 01 07  00 00 00 03  00 02 00 01  {TOKEN_BYTES}',
      MALFORMED, 'a 0x10 envelope carries no flag 0x01'),
@@ -194,50 +194,54 @@ header_refusals = [
      MALFORMED, 'a 0x11 envelope carries no flag 0x01'),
     ('the kept bit 0x01 on a failure, 16 bytes after its prefix', ['4.1', '4.2', '4.2.3'], f'A1 12 01 06  00 00 00 03  {TOKEN_BYTES}',
      MALFORMED, 'a 0x12 envelope carries no flag 0x01'),
-    ('the bit 0x40 on a request', ['4.2.1'], 'A1 10 40 03  00 00 00 03  00 02 00 01', MALFORMED, None),
-    ('the reserved bit 0x80 on a request', ['4.1', '4.2', '4.2.1'], 'A1 10 80 03  00 00 00 03  00 02 00 01', MALFORMED, None),
+    ('the bit 0x40 on a request', ['4.2.1'], 'A1 10 40 03  00 00 00 03  00 02 00 01', MALFORMED, 'a 0x10 envelope carries no flag 0x40'),
+    ('the reserved bit 0x80 on a request', ['4.1', '4.2', '4.2.1'], 'A1 10 80 03  00 00 00 03  00 02 00 01', MALFORMED, 'a 0x10 envelope carries no flag 0x80'),
     ('a request paced that opens no subscription', ['4.8'], 'A1 10 20 03  00 00 00 03  00 02 00 01', MALFORMED,
      'a request paced opens a subscription'),
-    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, None),
-    ('a total not counted in the header length', ['4.3'], 'A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a total on a failure', ['4.2.3'], 'A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a total on a notification', ['4.2.4'], 'A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a destination on a result', ['4.2.2', '4.5'], 'A1 11 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
-    ('a destination on a failure', ['4.2.3', '4.5'], 'A1 12 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
+    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, 'a total is below 2⁵³'),
+    ('a total not counted in the header length', ['4.3'], 'A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x10 header of flags 0x04 is 20 bytes, not 12 of 20'),
+    ('a total on a failure', ['4.2.3'], 'A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x12 envelope carries no flag 0x04'),
+    ('a total on a notification', ['4.2.4'], 'A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x13 envelope carries no flag 0x04'),
+    ('a destination on a result', ['4.2.2', '4.5'], 'A1 11 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x11 envelope carries no flag 0x02'),
+    ('a destination on a failure', ['4.2.3', '4.5'], 'A1 12 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x12 envelope carries no flag 0x02'),
     ('a credential on a cancel', ['4.2.7'], f'A1 16 08 07  00 00 00 05  {OPAQUE_BLOCK}', MALFORMED, 'a 0x16 envelope carries no flag 0x08'),
-    ('a destination on a cancel', ['4.2.7'], 'A1 16 02 03  00 00 00 05  00 00 00 07', MALFORMED, None),
-    ('a total on a cancel', ['4.2.7'], 'A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08', MALFORMED, None),
-    ('an offset of 2^53', ['1.2'], 'A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00', MALFORMED, None),
-    ('an end of 2^64 - 1', ['1.2'], 'A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF', MALFORMED, None),
-    ('a chunk on call 0', ['3.5'], 'A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a credit on call 0', ['3.5'], 'A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, None),
+    ('a destination on a cancel', ['4.2.7'], 'A1 16 02 03  00 00 00 05  00 00 00 07', MALFORMED, 'a 0x16 envelope carries no flag 0x02'),
+    ('a total on a cancel', ['4.2.7'], 'A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08', MALFORMED, 'a 0x16 envelope carries no flag 0x04'),
+    ('an offset of 2^53', ['1.2'], 'A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00', MALFORMED, "a chunk's offset is below 2⁵³"),
+    ('an end of 2^64 - 1', ['1.2'], 'A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF', MALFORMED, "a credit's end is below 2⁵³"),
+    ('a chunk on call 0', ['3.5'], 'A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, 'a call id is never 0'),
+    ('a credit on call 0', ['3.5'], 'A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, 'a call id is never 0'),
     ('a credential on a chunk', ['4.2.5'], f'A1 14 08 09  00 00 00 07  00 00 00 00 00 00 00 00  {OPAQUE_BLOCK}',
      MALFORMED, 'a 0x14 envelope carries no flag 0x08'),
     ('a credential on a credit', ['4.2.6'], f'A1 15 08 09  00 00 00 07  00 00 00 00 00 00 00 00  {OPAQUE_BLOCK}',
      MALFORMED, 'a 0x15 envelope carries no flag 0x08'),
-    ('a total on a credit', ['4.2.6'], 'A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10', MALFORMED, None),
-    ('MORE on a credit', ['4.2.6'], 'A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
+    ('a total on a credit', ['4.2.6'], 'A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10', MALFORMED, 'a 0x15 envelope carries no flag 0x04'),
+    ('MORE on a credit', ['4.2.6'], 'A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x15 envelope carries no flag 0x40'),
     ('the kept bit 0x01 on a chunk', ['4.1', '4.2', '4.2.5'], 'A1 14 01 04  00 00 00 07  00 00 00 00 00 00 00 00',
      MALFORMED, 'a 0x14 envelope carries no flag 0x01'),
-    ('PACED on a chunk', ['4.2.5'], 'A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('SUBSCRIPTION on a credit', ['4.2.6'], 'A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('MORE on a result', ['4.2.2'], 'A1 11 40 02  00 00 00 07', MALFORMED, None),
+    ('PACED on a chunk', ['4.2.5'], 'A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x14 envelope carries no flag 0x20'),
+    ('SUBSCRIPTION on a credit', ['4.2.6'], 'A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x15 envelope carries no flag 0x10'),
+    ('MORE on a result', ['4.2.2'], 'A1 11 40 02  00 00 00 07', MALFORMED, 'a 0x11 envelope carries no flag 0x40'),
 ] + [
-    (f'{flag_name} on a {kind_name}', [row], f'A1 {kind} {flag} 02  00 00 00 03', MALFORMED, None)
+    (f'{flag_name} on a {kind_name}', [row], f'A1 {kind} {flag} 02  00 00 00 03', MALFORMED,
+     f'a 0x{kind} envelope carries no flag 0x{flag}')
     for kind, kind_name, row in (('11', 'result', '4.2.2'), ('12', 'failure', '4.2.3'),
                                  ('13', 'notification', '4.2.4'), ('16', 'cancel', '4.2.7'))
     for flag, flag_name in (('10', 'SUBSCRIPTION'), ('20', 'PACED'))
 ] + [
     ('a credential on a notification', ['4.2.4'], f'A1 13 08 07  00 00 00 03  {OPAQUE_BLOCK}', MALFORMED, 'a 0x13 envelope carries no flag 0x08'),
-    ('a destination on a notification', ['4.2.4'], 'A1 13 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
+    ('a destination on a notification', ['4.2.4'], 'A1 13 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x13 envelope carries no flag 0x02'),
 ] + [
-    (f'a header length of {words} words, not its blocks\'', ['4.3'], f'A1 10 00 {words}  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, None)
+    (f'a header length of {words} words, not its blocks\'', ['4.3'], f'A1 10 00 {words}  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED,
+     f'a 0x10 header of flags 0x00 is 12 bytes, not {int(words, 16) * 4} of 16')
     for words in ('00', '01', '02', '04')
 ] + [
+    # TODO split 4.3's check on every side, then pin these two in its run-past words: each side
+    # gives their length as the fault, and their length is their kind's and flags'
     ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED, None),
     ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED, None),
-    ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, None),
-    ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, None),
+    ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, 'a destination id is never 0'),
+    ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, 'a procedure id is never 0'),
     # the CREDENTIAL block: a scheme on a kind that does not take it
     ('NONE on a request', ['4.4', '4.4.1'], 'A1 10 08 04  00 00 00 03  00 02 00 01  00 00 00 00',
      MALFORMED, 'a request presents a credential, never NONE'),
@@ -1103,9 +1107,18 @@ def entry(**fields):
 
 
 def step_seven(clauses, code, detail):
-    """A header refused ENVELOPE_MALFORMED whose detail says which check failed plays 5.2 besides its
-    own units: within step 7, the detail says which check refused it."""
-    return [*clauses, '5.2'] if code == MALFORMED and detail is not None else clauses
+    """A header refused ENVELOPE_MALFORMED past step 5 whose detail says which check failed plays 5.2
+    besides its own units: within step 7, the detail says which check refused it."""
+    return [*clauses, '5.2'] if code == MALFORMED and '5.1.5' not in clauses and detail is not None else clauses
+
+
+# the two header refusals of step 7 with no detail, beside their TODO
+RUN_PAST = {'a header running past the message', 'a destination running past the message'}
+
+# ! every other header refusal of step 7 gives the detail that says which check failed (5.2)
+assert RUN_PAST <= {name for name, *_ in header_refusals}
+for name, clauses, _, code, detail in header_refusals:
+    assert code != MALFORMED or '5.1.5' in clauses or (detail is None) == (name in RUN_PAST), name
 
 
 document = {

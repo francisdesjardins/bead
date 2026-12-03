@@ -2597,9 +2597,29 @@ provider hears its signal, a later answer serving nothing, and its provider's si
 that start ends, linked or not. A password is UTF-8 text, never empty and holding no NUL
 ([`docs/support.md`](../docs/support.md), "Leveled down"): its adapter is refused as it is built
 given one that is not, a password and a provider both, or either beside a TLS client certificate,
-and its start fails on a provider's answer that is not. Its Keep Alive in force is the shorter of
-its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's where its CONNACK names
-none or 0: a client may send a PINGREQ at any time, and
+and its start fails on a provider's answer that is not. Its password crosses off the machine under
+TLS, or over a leg its application says is secured elsewhere ([RFC 4616
+§5](https://www.rfc-editor.org/rfc/rfc4616#section-5)): its adapter is refused as it is built given
+a password or a provider over `mqtt` or `ws` to a host off the loopback, judged as section 13.4
+judges a client's URL, after its password's other refusals and its host's, unless its application
+says that its leg is secured elsewhere. Its application says so where TLS terminates before its
+broker, or where a tunnel or a network keeps what crosses its leg confidential ([MQTT 5.0
+§5.4.12.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). That word lifts this
+refusal alone: its leg stays secure or in the clear as its URL says (sections 13.4, 15.22). A host
+on the loopback is judged as section 13.4 judges it, with that section's residual over a dialer the
+client does not own (item 2). Its URL holds no user information, since its User Name is its id and
+its Password its own. Its adapter is refused as it is built, before its scheme is judged and in
+words that name nothing of its URL, given a URL whose text holds an `@` in either of two spans, its
+tabs and line breaks removed as the [URL
+Standard](https://url.spec.whatwg.org/#concept-basic-url-parser) removes them. The first follows its
+first `:`, or is the whole text where it holds none. The second follows its scheme ([RFC 3986
+§3.1](https://www.rfc-editor.org/rfc/rfc3986#section-3.1)) where the text opens with one once its
+leading C0 controls, spaces, U+00A0 and U+FEFF are set aside, and opens the text otherwise, so that
+`//user@host` is read as the network-path reference of [RFC 3986
+§4.2](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). Each span starts past the run of `/` and
+`\` that opens it and ends before the next `/`, `?` or `#`. Its Keep Alive in force is the shorter
+of its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's where its CONNACK
+names none or 0: a client may send a PINGREQ at any time, and
 one that sends within the shorter never passes the Server Keep Alive it uses ([MQTT-3.1.2-21],
 [MQTT-3.2.2-21],
 [MQTT 5.0 §3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a
@@ -2627,8 +2647,9 @@ its SUBACK's Reason Code is 0x01, Granted QoS 1; it is refused on 0x00 or 0x02, 
 its filter kept for its stop, and on any code of 0x80 or more, whether or not SUBACK's table names
 it
 ([MQTT 5.0 §2.4, §3.9.3, §4.13.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
-A SUBACK says a subscription is installed, never that its subscriber may read what it matches: its
-broker's access control decides what it delivers (section 15.31). An UNSUBSCRIBE names one filter,
+A SUBACK says a subscription is installed. Of a filter that matches a name's topic it also says
+that its subscriber may read every name whose topic it matches; of any other it says nothing of what
+its broker's access control delivers (section 15.31). An UNSUBSCRIBE names one filter,
 the one its SUBSCRIBE named, whether or not its SUBACK came: its broker, reading a link's packets in
 their order, removes it all the same
 ([MQTT 5.0 §3.10.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A
@@ -2704,15 +2725,26 @@ by a TLS client certificate, and MUST tie its Client Identifier to the identity 
 that no participant links as another, takes its link over and has its broker publish its will; it
 takes ids past the 1 to 23 characters of `0-9 a-z A-Z` every broker of MQTT 5.0 takes. Its access
 control, by that id, lets a participant alone read its inbox and its will alone write its
-departure; lets every participant write any inbox and read any departure; lets read a server's name
-only the participants its server's application runs, granted on the name's own topic
-`<root>/s/<name>`, through which its broker delivers the name's shared subscription; and lets write
-it only its clients. A publication to a topic whose every subscriber its access control forbids is
-taken all the same, its PUBACK 0x00, so a connect to a name no participant may read waits its time
-(section 15.15). Such a broker installs a subscription its subscriber may not read: a client that
-subscribes `<root>/i/#` makes every publication to an inbox taken, so a "no subscriber" from it
-proves no inbox gone, and a half-open connection to an id nobody reads waits for its place to be
-taken (section 15.18) or for its `acceptTimeout`. A server's participant's queues in its broker are
+departure; lets every participant write any inbox and read any departure; lets subscribe a server's
+name, by its topic `<root>/s/<name>` and by its shared subscription `$share/<name>/<root>/s/<name>`
+(section 15.25), and read it, only the participants its server's application runs; and lets write
+it only its clients. It MUST judge, as the SUBSCRIBE asks it, every subscription whose Topic Filter,
+a shared subscription's `$share/<ShareName>/` aside, matches a name's topic: one from a link it does
+not let read every name whose topic that filter matches is refused, its SUBACK's Reason Code 0x87
+Not authorized or another of 0x80 or more, and installs nothing
+([MQTT 5.0 §3.9.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A check made
+only as it delivers does not hold it: its broker hands each message of a shared subscription to the
+one member it picks
+([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), and a member
+whose read it then denies drops that OPEN, its PUBACK 0x00, while its client's connect waits its
+time (section 15.15). A server's participant so refused holds no subscription to its name (section
+15.27), and its server does not start. An OPEN to a name that no link reading it subscribes finds no
+subscriber, PUBACK 0x10 (section 15.28). A publication to any other topic whose every subscriber its
+access control forbids is taken all the same, its PUBACK 0x00. A broker that judges such a
+subscription only as it delivers installs one its subscriber may not read: a client that subscribes
+`<root>/i/#` makes every publication to an inbox taken, so a "no subscriber" from it proves no inbox
+gone, and a half-open connection to an id nobody reads waits for its place to be taken (section
+15.18) or for its `acceptTimeout`. A server's participant's queues in its broker are
 lifted, or hold
 `maximumConnections` × `maximumUnsentBytes` at least: a queue that overruns drops, and loses
 connections by their gaps (section 15.19). Its receive maximum toward a server's participant bounds
@@ -2750,9 +2782,13 @@ authenticates it, and never ANONYMOUS: its adapter is refused as it is built giv
 password nor a client certificate, since PLAIN's password is one octet at least
 ([RFC 4616 §2](https://www.rfc-editor.org/rfc/rfc4616#section-2)). Its password is given or asked,
 and refused, as an MQTT 5 link's is (section 15.26), asked before its connection opens and within
-the `connectTimeout` that bounds its start. On it a participant holds a session for its inbox's
-receiver, one for each name it serves, holding that name's receiver, one sending to inboxes and one
-sending to names, each sending one to the anonymous terminus
+the `connectTimeout` that bounds its start. PLAIN carries its password in the clear unless something
+beneath it keeps it confidential ([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)):
+its adapter is refused as it is built given a password or a provider over `amqp` to a host off the
+loopback, unless its application says that its leg is secured elsewhere, as section 15.26 says. Its
+URL holds no user information, as section 15.26 says. On it a participant holds a session for its
+inbox's receiver, one for each name it serves, holding that name's receiver, one sending to inboxes
+and one sending to names, each sending one to the anonymous terminus
 ([Anonymous Terminus v1.0](https://docs.oasis-open.org/amqp/anonterm/v1.0/anonterm-v1.0.html)); a
 name past what its broker's channel-max leaves is refused. It declares its inbox through its
 broker's management on that connection

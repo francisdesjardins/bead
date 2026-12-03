@@ -51,3 +51,50 @@ pub(crate) fn is_localhost_name(host: &str) -> bool {
 pub fn is_secure(is_tls: bool, host: Option<&str>) -> bool {
     is_tls || host.is_some_and(is_loopback_host)
 }
+
+/// Whether a broker's URL holds user information, read from its text before any parser reads it
+/// (spec 15.26).
+///
+/// Its tabs and line breaks are removed first, as the URL Standard removes them. Two spans are then
+/// read. The first follows the text's first `:`, or is the whole text where it holds none. The
+/// second follows its scheme (RFC 3986 §3.1) where the text opens with one once its leading code
+/// points U+0000 to U+0020, U+00A0 and U+FEFF are set aside, those alone, and opens that text
+/// otherwise: `//user@host` is a network-path reference (RFC 3986 §4.2). Each span starts past the
+/// run of `/` and `\` that opens it and ends before the next `/`, `?` or `#`. An `@` in either
+/// span is user information, an empty one too.
+#[must_use]
+pub fn holds_user_information(url: &str) -> bool {
+    let text: String = url
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+    let first = text
+        .split_once(':')
+        .map_or(text.as_str(), |(_, after)| after);
+    // ! set aside by code point, never by trim_start, whose set differs and keeps U+FEFF
+    let rest = text.trim_start_matches(|character: char| {
+        character <= '\u{20}' || character == '\u{a0}' || character == '\u{feff}'
+    });
+    let second = rest
+        .split_once(':')
+        .filter(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+                })
+        })
+        .map_or(rest, |(_, after)| after);
+
+    [first, second]
+        .into_iter()
+        .any(|span| authority_of(span).contains('@'))
+}
+
+// what a span holds of an authority: past the run of `/` and `\` that opens it, up to the next
+// `/`, `?` or `#`
+fn authority_of(span: &str) -> &str {
+    span.trim_start_matches(['/', '\\'])
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+}
