@@ -35,7 +35,9 @@ export const INTEROP = Object.freeze({
   names: Object.freeze(['interop-ts', 'interop-cs', 'interop-rs', 'interop-both']),
 });
 
-// the user a start links as to see its broker up, granted nothing a participant is
+// the user a start links as to see its broker up: over AMQP 1.0 granted nothing a participant is;
+// over MQTT 5 a participant granted no name, as the suites that link over a WebSocket use it, and
+// refused each of a name's subscriptions at the start
 export const READINESS_USER = 'fixture';
 
 // what spec/transports.json describes, the brokers the cases play against among it

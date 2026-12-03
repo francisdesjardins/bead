@@ -1206,9 +1206,10 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   document of `spec/transcoding.proto`, committed beside its gateway's tests, are what beadc writes
   for it; `--write` writes them. It needs the builder installed.
 - `node tools/mqtt-broker.mjs start|stop|run -- <command…>`: a Mosquitto 2.1.2 of the run's own,
-  by its digest under Docker or natively with `--native <folder>`, that `spec/transports.json`'s
-  `brokers.mqtt` describes, its access control spec 15.31's, under a container name, loopback ports
-  and a password drawn for the run; `start` prints `BEAD_MQTT_URL`, `BEAD_MQTT_WS_URL`,
+  by its digest under Docker or natively with `--native <folder>` and its plugin's `--plugin
+  <file>` off Windows, that `spec/transports.json`'s `brokers.mqtt` describes, under its dynamic
+  security plugin, its access control spec 15.31's, under a container name, loopback ports and a
+  password drawn for the run; `start` prints `BEAD_MQTT_URL`, `BEAD_MQTT_WS_URL`,
   `BEAD_MQTT_PASSWORD` and `BEAD_MQTT_BROKER` as PowerShell's `$env:` lines, or to `$GITHUB_ENV`
   with `--github-env`; `run` starts one, runs the command under those variables and stops it
   whatever the command's end, so that each suite, terminal or worktree plays the cases over MQTT 5
