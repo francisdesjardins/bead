@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { describe, test } from 'node:test';
@@ -12,6 +13,7 @@ import {
   connectOf,
   COOLED_DAYS,
   cooledOf,
+  csharpEnvOf,
   envOf,
   flagsOf,
   linksOf,
@@ -30,6 +32,7 @@ import {
   showsAll,
   STOP_MS,
   started,
+  stopped,
   titleOf,
   variablesOf,
   versionsOf,
@@ -420,6 +423,56 @@ describe('what a run shows', () => {
   test('a server stopped by SIGTERM has 15 s to exit', () => {
     assert.equal(STOP_MS, 15_000);
   });
+
+  test('a Windows server whose kill returns false and which does not exit fails its stop', async () => {
+    const signals = [];
+    const waits = [];
+    const process_ = {
+      isDone: () => false,
+      child: {
+        kill: (signal) => {
+          signals.push(signal);
+
+          return false;
+        },
+      },
+      endedWithin: async (ms) => {
+        waits.push(ms);
+
+        return undefined;
+      },
+    };
+
+    assert.equal(
+      await stopped(process_, { windows: true }),
+      'it did not exit within 15 s of its kill'
+    );
+    assert.deepEqual(signals, [undefined]);
+    assert.deepEqual(waits, [STOP_MS]);
+    assert.equal(process_.isDone(), false);
+  });
+
+  test('a Windows server whose exit follows its kill passes its stop', async () => {
+    let killed = false;
+    const process_ = {
+      isDone: () => false,
+      child: {
+        kill: () => {
+          killed = true;
+
+          return true;
+        },
+      },
+      endedWithin: async (ms) => {
+        assert.equal(killed, true);
+        assert.equal(ms, STOP_MS);
+
+        return { code: null, signal: 'SIGTERM' };
+      },
+    };
+
+    assert.equal(await stopped(process_, { windows: true }), undefined);
+  });
 });
 
 // ── A run ─────────────────────────────────────────────────────────────────────
@@ -535,6 +588,30 @@ describe('a run', () => {
 // ── Resolution ────────────────────────────────────────────────────────────────
 
 describe('the resolution', () => {
+  test('a reused work folder gives each run a fresh NuGet cache for its repacked version', () => {
+    const work = mkdtempSync(join(tmpdir(), 'bead-init-cache-test-'));
+
+    try {
+      const first = csharpEnvOf(work);
+      const cached = join(first.NUGET_PACKAGES, 'bead', '1.0.0', 'bead.dll');
+
+      mkdirSync(join(first.NUGET_PACKAGES, 'bead', '1.0.0'), { recursive: true });
+      writeFileSync(cached, 'first pack');
+
+      const second = csharpEnvOf(work);
+
+      assert.notEqual(second.NUGET_PACKAGES, first.NUGET_PACKAGES);
+      assert.equal(existsSync(second.NUGET_PACKAGES), true);
+      assert.equal(existsSync(join(second.NUGET_PACKAGES, 'bead', '1.0.0', 'bead.dll')), false);
+      assert.equal(readFileSync(cached, 'utf8'), 'first pack');
+      assert.equal(second.MSBUILDDISABLENODEREUSE, '1');
+      assert.equal(second.DOTNET_CLI_USE_MSBUILD_SERVER, '0');
+      assert.equal(second.UseSharedCompilation, 'false');
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
   test('npm takes no version published past the commit’s date less 3 days', () => {
     assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-24T15:00:00.000Z');
   });

@@ -2291,18 +2291,32 @@ test.describe('the transports, over MQTT 5', () => {
   // * one case at a time: each case's participant under test has the same id, and two links of one
   // id take each other over (spec 15.21)
   test.describe.configure({ mode: 'serial', retries: 0, timeout: 30_000 });
+  const declared: string[] = [];
 
   for (const testCase of TRANSPORTS.cases) {
     if (testCase.transport !== 'mqtt' || isExcused(testCase)) {
       continue;
     }
 
+    declared.push(testCase.name);
     test(testCase.name, async () => {
       test.skip(MQTT_URL === undefined && !IS_MQTT_REQUIRED, NO_BROKER);
       expect(MQTT_URL, NO_BROKER).toBeDefined();
       await playBrokerCase(testCase, { transport: 'mqtt' });
     });
   }
+
+  test('plays every MQTT case but those a row of the support matrix excuses this side from', () => {
+    const cases = TRANSPORTS.cases.filter((testCase) => {
+      return testCase.transport === 'mqtt';
+    });
+
+    expect(cases.length).toBeGreaterThan(0);
+    expect(new Set(declared).size).toBe(declared.length);
+    for (const testCase of cases) {
+      expect(declared.includes(testCase.name), testCase.name).toBe(!isExcused(testCase));
+    }
+  });
 });
 
 test.describe('the transports, over AMQP 1.0', () => {

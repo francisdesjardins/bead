@@ -678,19 +678,20 @@ const APPS_ALONE =
 // configuration of its checks
 const TYPESCRIPT_SUITE_ALONE =
   /^(implementations\/typescript\/((demo|devtools|skin)\/|playwright\.(demo|devtools)\.config\.ts$|tsconfig\.json$|tsconfig\.validations\.json$|\.oxlintrc\.json$|comment-budget\.json$|README\.md$)|site\/|builder\/|tools\/(__tests__\/)?check-a11y|tools\/a11y-exceptions)/;
+// ! relative URL references keep Git Bash from converting pages to Windows file paths
 const A11Y = [
-  '/',
-  '"/?lng=fr"',
-  '/privacy/',
-  '"/privacy/?lng=fr"',
-  '/nowhere',
-  '/playground/',
-  '"/playground/#calls"',
-  '"/playground/#rules"',
-  '"/playground/#openapi"',
-  '"/playground/#server"',
-  '"/playground/#code"',
-  '"/playground/#packages"',
+  './',
+  '"./?lng=fr"',
+  './privacy/',
+  '"./privacy/?lng=fr"',
+  './nowhere',
+  './playground/',
+  '"./playground/#calls"',
+  '"./playground/#rules"',
+  '"./playground/#openapi"',
+  '"./playground/#server"',
+  '"./playground/#code"',
+  '"./playground/#packages"',
 ].join(' ');
 const GENERATORS = [
   'vectors',

@@ -792,6 +792,45 @@ describe('verdictOf', () => {
 // ── Local ──────────────────────────────────────────────────────────────────────
 
 describe('the local commands', () => {
+  test('the accessibility pages reach Node through the shell as relative URL references', () => {
+    const step = LOCAL.typescript.find((each) => {
+      return each.command.startsWith('node tools/check-a11y.mjs ');
+    });
+    assert.ok(step);
+    const command = step.command.replace(
+      'node tools/check-a11y.mjs',
+      `node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' --`
+    );
+    const args = JSON.parse(
+      execFileSync(process.platform === 'win32' ? 'bash' : '/bin/sh', ['-c', command], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      })
+    );
+    assert.deepEqual(args.slice(0, 2), ['--serve', 'site/out']);
+    assert.deepEqual(
+      args.slice(2).map((page) => {
+        return new URL(page, 'http://127.0.0.1/').href;
+      }),
+      [
+        '/',
+        '/?lng=fr',
+        '/privacy/',
+        '/privacy/?lng=fr',
+        '/nowhere',
+        '/playground/',
+        '/playground/#calls',
+        '/playground/#rules',
+        '/playground/#openapi',
+        '/playground/#server',
+        '/playground/#code',
+        '/playground/#packages',
+      ].map((page) => {
+        return `http://127.0.0.1${page}`;
+      })
+    );
+  });
+
   test('each area has its commands, playwright none', () => {
     for (const area of AREAS) {
       assert.ok(Array.isArray(LOCAL[area]), area);
