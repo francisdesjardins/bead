@@ -46,7 +46,7 @@ import {
   raceLoopback,
 } from './loopback';
 import { noop } from './noop';
-import { isLoopbackUrl, isSecureUrl, urlHostOf } from './secure';
+import { holdsUserInformation, isLoopbackUrl, isSecureUrl, urlHostOf } from './secure';
 import { withSlicedSends } from './sliced-sends';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
@@ -110,7 +110,9 @@ export interface IMqttBrokerAdapterOptions {
    * Its Password, under its id as User Name, as given: UTF-8 text, never empty and holding no NUL
    * (spec 15.26). Refused with a {@link ProgrammerError} as it is built when it is not, beside a
    * `passwordProvider`, and beside a `tls` that names a `certificate`; taken beside one that names
-   * `authorities` alone. With neither, its CONNECT carries its User Name alone.
+   * `authorities` alone. Refused too over `mqtt` or `ws` to a host off the loopback, unless
+   * `securedElsewhere` says its leg is secured elsewhere. With neither, its CONNECT carries its
+   * User Name alone.
    */
   password?: string | undefined;
   /**
@@ -123,6 +125,17 @@ export interface IMqttBrokerAdapterOptions {
    * {@link ProgrammerError} (spec 15.26).
    */
   passwordProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
+  /**
+   * Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+   * its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+   * §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26). Its
+   * leg's security, `isSecure`, stays as its URL says, so a bearer credential still crosses it only
+   * where a server's application says so with its transport's `secure`. A broker reached by a
+   * container's or a service's name is off the loopback (spec 13.4): its application says its leg
+   * is secured elsewhere only where it knows that the network between them keeps what crosses it
+   * confidential.
+   */
+  securedElsewhere?: boolean | undefined;
   /**
    * Its TLS, over `mqtts` or `wss` in Node, never in a page (spec 15.39): its client certificate
    * and key, which its broker ties to its id, its CONNECT then carrying no User Name; and the
@@ -303,7 +316,6 @@ const loopbackLinkOf = (
   const host = bareOf(urlHostOf(url) ?? '');
   const port = mqttPortOf(url);
   const clientId = parsed.searchParams.get('clientId');
-  const username = decodeURIComponent(parsed.username);
   const options: IClientOptions = {
     ...clientOptions,
     defaultProtocol: protocol,
@@ -311,12 +323,6 @@ const loopbackLinkOf = (
     hostname: host,
     port,
     protocol,
-    // the URL's user information over the options', as MQTT.js reads it
-    ...(username === ''
-      ? {}
-      : parsed.password === ''
-        ? { username }
-        : { password: decodeURIComponent(parsed.password), username }),
     ...(clientId === null ? {} : { clientId }),
   };
   const net = builtinOf('node:net') as INetLike;
@@ -380,6 +386,11 @@ const secondsOf = (milliseconds: number): number => {
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD = 'a password is a non-empty string holding no NUL';
+// ! nor what its URL holds: its user information may be a secret
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere';
 
 /** Whether `password` is one: UTF-8 text, never empty and holding no NUL (spec 15.26). */
 const isPassword = (password: unknown): password is string => {
@@ -442,7 +453,9 @@ const assertAuthentication = ({
  * one, awaited or not. Its link is up
  * as MQTT.js reads a CONNACK of 0x00 whose Maximum QoS is not 0, whatever comes after it; any other
  * CONNACK fails its start, naming its code, and sends nothing. Its leg is secure under TLS or to the
- * loopback.
+ * loopback. It is refused as it is built given a URL that holds user information, before its scheme
+ * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
+ * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
  * In a page, its WebSocket sends no message past 16 KiB, which Chromium sends as one frame. In Node,
  * it connects a host on the loopback to the loopback itself, a localhost name asking no resolver,
  * and through no proxy (spec 13.4); a page's WebSocket connects as its browser does.
@@ -495,6 +508,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     );
   }
 
+  // * read from its text before any parser, so that no parser's reading of it is ever named
+  if (holdsUserInformation(url)) {
+    throw new ProgrammerError(USER_INFORMATION);
+  }
+
   let protocol: string;
 
   try {
@@ -523,6 +541,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
   if (read === undefined) {
     throw new ProgrammerError(`${new URL(url).hostname} is no host a URL can name`);
+  }
+
+  // * a password crosses off the machine under TLS, or over a leg its application says is secured
+  // elsewhere (RFC 4616 §5); its leg's security stays as its URL says
+  if (
+    (password !== undefined || passwordProvider !== undefined) &&
+    !(protocol === 'mqtts:' || isSecureUrl(url)) &&
+    options.securedElsewhere !== true
+  ) {
+    throw new ProgrammerError(IN_THE_CLEAR);
   }
 
   const hostname = read;

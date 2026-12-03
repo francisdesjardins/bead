@@ -4804,6 +4804,224 @@ async fn takes_a_password_beside_tls_that_names_authorities_alone() {
     }
 }
 
+// a secret no refusal may hold
+const SECRET: &str = "probe-secret-7f3a";
+
+const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
+
+const HOLDS_USER_INFORMATION: &str =
+    "a broker's URL holds no user information: its id is its user, and its password its own";
+
+// what building an adapter of these said, or none where it built
+fn refusal_of(options: &MqttBrokerAdapterOptions) -> Option<String> {
+    MqttBrokerAdapter::new(options)
+        .err()
+        .map(|refused| refused.message().to_owned())
+}
+
+// spec 15.26
+#[tokio::test]
+async fn refuses_a_password_or_its_provider_over_mqtt_or_ws_off_the_loopback_after_its_passwords_other_refusals_and_its_hosts()
+ {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let provider = provider_of(move |_signal| {
+        counted.fetch_add(1, Ordering::SeqCst);
+
+        Box::pin(async { Ok(SECRET.to_owned()) })
+    });
+    let given = |url: &str, provided: bool| {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        if provided {
+            options.password_provider = Some(Arc::clone(&provider));
+        } else {
+            options.password = Some(SECRET.to_owned());
+        }
+
+        options
+    };
+
+    // * refused as it is built: no socket, no task, its provider never asked
+    for url in [
+        "mqtt://broker.example:1883",
+        "mqtt://10.0.0.1:1883",
+        "ws://broker.example/mqtt",
+        "ws://10.0.0.1/mqtt",
+    ] {
+        for provided in [false, true] {
+            assert_eq!(
+                refusal_of(&given(url, provided)).as_deref(),
+                Some(IN_THE_CLEAR),
+                "{url}, provided {provided}"
+            );
+        }
+    }
+
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "its provider never asked");
+
+    // under TLS, or to the loopback, it is built
+    for url in [
+        "mqtts://broker.example",
+        "wss://broker.example/mqtt",
+        "mqtt://127.0.0.1",
+        "mqtt://localhost",
+        "mqtt://[::1]",
+    ] {
+        let refused = refusal_of(&given(url, false));
+
+        assert!(refused.is_none(), "{url}: {refused:?}");
+    }
+
+    // after its password's other refusals: both given are refused as both
+    let mut both = given("mqtt://broker.example", false);
+
+    both.password_provider = Some(Arc::clone(&provider));
+    assert_eq!(
+        refusal_of(&both).as_deref(),
+        Some("a link takes a password or a password provider, not both"),
+        "both"
+    );
+
+    // and a password that is none
+    let mut none = given("mqtt://broker.example", false);
+
+    none.password = Some(String::new());
+    assert_eq!(
+        refusal_of(&none).as_deref(),
+        Some("a password is a non-empty string holding no NUL"),
+        "none"
+    );
+
+    // and after its host's: one no URL can name is refused in words of its own, never the secret
+    let unnamed = refusal_of(&given("mqtt://foo.123:1883", false)).unwrap();
+
+    assert_ne!(unnamed, IN_THE_CLEAR, "its host refused first");
+    assert!(!unnamed.contains(SECRET), "{unnamed}: no password");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "its provider never asked");
+}
+
+// spec 15.26
+#[tokio::test]
+async fn takes_a_password_over_mqtt_or_ws_off_the_loopback_where_its_application_says_its_leg_is_secured_elsewhere_its_leg_still_in_the_clear()
+ {
+    let provider = provider_of(|_signal| Box::pin(async { Ok(SECRET.to_owned()) }));
+    let given = |url: &str, (provided, secured_elsewhere): (bool, bool)| {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        if provided {
+            options.password_provider = Some(Arc::clone(&provider));
+        } else {
+            options.password = Some(SECRET.to_owned());
+        }
+
+        options.secured_elsewhere = Some(secured_elsewhere);
+
+        options
+    };
+
+    // * built, its leg still in the clear: the word lifts the refusal alone
+    for url in ["mqtt://broker.example", "ws://10.0.0.1/mqtt"] {
+        for provided in [false, true] {
+            assert!(
+                !adapter_of(&given(url, (provided, true))).is_secure(),
+                "{url}, provided {provided}: in the clear"
+            );
+        }
+    }
+
+    // false is unsaid: refused off the loopback, and never under TLS
+    assert_eq!(
+        refusal_of(&given("mqtt://broker.example", (false, false))).as_deref(),
+        Some(IN_THE_CLEAR),
+        "unsaid"
+    );
+    assert!(
+        adapter_of(&given("mqtts://broker.example", (false, false))).is_secure(),
+        "under TLS"
+    );
+}
+
+// spec 15.26
+#[tokio::test]
+async fn refuses_a_url_that_holds_user_information_before_its_scheme_naming_nothing_of_it() {
+    let backslash = char::from(92_u8);
+    let tab = char::from(9_u8);
+    let no_break = char::from(0xa0_u8);
+    let byte_order_mark = char::from_u32(0xfeff).unwrap();
+    let cases: [(String, Option<char>); 20] = [
+        (format!("mqtt://user:{SECRET}@broker.example:1883"), None),
+        ("mqtt://user@broker.example".to_owned(), None),
+        ("mqtt://@broker.example:1883".to_owned(), None),
+        (format!("mqtt://:{SECRET}@broker.example"), None),
+        // on the loopback
+        (format!("mqtt://user:{SECRET}@127.0.0.1:1883"), None),
+        (format!("mqtt://user:{SECRET}@[::1]junk:1884"), None),
+        (format!("ws://user:{SECRET}@broker.example/mqtt"), None),
+        (
+            format!("ws:{backslash}{backslash}user:{SECRET}@broker.example/mqtt"),
+            Some(backslash),
+        ),
+        (format!("MQTT://user:{SECRET}@broker.example"), None),
+        // which its scheme would refuse
+        (format!("http://user:{SECRET}@broker.example"), None),
+        (format!("mqtt:user:{SECRET}@broker.example"), None),
+        (
+            format!("mqtt:/{tab}/user:{SECRET}@broker.example"),
+            Some(tab),
+        ),
+        (format!("ws:user:{SECRET}@broker.example/mqtt"), None),
+        // * the second span alone: a network-path reference (RFC 3986 §4.2)
+        ("//user@broker.example:1883".to_owned(), None),
+        (" //user@broker.example:1883".to_owned(), None),
+        (
+            format!("{no_break}//user@broker.example:1883"),
+            Some(no_break),
+        ),
+        (
+            format!("{byte_order_mark}//user@broker.example:1883"),
+            Some(byte_order_mark),
+        ),
+        // * the first span alone
+        (format!("a/b://user:{SECRET}@broker.example"), None),
+        // a space in its host, and a backslash before its `@`
+        (format!("mqtt://user:{SECRET}@broker example:1883"), None),
+        (
+            format!("mqtt://user:{SECRET}{backslash}@broker.example"),
+            Some(backslash),
+        ),
+    ];
+
+    for (url, held) in cases {
+        if let Some(held) = held {
+            assert!(
+                url.contains(held),
+                "{url:?} holds U+{:04X}",
+                u32::from(held)
+            );
+        }
+
+        let refused = refusal_of(&MqttBrokerAdapterOptions::new(url.as_str(), ID));
+
+        assert_eq!(refused.as_deref(), Some(HOLDS_USER_INFORMATION), "{url:?}");
+
+        let refused = refused.unwrap_or_default();
+
+        assert!(
+            !refused.contains(SECRET) && !refused.contains(url.as_str()),
+            "{url:?}: nothing of it"
+        );
+    }
+
+    // an `@` in its query is no user information
+    let refused = refusal_of(&MqttBrokerAdapterOptions::new(
+        "ws://127.0.0.1:9001/mqtt?x=a@b",
+        ID,
+    ));
+
+    assert!(refused.is_none(), "{refused:?}");
+}
+
 #[tokio::test]
 async fn is_secure_over_mqtts_and_wss_and_over_mqtt_and_ws_to_the_loopback_alone() {
     let secure_of = |url: &str| adapter_of(&MqttBrokerAdapterOptions::new(url, ID)).is_secure();

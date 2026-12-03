@@ -53,6 +53,9 @@ const SELECTED = INPUT.rows.map((row, index) => {
   return { number: index + 1, row };
 });
 
+// the user every MQTT host grants as a client, its password a test's own
+const STRANGER = { user: 'stranger', password: 'ps' };
+
 // the rows as they stood before steps 5 and 6 landed
 const STEP_4 = { ...INPUT, landed: 4 };
 
@@ -555,7 +558,7 @@ describe('a run', () => {
     });
   });
 
-  test('a host’s .env grants each guest of every run once, by the password the guest’s .env holds', () => {
+  test('a host’s .env grants each guest of every run once, by the password the guest’s .env holds, and the stranger on its MQTT broker', () => {
     const plans = [
       planOf(SELECTED, { client: 7, server: 4 }),
       planOf(SELECTED, { client: 11, server: 4 }),
@@ -567,14 +570,33 @@ describe('a run', () => {
     ]);
 
     assert.deepEqual([...more.keys()], [4]);
-    assert.deepEqual(moreLinesOf(more.get(4), envs), [
-      'BEAD_MQTT_MORE_CLIENTS=r7-client:p7',
+    assert.deepEqual(moreLinesOf(more.get(4), { envs, stranger: STRANGER }), [
+      'BEAD_MQTT_MORE_CLIENTS=r7-client:p7 stranger:ps',
       'BEAD_AMQP_MORE_SERVERS=r11-server:s11',
       'BEAD_AMQP_MORE_CLIENTS=r11-client:c11',
     ]);
     assert.throws(() => {
-      return moreLinesOf(more.get(4), new Map([[7, {}]]));
+      return moreLinesOf(more.get(4), { envs: new Map([[7, {}]]), stranger: STRANGER });
     }, /row 7's .env holds no BEAD_MQTT_CLIENT_PASSWORD/u);
+  });
+
+  test('every MQTT host grants the stranger as a client, one with no guest among them', () => {
+    const more = moreOf([
+      planOf(SELECTED, { client: 8, server: 8 }),
+      planOf(SELECTED, { client: 8, server: 6 }),
+    ]);
+    const envs = new Map([
+      [8, { BEAD_MQTT_SERVER_PASSWORD: 's8', BEAD_MQTT_CLIENT_PASSWORD: 'c8' }],
+    ]);
+
+    assert.deepEqual([...more.keys()], [8, 6]);
+    assert.deepEqual(moreLinesOf(more.get(8), { envs, stranger: STRANGER }), [
+      'BEAD_MQTT_MORE_CLIENTS=stranger:ps',
+    ]);
+    assert.deepEqual(moreLinesOf(more.get(6), { envs, stranger: STRANGER }), [
+      'BEAD_MQTT_MORE_SERVERS=r8-server:s8',
+      'BEAD_MQTT_MORE_CLIENTS=r8-client:c8 stranger:ps',
+    ]);
   });
 
   test('reads a .env as init writes it, a comment and a blank line skipped', () => {

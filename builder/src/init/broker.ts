@@ -4,7 +4,8 @@
 // `compose.yaml`, one broker a kind, each by the digest the repository's tools pin, publishing on
 // the loopback alone at its kind's port; each broker's configuration and its start script under
 // `broker/`, the same text for every project, which derive its users, its grants (spec 15.31,
-// 15.38) and its names from three variables before the broker starts, and stop the container with
+// 15.38) and its names from three variables before the broker starts, Mosquitto's under its
+// dynamic security plugin, and stop the container with
 // exit 2 on a user or a name that is no token (spec 15.16); `.env`, git-ignored, the one source of
 // each password init draws, which both the brokers and main read; and `.env.example`, which names
 // every variable without a value. Compose's interpolation builds the three variables from main's
@@ -60,10 +61,13 @@ export const BROKER_IMAGES: Readonly<Record<BrokerKind, string>> = Object.freeze
 // each broker's port, the one its kind's URL names by default
 const PORTS: Readonly<Record<BrokerKind, number>> = Object.freeze({ mqtt: 1883, amqp: 5672 });
 
-/** Mosquitto's configuration, the passwords and the access control its start script writes. */
+/**
+ * Mosquitto's configuration, under its dynamic security plugin, whose file of clients, roles and
+ * default access its start script writes.
+ */
 export const MOSQUITTO_CONF = `allow_anonymous false
-password_file /mosquitto/config/passwords
-acl_file /mosquitto/config/acl
+global_plugin /usr/lib/mosquitto_dynamic_security.so
+plugin_opt_config_file /mosquitto/config/dynamic-security.json
 persistence false
 log_dest stdout
 log_type error
@@ -82,50 +86,81 @@ use_username_as_clientid true
 `;
 
 /**
- * Mosquitto's start script: its password file and its access control derived from the environment
- * before it starts (spec 15.31).
+ * Mosquitto's start script: its dynamic security plugin's file, its clients, their roles and its
+ * default access, derived from the environment before it starts (spec 15.31), with no admin user.
  */
 export const MOSQUITTO_START = `#!/bin/sh
-# Mosquitto, its password file and its access control derived from the environment before it
-# starts (spec 15.31): each server user reads each name, each client user writes each name, every
-# participant reads its own inbox, writes any inbox and its own departure, and reads any departure;
-# then the broker, in this script's place
+# Mosquitto under its dynamic security plugin, its clients, their roles and its default access
+# derived from the environment before it starts (spec 15.31): every SUBSCRIBE and every PUBLISH a
+# role does not grant is refused, a SUBSCRIBE by SUBACK 0x87, and a filter is granted only within a
+# role's own topic, so a link reads what its grants cover and nothing else; every participant
+# subscribes its own inbox and any departure, writes any inbox and its own departure; each server
+# user subscribes each name, by its topic and by its shared subscription, each client user writes
+# each name; then the broker, in this script's place. No admin user is written, so nothing changes
+# them at run time
 set -eu
 umask 077
 mkdir -p /mosquitto/config
 cp /bead/mosquitto.conf /mosquitto/config/
-# ! each id and name a token, 64 characters at most (spec 15.16): a literal in the ACL, nothing
-# to escape
+# ! each id and name a token, 64 characters at most (spec 15.16): a literal in JSON and in a
+# filter, nothing to escape
 token() {
   case $1 in
     '' | *[!A-Za-z0-9_-]*) echo "mosquitto-start.sh: '$1' is no token (spec 15.16)" >&2; exit 2 ;;
   esac
   [ \${#1} -le 64 ] || { echo "mosquitto-start.sh: '$1' is longer than 64 characters (spec 15.16)" >&2; exit 2; }
 }
-{
-  printf 'pattern read bead/i/%%u\\npattern write bead/d/%%u\\npattern write bead/i/+\\npattern read bead/d/+\\n'
-} > /mosquitto/config/acl
-touch /mosquitto/config/passwords
+hashes=/mosquitto/config/hashes
+: > "$hashes"
+servers=" "
+clients=" "
+users=""
 add() {
   user=\${1%%:*}
   password=\${1#*:}
   token "$user"
   [ -n "$password" ] || { echo "mosquitto-start.sh: $user has no password" >&2; exit 2; }
-  mosquitto_passwd -b /mosquitto/config/passwords "$user" "$password"
+  mosquitto_passwd -b "$hashes" "$user" "$password" > /dev/null
+  case " $users " in *" $user "*) ;; *) users="$users $user" ;; esac
 }
 for name in $BEAD_BROKER_NAMES; do token "$name"; done
-for pair in $BEAD_BROKER_SERVERS; do
-  add "$pair"
-  printf '\\nuser %s\\n' "\${pair%%:*}" >> /mosquitto/config/acl
-  for name in $BEAD_BROKER_NAMES; do printf 'topic read bead/s/%s\\n' "$name" >> /mosquitto/config/acl; done
+for pair in $BEAD_BROKER_SERVERS; do add "$pair"; servers="$servers\${pair%%:*} "; done
+for pair in $BEAD_BROKER_CLIENTS; do add "$pair"; clients="$clients\${pair%%:*} "; done
+acl() {
+  printf '%s{"acltype": "%s", "topic": "%s", "allow": true}' "$1" "$2" "$3"
+}
+serving=""
+writing=""
+for name in $BEAD_BROKER_NAMES; do
+  serving="$serving$(acl , subscribeLiteral "bead/s/$name")$(acl , subscribeLiteral "\\$share/$name/bead/s/$name")"
+  writing="$writing$(acl , publishClientSend "bead/s/$name")"
 done
-for pair in $BEAD_BROKER_CLIENTS; do
-  add "$pair"
-  printf '\\nuser %s\\n' "\${pair%%:*}" >> /mosquitto/config/acl
-  for name in $BEAD_BROKER_NAMES; do printf 'topic write bead/s/%s\\n' "$name" >> /mosquitto/config/acl; done
+entries=""
+for user in $users; do
+  roles='{"rolename": "participant"}'
+  case $servers in *" $user "*) roles="$roles, {\\"rolename\\": \\"server\\"}" ;; esac
+  case $clients in *" $user "*) roles="$roles, {\\"rolename\\": \\"client\\"}" ;; esac
+  encoded=$(grep "^$user:" "$hashes" | cut -d: -f2-)
+  entries="$entries\${entries:+,
+}{\\"username\\": \\"$user\\", \\"encoded_password\\": \\"$encoded\\", \\"roles\\": [$roles]}"
 done
-chown mosquitto:mosquitto /mosquitto/config/passwords /mosquitto/config/acl
-chmod 0600 /mosquitto/config/passwords /mosquitto/config/acl
+rm -f "$hashes"
+cat > /mosquitto/config/dynamic-security.json <<JSON
+{
+"defaultACLAccess": {"publishClientSend": false, "publishClientReceive": true, "subscribe": false, "unsubscribe": true},
+"clients": [
+$entries
+],
+"groups": [],
+"roles": [
+{"rolename": "participant", "acls": [$(acl '' subscribePattern 'bead/i/%u')$(acl , subscribePattern 'bead/d/+')$(acl , publishClientSend 'bead/i/+')$(acl , publishClientSend 'bead/d/%u')]},
+{"rolename": "server", "acls": [\${serving#,}]},
+{"rolename": "client", "acls": [\${writing#,}]}
+]
+}
+JSON
+chown mosquitto:mosquitto /mosquitto/config/dynamic-security.json
+chmod 0600 /mosquitto/config/dynamic-security.json
 unset BEAD_BROKER_SERVERS BEAD_BROKER_CLIENTS
 exec mosquitto -c /mosquitto/config/mosquitto.conf
 `;

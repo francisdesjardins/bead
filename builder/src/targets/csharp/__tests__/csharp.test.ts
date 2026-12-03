@@ -9,6 +9,7 @@ import { checkRoots } from '../../../check.ts';
 import { hasError } from '../../../diagnostics.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { checkValue, type IBlueprint } from '../../../model/blueprint.ts';
+import { cutOf, type ISides } from '../../../model/selection.ts';
 import { applyPatch, blueprintCases } from '../../../model/__tests__/patch.ts';
 import { csharpPathOf, generateCSharpMessages, protocPin } from '../../../protoc.ts';
 import { RULES, Severity } from '../../../rules.ts';
@@ -380,6 +381,40 @@ test('the wiring sets its own members over what a shaping function gives', () =>
   expect(wiring).toContain(
     'Gateway = new global::Bead.Transcoding.Http.HttpGateway(gatewayShaped with { Transport = gatewayOptions.Transport, Routes = gatewayOptions.Routes, Document = gatewayOptions.Document, ProblemTypes = gatewayOptions.ProblemTypes });'
   );
+});
+
+test('a client-only wiring declares no Server member on its options', () => {
+  const { input } = wiredOf(csharpTarget.wiring);
+  // the wiring `sides` names, and its options class alone
+  const wiringOf = (sides: ISides): { file: string; options: string } => {
+    const file = contentOf(
+      csharpTarget.generate(
+        { ...input, cut: cutOf(input.blueprint, sides) },
+        { namespace: WIRING_NAMESPACE, messages: Messages.GENERATE }
+      ),
+      'BeadWiring.cs'
+    );
+    const from = file.indexOf('public sealed class BeadWiringOptions');
+
+    return { file, options: file.slice(from, file.indexOf('\n}', from)) };
+  };
+  const member = 'public global::Bead.ServerOptions? Server { get; init; }';
+
+  // * a server: the member, optional
+  expect(
+    wiringOf({ server: { transports: [{ key: 'webSocket', kind: 'websocket' }] }, wiring: true })
+      .options
+  ).toContain(member);
+
+  // * a client alone: no member, and no server options type named anywhere
+  const alone = wiringOf({
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    wiring: true,
+  });
+
+  expect(alone.options).toContain('public required BeadWiringTransports Transports');
+  expect(alone.options).not.toContain(' Server {');
+  expect(alone.file).not.toContain('global::Bead.ServerOptions');
 });
 
 test("the goldens' .editorconfig is implementations/dotnet's, byte for byte", () => {

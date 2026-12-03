@@ -12,9 +12,9 @@
 // `Start` starts each part in that order; `Stop` disposes each part, whatever an earlier one did,
 // then throws the first exception, and `DisposeAsync` is the stop. A shaping function a broker
 // kind's transport or the gateway takes is applied first, the wiring's own members set again over
-// what it gives. Every decision is an option. Its options are sealed classes of `required` members,
-// so a transport or a resolver added to the contract stops `Program.cs` compiling until it is given
-// (CS9035).
+// what it gives. Every decision is an option. Its services and transports are sealed classes of
+// `required` members, so a transport or a resolver added to the contract stops `Program.cs`
+// compiling until it is given (CS9035).
 
 // dependencies
 
@@ -94,6 +94,16 @@ const SHAPE = (options: string): string => {
   return `global::System.Func<${options}, ${options}>`;
 };
 const DATA = '/// <typeparam name="TData">What a session of its server keeps.</typeparam>';
+
+// ! the server member's doc comment, every side's same text (decision 0058): what its limits reach,
+// and what they leave to each part's own options
+const SERVER_OPTIONS =
+  "The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that part's own options, which main sets beside them.";
+// what it adds where a server key is HTTP: the router's chunk bounds what HTTP carries whole
+const SERVER_OPTIONS_OVER_HTTP =
+  "HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec 12.2).";
+// what C# adds, its options holding a clock it cannot leave out
+const SERVER_OPTIONS_CLOCK = "A clock given must be its transports'.";
 
 const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.freeze({
   websocket: {
@@ -206,6 +216,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   const servers = wiring.server ?? [];
   const clients = wiring.client ?? [];
   const serving = wiring.server !== undefined;
+  const servedOverHttp = servers.some((transport) => {
+    return transport.kind === 'http';
+  });
   const calling = wiring.client !== undefined;
   const listening = plan.sockets.length > 0 || plan.gateway;
   const data = serving ? '<TData>' : '';
@@ -231,15 +244,27 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ...(options.namespace === '' ? [] : ['', `namespace ${options.namespace};`]),
   ];
 
-  // * the options: a record of services and a record of transports, every member required
+  // * the options: required services and transports, and the server's own options where it serves
   lines.push(
     ...classOf(
       {
         type: typeOf('Options'),
-        summary: `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options, every member required (decision 0058).`,
+        summary: `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`,
         data: serving,
       },
       [
+        ...(serving
+          ? [
+              {
+                summary: [
+                  SERVER_OPTIONS,
+                  ...(servedOverHttp ? [SERVER_OPTIONS_OVER_HTTP] : []),
+                  SERVER_OPTIONS_CLOCK,
+                ].join(' '),
+                declaration: 'public global::Bead.ServerOptions? Server { get; init; }',
+              },
+            ]
+          : []),
         {
           summary: 'Each service, by its name.',
           declaration: `public required ${typeOf('Services')}${data} Services { get; init; }`,
@@ -835,7 +860,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ];
 
     constructor.push(
-      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]));`
+      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]), options.Server);`
     );
 
     for (const { name, qualified, served, resolved } of wired) {

@@ -3840,6 +3840,7 @@ src/transport/shared/amqp-broker-adapter.ts IAmqpBrokerAdapterOptions
     maximumMessageSize?: number | undefined
     password?: string | undefined
     passwordProvider?: ((options: {signal: AbortSignal}) => string | Promise<string>) | undefined
+    securedElsewhere?: boolean | undefined
     tls?: ITlsOptions | undefined
     url: string
     virtualHost?: string | undefined
@@ -4130,6 +4131,7 @@ src/transport/shared/mqtt-broker-adapter.ts IMqttBrokerAdapterOptions
     maximumPacketSize?: number | undefined
     password?: string | undefined
     passwordProvider?: ((options: {signal: AbortSignal}) => string | Promise<string>) | undefined
+    securedElsewhere?: boolean | undefined
     tls?: ITlsOptions | undefined
     url: string
 src/transport/shared/mqtt-broker-adapter.ts KEEP_ALIVE

@@ -45,7 +45,7 @@ import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
 import { isConnectFailure, isLocalhostName, loopbackSentenceOf, raceLoopback } from './loopback';
-import { isSecureUrl, urlHostOf } from './secure';
+import { holdsUserInformation, isSecureUrl, urlHostOf } from './secure';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
   BrokerDelivery,
@@ -112,7 +112,8 @@ export interface IAmqpBrokerAdapterOptions {
    * (spec 15.33, RFC 4616 §2). Refused with a {@link ProgrammerError} as it is built when it is not,
    * beside a `passwordProvider`, and beside a `tls` that names a `certificate`, taken beside one
    * that names `authorities` alone; and so is its adapter given neither it, its provider nor a
-   * client certificate, since its link never authenticates as ANONYMOUS.
+   * client certificate, since its link never authenticates as ANONYMOUS. Refused too over `amqp` to
+   * a host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere.
    */
   password?: string | undefined;
   /**
@@ -125,6 +126,17 @@ export interface IAmqpBrokerAdapterOptions {
    * {@link ProgrammerError} (spec 15.33).
    */
   passwordProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
+  /**
+   * Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+   * its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+   * §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26,
+   * 15.33). Its leg's security, `isSecure`, stays as its URL says, so a bearer credential still
+   * crosses it only where a server's application says so with its transport's `secure`. A broker
+   * reached by a container's or a service's name is off the loopback (spec 13.4): its application
+   * says its leg is secured elsewhere only where it knows that the network between them keeps what
+   * crosses it confidential.
+   */
+  securedElsewhere?: boolean | undefined;
   /**
    * Its TLS, over `amqps` (spec 15.39): its client certificate and key, which its broker maps to its
    * id by SASL EXTERNAL; and the authorities its broker's own certificate is judged by, in place of
@@ -371,6 +383,11 @@ const loopbackConnectOf = (raced: unknown): RheaConnect => {
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD = 'a password is a non-empty string holding no NUL';
+// ! nor what its URL holds: its user information may be a secret
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere';
 
 /** Whether `password` is one: UTF-8 text, never empty and holding no NUL (RFC 4616 §2). */
 const isPassword = (password: unknown): password is string => {
@@ -438,7 +455,10 @@ const assertAuthentication = ({
  * gone by then, deletes its inbox through its broker's management, detaches each receiver, ends
  * each session and closes its connection with no error: once it settled, its broker hands it
  * nothing, a name's queue holding what comes to the name. No link of an id takes another over. Its
- * leg is secure under TLS or to the loopback; it runs in Node alone.
+ * leg is secure under TLS or to the loopback; it runs in Node alone. It is refused as it is built
+ * given a URL that holds user information, before its scheme is judged and naming nothing of it;
+ * and given a password or its provider over `amqp` to a host off the loopback, unless
+ * `securedElsewhere` says its leg is secured elsewhere (spec 15.33).
  *
  * @example
  * const adapter = createAmqpBrokerAdapter({ id: 'server', password, url: 'amqps://broker:5671' });
@@ -477,6 +497,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     throw new ProgrammerError(
       `an AMQP 1.0 adapter's id is the user its broker authenticates, not ${JSON.stringify(id)}`
     );
+  }
+
+  // * read from its text before any parser, so that no parser's reading of it is ever named
+  if (holdsUserInformation(url)) {
+    throw new ProgrammerError(USER_INFORMATION);
   }
 
   let parsed: URL;
@@ -520,6 +545,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   if (read === undefined) {
     throw new ProgrammerError(`${parsed.hostname} is no host a URL can name`);
+  }
+
+  // * PLAIN's password crosses off the machine under TLS, or over a leg its application says is
+  // secured elsewhere (RFC 4616 §5); its leg's security stays as its URL says
+  if (
+    (password !== undefined || passwordProvider !== undefined) &&
+    !(parsed.protocol === 'amqps:' || isSecureUrl(url)) &&
+    options.securedElsewhere !== true
+  ) {
+    throw new ProgrammerError(IN_THE_CLEAR);
   }
 
   const isAtMostOnce = delivery === BROKER_DELIVERIES.AT_MOST_ONCE;

@@ -680,9 +680,40 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '    },',
       '});',
       '',
+      ...client.flatMap((transport) => {
+        return [
+          `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
+          '{',
+          `    Console.Error.Write($"${transport.key}: {reason.Message}\\n");`,
+          '};',
+          '',
+        ];
+      }),
+      ...client.flatMap((transport) => {
+        return [
+          `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
+          '{',
+          `    Console.Error.Write($"${transport.key}: {reason.Message}\\n");`,
+          '};',
+          '',
+        ];
+      }),
+      ...brokers
+        .filter((kind) => {
+          return holds(client, kind);
+        })
+        .flatMap((kind) => {
+          return [
+            `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
+            '{',
+            `    Console.Error.Write($"${kind} client participant: {reason.Message}\\n");`,
+            '};',
+            '',
+          ];
+        }),
       ...(server.length > 0
         ? [
-            "// * every report: the router's, the transport's errors and refusals, and the gateway's",
+            "// * the server's router reports, its transport's errors and refusals, and the gateway's",
             'wiring.Server.Router.Error += (reason, connectionHandle) =>',
             '{',
             '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {reason.Message}\\n");',

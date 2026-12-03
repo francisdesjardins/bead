@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Bead.Stations.V1;
 using Bead.Transcoding.Http;
 using Bead.Transport.Amqp;
@@ -9,6 +10,7 @@ using Bead.Transport.Mqtt;
 using Bead.Transport.WebSockets;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Keyword = Bead.KeywordWiring.V1;
 
 namespace Bead.Goldens.Tests;
 
@@ -19,7 +21,10 @@ namespace Bead.Goldens.Tests;
 /// TypeScript target's type-check of <c>use-wiring.ts</c>, in <c>typescript.test.ts</c>, and of the
 /// Rust side's E0063, in <c>bead-goldens</c>. Then run, as Bead.Goldens compiles it: a stop after a
 /// failed start, and a shaping function that sets the wiring's own members, the twins of
-/// <c>bead-goldens</c>' <c>wiring.rs</c> and of the TypeScript target's <c>wiring.test.ts</c>.
+/// <c>bead-goldens</c>' <c>wiring.rs</c> and of the TypeScript target's <c>wiring.test.ts</c>. And the
+/// keyword output's wiring, <c>keyword-wiring/</c>, run over one WebSocket transport with the
+/// server's options given or left out: its verifier and its registry, then its limits raised beside
+/// the transports' bounds.
 /// </summary>
 public sealed class WiringTests
 {
@@ -46,10 +51,35 @@ public sealed class WiringTests
         public Func<HttpGatewayOptions, HttpGatewayOptions>? Gateway { get; init; }
     }
 
+    // a run of the keyword output's wiring: the port its server transport listens on and its
+    // client connects to, and what the run gives beside it
+    private sealed record KeywordRun
+    {
+        public required int Port { get; init; }
+
+        public ServerOptions? Server { get; init; }
+
+        public WebSocketTransportServerOptions Transport { get; init; } = new();
+
+        public WebSocketClientOptions? Client { get; init; }
+
+        public string? Credential { get; init; }
+    }
+
     // constants
 
     // the loopback every listener and every client of a run is on
     private const string Loopback = "127.0.0.1";
+
+    // what the keyword output's client carries on its upgrade, which a run's verifier accepts
+    private const string Carried = "Bearer wired";
+
+    // 32 MiB and 64 MiB: the bounds a run raises past the defaults
+    private const int RaisedBytes = 33_554_432;
+    private const int RaisedWindowBytes = 67_108_864;
+
+    // 24 MiB: the payload a run raises to, under its envelope
+    private const int RaisedPayloadBytes = 25_165_824;
 
     // C#'s refusal of an object initializer that sets no required member
     private const string RequiredMissing = "CS9035";
@@ -285,7 +315,178 @@ public sealed class WiringTests
         };
     }
 
+    // the keyword output's report, answering the length of its request's JSON, under its service's
+    // failures
+    private static ServiceResolverCallback<JsonElement, JsonElement, TFailure> ReportOf<TFailure>()
+        where TFailure : IApplicationFailure
+    {
+        return (request, response) =>
+        {
+            var length = JsonSerializer.SerializeToUtf8Bytes(request.Payload).Length;
+
+            return response.Answer(JsonSerializer.SerializeToElement(new Dictionary<string, int> { ["length"] = length }));
+        };
+    }
+
+    // the keyword output's wiring options: each service's report answering its request's length,
+    // its server transport on the loopback at its port, and its client connecting there
+    private static Keyword.BeadWiringOptions<object> KeywordOptionsOf(KeywordRun run)
+    {
+        return new Keyword.BeadWiringOptions<object>
+        {
+            Server = run.Server,
+            Services = new Keyword.BeadWiringServices<object>
+            {
+                Class = new Keyword.BeadWiringClassService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.ClassProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.ClassResolvers { Report = ReportOf<Keyword.ClassFailures.Report>() };
+                    },
+                },
+                Client = new Keyword.BeadWiringClientService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.ClientProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.ClientResolvers { Report = ReportOf<Keyword.ClientFailures.Report>() };
+                    },
+                },
+                Options = new Keyword.BeadWiringOptionsService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.OptionsProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.OptionsResolvers { Report = ReportOf<Keyword.OptionsFailures.Report>() };
+                    },
+                },
+                Async = new Keyword.BeadWiringAsyncService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.AsyncProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.AsyncResolvers { Report = ReportOf<Keyword.AsyncFailures.Report>() };
+                    },
+                },
+                Object = new Keyword.BeadWiringObjectService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.ObjectProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.ObjectResolvers { Report = ReportOf<Keyword.ObjectFailures.Report>() };
+                    },
+                },
+                Server = new Keyword.BeadWiringServerService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.ServerProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.ServerResolvers { Report = ReportOf<Keyword.ServerFailures.Report>() };
+                    },
+                },
+            },
+            Transports = new Keyword.BeadWiringTransports
+            {
+                Server = new Keyword.BeadWiringServerTransports
+                {
+                    WebSocket = new Keyword.BeadWiringWebSocketServer
+                    {
+                        Transport = run.Transport,
+                        Start = new TransportServerStartOptions { Address = Loopback, Port = run.Port },
+                    },
+                },
+                Client = new Keyword.BeadWiringClientTransports
+                {
+                    WebSocket = new Keyword.BeadWiringWebSocketClient
+                    {
+                        Client = run.Client,
+                        Connect = new WebSocketTransportClientConnectOptions { Host = Loopback, Port = run.Port, Credential = run.Credential },
+                    },
+                },
+            },
+        };
+    }
+
     // definition
+
+    [Fact]
+    public async Task A_wired_server_given_a_verifier_answers_an_ELSEWHERE_call_and_counts_it_in_its_registry()
+    {
+        var at = JsonSerializer.SerializeToElement(new Dictionary<string, int> { ["at"] = 1 });
+        var elsewhere = new RequestOptions { Credential = Credential.Elsewhere(Carried), CancellationToken = TestContext.Current.CancellationToken };
+
+        // * no server options: its router takes no ELSEWHERE, though the upgrade carried a credential
+        await using (var bare = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun { Port = PortOf(), Credential = Carried })))
+        {
+            await bare.Start();
+
+            var refused = await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return bare.Clients.WebSocket.Async.Report(at)(elsewhere);
+            });
+
+            Assert.Equal((ushort)ProtocolCode.CredentialUnsupported, refused.Code);
+        }
+
+        // * a verifier that accepts what the upgrade carried, and a registry: the same call answered,
+        // and counted
+        var registry = new MetricsRegistry();
+        var verified = new List<string>();
+        var server = new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (carried, _) =>
+                {
+                    verified.Add(carried);
+
+                    return ValueTask.FromResult<ElsewhereSession?>(carried == Carried ? new ElsewhereSession { Id = "wired" } : null);
+                },
+            },
+            MetricsRegistry = registry,
+        };
+
+        await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun { Port = PortOf(), Server = server, Credential = Carried }));
+
+        await wiring.Start();
+
+        Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at)(elsewhere)).GetProperty("length").GetInt32());
+        Assert.Equal([Carried], verified);
+        Assert.Contains("bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1", registry.Exposition().Text.Split('\n'));
+    }
+
+    [Fact]
+    public async Task A_wired_server_and_its_WebSocket_transport_both_raised_carry_an_envelope_past_the_default_bound()
+    {
+        // * the router's limits on both sides, the budget at its default, and the server transport's
+        // message bound; the client's derives from its limits
+        var limits = new RouterLimits
+        {
+            MaximumEnvelopeBytes = RaisedBytes,
+            ChunkBytes = RaisedBytes,
+            WindowBytes = RaisedWindowBytes,
+            MaximumPayloadBytes = RaisedPayloadBytes,
+        };
+        var request = JsonSerializer.SerializeToElement(new string('a', 19_999_998));
+
+        Assert.Equal(20_000_000, JsonSerializer.SerializeToUtf8Bytes(request).Length);
+
+        await using var wiring = new Keyword.BeadWiring<object>(KeywordOptionsOf(new KeywordRun
+        {
+            Port = PortOf(),
+            Server = new ServerOptions { Limits = limits },
+            Transport = new WebSocketTransportServerOptions { MaximumMessageBytes = RaisedBytes },
+            Client = new WebSocketClientOptions { Limits = limits },
+        }));
+
+        await wiring.Start();
+
+        // * a few bytes back: the request's length
+        var answered = await wiring.Clients.WebSocket.Async.Report(request)(new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
+
+        Assert.Equal(20_000_000, answered.GetProperty("length").GetInt32());
+    }
 
     [Fact]
     public async Task A_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound()

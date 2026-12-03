@@ -9,8 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Conformance cases for a route table's broken rule before a tie, and a WebSocket frame's
-  64-bit length with its top bit set.
+- Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
+  except the two whose header runs past its message without a `CREDENTIAL` block. The details
+  pinned here are for a call id, a destination or a procedure of 0, a flag its kind does not
+  take, a value of 2⁵³ or more, and a header length that is not its blocks'. A side writes those
+  words (spec 7.6). The generator stops on any other step-7 refusal that has no detail.
 - Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
   the beads' colour. On the page, it stands still beside the text, its face following the section
   read, and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the
@@ -24,7 +27,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
   calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
   the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
-  member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  member the compiler requires. The wiring takes the server's options as `server`, less their
+  clock on the TypeScript side; each transport's bounds and the gateway's limits and body bound
+  stay their own options. `main` prints each router's reports, each transport's errors, the server
+  transport's refusals, each client participant's reports and the gateway's, a client's line naming
+  its key. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
   key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
 - In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
   and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
@@ -34,6 +41,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
   the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
   their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+  Mosquitto runs under its dynamic security plugin, which refuses a subscription that matches a
+  name's topic, its shared form and any wildcard among it, to a user it does not let read every
+  name the filter matches, SUBACK 0x87.
 - A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
   its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
   file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
@@ -52,6 +62,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
+  subscription that matches a name's topic, its shared subscription among it, from a link it does
+  not let read every name the filter matches, as record 0038 places who may accept on subscribing a
+  name. A check made only at delivery lets such a link join the name's group and drop its share of
+  the OPENs. Init's servers serve each name ungrouped; a name served in a group relies on the
+  refusal. `tools/mqtt-broker.mjs` runs Mosquitto under its dynamic security plugin.
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
 - A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
@@ -179,6 +195,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway let an idle pooled socket go after 4 s, as the other sides do, under every server's
   bound at its default; a `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells,
   as Kestrel and hyper send none.
+- **Breaking:** a broker adapter is refused as it is built given a password or a password provider
+  over a leg in the clear to a host off the loopback: `mqtt` or `ws` over MQTT 5, `amqp` over AMQP
+  1.0. Its new `securedElsewhere` lifts that refusal where TLS terminates before the broker, or a
+  tunnel or a network keeps the leg confidential, and leaves the adapter's `isSecure` as its URL
+  says. An AMQP 1.0 adapter over `amqp` to a host off the loopback is built only where its
+  application sets `securedElsewhere`. A broker URL that holds user information is refused as it is
+  built on every side, the C# side's user-only URL among them, which it used to drop (spec 15.26,
+  15.33).
 - A client transport's dispose is final on every side. It cancels a reconnection under way, and a
   connect or a reconnect after it is refused, `the transport client is disposed`. A later dispose
   settles with the first (spec 15.15). A client's later dispose settles with its first too, and
@@ -203,12 +227,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/support.md` states six more open differences of a broker's server transport: the order of
   `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
   overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
-  `UNTESTED_OPEN` is 60.
+  `UNTESTED_OPEN` is 62.
 
 ### Fixed
-
-- The conformance players read every template of a refusal table and the C# player reads a
-  WebSocket frame's announced length as an unsigned 64-bit integer.
 
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.
@@ -340,6 +361,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
   every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
   §3.4).
+- A broker link's CONNECT and its SASL PLAIN carry a password off the machine under TLS alone,
+  unless its application says the leg is secured elsewhere (RFC 4616 §5). The TypeScript side no
+  longer sends a URL's password in its CONNECT, which passed none of Bead's password checks, and the
+  refusal of a URL's user information names nothing of it.
 
 ## [0.17.0] - 2026-11-24
 

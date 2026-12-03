@@ -1,19 +1,39 @@
-//! The goldens' wired output, `wiring`, run as an application mounts it (decision 0058): a stop
-//! after a failed start settles and frees each port the start bound, and a shaping function that
-//! sets the wiring's own fields is overridden; the twins of the C# side's `WiringTests` and of the
-//! TypeScript target's `wiring.test.ts`.
+//! The goldens' wired outputs run as an application mounts them (decision 0058). Over `wiring`, a
+//! stop after a failed start settles and frees each port the start bound, and a shaping function
+//! that sets the wiring's own fields is overridden. Over `keyword-wiring`, the server's options
+//! reach its server: a verifier and a registry, and limits raised with its transport's bound. These
+//! are the twins of the C# side's `WiringTests`, of the TypeScript target's `wiring.test.ts` and of
+//! the TypeScript side's `goldens/wiring.test.ts`.
 
+use std::error::Error;
 use std::net::TcpListener;
 use std::sync::Arc;
 
 use bead::{
     AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
-    BrokerTransportServerOptions, ClientOptions, HttpClientOptions, HttpGatewayOptions,
-    HttpGatewayStartOptions, HttpTransportClientConnectOptions, HttpTransportServerOptions,
-    MqttBrokerAdapter, MqttBrokerAdapterOptions, TransportServerStartOptions,
-    WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    BrokerTransportServerOptions, CallError, ClientOptions, Credentials, ElsewhereSession,
+    HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
+    HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, ProtocolCode,
+    RequestCredential, RequestOptions, ResolverCallback, RouterLimitsOptions, ServerOptions,
+    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
     WebSocketTransportServerOptions,
+};
+use bead_goldens::keyword_wiring::bead_wiring::{
+    Wiring as KeywordWiring, WiringAsyncService, WiringClassService, WiringClientService,
+    WiringClientTransports as KeywordClientTransports, WiringObjectService,
+    WiringOptions as KeywordOptions, WiringOptionsService, WiringServerService,
+    WiringServerTransports as KeywordServerTransports, WiringServices as KeywordServices,
+    WiringTransports as KeywordTransports, WiringWebSocketClient as KeywordWebSocketClient,
+    WiringWebSocketServer as KeywordWebSocketServer,
+};
+use bead_goldens::keyword_wiring::services::{
+    AsyncClientOptions, AsyncResolvers, AsyncServerOptions, ClassClientOptions, ClassResolvers,
+    ClassServerOptions, ClientClientOptions, ClientResolvers, ClientServerOptions,
+    ObjectClientOptions, ObjectResolvers, ObjectServerOptions, OptionsClientOptions,
+    OptionsResolvers, OptionsServerOptions, ServerClientOptions, ServerResolvers,
+    ServerServerOptions,
 };
 use bead_goldens::wiring::bead_wiring::{
     Wiring, WiringBrokerClient, WiringBrokerName, WiringBrokers, WiringClientTransports,
@@ -26,9 +46,15 @@ use bead_goldens::wiring::services::{
     StationAdmissions, StationClientOptions, StationCommandResolvers, StationResolvers,
     StationServerOptions,
 };
+use serde_json::{Value, json};
 
 // the loopback every listener and every client of a run is on
 const LOOPBACK: &str = "127.0.0.1";
+
+// what a client's upgrade carries as its `ELSEWHERE` credential
+const CARRIED: &str = "Probe sub=ada";
+
+const MIB: u64 = 1_048_576;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -174,7 +200,138 @@ fn options_of(ports: &Ports, shapes: Shapes) -> WiringOptions {
         },
     };
 
+    wiring_options(services, transports)
+}
+
+// * a const caller holds the generated constructor's const qualification
+const fn wiring_options(services: WiringServices, transports: WiringTransports) -> WiringOptions {
     WiringOptions::new(services, transports)
+}
+
+// what a run of the keyword wiring is given beside its defaults: the server's options, its client
+// router's limits, its server transport's message bound and the credential its client's upgrade
+// carries
+#[derive(Default)]
+struct Given {
+    server: Option<ServerOptions>,
+    limits: Option<RouterLimitsOptions>,
+    maximum_message_bytes: Option<u64>,
+    credential: Option<String>,
+}
+
+// a `report` that answers the length of its payload's JSON
+fn measured() -> ResolverCallback<JsonCodec, JsonCodec> {
+    Arc::new(|request, response| {
+        Box::pin(async move {
+            let length = serde_json::to_string(&request.payload).map_or(0, |written| written.len());
+
+            response.result(json!({ "length": length })).await
+        })
+    })
+}
+
+// the keyword wiring's options: its WebSocket transport on the loopback at `port`, its client
+// connected to it, and what `given` sets
+fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
+    let mut transport = WebSocketTransportServerOptions::default();
+    let mut client = WebSocketClientOptions::default();
+    let mut connect = WebSocketTransportClientConnectOptions::new(LOOPBACK, port);
+
+    transport.maximum_message_bytes = given.maximum_message_bytes;
+
+    if let Some(limits) = given.limits {
+        let mut options = ClientOptions::default();
+
+        options.limits = Some(limits);
+        client.client = Some(options);
+    }
+
+    connect.credential = given.credential;
+
+    let services = KeywordServices {
+        class: WiringClassService {
+            server: ClassServerOptions::default(),
+            resolvers: Arc::new(|_class| ClassResolvers { report: measured() }),
+            client: ClassClientOptions::default(),
+        },
+        client: WiringClientService {
+            server: ClientServerOptions::default(),
+            resolvers: Arc::new(|_client| ClientResolvers { report: measured() }),
+            client: ClientClientOptions::default(),
+        },
+        options: WiringOptionsService {
+            server: OptionsServerOptions::default(),
+            resolvers: Arc::new(|_options| OptionsResolvers { report: measured() }),
+            client: OptionsClientOptions::default(),
+        },
+        r#async: WiringAsyncService {
+            server: AsyncServerOptions::default(),
+            resolvers: Arc::new(|_async| AsyncResolvers { report: measured() }),
+            client: AsyncClientOptions::default(),
+        },
+        object: WiringObjectService {
+            server: ObjectServerOptions::default(),
+            resolvers: Arc::new(|_object| ObjectResolvers { report: measured() }),
+            client: ObjectClientOptions::default(),
+        },
+        server: WiringServerService {
+            server: ServerServerOptions::default(),
+            resolvers: Arc::new(|_server| ServerResolvers { report: measured() }),
+            client: ServerClientOptions::default(),
+        },
+    };
+    let transports = KeywordTransports {
+        server: KeywordServerTransports {
+            web_socket: KeywordWebSocketServer {
+                transport,
+                start: start_of(port),
+            },
+        },
+        client: KeywordClientTransports {
+            web_socket: KeywordWebSocketClient { client, connect },
+        },
+    };
+    let mut options = KeywordOptions::new(services, transports);
+
+    options.server = given.server;
+
+    options
+}
+
+// what a run of the keyword wiring settles with: its call's outcome, or what its wiring failed by
+type Run = Result<Result<Value, CallError>, Box<dyn Error + Send + Sync>>;
+
+// the keyword wiring that `given` sets, on a port of its own, started by its own start, `Async`'s
+// `report` called once with `payload`, presenting `ELSEWHERE` where its upgrade carries a
+// credential, then stopped, whatever its start and its call settled with
+async fn report_of(payload: Value, given: Given) -> Run {
+    let mut call = RequestOptions::default();
+
+    if let Some(carried) = &given.credential {
+        call.credential = Some(RequestCredential::Elsewhere(carried.clone()));
+    }
+
+    let wiring = KeywordWiring::new(&keyword_options_of(port()?, given))?;
+    let answer = match wiring.start().await {
+        Ok(_) => Ok(
+            match wiring
+                .clients()
+                .web_socket
+                .r#async
+                .request()
+                .report
+                .call(payload, &call)
+            {
+                Ok(made) => made.await,
+                Err(refused) => Err(CallError::Refused(refused)),
+            },
+        ),
+        Err(error) => Err(error),
+    };
+
+    wiring.stop().await?;
+
+    Ok(answer?)
 }
 
 // ── The wiring ────────────────────────────────────────────────────────────────
@@ -243,4 +400,97 @@ async fn a_shaping_function_that_sets_the_wirings_own_members_is_overridden() {
         .expect_err("a transport with no name, refused");
 
     participant.dispose().await;
+}
+
+// ── The server's options ──────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wired_server_given_a_verifier_answers_an_elsewhere_call_and_counts_it_in_its_registry() {
+    // * with no server options, the server has no verifier, and refuses the scheme
+    let refused = report_of(
+        json!({ "at": 1 }),
+        Given {
+            credential: Some(CARRIED.to_owned()),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run");
+
+    match refused {
+        Err(CallError::Failure(failure)) => assert_eq!(
+            failure.protocol_code(),
+            Some(ProtocolCode::CREDENTIAL_UNSUPPORTED),
+            "{failure:?}"
+        ),
+        other => panic!("refused CREDENTIAL_UNSUPPORTED, not {other:?}"),
+    }
+
+    // * given a verifier that accepts what the upgrade carried, and a registry, it answers and counts
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
+    let mut credentials = Credentials::default();
+    let mut server = ServerOptions::default();
+
+    credentials.verify = Some(Arc::new(|carried: String, _signal| {
+        Box::pin(async move {
+            Ok((carried == CARRIED).then(|| ElsewhereSession {
+                id: "ada".to_owned(),
+                data: None,
+                end: None,
+            }))
+        })
+    }));
+    server.credentials = Some(credentials);
+    server.metrics_registry = Some(registry.clone());
+
+    let answered = report_of(
+        json!({ "at": 1 }),
+        Given {
+            server: Some(server),
+            credential: Some(CARRIED.to_owned()),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run")
+    .expect("its answer");
+
+    assert_eq!(answered, json!({ "length": 8 }));
+    assert!(
+        registry.exposition().text.contains(
+            "bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1"
+        ),
+        "{}",
+        registry.exposition().text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wired_server_and_its_websocket_transport_both_raised_carry_an_envelope_past_the_default_bound()
+ {
+    let mut limits = RouterLimitsOptions::default();
+    let mut server = ServerOptions::default();
+
+    // * the envelope and the chunk past the 20,000,000 bytes sent, the budget at its default
+    limits.maximum_envelope_bytes = Some(32 * MIB);
+    limits.chunk_bytes = Some(32 * MIB);
+    limits.window_bytes = Some(64 * MIB);
+    limits.maximum_payload_bytes = Some(24 * MIB);
+    server.limits = Some(limits.clone());
+
+    // * a JSON string of 19,999,998 characters, 20,000,000 bytes with its quotes
+    let answered = report_of(
+        Value::String(core::iter::repeat_n('x', 19_999_998).collect()),
+        Given {
+            server: Some(server),
+            limits: Some(limits),
+            maximum_message_bytes: Some(32 * MIB),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run")
+    .expect("its answer");
+
+    assert_eq!(answered, json!({ "length": 20_000_000 }));
 }

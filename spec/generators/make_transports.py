@@ -3241,11 +3241,31 @@ def a_name_served_with_a_twin(transport):
 
     # the twin serves the name in its group beside the server under test, and answers nothing: each
     # OPEN reaches one of them, as a listening socket's accept takes one connection. Over MQTT 5 it
-    # holds the share name of 15.25 and the name's own topic its access control grants (15.31)
+    # holds the share name of 15.25 and its broker grants it the name's shared subscription (15.31)
     return ('a name served in a group by the server and a twin hands each OPEN to one of them alone',
             ['15.16', '15.18'], {'options': {'group': True, 'twin': 'twin'}}, [
                 until('names', 1), publish(PEER, 'name', *[open_of(connection) for connection in connections]),
                 {'expect': {'placed': {'with': 'twin', 'openers': [connection.opener for connection in connections]}}}])
+
+
+@case(MQTT, over_mqtt=['15.25', '15.27', '15.28', '15.31'])
+def a_name_its_broker_does_not_let_read(transport):
+    captures = Captures(transport)
+    nobody = Connection('nobody', opener=half(5))
+    connections = [Connection(f'opener{n}', opener=half(n)) for n in range(1, 5)]
+
+    # the stranger asks the name by its topic and by its shared subscription, and its broker
+    # refuses each at the SUBSCRIBE (15.31), so it holds no subscription: while the server is
+    # stopped an OPEN finds no subscriber, where one the broker kept at QoS 0 or 2 would take it,
+    # and once the server serves again it accepts every OPEN, where a group member that may not
+    # read would be handed every other one. No ACCEPT comes before the start, so the first one
+    # captures the incarnation
+    return ('a stranger its broker lets write a name but not read it is refused both of its subscriptions as it asks them: an OPEN while the server is stopped finds no subscriber, and every OPEN once it serves reaches it',
+            ['15.18', '15.21', '15.22'], {'options': {'group': True, 'stranger': 'stranger'}}, [
+                until('names', 1), participant('stop'), until('names', 0),
+                publish(PEER, 'name', open_of(nobody), refused='no-subscriber'),
+                participant('start'), until('names', 1),
+                *[step for connection in connections for step in accepted(captures, connection)]])
 
 
 @case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.28'], over_amqp=['15.35'])
@@ -3587,21 +3607,25 @@ def tell(steps, options):
 
 def mqtt_broker():
     """The broker the cases over MQTT 5 play against, and every user they name: the participant under
-    test of each role, each peer and each twin, its access control spec 15.31's."""
-    users = {SERVER, CLIENT}
+    test of each role, each peer, each twin and each stranger, its access control spec 15.31's."""
+    users, strangers = {SERVER, CLIENT}, set()
 
     for _name, _clauses, fields, _steps in played[MQTT]:
         users.update(fields.get('peers', [PEER]))
         users.update([fields['options']['twin']] if 'twin' in fields.get('options', {}) else [])
+        strangers.update([fields['options']['stranger']] if 'stranger' in fields.get('options', {}) else [])
+
+    users.update(strangers)
 
     return {
         '$comment': [
             "The Mosquitto 2.1.2 the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run: its Maximum Packet Size, its retained messages refused, and its users, each authenticated by the run's password, its Client Identifier tied to its user. It offers shared subscriptions, which no setting of Mosquitto's turns off.",
-            "Its access control is spec 15.31's for them: a participant reads its own inbox and its will writes its own departure; every participant writes any inbox and reads any departure; and every user reads and writes every name, so that a peer plays an acceptor. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
+            "Its access control is spec 15.31's for them, every subscription judged as the SUBSCRIBE asks it: a participant subscribes its own inbox and its will writes its own departure; every participant writes any inbox and subscribes any departure; every user but a stranger subscribes and writes every name, by its topic and by its shared subscription, so that a peer plays an acceptor; a stranger writes every name and is refused a name's subscription, SUBACK 0x87. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
         ],
         'maximumPacketSize': MQTT_BROKER_PACKET_SIZE,
         'retainAvailable': False,
         'users': sorted(users),
+        'strangers': sorted(strangers),
     }
 
 

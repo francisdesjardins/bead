@@ -61,13 +61,24 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// <c>amqps</c>, a certificate in the clear, an empty id, or a password refused (a password and
     /// its provider both, either beside a client certificate, neither nor a certificate, or one that is
     /// empty or holds a NUL), is an <see cref="ArgumentException"/>; a bound or a duration out of its
-    /// range an <see cref="ArgumentOutOfRangeException"/> naming it.
+    /// range an <see cref="ArgumentOutOfRangeException"/> naming it. A URL that holds user information
+    /// is refused first, before its scheme is judged, in words that name nothing of it; a password or
+    /// its provider over <c>amqp</c> to a host off the loopback last, unless
+    /// <see cref="AmqpBrokerAdapterOptions.SecuredElsewhere"/> says its leg is secured elsewhere
+    /// (spec 15.33).
     /// </summary>
     public AmqpBrokerAdapter(AmqpBrokerAdapterOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.Uri, nameof(options));
         ArgumentNullException.ThrowIfNull(options.Id, nameof(options));
+
+        // ! its URL's text read before anything reads its scheme, which a relative URI has none of,
+        // and refused in words that name nothing of it: its id is its user (spec 15.33)
+        if (BrokerUrls.HoldsUserInformation(options.Uri.OriginalString))
+        {
+            throw new ArgumentException(BrokerUrls.UserInformationRefusal, nameof(options));
+        }
 
         if (options.Uri.Scheme is "ws" or "wss")
         {
@@ -132,6 +143,14 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
         _isSecure = TransportSecurity.IsSecure((options.Uri.Scheme == "amqps", host));
+
+        // * PLAIN carries its password in the clear unless something beneath it keeps it
+        // confidential, judged after its password's other refusals and its host's (spec 15.33)
+        if (BrokerPasswords.ClearRefusalOf((options.Password is not null || options.PasswordProvider is not null, _isSecure || options.SecuredElsewhere), "amqps") is { } clear)
+        {
+            throw new ArgumentException(clear, nameof(options));
+        }
+
         _tls = tls is null ? null : Tls.CredentialsOf(tls);
     }
 
