@@ -55,6 +55,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
+  subscription that matches a name's topic, its shared subscription among it, from a link it does
+  not let read every name the filter matches, as record 0038 places who may accept on subscribing a
+  name. A check made only at delivery lets such a link join the name's group and drop its share of
+  the OPENs. Init's servers serve each name ungrouped; a name served in a group relies on the
+  refusal. `tools/mqtt-broker.mjs` runs Mosquitto under its dynamic security plugin.
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
 - A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
