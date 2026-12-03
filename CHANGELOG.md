@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Conformance cases for a route table's broken rule before a tie, and a WebSocket frame's
+  64-bit length with its top bit set.
 - Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
   the beads' colour. On the page, it stands still beside the text, its face following the section
   read, and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the

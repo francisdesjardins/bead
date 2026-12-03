@@ -2467,6 +2467,20 @@ def template_tie(name, clauses, one, other, tie):
     return {'name': name, 'clauses': clauses, 'templates': [one, other], 'tie': tie}
 
 
+def table_refused(name, templates):
+    """Each template's own rules precede every tie in the table (3.9)."""
+    parsed = []
+
+    for text in templates:
+        try:
+            parsed.append(Template(text))
+        except Refused as refusal:
+            assert any(ties(one, other) for index, one in enumerate(parsed) for other in parsed[index + 1:])
+            return {'name': name, 'clauses': ['3.9'], 'templates': templates, 'refused': refusal.reason}
+
+    raise SystemExit(f'templates: {name}: no template breaks its own rule')
+
+
 TEMPLATES = [
     templates_entry('a literal before a star', ['3.5', '3.6', '3.8'],
                     ['/v1/books/{name}', '/v1/books/special'], ['/v1/books/special', '/v1/books/other']),
@@ -2504,7 +2518,8 @@ TEMPLATES = [
     templates_entry('a path is matched case-sensitively', ['3.3', '3.6'], ['/api/Transcoding/echo'],
                     ['/api/transcoding/echo', '/api/Transcoding/Echo', '/api/Transcoding/echo']),
     template_refused('a template that does not begin with a slash', ['3.9'], 'v1/books'),
-    template_refused('a double star that is not last', ['3.9'], '/v1/**/books'),
+    table_refused('a table judges a broken rule after two tying routes before their tie',
+                  ['/v1/books/{name}', '/v1/books/{id}', '/v1/**/books']),
     template_refused('a variable within a variable', ['3.9'], '/v1/{a={b}}'),
     template_refused('a variable that does not close', ['3.9'], '/v1/{name=*'),
     template_refused('a literal that is no segment', ['3.9'], '/v1/bo%6Fks'),
