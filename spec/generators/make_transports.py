@@ -1386,8 +1386,9 @@ PER_FRAME = 128
 
 def frame(opcode, payload='', *, fin=False, length=None):
     """A frame the peer sends: its payload given, and the length its head announces where a case has
-    it announce more, the rest never sent."""
-    assert length is None or length > len(octets(payload)), 'a length announced is past the payload given'
+    it announce more, the rest never sent. The length is a count a double holds exactly, since a
+    player may read it as JSON's number (RFC 8259 §6)."""
+    assert length is None or len(octets(payload)) < length < 1 << 64 and float(length) == length,         'a length announced is past the payload given, and a count below 2**64 a double reads exactly'
     return {'opcode': opcode, 'fin': fin, 'payload': payload, **({'length': length} if length is not None else {})}
 
 
@@ -1743,10 +1744,12 @@ websocket = [
          beat('socket'), until('messageBytes', charged([HEADER_FRAME, BEAT_FRAME])),
          message('socket', frames=[frame(CONTINUATION, ECHO_PAYLOAD, fin=True)]),
          heard('socket', envelope=result(1, '"x"')), until('messageBytes', 0)]),
-    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them',
+    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them',
      ['15.3'], {}, [
          *upgrade(), message('socket', frames=[frame(CONTINUATION, text('x'), fin=True)]),
-         heard('socket', close=PROTOCOL_ERROR), reported(on='socket')]),
+         heard('socket', close=PROTOCOL_ERROR), reported(on='socket'),
+         *upgrade('topbit'), message('topbit', frames=[frame(BINARY, fin=True, length=1 << 63)]),
+         heard('topbit', close=PROTOCOL_ERROR), reported(on='topbit')]),
     # 15.3: FF and FE are never UTF-8 (RFC 3629 §1), written as a frame since a text is a JSON string,
     # which holds no octet past UTF-8
     ('a text message that is not UTF-8 fails its connection with 1007', ['15.3'], {}, [
@@ -3239,11 +3242,31 @@ def a_name_served_with_a_twin(transport):
 
     # the twin serves the name in its group beside the server under test, and answers nothing: each
     # OPEN reaches one of them, as a listening socket's accept takes one connection. Over MQTT 5 it
-    # holds the share name of 15.25 and the name's own topic its access control grants (15.31)
+    # holds the share name of 15.25 and its broker grants it the name's shared subscription (15.31)
     return ('a name served in a group by the server and a twin hands each OPEN to one of them alone',
             ['15.16', '15.18'], {'options': {'group': True, 'twin': 'twin'}}, [
                 until('names', 1), publish(PEER, 'name', *[open_of(connection) for connection in connections]),
                 {'expect': {'placed': {'with': 'twin', 'openers': [connection.opener for connection in connections]}}}])
+
+
+@case(MQTT, over_mqtt=['15.25', '15.27', '15.28', '15.31'])
+def a_name_its_broker_does_not_let_read(transport):
+    captures = Captures(transport)
+    nobody = Connection('nobody', opener=half(5))
+    connections = [Connection(f'opener{n}', opener=half(n)) for n in range(1, 5)]
+
+    # the stranger asks the name by its topic and by its shared subscription, and its broker
+    # refuses each at the SUBSCRIBE (15.31), so it holds no subscription: while the server is
+    # stopped an OPEN finds no subscriber, where one the broker kept at QoS 0 or 2 would take it,
+    # and once the server serves again it accepts every OPEN, where a group member that may not
+    # read would be handed every other one. No ACCEPT comes before the start, so the first one
+    # captures the incarnation
+    return ('a stranger its broker lets write a name but not read it is refused both of its subscriptions as it asks them: an OPEN while the server is stopped finds no subscriber, and every OPEN once it serves reaches it',
+            ['15.18', '15.21', '15.22'], {'options': {'group': True, 'stranger': 'stranger'}}, [
+                until('names', 1), participant('stop'), until('names', 0),
+                publish(PEER, 'name', open_of(nobody), refused='no-subscriber'),
+                participant('start'), until('names', 1),
+                *[step for connection in connections for step in accepted(captures, connection)]])
 
 
 @case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.28'], over_amqp=['15.35'])
@@ -3585,21 +3608,25 @@ def tell(steps, options):
 
 def mqtt_broker():
     """The broker the cases over MQTT 5 play against, and every user they name: the participant under
-    test of each role, each peer and each twin, its access control spec 15.31's."""
-    users = {SERVER, CLIENT}
+    test of each role, each peer, each twin and each stranger, its access control spec 15.31's."""
+    users, strangers = {SERVER, CLIENT}, set()
 
     for _name, _clauses, fields, _steps in played[MQTT]:
         users.update(fields.get('peers', [PEER]))
         users.update([fields['options']['twin']] if 'twin' in fields.get('options', {}) else [])
+        strangers.update([fields['options']['stranger']] if 'stranger' in fields.get('options', {}) else [])
+
+    users.update(strangers)
 
     return {
         '$comment': [
             "The Mosquitto 2.1.2 the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run: its Maximum Packet Size, its retained messages refused, and its users, each authenticated by the run's password, its Client Identifier tied to its user. It offers shared subscriptions, which no setting of Mosquitto's turns off.",
-            "Its access control is spec 15.31's for them: a participant reads its own inbox and its will writes its own departure; every participant writes any inbox and reads any departure; and every user reads and writes every name, so that a peer plays an acceptor. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
+            "Its access control is spec 15.31's for them, every subscription judged as the SUBSCRIBE asks it: a participant subscribes its own inbox and its will writes its own departure; every participant writes any inbox and subscribes any departure; every user but a stranger subscribes and writes every name, by its topic and by its shared subscription, so that a peer plays an acceptor; a stranger writes every name and is refused a name's subscription, SUBACK 0x87. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
         ],
         'maximumPacketSize': MQTT_BROKER_PACKET_SIZE,
         'retainAvailable': False,
         'users': sorted(users),
+        'strangers': sorted(strangers),
     }
 
 

@@ -17477,7 +17477,7 @@
       ]
     },
     {
-      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them",
+      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them",
       "clauses": [
         "15.3"
       ],
@@ -17520,6 +17520,45 @@
         {
           "reported": [],
           "on": "socket"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "status": 101,
+            "fields": {
+              "upgrade": "websocket",
+              "sec-websocket-accept": "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+            }
+          },
+          "on": "topbit"
+        },
+        {
+          "send": {
+            "frames": [
+              {
+                "opcode": 2,
+                "fin": true,
+                "payload": "",
+                "length": 9223372036854775808
+              }
+            ]
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "close": 1002
+          },
+          "on": "topbit"
+        },
+        {
+          "reported": [],
+          "on": "topbit"
         }
       ]
     },
@@ -39468,6 +39507,217 @@
       ]
     },
     {
+      "name": "a stranger its broker lets write a name but not read it is refused both of its subscriptions as it asks them: an OPEN while the server is stopped finds no subscriber, and every OPEN once it serves reaches it",
+      "clauses": [
+        "15.18",
+        "15.21",
+        "15.22",
+        "15.25",
+        "15.27",
+        "15.28",
+        "15.31",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "options": {
+        "group": true,
+        "stranger": "stranger"
+      },
+      "steps": [
+        {
+          "until": {
+            "gauge": "names",
+            "is": 1
+          }
+        },
+        {
+          "participant": "stop"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 0
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A5 00 00 00 00 00 00 05",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name",
+          "refused": "no-subscriber"
+        },
+        {
+          "participant": "start"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 1
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "opener1",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "opener2",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "opener3",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A4 00 00 00 00 00 00 04",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A4 00 00 00 00 00 00 04",
+              "acceptor": {
+                "capture": "opener4",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
       "name": "a parcel its broker says no subscriber takes ends its connection, unclean: its peer's inbox is gone",
       "clauses": [
         "15.21",
@@ -48131,7 +48381,7 @@
     "mqtt": {
       "$comment": [
         "The Mosquitto 2.1.2 the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run: its Maximum Packet Size, its retained messages refused, and its users, each authenticated by the run's password, its Client Identifier tied to its user. It offers shared subscriptions, which no setting of Mosquitto's turns off.",
-        "Its access control is spec 15.31's for them: a participant reads its own inbox and its will writes its own departure; every participant writes any inbox and reads any departure; and every user reads and writes every name, so that a peer plays an acceptor. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing."
+        "Its access control is spec 15.31's for them, every subscription judged as the SUBSCRIBE asks it: a participant subscribes its own inbox and its will writes its own departure; every participant writes any inbox and subscribes any departure; every user but a stranger subscribes and writes every name, by its topic and by its shared subscription, so that a peer plays an acceptor; a stranger writes every name and is refused a name's subscription, SUBACK 0x87. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing."
       ],
       "maximumPacketSize": 4096,
       "retainAvailable": false,
@@ -48147,7 +48397,11 @@
         "peer",
         "quiet",
         "server",
+        "stranger",
         "twin"
+      ],
+      "strangers": [
+        "stranger"
       ]
     },
     "amqp": {

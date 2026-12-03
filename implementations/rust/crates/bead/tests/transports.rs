@@ -120,7 +120,7 @@ const STEP_KEYS: [&str; 20] = [
 // the keys that modify a step's act rather than make one
 const MODIFIERS: [&str; 7] = ["at", "from", "on", "refused", "retained", "to", "within"];
 
-const OPTION_KEYS: [&str; 15] = [
+const OPTION_KEYS: [&str; 16] = [
     "acceptTimeout",
     "bodyGracePeriod",
     "group",
@@ -133,6 +133,7 @@ const OPTION_KEYS: [&str; 15] = [
     "maximumUnsentBytes",
     "minimumBodyBytesPerSecond",
     "names",
+    "stranger",
     "timeout",
     "twin",
     "wills",
@@ -1051,6 +1052,8 @@ struct Case {
     connecting: Option<tokio::task::JoinHandle<Result<(), TransportError>>>,
     peers: HashMap<String, Peer>,
     twin: Option<Peer>,
+    // a user its broker lets write every name and read none, linked through the steps
+    stranger: Option<Arc<dyn BrokerAdapter>>,
     told: Arc<Told>,
     broker: Arc<dyn CaseBroker>,
     under: String,
@@ -1104,6 +1107,7 @@ async fn case_of((case, wall): (&Value, SystemTime)) -> Result<Case, String> {
     let mut server = None;
     let mut client = None;
     let mut twin = None;
+    let mut stranger = None;
 
     if is_client {
         let built = participant
@@ -1183,6 +1187,41 @@ async fn case_of((case, wall): (&Value, SystemTime)) -> Result<Case, String> {
             twin = Some(peer);
         }
 
+        // ! a stranger asks each name both ways and is refused each time. It stays linked through
+        // the steps: a subscription its broker kept would take the OPENs they expect refused no
+        // subscriber (spec 15.31)
+        if let Some(id) = options.get("stranger").and_then(Value::as_str) {
+            let adapter = broker.adapter_of(id).await?;
+
+            adapter
+                .start(BrokerStart::default())
+                .await
+                .map_err(|error| error.to_string())?;
+
+            for name in &names {
+                let mut grouped = BrokerSubscription::default();
+
+                grouped.group = Some(name.clone());
+
+                for (subscription, filter) in [
+                    (BrokerSubscription::default(), format!("{ROOT}/s/{name}")),
+                    (grouped, format!("$share/{name}/{ROOT}/s/{name}")),
+                ] {
+                    let granted = adapter
+                        .subscribe(&topic_of([ROOT, "s", name]), subscription)
+                        .await;
+
+                    if granted.is_ok() {
+                        adapter.stop().await;
+
+                        return Err(format!("the broker granted the stranger {filter}"));
+                    }
+                }
+            }
+
+            stranger = Some(adapter);
+        }
+
         transport.start().await.map_err(|error| error.to_string())?;
         server = Some((facade, transport));
     }
@@ -1225,6 +1264,7 @@ async fn case_of((case, wall): (&Value, SystemTime)) -> Result<Case, String> {
         connecting: None,
         peers,
         twin,
+        stranger,
         told,
         broker,
         under: under.to_owned(),
@@ -1328,6 +1368,10 @@ impl Case {
 
         for peer in self.peers.values().chain(self.twin.as_ref()) {
             peer.adapter.stop().await;
+        }
+
+        if let Some(adapter) = &self.stranger {
+            adapter.stop().await;
         }
 
         if let Some((facade, transport)) = &self.server {

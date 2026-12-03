@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
+  except the two whose header runs past its message without a `CREDENTIAL` block. The details
+  pinned here are for a call id, a destination or a procedure of 0, a flag its kind does not
+  take, a value of 2⁵³ or more, and a header length that is not its blocks'. A side writes those
+  words (spec 7.6). The generator stops on any other step-7 refusal that has no detail.
 - Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
   the beads' colour. On the page, it stands still beside the text, its face following the section
   read, and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the
@@ -22,7 +27,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
   calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
   the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
-  member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  member the compiler requires. The wiring takes the server's options as `server`, less their
+  clock on the TypeScript side; each transport's bounds and the gateway's limits and body bound
+  stay their own options. `main` prints each router's reports, each transport's errors, the server
+  transport's refusals, each client participant's reports and the gateway's, a client's line naming
+  its key. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
   key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
 - In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
   and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
@@ -32,6 +41,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
   the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
   their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+  Mosquitto runs under its dynamic security plugin, which refuses a subscription that matches a
+  name's topic, its shared form and any wildcard among it, to a user it does not let read every
+  name the filter matches, SUBACK 0x87.
 - A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
   its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
   file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
@@ -50,6 +62,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
+  subscription that matches a name's topic, its shared subscription among it, from a link it does
+  not let read every name the filter matches, as record 0038 places who may accept on subscribing a
+  name. A check made only at delivery lets such a link join the name's group and drop its share of
+  the OPENs. Init's servers serve each name ungrouped; a name served in a group relies on the
+  refusal. `tools/mqtt-broker.mjs` runs Mosquitto under its dynamic security plugin.
 - A broker's server transport refuses a name its names give twice, as it refuses a name another
   server transport of its participant serves (spec 15.16).
 - A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
@@ -209,7 +227,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/support.md` states six more open differences of a broker's server transport: the order of
   `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
   overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
-  `UNTESTED_OPEN` is 60.
+  `UNTESTED_OPEN` is 62.
+- `spec/transports.json`'s case of a frame that breaks RFC 6455 also sends a 64-bit length with
+  its top bit set, which fails its connection with 1002 ahead of the 1009 its length would draw
+  (spec 15.3). The C# player reads a frame's announced length as unsigned.
 
 ### Fixed
 

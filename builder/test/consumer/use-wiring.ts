@@ -2,11 +2,13 @@
 
 // Each use a consumer makes of the goldens' wired output (decision 0058): its options are records
 // whose every member is required, so a record of resolvers missing one, and options missing a
-// transport, do not compile (TS2741); and a broker kind's transport takes no names or procedures of
-// its own, which its keys give. Never run; `yarn type-check` compiles it, each `@ts-expect-error`
-// an error the build would report, and the target's test "a wiring refuses a record missing a
-// resolver and options missing a transport" compiles it again without them. The C# side refuses
-// the same by CS9035, in `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
+// transport, do not compile (TS2741); the server's options take no clock, its transports', and no
+// sessions, which its layers make on this side (TS2353); and a broker kind's transport takes no
+// names or procedures of its own, which its keys give. Never run; `yarn type-check` compiles it,
+// each `@ts-expect-error` an error the build would report, and the target's test "a wiring refuses
+// a record missing a resolver, options missing a transport, and a server given a clock or
+// sessions" compiles it again without them. The C# side refuses a missing member by CS9035, in
+// `Bead.Goldens.Tests`; the Rust side by E0063, in `bead-goldens`.
 
 // dependencies
 
@@ -100,6 +102,22 @@ export const wirings = (): readonly IWiring<unknown>[] => {
     createWiring({ services, transports: { server, client, brokers, gateway } }),
     // @ts-expect-error the client's transports are missing
     createWiring({ services, transports: { server, brokers, gateway } }),
+    createWiring({
+      server: {
+        // @ts-expect-error the server's clock is its transports'
+        clock: undefined,
+      },
+      services,
+      transports: { server, client, brokers, gateway },
+    }),
+    createWiring({
+      server: {
+        // @ts-expect-error the server's sessions are its layers' on this side
+        sessions: undefined,
+      },
+      services,
+      transports: { server, client, brokers, gateway },
+    }),
   ];
 };
 

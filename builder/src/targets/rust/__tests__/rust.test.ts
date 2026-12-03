@@ -449,12 +449,16 @@ test('the wiring sets its own members over what a shaping function gives', () =>
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
   const { input } = wiredOf(rustTarget.wiring);
   const { blueprint } = input;
-  // the stop's body of the wiring `sides` names, a line each, its comment out
-  const stopOf = (sides: ISides): readonly string[] => {
-    const wiring = contentOf(
+  // the wiring `sides` names
+  const wiringOf = (sides: ISides): string => {
+    return contentOf(
       rustTarget.generate({ ...input, cut: cutOf(blueprint, sides) }, DEFAULTS),
       'bead_wiring.rs'
     );
+  };
+  // the stop's body of the wiring `sides` names, a line each, its comment out
+  const stopOf = (sides: ISides): readonly string[] => {
+    const wiring = wiringOf(sides);
     const body = wiring.slice(wiring.indexOf('pub async fn stop'));
 
     return body
@@ -472,6 +476,21 @@ test("the wiring's stop gives the first error of each client's dispose, the gate
   expect(
     stopOf({ client: { transports: [{ key: 'webSocket', kind: 'websocket' }] }, wiring: true })
   ).toEqual(['self.clients.web_socket.client.dispose().await']);
+
+  // * a client alone declares no server member, and its options' constructor sets none
+  const alone = wiringOf({
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    wiring: true,
+  });
+  const record = alone.slice(
+    alone.indexOf('pub struct WiringOptions {'),
+    alone.indexOf('\n}\n', alone.indexOf('impl WiringOptions {'))
+  );
+
+  expect(record).not.toContain('pub server:');
+  expect(record).not.toContain('ServerOptions');
+  expect(record).toContain('Self { services, transports }');
+
   // * a broker kind's client: its client's dispose disposes its transport, its participant after
   expect(stopOf({ client: { transports: [{ key: 'mqtt', kind: 'mqtt' }] }, wiring: true })).toEqual(
     [

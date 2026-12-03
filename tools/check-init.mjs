@@ -13,7 +13,9 @@
 // runs, `up -d --wait` before the run and `down` after. That row's `.env` grants every other row of
 // the run its own users, `r<n>-server` and `r<n>-client`, by `BEAD_<KIND>_MORE_SERVERS` and
 // `_MORE_CLIENTS`. Each process takes its own `.env`, then its user and the server row's name. Docker
-// runs the brokers.
+// runs the brokers. Every MQTT host also grants the user `stranger` as a client, and before a run's
+// first process starts, the stranger asks the server row's name by each of its filters: its topic,
+// its shared subscription, a wildcard over each, and `#`. Its broker must refuse each (spec 15.31).
 //
 // Bead's libraries come from the working tree, the release's way:
 //
@@ -61,6 +63,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { drawPassword } from './broker-fixture.mjs';
 import { freePortOf } from './free-port.mjs';
 import {
   brokenOf,
@@ -71,6 +74,7 @@ import {
   runsOf,
   uncoveredOf,
 } from './init-rows.mjs';
+import { nameFiltersOf, subackOf, subackProblemOf } from './mqtt-broker.mjs';
 
 export const ROOT = resolve(import.meta.dirname, '..');
 
@@ -363,6 +367,12 @@ export const variablesOf = (row, ports) => {
 
 // ── A run ──────────────────────────────────────────────────────────────────────
 
+// the user every MQTT host grants as a client, which its broker lets write each name and read none
+export const STRANGER = 'stranger';
+
+// the port init's compose.yaml publishes Mosquitto on, on the loopback
+const MQTT_PORT = 1883;
+
 // the user a row's process links as on a broker another row's compose.yaml runs, a side each
 export const guestOf = (number, side) => {
   return `r${String(number)}-${side}`;
@@ -510,7 +520,8 @@ export const linksOf = (plan, number) => {
 
 // what each host's `.env` adds over every run, by the host's number: for each of its kinds and
 // sides, the variable compose.yaml reads another process's users from, with its kind, its side and
-// the rows whose users it grants, each once, in row order
+// the rows whose users it grants, each once, in row order. Each MQTT host's clients' line is marked
+// for the stranger, a line of its own where the host has no guest client
 export const moreOf = (plans) => {
   const more = new Map();
 
@@ -529,15 +540,29 @@ export const moreOf = (plans) => {
       lines.set(variable, line);
       more.set(guest.host, lines);
     }
+
+    if (plan.hosts.mqtt !== undefined) {
+      const lines = more.get(plan.hosts.mqtt) ?? new Map();
+      const line = lines.get('BEAD_MQTT_MORE_CLIENTS') ?? {
+        kind: 'mqtt',
+        side: 'client',
+        numbers: [],
+      };
+
+      line.stranger = true;
+      lines.set('BEAD_MQTT_MORE_CLIENTS', line);
+      more.set(plan.hosts.mqtt, lines);
+    }
   }
 
   return more;
 };
 
 // the lines a host's `.env` adds, each guest's user with the password its own `.env` holds for
-// that side, `envs` giving each row's `.env` by its number
-export const moreLinesOf = (lines, envs) => {
-  return [...lines].map(([variable, { kind, side, numbers }]) => {
+// that side, `envs` giving each row's `.env` by its number, and the stranger last on a line marked
+// for it
+export const moreLinesOf = (lines, { envs, stranger }) => {
+  return [...lines].map(([variable, { kind, side, numbers, stranger: isMarked }]) => {
     const pairs = numbers.map((number) => {
       const name = `BEAD_${kind.toUpperCase()}_${side.toUpperCase()}_PASSWORD`;
       const password = envs.get(number)?.[name];
@@ -548,6 +573,10 @@ export const moreLinesOf = (lines, envs) => {
 
       return `${guestOf(number, side)}:${password}`;
     });
+
+    if (isMarked === true) {
+      pairs.push(`${stranger.user}:${stranger.password}`);
+    }
 
     return `${variable}=${pairs.join(' ')}`;
   });
@@ -1289,6 +1318,21 @@ const runOne = async (context, plan) => {
   try {
     brokersUp(plan, { projectOf: context.projectOf, log, up });
 
+    // ! the stranger is refused each of the name's filters before any process links: a broker that
+    // grants one judges the read only as it delivers (spec 15.31)
+    if (plan.hosts.mqtt !== undefined) {
+      const asked = {
+        ...context.stranger,
+        filters: nameFiltersOf(NAMES[plan.rows[plan.server].contract]),
+        broker: 'the MQTT broker',
+      };
+      const problem = subackProblemOf(await subackOf(MQTT_PORT, asked), asked);
+
+      if (problem !== null) {
+        throw new Error(problem);
+      }
+    }
+
     const { listen, gateways } = await portsOf(plan);
 
     for (const number of plan.order) {
@@ -1344,9 +1388,11 @@ const runOne = async (context, plan) => {
 };
 
 // each row's client against each row's server on its contract, each run afresh: the plans first,
-// each host's `.env` given every guest's user, then each run. The failures, in words
+// each host's `.env` given every guest's user and the stranger, then each run. The failures, in
+// words
 const runAll = async (context, projects) => {
   const failures = [];
+  const stranger = { user: STRANGER, password: drawPassword() };
   const projectOf = (number) => {
     return projects.find((project) => {
       return project.number === number;
@@ -1391,13 +1437,13 @@ const runAll = async (context, projects) => {
       [
         ...(text === '' || text.endsWith('\n') ? [] : ['']),
         "# check-init: the other rows' users on this project's brokers",
-        ...moreLinesOf(lines, envs),
+        ...moreLinesOf(lines, { envs, stranger }),
         '',
       ].join('\n')
     );
   }
   for (const plan of plans) {
-    const failure = await runOne({ ...context, projectOf }, plan);
+    const failure = await runOne({ ...context, projectOf, stranger }, plan);
 
     if (failure !== undefined) {
       failures.push(failure);

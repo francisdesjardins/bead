@@ -48,7 +48,8 @@ name = "consumer"
 [[test]]
 name = "parity"
 
-# the wired output run: a stop after a failed start, and a shaping function overridden
+# the wired outputs run: a stop after a failed start, a shaping function overridden, and the
+# server's options reaching its server
 [[test]]
 name = "wiring"
 

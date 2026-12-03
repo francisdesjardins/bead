@@ -787,10 +787,12 @@
       "name": "a call id of 0",
       "clauses": [
         "3.5",
-        "5.1.7"
+        "5.1.7",
+        "5.2"
       ],
       "bytes": "A1 11 00 02  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "the kept bit 0x01 on a request, 16 bytes after its procedure",
@@ -831,20 +833,24 @@
     {
       "name": "the bit 0x40 on a request",
       "clauses": [
-        "4.2.1"
+        "4.2.1",
+        "5.2"
       ],
       "bytes": "A1 10 40 03  00 00 00 03  00 02 00 01",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 envelope carries no flag 0x40"
     },
     {
       "name": "the reserved bit 0x80 on a request",
       "clauses": [
         "4.1",
         "4.2",
-        "4.2.1"
+        "4.2.1",
+        "5.2"
       ],
       "bytes": "A1 10 80 03  00 00 00 03  00 02 00 01",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 envelope carries no flag 0x80"
     },
     {
       "name": "a request paced that opens no subscription",
@@ -859,52 +865,64 @@
     {
       "name": "a total of 2^53, no safe integer",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a total is below 2⁵³"
     },
     {
       "name": "a total not counted in the header length",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x04 is 20 bytes, not 12 of 20"
     },
     {
       "name": "a total on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x04"
     },
     {
       "name": "a total on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x04"
     },
     {
       "name": "a destination on a result",
       "clauses": [
         "4.2.2",
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 11 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x02"
     },
     {
       "name": "a destination on a failure",
       "clauses": [
         "4.2.3",
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 12 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x02"
     },
     {
       "name": "a credential on a cancel",
@@ -919,50 +937,62 @@
     {
       "name": "a destination on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 02 03  00 00 00 05  00 00 00 07",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x02"
     },
     {
       "name": "a total on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x04"
     },
     {
       "name": "an offset of 2^53",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a chunk's offset is below 2⁵³"
     },
     {
       "name": "an end of 2^64 - 1",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF",
-      "code": 1
+      "code": 1,
+      "detail": "a credit's end is below 2⁵³"
     },
     {
       "name": "a chunk on call 0",
       "clauses": [
-        "3.5"
+        "3.5",
+        "5.2"
       ],
       "bytes": "A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "a credit on call 0",
       "clauses": [
-        "3.5"
+        "3.5",
+        "5.2"
       ],
       "bytes": "A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "a credential on a chunk",
@@ -987,18 +1017,22 @@
     {
       "name": "a total on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x04"
     },
     {
       "name": "MORE on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x40"
     },
     {
       "name": "the kept bit 0x01 on a chunk",
@@ -1015,90 +1049,112 @@
     {
       "name": "PACED on a chunk",
       "clauses": [
-        "4.2.5"
+        "4.2.5",
+        "5.2"
       ],
       "bytes": "A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x14 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x10"
     },
     {
       "name": "MORE on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 40 02  00 00 00 07",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x40"
     },
     {
       "name": "SUBSCRIPTION on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x20"
     },
     {
       "name": "a credential on a notification",
@@ -1113,42 +1169,52 @@
     {
       "name": "a destination on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x02"
     },
     {
       "name": "a header length of 00 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 00  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 0 of 16"
     },
     {
       "name": "a header length of 01 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 01  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 4 of 16"
     },
     {
       "name": "a header length of 02 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 02  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 8 of 16"
     },
     {
       "name": "a header length of 04 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 04  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 16 of 16"
     },
     {
       "name": "a header running past the message",
@@ -1169,18 +1235,22 @@
     {
       "name": "a destination of 0",
       "clauses": [
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a destination id is never 0"
     },
     {
       "name": "a procedure of 0",
       "clauses": [
-        "4.7"
+        "4.7",
+        "5.2"
       ],
       "bytes": "A1 10 00 03  00 00 00 03  00 02 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a procedure id is never 0"
     },
     {
       "name": "NONE on a request",
