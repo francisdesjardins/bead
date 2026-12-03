@@ -277,6 +277,106 @@ test('writes a service that compiles and whose generate --check passes, in each 
   }
 });
 
+test('writes each client router report listener before start', async () => {
+  for (const language of LANGUAGES) {
+    const keys = ['webSocket', 'http', 'mqtt', ...(language === 'rust' ? [] : ['amqp'])];
+    const kinds = language === 'rust' ? 'websocket,http,mqtt' : 'websocket,http,mqtt,amqp';
+
+    for (const side of ['client', 'both']) {
+      const folder = folderOf(`${language}-${side}`);
+
+      await initProject('demo', {
+        folder,
+        version: beadcVersion(),
+        flags: {
+          language: [language],
+          client: [kinds],
+          ...(side === 'both' ? { server: [kinds] } : {}),
+        },
+      });
+
+      const path =
+        language === 'csharp' ? 'Program.cs' : `src/main.${language === 'rust' ? 'rs' : 'ts'}`;
+      const main = readFileSync(join(folder, path), 'utf8');
+      const start =
+        language === 'csharp'
+          ? 'await wiring.Start()'
+          : language === 'rust'
+            ? 'wiring.start().await'
+            : 'await wiring.start()';
+
+      for (const key of keys) {
+        const member = key === 'webSocket' ? 'web_socket' : key;
+        const subscription =
+          language === 'csharp'
+            ? `wiring.Clients.${key[0]?.toUpperCase()}${key.slice(1)}.Client.Router.Error += (reason) =>`
+            : language === 'rust'
+              ? `wiring.clients().${member}.client.router().on_error(Arc::new(|error: &RouterError| {`
+              : `wiring.clients.${key}.client.router.on('error', (error) => {`;
+        const message =
+          language === 'csharp'
+            ? `Console.Error.Write($"${key}: {reason.Message}\\n");`
+            : language === 'rust'
+              ? `eprintln!("${key}: {error}");`
+              : `process.stderr.write(\`${key}: \${error.message}\\n\`);`;
+
+        expect(main.split(subscription), `${language}-${side}-${key}`).toHaveLength(2);
+        expect(main, `${language}-${side}-${key}`).toContain(message);
+        expect(main.indexOf(subscription)).toBeLessThan(main.indexOf(start));
+      }
+
+      if (language === 'rust' && side === 'client') {
+        expect(main).toContain('use std::sync::Arc;');
+        expect(main).toContain('RouterError');
+        expect(main).not.toContain('ConnectionHandle');
+      }
+    }
+  }
+});
+
+test('prints each client router report before calls', async () => {
+  const folder = folderOf();
+  const keys = ['webSocket', 'http', 'mqtt', 'amqp'];
+
+  await initProject('demo', {
+    folder,
+    version: beadcVersion(),
+    flags: { language: ['typescript'], client: ['websocket,http,mqtt,amqp'] },
+  });
+
+  // * each router reports during start, before any call, without opening a transport
+  writeFileSync(
+    join(folder, 'gen', 'bead_wiring.ts'),
+    [
+      'export const createWiring = () => {',
+      '  const reports = [];',
+      '  const clients = Object.fromEntries([',
+      ...keys.map((key) => {
+        return `    ['${key}', { demo: {}, client: { router: { on: (_event, listener) => { reports.push(() => { listener(new Error('report from ${key}')); }); } } } }],`;
+      }),
+      '  ]);',
+      '  return { clients, start: async () => { for (const report of reports) { report(); } }, stop: async () => {} };',
+      '};',
+      '',
+    ].join('\n')
+  );
+  writeFileSync(join(folder, 'src', 'calls.ts'), 'export const callDemo = async () => {};\n');
+
+  const run = spawnSync(process.execPath, [join(folder, 'src', 'main.ts')], {
+    encoding: 'utf8',
+    env: { ...process.env, BEAD_MQTT_CLIENT_PASSWORD: 'test', BEAD_AMQP_CLIENT_PASSWORD: 'test' },
+  });
+
+  expect(run.stderr).toBe(
+    keys
+      .map((key) => {
+        return `${key}: report from ${key}\n`;
+      })
+      .join('')
+  );
+  expect(run.status).toBe(0);
+});
+
 test("tells, in BEADC-TODO.md, that a service of both sides calls its own server until its client's host and port point elsewhere", () => {
   needsProtoc();
 

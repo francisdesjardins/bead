@@ -660,9 +660,17 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       '  },',
       '});',
       '',
+      ...client.flatMap((transport) => {
+        return [
+          `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
+          `  process.stderr.write(\`${transport.key}: \${error.message}\\n\`);`,
+          '});',
+          '',
+        ];
+      }),
       ...(server.length > 0
         ? [
-            "// * every report: the router's, the transport's errors and refusals, and the gateway's",
+            "// * the server's router reports, its transport's errors and refusals, and the gateway's",
             "wiring.server.router.on('error', (error, connectionHandle) => {",
             "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${error.message}\\n`);",
             '});',

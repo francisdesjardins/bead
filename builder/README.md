@@ -369,9 +369,12 @@ TypeScript tarball, or the C# packages, downloaded into `bead-release/` and chec
   and `BEAD_<KIND>_CLIENT_USER` for a broker kind, `<init.name>-server` and `<init.name>-client`
   by default, one user a process and side. A broker's passwords, `BEAD_<KIND>_SERVER_PASSWORD` and
   `_CLIENT_PASSWORD`, have no default: `main` refuses to start without them, naming each. A
-  service of both sides calls its own server. `main` makes the wiring, starts it,
-  prints every report and each address, runs the calls, then serves until SIGINT or SIGTERM. A
-  client alone exits after its calls.
+  service of both sides calls its own server. `main` makes the wiring, subscribes the server's
+  router when present and every client's router, then starts it, prints each address, runs the
+  calls, and serves until SIGINT or SIGTERM. Each router report goes to stderr; a client's line
+  names its key. TypeScript and C# also print server transport errors and refusals, and each side
+  prints gateway errors where it holds a gateway. A client alone prints its router reports and
+  exits after its calls.
 
 **A broker's files.** A service that holds `mqtt` or `amqp` on either side gets `compose.yaml`,
 one broker a kind by the digest the repository's tools pin, on the loopback alone at its kind's

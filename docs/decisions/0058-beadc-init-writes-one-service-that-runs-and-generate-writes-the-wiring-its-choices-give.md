@@ -359,8 +359,10 @@ each notification and print each one until the client stops.
    variable main gives it, and that name joins the broker's names in `compose.yaml`
    (`BEAD_BROKER_NAMES`), by a line `BEADC-TODO.md` gives.
 
-2. It calls `createWiring`, then `start`. It registers a listener that prints every report, the
-   router's and the transport's, as `examples/hello`'s servers do, and prints each address.
+2. It calls `createWiring`, subscribes the server's router when present and each client's router,
+   then calls `start` and prints each address. Each router report goes to stderr; a client's
+   line names its key. TypeScript and C# also print server transport errors and refusals, and
+   every side prints gateway errors where it holds a gateway.
 3. On the client side, it runs the calls.
 4. On the server side, it serves until `SIGINT` or `SIGTERM`, then stops: TypeScript by
    `process.once`, C# by `PosixSignalRegistration`, Rust by `tokio::signal::ctrl_c()` everywhere

@@ -570,10 +570,11 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const clientOptions = project.services.filter((service) => {
     return service.calling;
   });
-  // * what main names: the router's report and its types where it serves, Arc where a callback is
+  // * what main names: the routers' reports and their types, Arc where a callback is
   // handed, and each transport's options
   const usesArc =
     server.length > 0 ||
+    client.length > 0 ||
     project.services.some((service) => {
       return (
         (service.serving && service.resolved.length > 0) ||
@@ -581,7 +582,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       );
     });
   const beadUses = [
-    ...(server.length > 0 ? ['ConnectionHandle', 'RouterError'] : []),
+    ...(server.length > 0 ? ['ConnectionHandle'] : []),
+    ...(every.length > 0 ? ['RouterError'] : []),
     ...(sockets.length > 0 ? ['TransportServerStartOptions'] : []),
     ...(holds(server, 'websocket') ? ['WebSocketTransportServerOptions'] : []),
     ...(holds(server, 'http') ? ['HttpTransportServerOptions'] : []),
@@ -886,6 +888,14 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '    };',
       '    let wiring = Wiring::new(&WiringOptions::new(services, transports)).map_err(|error| error.to_string())?;',
       '',
+      ...client.flatMap((transport) => {
+        return [
+          `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.router().on_error(Arc::new(|error: &RouterError| {`,
+          `        eprintln!("${transport.key}: {error}");`,
+          '    }));',
+          '',
+        ];
+      }),
       ...(server.length > 0
         ? [
             '    wiring.server().router().on_error(Arc::new(report));',
