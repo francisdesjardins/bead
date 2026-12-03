@@ -37,6 +37,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
   the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
   their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+  Mosquitto runs under its dynamic security plugin, which refuses a subscription that matches a
+  name's topic, its shared form and any wildcard among it, to a user it does not let read every
+  name the filter matches, SUBACK 0x87.
 - A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
   its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
   file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
