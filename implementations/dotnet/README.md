@@ -258,7 +258,13 @@ await transport.Start();
 
 A password is UTF-8 text, never empty and holding no NUL; the adapter is refused as it is built, an
 `ArgumentException`, given one that is not, a password and a provider both, or either beside a
-certificate, and its start fails on an answer that is not. Its provider is asked with a token its
+certificate, and its start fails on an answer that is not. A password or a provider is refused the
+same way over `mqtt` or `ws` to a host off the loopback, judged as a client's URL is (spec 13.4),
+unless `SecuredElsewhere` says that something the adapter cannot see secures its leg: TLS terminated
+before its broker, or a tunnel or a network that keeps what crosses it confidential. That word adds
+no TLS, and `IsSecure` stays as the URL says. A URL that holds user information, `mqtt://user@host`
+say, is refused first, before its scheme is judged, in words that name nothing of it: the id is the
+user, and the password its own. Its provider is asked with a token its
 start's own token, its stop and its `ConnectTimeout` cancel, and that is cancelled once its start
 ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start, a
 `TimeoutException`, and one a stop meets an `IOException`, whether or not it hears its token, a
@@ -291,7 +297,9 @@ AMQPNetLite (spec 15.32 to 15.38, decision 0043): `amqp://` or `amqps://`; one n
 opened anew at each start, its container-id the participant's id, authenticated by SASL PLAIN under
 its id, its `Password` as given or what its `PasswordProvider` hands at each link's start, or by
 EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`), never ANONYMOUS: the adapter is refused as it is
-built given neither, and its password is given, asked and refused as an MQTT 5 link's is; its start
+built given neither, and its password is given, asked and refused as an MQTT 5 link's is, over
+`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused first when
+it holds user information; its start
 waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
 sessions; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
 RabbitMQ's management on that connection, so that it ends with it, and deleted through it at a

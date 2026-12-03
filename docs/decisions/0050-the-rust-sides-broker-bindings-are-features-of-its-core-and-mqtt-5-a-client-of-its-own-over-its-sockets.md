@@ -189,15 +189,19 @@ adapter's password take, which the other sides write in place.
 
 `MqttBrokerAdapterOptions::new(url, id)` is `#[non_exhaustive]`, not `Copy`, with no `Default`, its
 two required settings its constructor's, every other field a public `Option`: `password`,
-`password_provider`, `tls` (a `TlsOptions`,
+`password_provider`, `secured_elsewhere`, `tls` (a `TlsOptions`,
 [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)), `maximum_packet_size`, `keep_alive`,
 `connect_timeout`, `delivery`, `groups`, `clock` and `runtime`. `AmqpBrokerAdapterOptions::new(url,
 id)` takes `maximum_message_size`, `link_credit`, `idle_timeout` and `virtual_host` in place of the
 MQTT-only three, as the C# side's options hold them. `MqttBrokerAdapter::new(&options)` gives
-`Result<Self, ProgrammerError>`, refusing as built what the other sides refuse as built: a password
-and a provider both, either beside a `tls` that names a `certificate`, and the ranges; it takes no
-`ClientConfig` of the application's. Each adapter implements `BrokerAdapter`,
-with `is_linked()` and `unsettled()` its own.
+`Result<Self, ProgrammerError>`, refusing as built what the other sides refuse as built: a URL that
+holds user information, before its scheme is judged; a password and a provider both, either beside a
+`tls` that names a `certificate`, and the ranges; and a password or a provider over `mqtt` or `ws`
+to a host off the loopback, unless `secured_elsewhere` is `Some(true)`. It takes no `ClientConfig`
+of the application's. The reading of a URL's user information is a function of
+`judgement::security`, built under every feature, so the AMQP 1.0 adapter, ahead, takes both
+refusals and `secured_elsewhere` too. Each adapter implements `BrokerAdapter`, with `is_linked()`
+and `unsettled()` its own.
 
 ### MQTT 5: a client of Bead's own, over the core's sockets
 

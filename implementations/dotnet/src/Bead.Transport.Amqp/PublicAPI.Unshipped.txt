@@ -1,1 +1,3 @@
 #nullable enable
+Bead.Transport.Amqp.AmqpBrokerAdapterOptions.SecuredElsewhere.get -> bool
+Bead.Transport.Amqp.AmqpBrokerAdapterOptions.SecuredElsewhere.init -> void

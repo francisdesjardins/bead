@@ -4178,6 +4178,141 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             }));
     }
 
+    // spec 15.33
+    [Fact]
+    public async Task Refuses_a_password_or_its_provider_over_amqp_off_the_loopback_after_its_passwords_other_refusals_and_its_hosts()
+    {
+        const string Clear = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere";
+        var asked = 0;
+        Func<CancellationToken, ValueTask<string>> provider = (_) =>
+        {
+            Interlocked.Increment(ref asked);
+
+            return ValueTask.FromResult(Password);
+        };
+
+        static string RefusalOf(AmqpBrokerAdapterOptions options)
+        {
+            var refusal = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(options);
+            });
+
+            Assert.DoesNotContain(Password, refusal.Message, StringComparison.Ordinal);
+
+            return refusal.Message.Split(" (Parameter", 2)[0];
+        }
+
+        foreach (var uri in new[] { "amqp://broker.example", "amqp://10.0.0.1" })
+        {
+            Assert.Equal(Clear, RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) }));
+            Assert.Equal(Clear, RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, PasswordProvider = provider, Uri = new Uri(uri) }));
+        }
+
+        // under TLS, or to a host on the loopback, judged as a client's URL is (spec 13.4)
+        foreach (var uri in new[] { "amqps://broker.example", "amqp://127.0.0.1" })
+        {
+            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+
+            Assert.True(adapter.IsSecure);
+        }
+
+        // ! in one order on every side: its password's other refusals, then its host's, then its leg's
+        Assert.Equal("a link takes a password or a password provider, not both", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, PasswordProvider = provider, Uri = new Uri("amqp://broker.example") }));
+        Assert.Equal("a password is a non-empty string holding no NUL", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = "", Uri = new Uri("amqp://broker.example") }));
+        Assert.Equal("foo.123 is no host a URL can name", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("amqp://foo.123") }));
+
+        // * refused as it is built, before any task exists: no provider was asked, and none can be
+        Assert.Equal(0, asked);
+    }
+
+    // spec 15.33
+    [Fact]
+    public async Task Takes_a_password_over_amqp_off_the_loopback_where_its_application_says_its_leg_is_secured_elsewhere_its_leg_still_in_the_clear()
+    {
+        var asked = 0;
+        Func<CancellationToken, ValueTask<string>> provider = (_) =>
+        {
+            Interlocked.Increment(ref asked);
+
+            return ValueTask.FromResult(Password);
+        };
+
+        foreach (var options in new[]
+        {
+            new AmqpBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = true, Uri = new Uri("amqp://broker.example") },
+            new AmqpBrokerAdapterOptions { Id = Id, PasswordProvider = provider, SecuredElsewhere = true, Uri = new Uri("amqp://broker.example") },
+        })
+        {
+            await using var adapter = new AmqpBrokerAdapter(options);
+
+            // ! its word adds no TLS: its leg stays in the clear, as its URL says
+            Assert.False(adapter.IsSecure);
+        }
+
+        // false is unsaid: its password is refused
+        Assert.Equal(
+            "a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere",
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = false, Uri = new Uri("amqp://broker.example") });
+            }).Message.Split(" (Parameter", 2)[0]);
+        Assert.Equal(0, asked);
+    }
+
+    // spec 15.33
+    [Fact]
+    public void Refuses_an_amqp_URL_that_holds_user_information_before_its_scheme_naming_nothing_of_it()
+    {
+        const string Secret = "probe-secret-7f3a";
+        var backslash = (char)92;
+
+        // * what .NET's Uri makes of each: an absolute URI, a relative one whose text is the URL whole,
+        // or a UriFormatException before any adapter exists
+        (string Url, char? Holds, UriKind? Kind)[] cases =
+        [
+            ($"amqp://user:{Secret}@broker.example", null, UriKind.Absolute),
+            ("amqp://@broker.example", null, UriKind.Absolute),
+            ($"amqp://user:{Secret}@127.0.0.1", null, UriKind.Absolute),
+            ("amqps://user@broker.example", null, UriKind.Absolute),
+            ($"amqp:user:{Secret}@broker.example", null, UriKind.Absolute),
+            ($"ws://user:{Secret}@broker.example", null, UriKind.Absolute),
+            ("//user@broker.example:5672", null, UriKind.Relative),
+            ($"amqp://user:{Secret}{backslash}@broker.example", backslash, null),
+        ];
+
+        foreach (var (url, holds, kind) in cases)
+        {
+            if (holds is { } point)
+            {
+                Assert.Contains(point, url);
+            }
+
+            if (!Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out var uri))
+            {
+                Assert.Null(kind);
+                Assert.DoesNotContain(Secret, Assert.Throws<UriFormatException>(() =>
+                {
+                    return new Uri(url);
+                }).Message, StringComparison.Ordinal);
+
+                continue;
+            }
+
+            Assert.Equal(kind, uri.IsAbsoluteUri ? UriKind.Absolute : UriKind.Relative);
+
+            var refusal = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri });
+            });
+
+            Assert.Equal("options", refusal.ParamName);
+            Assert.Equal("a broker's URL holds no user information: its id is its user, and its password its own", refusal.Message.Split(" (Parameter", 2)[0]);
+            Assert.DoesNotContain(Secret, refusal.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(url, refusal.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Prints_no_password_nor_its_provider()
     {
@@ -4192,7 +4327,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         };
 
         Assert.DoesNotContain(Password, given.ToString(), StringComparison.Ordinal);
-        Assert.StartsWith("AmqpBrokerAdapterOptions { Uri = amqp://127.0.0.1:5672/, Id = ada, Password = set, PasswordProvider = none, Tls = , ", given.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("AmqpBrokerAdapterOptions { Uri = amqp://127.0.0.1:5672/, Id = ada, Password = set, PasswordProvider = none, SecuredElsewhere = False, Tls = , ", given.ToString(), StringComparison.Ordinal);
         Assert.Contains("Password = none, PasswordProvider = set", asked.ToString(), StringComparison.Ordinal);
         Assert.EndsWith("Delivery = AtLeastOnce, VirtualHost =  }", asked.ToString(), StringComparison.Ordinal);
     }
@@ -4225,14 +4360,16 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     [Fact]
     public void Is_secure_over_amqps_and_over_amqp_to_the_loopback_alone()
     {
-        static bool IsSecure(string uri)
+        static bool IsSecure(string uri, bool securedElsewhere = false)
         {
-            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) }).IsSecure;
+            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = securedElsewhere, Uri = new Uri(uri) }).IsSecure;
         }
 
+        // ! a password off the loopback over amqp is taken only where its leg is said secured
+        // elsewhere, which adds no TLS (spec 15.33)
         Assert.Equal(
             (true, true, true, true, false, false),
-            (IsSecure("amqps://broker.example"), IsSecure("amqp://127.0.0.1:5672"), IsSecure("amqp://localhost"), IsSecure("amqp://[::1]:5672"), IsSecure("amqp://broker.example"), IsSecure("amqp://10.0.0.1")));
+            (IsSecure("amqps://broker.example"), IsSecure("amqp://127.0.0.1:5672"), IsSecure("amqp://localhost"), IsSecure("amqp://[::1]:5672"), IsSecure("amqp://broker.example", true), IsSecure("amqp://10.0.0.1", true)));
         Assert.Equal((true, true), (IsSecure("amqp://LOCALHOST:5672"), IsSecure("amqp://127.1:5672")));
 
         // ! .NET's Uri, which the options take, refuses a percent-escaped host as it parses it, so

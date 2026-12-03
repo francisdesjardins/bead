@@ -93,7 +93,9 @@ by one participant alone. Its handles' type is `MQTT`.
 
 **A link is one network connection that keeps no session** (spec 15.26): Clean Start 1, Session
 Expiry 0, the participant's id its Client Identifier, authenticated by a User Name and a Password,
-given or asked of its provider anew at each link's start
+given or asked of its provider anew at each link's start, its password crossing off the machine
+under TLS or over a leg its application says is secured elsewhere, and its URL holding no user
+information
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 or by a TLS client certificate its broker ties to the id, its `tls` of
 [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s type, never both, a User Name alone where it is
