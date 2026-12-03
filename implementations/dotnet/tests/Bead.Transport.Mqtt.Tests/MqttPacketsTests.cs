@@ -15,6 +15,18 @@ namespace Bead.Transport.Mqtt.Tests;
 /// </summary>
 public sealed class MqttPacketsTests
 {
+    /// <summary>The payload bound and broker topic names match the shared inputs.</summary>
+    [Fact]
+    public void Finds_the_largest_payload_within_a_bound_or_none()
+    {
+        var shape = new MqttPublishShape(1, true);
+
+        Assert.Equal(16_777_188, MqttPackets.LargestPayload(("bead/i/server", 16_777_216), shape));
+        Assert.Null(MqttPackets.LargestPayload(("bead/i/server", 10), shape));
+        Assert.Equal("bead/i/ada", MqttPackets.TopicOf(["bead", "i", "ada"]));
+        Assert.Equal("$share/interop/bead/s/interop", MqttPackets.GroupFilterOf(("interop", ["bead", "s", "interop"])));
+    }
+
     [Fact]
     public void Plays_mqttPublishBounds_a_PUBLISH_counted_to_its_every_byte_and_the_largest_payload_within_a_bound_found_exactly()
     {

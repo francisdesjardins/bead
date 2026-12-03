@@ -9,7 +9,13 @@
 import { expect, test } from '@playwright/test';
 import { generate } from 'mqtt-packet';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
-import { LARGEST_PACKET_SIZE, largestPayload, publishBytes } from '../mqtt-packets';
+import {
+  groupFilterOf,
+  LARGEST_PACKET_SIZE,
+  largestPayload,
+  publishBytes,
+  topicOf,
+} from '../mqtt-packets';
 
 // constants
 
@@ -44,6 +50,17 @@ const encodedOf = (
 // definition
 
 test.describe('mqtt packets', () => {
+  test('finds the largest payload within a bound or none', () => {
+    const shape = { hasLife: true, qos: 1 } as const;
+
+    expect(largestPayload('bead/i/server', 16_777_216, shape)).toBe(16_777_188);
+    expect(largestPayload('bead/i/server', 10, shape)).toBeUndefined();
+    expect(topicOf(['bead', 'i', 'ada'])).toBe('bead/i/ada');
+    expect(groupFilterOf('interop', ['bead', 's', 'interop'])).toBe(
+      '$share/interop/bead/s/interop'
+    );
+  });
+
   test('plays mqttPublishBounds: a PUBLISH counted to its every byte, and the largest payload within a bound found exactly', () => {
     expect(VECTORS.mqttPublishBounds.length).toBeGreaterThan(0);
 
