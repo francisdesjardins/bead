@@ -20,7 +20,15 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
@@ -322,11 +330,14 @@ const upgradeOf = (port) => {
 
 // ! an open port alone proves nothing: Docker's proxy takes a connection before Mosquitto listens,
 // so the broker is up once it answers an authenticated CONNECT with CONNACK 0x00
-const awaitReady = async ({ mqttPort, webSocketPort, password }) => {
+const awaitReady = async ({ mqttPort, webSocketPort, password, isDone = () => false }) => {
   const deadline = Date.now() + READY_WITHIN;
   let reason = null;
 
   while (Date.now() < deadline) {
+    if (isDone()) {
+      throw new Error('the native broker ends before its listeners answer');
+    }
     reason = await connackOf(mqttPort, password);
 
     if (reason === 0 && (await upgradeOf(webSocketPort))) {
@@ -401,19 +412,8 @@ const executableIn = (native, name) => {
 };
 
 const startNatively = async (broker, { folder, password, native }) => {
-  const taken = new Set();
-  const configuration = {
-    mqttPort: await freePortOf(taken),
-    webSocketPort: await freePortOf(taken),
-    bind: '127.0.0.1',
-  };
-  const forward = folder.replaceAll('\\', '/');
   const passwords = join(folder, 'passwords');
 
-  writeFileSync(
-    join(folder, 'mosquitto.conf'),
-    configurationOf(broker, { folder: forward, ...configuration })
-  );
   writeFileSync(join(folder, 'acl'), aclOf(broker));
 
   usersOf(broker).forEach((user, index) => {
@@ -426,19 +426,103 @@ const startNatively = async (broker, { folder, password, native }) => {
     );
   });
 
-  const child = spawn(executableIn(native, 'mosquitto'), ['-c', join(folder, 'mosquitto.conf')], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
-  writeFileSync(join(folder, 'broker.pid'), String(child.pid));
+  return listenNatively(broker, { folder, password, native });
+};
 
-  return {
-    broker: String(child.pid),
-    mqttPort: configuration.mqttPort,
-    webSocketPort: configuration.webSocketPort,
-  };
+// a native broker's listeners up: a port taken after its probe gets two fresh draws at most;
+// each failed process ends before another starts, its diagnostic kept in the run's folder
+export const listenNatively = async (
+  broker,
+  { folder, password, native, portOf = freePortOf, spawn: spawnChild = spawn }
+) => {
+  const taken = new Set();
+
+  for (let attempt = 1; ; attempt += 1) {
+    const configuration = {
+      mqttPort: await portOf(taken),
+      webSocketPort: await portOf(taken),
+      bind: '127.0.0.1',
+    };
+
+    writeFileSync(
+      join(folder, 'mosquitto.conf'),
+      configurationOf(broker, { folder: folder.replaceAll('\\', '/'), ...configuration })
+    );
+
+    const log = join(folder, 'broker.log');
+    const offset = existsSync(log) ? readFileSync(log, 'utf8').length : 0;
+    const descriptor = openSync(log, 'a');
+    let child;
+
+    try {
+      child = spawnChild(
+        executableIn(native, 'mosquitto'),
+        ['-c', join(folder, 'mosquitto.conf')],
+        {
+          detached: true,
+          stdio: ['ignore', descriptor, descriptor],
+          windowsHide: true,
+        }
+      );
+    } finally {
+      closeSync(descriptor);
+    }
+
+    let done = false;
+    let spawnError;
+    const closed = new Promise((settle) => {
+      child.once('error', (error) => {
+        spawnError = error;
+        done = true;
+        settle();
+      });
+      child.once('close', () => {
+        done = true;
+        settle();
+      });
+    });
+
+    child.unref();
+    try {
+      await awaitReady({ ...configuration, password, isDone: () => done });
+    } catch (error) {
+      if (!done) {
+        child.kill();
+        let timer;
+
+        await Promise.race([
+          closed,
+          new Promise((settle) => {
+            timer = setTimeout(settle, 5_000);
+          }),
+        ]).finally(() => {
+          clearTimeout(timer);
+        });
+      }
+
+      const text = readFileSync(log, 'utf8').slice(offset);
+
+      if (
+        done &&
+        spawnError === undefined &&
+        attempt < 3 &&
+        /\bEADDRINUSE\b|\bAddress already in use\b|Only one usage of each socket address/iu.test(
+          text
+        )
+      ) {
+        continue;
+      }
+      throw new Error(`${spawnError?.message ?? error.message}\n${text}`);
+    }
+
+    writeFileSync(join(folder, 'broker.pid'), String(child.pid));
+
+    return {
+      broker: String(child.pid),
+      mqttPort: configuration.mqttPort,
+      webSocketPort: configuration.webSocketPort,
+    };
+  }
 };
 
 // ── Start and stop ────────────────────────────────────────────────────────────
@@ -455,7 +539,9 @@ export const start = async ({ native } = {}) => {
       native === undefined
         ? startInDocker(broker, { folder, password })
         : await startNatively(broker, { folder, password, native });
-    await awaitReady({ ...started, password });
+    if (native === undefined) {
+      await awaitReady({ ...started, password });
+    }
   } catch (error) {
     if (started !== undefined) {
       process.stderr.write(logsOf(started.broker));

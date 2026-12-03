@@ -16,6 +16,23 @@ const listening = (port) => {
   });
 };
 
+// another test process can bind after the draw, so only that collision draws again
+const freeListener = async () => {
+  const taken = new Set();
+
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePortOf(taken);
+
+    try {
+      return await listening(port);
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE' || attempt === 3) {
+        throw error;
+      }
+    }
+  }
+};
+
 describe('freePortOf', () => {
   test('draws below every ephemeral range', async () => {
     const taken = new Set();
@@ -41,18 +58,21 @@ describe('freePortOf', () => {
     assert.deepEqual([...taken].sort(), [...ports].sort());
   });
 
-  test('gives a port a process can listen on at once', async () => {
-    const port = await freePortOf(new Set());
-    const server = await listening(port);
+  test('gives a port a process can bind, with a fresh draw on a competing bind', async () => {
+    const server = await freeListener();
+    const { port } = server.address();
 
-    server.close();
+    assert.ok(port >= LOWEST && port <= HIGHEST);
+    await new Promise((settle) => {
+      server.close(settle);
+    });
   });
 });
 
 describe('isFree', () => {
   test('tells a port in use from a free one', async () => {
-    const port = await freePortOf(new Set());
-    const server = await listening(port);
+    const server = await listening(0);
+    const { port } = server.address();
 
     try {
       assert.equal(await isFree(port), false);
