@@ -704,6 +704,11 @@ const DOTNET_ENV = {
   UseSharedCompilation: 'false',
 };
 
+// every C# row of one run takes the packages packed by that run, under its work folder
+export const csharpEnvOf = (work) => {
+  return { ...DOTNET_ENV, NUGET_PACKAGES: mkdtempSync(join(work, 'nuget-packages-')) };
+};
+
 // the TypeScript tarball, as a release packs it, under `release`
 const packTypeScript = (root, release, version, logs) => {
   const folder = join(root, 'implementations/typescript');
@@ -1079,15 +1084,18 @@ const launch = (project, variables) => {
 
 // a serving process stopped: on Linux by SIGTERM, exit 0 within STOP_MS; on Windows its process
 // ended. What went wrong, or undefined
-const stopped = async (process_) => {
+export const stopped = async (process_, { windows = WINDOWS } = {}) => {
   if (process_.isDone()) {
     return 'it had ended before its stop';
   }
-  if (WINDOWS) {
+  if (windows) {
     process_.child.kill();
-    await process_.endedWithin(STOP_MS);
 
-    return undefined;
+    const end = await process_.endedWithin(STOP_MS);
+
+    return end === undefined
+      ? `it did not exit within ${String(STOP_MS / 1000)} s of its kill`
+      : undefined;
   }
   process_.child.kill('SIGTERM');
 
@@ -1477,6 +1485,9 @@ const main = async () => {
     return mirrorRust(ROOT, work, version);
   });
   const toolchain = process.env.RUSTUP_TOOLCHAIN ?? toolchainOf(ROOT);
+  const csharpEnv = once(() => {
+    return csharpEnvOf(work);
+  });
   const context = {
     root: ROOT,
     work,
@@ -1492,7 +1503,7 @@ const main = async () => {
     mirror,
     envOf: (row) => {
       if (row.language === 'csharp') {
-        return { ...DOTNET_ENV, NUGET_PACKAGES: join(work, 'nuget-packages') };
+        return csharpEnv();
       }
       if (row.language === 'rust') {
         const { url } = mirror();
