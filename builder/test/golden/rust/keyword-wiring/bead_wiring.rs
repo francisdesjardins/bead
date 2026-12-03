@@ -6,8 +6,15 @@
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct WiringOptions {
-    /// The server's options: its credentials, limits and registry among them.
-    pub server_options: ::core::option::Option<::bead::ServerOptions>,
+    /// The server's options: its credentials, its limits, its registry and its timeouts among them.
+    /// Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the
+    /// exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that
+    /// part's own options, which main sets beside them.
+    ///
+    /// A clock given must be its transports'. A runtime given must be the one its transports run on.
+    /// Where a gateway is wired, that is the runtime `Wiring::new` runs on, since its in-memory
+    /// transport takes that one.
+    pub server: ::core::option::Option<::bead::ServerOptions>,
     /// Each service, by its name.
     pub services: WiringServices,
     /// Each transport, by the key `beadc.yaml` gives it; each broker kind's links, and the gateway.
@@ -18,7 +25,7 @@ impl WiringOptions {
     /// The options of a wiring of `services` over `transports`.
     #[must_use]
     pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {
-        Self { server_options: None, services, transports }
+        Self { server: None, services, transports }
     }
 }
 
@@ -323,7 +330,7 @@ impl Wiring {
         let web_socket_transport = ::bead::WebSocketTransportServer::new(&web_socket_options)?;
         let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone())];
         let server_defaults = ::bead::ServerOptions::default();
-        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server_options.as_ref().unwrap_or(&server_defaults))?;
+        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;
         let class_service = super::services::ClassServer::new(&options.services.class.server)?;
         let class_service_resolvers = (options.services.class.resolvers)(&class_service);
 

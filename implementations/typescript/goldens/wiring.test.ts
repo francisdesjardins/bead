@@ -1,0 +1,173 @@
+// ── The builder's wiring golden, run over the runtime ────────────────────────
+//
+// The keyword-wiring golden that beadc writes (decision 0058), started by its own `start` over this
+// side's runtime: its `@francisdesjardins/bead/*` imports resolve by the golden's own tsconfig's
+// paths. The C# side runs its twins in `Bead.Goldens.Tests`, the Rust side in `bead-goldens`.
+
+// dependencies
+
+import { createServer as createNetServer } from 'node:net';
+import { expect, test } from '@playwright/test';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { AsyncResolvers } from '../../../builder/test/golden/typescript/keyword-wiring/async_bead.ts';
+import {
+  createWiring,
+  type IWiringOptions,
+} from '../../../builder/test/golden/typescript/keyword-wiring/bead_wiring.ts';
+import { CredentialScheme } from '../src/router/shared/constants';
+import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
+import type { RouterLimitsOptions } from '../src/router/shared/types';
+
+// types
+
+/** What a wiring of the test is made with, beside its port. */
+interface IWired {
+  /** The server's options, none by default. */
+  readonly server?: IWiringOptions<unknown>['server'];
+  /** The limits of the client and its server, the defaults by default. */
+  readonly limits?: RouterLimitsOptions;
+  /** The server's WebSocket transport's largest message, its default by default. */
+  readonly maxPayload?: number;
+  /** What the client's upgrade carries, nothing by default. */
+  readonly credential?: string;
+}
+
+// constants
+
+const HOST = '127.0.0.1';
+const CARRIED = 'Probe sub=ada';
+const MIB = 1_048_576;
+
+// helpers
+
+// a port free now, drawn from the system and let go
+const portOf = async (): Promise<number> => {
+  const listener = createNetServer();
+
+  await new Promise<void>((resolve) => {
+    listener.listen(0, HOST, resolve);
+  });
+
+  const { port } = listener.address() as { port: number };
+
+  await new Promise((resolve) => {
+    listener.close(resolve);
+  });
+
+  return port;
+};
+
+// every service answering `report` with the length of its request's JSON
+const report: AsyncResolvers['report'] = async (request, response) => {
+  await response({ length: JSON.stringify(request.payload).length });
+};
+const service = {
+  server: {},
+  resolvers: () => {
+    return { report };
+  },
+};
+
+// the golden's options: a WebSocket server and its client, on one port
+const optionsOf = async (wired: IWired): Promise<IWiringOptions<unknown>> => {
+  const port = await portOf();
+
+  return {
+    ...(wired.server === undefined ? {} : { server: wired.server }),
+    services: {
+      class_: service,
+      client_: service,
+      options: service,
+      async_: service,
+      object_: service,
+      server: service,
+    },
+    transports: {
+      server: {
+        webSocket: {
+          transport: {
+            WebSocketServer,
+            ...(wired.maxPayload === undefined ? {} : { maxPayload: wired.maxPayload }),
+          },
+          start: { address: HOST, port },
+        },
+      },
+      client: {
+        webSocket: {
+          client: {
+            transport: { WebSocket },
+            ...(wired.limits === undefined ? {} : { limits: wired.limits }),
+          },
+          connect: {
+            host: HOST,
+            port,
+            ...(wired.credential === undefined ? {} : { credential: wired.credential }),
+          },
+        },
+      },
+    },
+  };
+};
+
+// the wiring started by its own start, one report made over its client, then stopped; the call
+// presents ELSEWHERE where the client's upgrade carries a credential
+const reportOf = async (payload: unknown, options: IWiringOptions<unknown>): Promise<unknown> => {
+  const wiring = createWiring(options);
+  const carried = options.transports.client.webSocket.connect.credential;
+
+  try {
+    await wiring.start();
+
+    return await wiring.clients.webSocket.async_.report(payload)(
+      carried === undefined
+        ? undefined
+        : { credential: { carried, scheme: CredentialScheme.ELSEWHERE } }
+    );
+  } finally {
+    await wiring.stop();
+  }
+};
+
+// definition
+
+test('a wired server given a verifier answers an ELSEWHERE call and counts it in its registry', async () => {
+  // * without the server's options, no verifier: CREDENTIAL_UNSUPPORTED
+  await expect(reportOf({ at: 1 }, await optionsOf({ credential: CARRIED }))).rejects.toMatchObject(
+    { code: 36 }
+  );
+
+  const registry = createMetricsRegistry();
+  const server = {
+    credentials: {
+      verify: (carried: string) => {
+        return carried === CARRIED ? { id: 'ada' } : undefined;
+      },
+    },
+    metricsRegistry: registry,
+  };
+
+  // * with them, its verifier accepts what the upgrade carried, and its registry counts the call
+  await expect(
+    reportOf({ at: 1 }, await optionsOf({ server, credential: CARRIED }))
+  ).resolves.toEqual({ length: 8 });
+  expect(registry.exposition().text).toContain(
+    'bead_server_call_started_total{service="4",procedure="report",type="request"} 1'
+  );
+});
+
+test('a wired server and its WebSocket transport both raised carry an envelope past the default bound', async () => {
+  const limits = {
+    maximumEnvelopeBytes: 32 * MIB,
+    chunkBytes: 32 * MIB,
+    windowBytes: 64 * MIB,
+    maximumPayloadBytes: 24 * MIB,
+  };
+
+  // * a request of 20,000,000 bytes, its JSON string's quotes among them
+  await expect(
+    reportOf(
+      'x'.repeat(19_999_998),
+      await optionsOf({ server: { limits }, limits, maxPayload: 32 * MIB })
+    )
+  ).resolves.toEqual({ length: 20_000_000 });
+});

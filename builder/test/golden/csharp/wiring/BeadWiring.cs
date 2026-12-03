@@ -11,8 +11,8 @@ namespace Bead.Stations.V1;
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
-    /// <summary>The server's options: its credentials, limits and registry among them.</summary>
-    public global::Bead.ServerOptions? ServerOptions { get; init; }
+    /// <summary>The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that part's own options, which main sets beside them. HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec 12.2). A clock given must be its transports'.</summary>
+    public global::Bead.ServerOptions? Server { get; init; }
 
     /// <summary>Each service, by its name.</summary>
     public required BeadWiringServices<TData> Services { get; init; }
@@ -434,7 +434,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         _amqpBrokerTransport = amqpServerParticipant.Server(amqpShaped with { Names = amqpOptions.Names, Procedures = null, ProceduresByName = amqpOptions.ProceduresByName });
         _memory = new global::Bead.MemoryTransportServer();
-        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.ServerOptions);
+        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.Server);
 
         var @stationService = new global::Bead.Stations.V1.StationServer<TData>(options.Services.Station.Server);
         var @stationServiceResolvers = options.Services.Station.Resolvers(@stationService);

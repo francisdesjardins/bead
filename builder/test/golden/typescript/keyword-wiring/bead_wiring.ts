@@ -31,9 +31,12 @@ import { GENERATED_CODE_SUPPORTS_VERSION_9 } from "@francisdesjardins/bead/servi
  */
 export interface IWiringOptions<Data> {
   /**
-   * The server's options: its credentials, limits and registry among them.
+   * The server's options: its credentials, its limits, its registry and its timeouts among them.
+   * Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the
+   * exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that
+   * part's own options, which main sets beside them.
    */
-  readonly serverOptions?: IServerOptions;
+  readonly server?: Omit<IServerOptions, 'clock'>;
   /**
    * Each service, by its name.
    */
@@ -250,7 +253,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   });
   const server = createServer<IJoinedTransportServer, Data>({
     transport: joinTransports([webSocketTransport]),
-  }, options.serverOptions);
+  }, options.server);
 
   const class_Service = new ClassServer<Data>(services.class_.server);
   const class_Resolvers = services.class_.resolvers(class_Service);

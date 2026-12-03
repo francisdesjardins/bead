@@ -5,18 +5,20 @@
 // listens, WebSocket or HTTP, by its kind's constructor, the caller's options given with the
 // procedures `SERVED_PROCEDURES` gives its key; each broker kind's links, one participant a side,
 // and one server transport a kind, each of its keys one of its names; joins them, with the
-// in-memory transport a gateway takes (spec 15.14); makes the server and each service's server,
-// registers each resolver of the service's record, one line a procedure, and offers it; makes the
-// gateway over the in-memory transport; then makes one client a client key, each service's client
-// over it, its command resolvers registered from its record. `start` starts each part in that
-// order; `stop` disposes each part, whatever an earlier one did, then gives the first error of
-// each client's dispose, the gateway's stop and the server's, in that order. A shaping function a
-// broker kind's transport or the gateway takes is applied first, the wiring's own fields assigned
-// again over what it gives. Every decision is an option. Its services and transports are records
-// whose every field is public and required, built by a struct literal, so a transport or a resolver
-// added to the contract stops `main` compiling until it is given (E0063); `WiringOptions` alone is
-// `#[non_exhaustive]`, made by `new`. AMQP 1.0 is no Rust binding's (docs/support.md, Rust's AMQP
-// 1.0 binding): generate refuses an `amqp` key first (WIRING_UNGENERATED).
+// in-memory transport a gateway takes (spec 15.14); makes the server, with the options `server`
+// gives or the defaults, and each service's server, registers each resolver of the service's
+// record, one line a procedure, and offers it; makes the gateway over the in-memory transport;
+// then makes one client a client key, each service's client over it, its command resolvers
+// registered from its record. `start` starts each part in that order; `stop` disposes each part,
+// whatever an earlier one did, then gives the first error of each client's dispose, the gateway's
+// stop and the server's, in that order. A shaping function a broker kind's transport or the
+// gateway takes is applied first, the wiring's own fields assigned again over what it gives. Every
+// decision is an option. Its services and transports are records whose every field is public and
+// required, built by a struct literal, so a transport or a resolver added to the contract stops
+// `main` compiling until it is given (E0063). `WiringOptions` alone is `#[non_exhaustive]` and made
+// by `new`. Its `server` is optional, and `main` sets it by assignment over what `new` gives.
+// AMQP 1.0 is no Rust binding's (docs/support.md, Rust's AMQP 1.0 binding): generate refuses an
+// `amqp` key first (WIRING_UNGENERATED).
 
 // dependencies
 
@@ -205,6 +207,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   const serving = wiring.server !== undefined;
   const calling = wiring.client !== undefined;
   const listening = plan.sockets.length > 0 || plan.gateway;
+  const servesHttp = plan.sockets.some((transport) => {
+    return transport.kind === 'http';
+  });
   const shaping = plan.brokerServers.length > 0 || plan.gateway;
   const names = wired
     .map(({ name }) => {
@@ -232,8 +237,24 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     'pub struct WiringOptions {',
     ...(serving
       ? [
-          `${INDENT}/// The server's options: its credentials, limits and registry among them.`,
-          `${INDENT}pub server_options: ::core::option::Option<::bead::ServerOptions>,`,
+          `${INDENT}/// The server's options: its credentials, its limits, its registry and its timeouts among them.`,
+          `${INDENT}/// Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the`,
+          `${INDENT}/// exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that`,
+          `${INDENT}/// part's own options, which main sets beside them.`,
+          ...(servesHttp
+            ? [
+                `${INDENT}///`,
+                `${INDENT}/// HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up`,
+                `${INDENT}/// to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the`,
+                `${INDENT}/// envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every`,
+                `${INDENT}/// client of the wiring's other transports alike (spec 12.2).`,
+              ]
+            : []),
+          `${INDENT}///`,
+          `${INDENT}/// A clock given must be its transports'. A runtime given must be the one its transports run on.`,
+          `${INDENT}/// Where a gateway is wired, that is the runtime \`Wiring::new\` runs on, since its in-memory`,
+          `${INDENT}/// transport takes that one.`,
+          `${INDENT}pub server: ::core::option::Option<::bead::ServerOptions>,`,
         ]
       : []),
     `${INDENT}/// Each service, by its name.`,
@@ -247,7 +268,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     `${INDENT}#[must_use]`,
     `${INDENT}pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {`,
     ...(serving
-      ? [`${INDENT}${INDENT}Self { server_options: None, services, transports }`]
+      ? [`${INDENT}${INDENT}Self { server: None, services, transports }`]
       : [`${INDENT}${INDENT}Self { services, transports }`]),
     `${INDENT}}`,
     '}',
@@ -931,7 +952,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         })
         .join(', ')}];`,
       'let server_defaults = ::bead::ServerOptions::default();',
-      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), options.server_options.as_ref().unwrap_or(&server_defaults))?;`
+      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;`
     );
 
     for (const { field, local, path, served, resolved } of wired) {

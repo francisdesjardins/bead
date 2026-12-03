@@ -27,7 +27,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
   calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
   the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
-  member the compiler requires. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  member the compiler requires. The wiring takes the server's options as `server`, less their
+  clock on the TypeScript side; each transport's bounds and the gateway's limits and body bound
+  stay their own options. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
   key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
 - In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
   and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
@@ -223,11 +225,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/support.md` states six more open differences of a broker's server transport: the order of
   `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
   overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
-  `UNTESTED_OPEN` is 60.
+  `UNTESTED_OPEN` is 62.
 
 ### Fixed
 
-- Generated wiring passes the caller's native server options to its server on every target.
 - Generated mains print each client router's reports, labelled by its client key.
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.

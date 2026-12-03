@@ -1,0 +1,7 @@
+{
+  // The builder's wiring golden run over the runtime: its configuration, whose paths map the
+  // runtime's modules to this side's source. `yarn type-check` runs it after the side's own.
+  "extends": "../../../builder/test/golden/typescript/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["wiring.test.ts"]
+}

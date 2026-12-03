@@ -6,8 +6,20 @@
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct WiringOptions {
-    /// The server's options: its credentials, limits and registry among them.
-    pub server_options: ::core::option::Option<::bead::ServerOptions>,
+    /// The server's options: its credentials, its limits, its registry and its timeouts among them.
+    /// Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the
+    /// exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that
+    /// part's own options, which main sets beside them.
+    ///
+    /// HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up
+    /// to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the
+    /// envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every
+    /// client of the wiring's other transports alike (spec 12.2).
+    ///
+    /// A clock given must be its transports'. A runtime given must be the one its transports run on.
+    /// Where a gateway is wired, that is the runtime `Wiring::new` runs on, since its in-memory
+    /// transport takes that one.
+    pub server: ::core::option::Option<::bead::ServerOptions>,
     /// Each service, by its name.
     pub services: WiringServices,
     /// Each transport, by the key `beadc.yaml` gives it; each broker kind's links, and the gateway.
@@ -18,7 +30,7 @@ impl WiringOptions {
     /// The options of a wiring of `services` over `transports`.
     #[must_use]
     pub const fn new(services: WiringServices, transports: WiringTransports) -> Self {
-        Self { server_options: None, services, transports }
+        Self { server: None, services, transports }
     }
 }
 
@@ -396,7 +408,7 @@ impl Wiring {
         let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
         let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
         let server_defaults = ::bead::ServerOptions::default();
-        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server_options.as_ref().unwrap_or(&server_defaults))?;
+        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;
         let station_service = super::services::StationServer::new(&options.services.station.server)?;
         let station_service_resolvers = (options.services.station.resolvers)(&station_service);
 

@@ -150,7 +150,7 @@ const wiringOf = async (ports: IPorts, given?: object): Promise<IRunning> => {
   };
 
   return wired.createWiring({
-    serverOptions: given,
+    server: given,
     services: {
       station: {
         server: {},
