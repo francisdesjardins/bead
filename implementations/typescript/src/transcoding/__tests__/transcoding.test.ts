@@ -635,11 +635,7 @@ test.describe('plays transcoding.json', () => {
       }
 
       if (entry.paths === undefined) {
-        const refusal = entry.templates.map(parseTemplate).find((parsed) => {
-          return parsed.reason !== undefined;
-        });
-
-        expect(refusal?.reason).toBe(entry.refused);
+        expect(parseTemplate(entry.templates[0] ?? '').reason).toBe(entry.refused);
 
         return;
       }

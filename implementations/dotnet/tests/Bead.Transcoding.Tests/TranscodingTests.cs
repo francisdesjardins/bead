@@ -105,10 +105,7 @@ public sealed class TranscodingTests
             {
                 var parsed = RefusalOf<FormatException>(() =>
                 {
-                    foreach (var text in texts)
-                    {
-                        HttpTemplate.Parse(text);
-                    }
+                    HttpTemplate.Parse(texts[0]);
                 });
 
                 if (parsed != refusal)

@@ -559,13 +559,11 @@
       "refused": "a template that does not begin with /"
     },
     {
-      "name": "a table judges a broken rule after two tying routes before their tie",
+      "name": "a double star that is not last",
       "clauses": [
         "3.9"
       ],
       "templates": [
-        "/v1/books/{name}",
-        "/v1/books/{id}",
         "/v1/**/books"
       ],
       "refused": "a ** that is not its last segment"

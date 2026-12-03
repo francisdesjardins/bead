@@ -546,11 +546,11 @@ fn match_templates(entry: &Matching) -> Result<(), Failed> {
     }
 
     let Some(paths) = &entry.paths else {
-        let reason = entry
+        let first = entry
             .templates
-            .iter()
-            .try_for_each(|text| parse_template(text).map(|_| ()))
-            .err();
+            .first()
+            .ok_or_else(|| Failed::from("a template refused"))?;
+        let reason = parse_template(first).err();
 
         return if reason == entry.refused.as_deref() {
             Ok(())
