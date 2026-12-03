@@ -3716,6 +3716,170 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    // spec 15.26
+    [Fact]
+    public async Task Refuses_a_password_or_its_provider_over_mqtt_or_ws_off_the_loopback_after_its_passwords_other_refusals_and_its_hosts()
+    {
+        const string Clear = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
+        var asked = 0;
+        Func<CancellationToken, ValueTask<string>> provider = (_) =>
+        {
+            Interlocked.Increment(ref asked);
+
+            return ValueTask.FromResult(Password);
+        };
+
+        static string RefusalOf(MqttBrokerAdapterOptions options)
+        {
+            var refusal = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(options);
+            });
+
+            Assert.DoesNotContain(Password, refusal.Message, StringComparison.Ordinal);
+
+            return refusal.Message.Split(" (Parameter", 2)[0];
+        }
+
+        foreach (var uri in new[] { "mqtt://broker.example:1883", "mqtt://10.0.0.1:1883", "ws://broker.example/mqtt", "ws://10.0.0.1/mqtt" })
+        {
+            Assert.Equal(Clear, RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) }));
+            Assert.Equal(Clear, RefusalOf(new MqttBrokerAdapterOptions { Id = Id, PasswordProvider = provider, Uri = new Uri(uri) }));
+        }
+
+        // under TLS, or to a host on the loopback, judged as a client's URL is (spec 13.4)
+        foreach (var uri in new[] { "mqtts://broker.example", "wss://broker.example/mqtt", "mqtt://127.0.0.1", "mqtt://localhost", "mqtt://[::1]" })
+        {
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri(uri) });
+
+            Assert.True(adapter.IsSecure);
+        }
+
+        // ! in one order on every side: its password's other refusals, then its host's, then its leg's
+        Assert.Equal("a link takes a password or a password provider, not both", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, PasswordProvider = provider, Uri = new Uri("mqtt://broker.example") }));
+        Assert.Equal("a password is a non-empty string holding no NUL", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = "", Uri = new Uri("mqtt://broker.example") }));
+        Assert.Equal("foo.123 is no host a URL can name", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("mqtt://foo.123:1883") }));
+
+        // * refused as it is built, before any task exists: no provider was asked, and none can be
+        Assert.Equal(0, asked);
+    }
+
+    // spec 15.26
+    [Fact]
+    public async Task Takes_a_password_over_mqtt_or_ws_off_the_loopback_where_its_application_says_its_leg_is_secured_elsewhere_its_leg_still_in_the_clear()
+    {
+        var asked = 0;
+        Func<CancellationToken, ValueTask<string>> provider = (_) =>
+        {
+            Interlocked.Increment(ref asked);
+
+            return ValueTask.FromResult(Password);
+        };
+
+        foreach (var uri in new[] { "mqtt://broker.example", "ws://10.0.0.1/mqtt" })
+        {
+            foreach (var options in new[]
+            {
+                new MqttBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = true, Uri = new Uri(uri) },
+                new MqttBrokerAdapterOptions { Id = Id, PasswordProvider = provider, SecuredElsewhere = true, Uri = new Uri(uri) },
+            })
+            {
+                await using var adapter = new MqttBrokerAdapter(options);
+
+                // ! its word adds no TLS: its leg stays in the clear, as its URL says
+                Assert.False(adapter.IsSecure);
+            }
+        }
+
+        // false is unsaid: its password is refused
+        Assert.Equal(
+            "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere",
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = false, Uri = new Uri("mqtt://broker.example") });
+            }).Message.Split(" (Parameter", 2)[0]);
+
+        // and it never refuses a password under TLS
+        await using var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, SecuredElsewhere = false, Uri = new Uri("mqtts://broker.example") });
+
+        Assert.True(secured.IsSecure);
+        Assert.Equal(0, asked);
+    }
+
+    // spec 15.26
+    [Fact]
+    public async Task Refuses_a_URL_that_holds_user_information_before_its_scheme_naming_nothing_of_it()
+    {
+        const string Secret = "probe-secret-7f3a";
+        var backslash = (char)92;
+        var tab = (char)9;
+        var space = (char)0x20;
+        var noBreak = (char)0xA0;
+        var byteOrderMark = (char)0xFEFF;
+
+        // * what .NET's Uri makes of each: an absolute URI, a relative one whose text is the URL whole,
+        // or a UriFormatException before any adapter exists
+        (string Url, char? Holds, UriKind? Kind)[] cases =
+        [
+            ($"mqtt://user:{Secret}@broker.example:1883", null, UriKind.Absolute),
+            ("mqtt://user@broker.example", null, UriKind.Absolute),
+            ("mqtt://@broker.example:1883", null, UriKind.Absolute),
+            ($"mqtt://:{Secret}@broker.example", null, UriKind.Absolute),
+            ($"mqtt://user:{Secret}@127.0.0.1:1883", null, UriKind.Absolute),
+            ($"mqtt://user:{Secret}@[::1]junk:1884", null, UriKind.Absolute),
+            ($"ws://user:{Secret}@broker.example/mqtt", null, UriKind.Absolute),
+            ($"ws:{backslash}{backslash}user:{Secret}@broker.example/mqtt", backslash, UriKind.Absolute),
+            ($"MQTT://user:{Secret}@broker.example", null, UriKind.Absolute),
+            ($"http://user:{Secret}@broker.example", null, UriKind.Absolute),
+            ($"mqtt:user:{Secret}@broker.example", null, UriKind.Absolute),
+            ($"mqtt:/{tab}/user:{Secret}@broker.example", tab, UriKind.Absolute),
+            ($"ws:user:{Secret}@broker.example/mqtt", null, UriKind.Relative),
+            ("//user@broker.example:1883", null, UriKind.Relative),
+            ($"{space}//user@broker.example:1883", space, UriKind.Relative),
+            ($"{noBreak}//user@broker.example:1883", noBreak, UriKind.Relative),
+            ($"{byteOrderMark}//user@broker.example:1883", byteOrderMark, UriKind.Relative),
+            ($"a/b://user:{Secret}@broker.example", null, UriKind.Relative),
+            ($"mqtt://user:{Secret}@broker example:1883", space, null),
+            ($"mqtt://user:{Secret}{backslash}@broker.example", backslash, null),
+        ];
+
+        foreach (var (url, holds, kind) in cases)
+        {
+            if (holds is { } point)
+            {
+                Assert.Contains(point, url);
+            }
+
+            if (!Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out var uri))
+            {
+                Assert.Null(kind);
+                Assert.DoesNotContain(Secret, Assert.Throws<UriFormatException>(() =>
+                {
+                    return new Uri(url);
+                }).Message, StringComparison.Ordinal);
+
+                continue;
+            }
+
+            Assert.Equal(kind, uri.IsAbsoluteUri ? UriKind.Absolute : UriKind.Relative);
+
+            var refusal = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri });
+            });
+
+            Assert.Equal("options", refusal.ParamName);
+            Assert.Equal("a broker's URL holds no user information: its id is its user, and its password its own", refusal.Message.Split(" (Parameter", 2)[0]);
+            Assert.DoesNotContain(Secret, refusal.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(url, refusal.Message, StringComparison.Ordinal);
+        }
+
+        // an '@' in its query is none of its user information
+        await using var queried = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("ws://127.0.0.1:9001/mqtt?x=a@b") });
+
+        Assert.True(queried.IsSecure);
+    }
+
     [Fact]
     public void Prints_no_password_nor_its_provider()
     {
@@ -3730,7 +3894,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         };
 
         Assert.DoesNotContain(Password, given.ToString(), StringComparison.Ordinal);
-        Assert.StartsWith("MqttBrokerAdapterOptions { Uri = mqtt://127.0.0.1:1883/, Id = ada, Password = set, PasswordProvider = none, Tls = , ", given.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("MqttBrokerAdapterOptions { Uri = mqtt://127.0.0.1:1883/, Id = ada, Password = set, PasswordProvider = none, SecuredElsewhere = False, Tls = , ", given.ToString(), StringComparison.Ordinal);
         Assert.Contains("Password = none, PasswordProvider = set", asked.ToString(), StringComparison.Ordinal);
         Assert.EndsWith("Delivery = AtLeastOnce, Groups = True }", asked.ToString(), StringComparison.Ordinal);
     }
