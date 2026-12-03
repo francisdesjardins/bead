@@ -1197,8 +1197,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// Lets a name go, its unsubscription made as it is called; held no more once its broker let it
-    /// go, its <c>names</c> event told, and held still where its broker refused or its link was lost
-    /// as it stopped (debugging 13.5).
+    /// go, its <c>names</c> event told behind the turn that let it go, and held still where its broker
+    /// refused or its link was lost as it stopped (debugging 13.5).
     /// </summary>
     internal async Task Unsubscribe(string name)
     {
@@ -1206,20 +1206,27 @@ public sealed class BrokerParticipant : IAsyncDisposable
         var epoch = _linkEpoch;
         await _adapter.Unsubscribe(NameOf(name));
 
-        // * its link lost as it stopped let it go of its own: told nothing, and held until that stop
-        // settles
-        if (epoch != _linkEpoch || IsLostAsItStops)
+        // ! on its scheduler by name, behind the turn that let it go, wherever this resumed: a stop's
+        // CLOSEs, handed in that turn, come first (debugging 13.5)
+        await _scheduler.RunBehind(() =>
         {
-            return;
-        }
-        lock (_gate)
-        {
-            _heldNames.Remove(name);
-        }
-        if (IsDebugging)
-        {
-            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
-        }
+            // * its link lost as it stopped let it go of its own: told nothing, and held until that
+            // stop settles
+            if (epoch != _linkEpoch || IsLostAsItStops)
+            {
+                return Task.CompletedTask;
+            }
+            lock (_gate)
+            {
+                _heldNames.Remove(name);
+            }
+            if (IsDebugging)
+            {
+                Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
+            }
+
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>
