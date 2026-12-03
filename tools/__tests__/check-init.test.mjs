@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createServer } from 'node:net';
 import { describe, test } from 'node:test';
 
 import {
@@ -28,11 +29,13 @@ import {
   selectedOf,
   showsAll,
   STOP_MS,
+  started,
   titleOf,
   variablesOf,
   versionsOf,
 } from '../check-init.mjs';
 import { readInput } from '../init-rows.mjs';
+import { freePortOf } from '../free-port.mjs';
 
 // ── Fixture ───────────────────────────────────────────────────────────────────
 
@@ -188,6 +191,99 @@ describe('the rows', () => {
 // ── What a run shows ──────────────────────────────────────────────────────────
 
 describe('what a run shows', () => {
+  test('a listener whose drawn port is taken before its bind draws again and serves', async () => {
+    const taken = new Set();
+    let port = await freePortOf(taken);
+    const occupied = createServer();
+
+    await new Promise((settle, fail) => {
+      occupied.once('error', fail);
+      occupied.listen(port, '127.0.0.1', settle);
+    });
+
+    let process_;
+    let redraws = 0;
+    const command = [
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        [
+          "import { createServer } from 'node:net';",
+          'const server = createServer();',
+          "server.listen(Number(process.env.BEAD_WEB_SOCKET_LISTEN_PORT), '127.0.0.1', () => {",
+          "  console.log('webSocket listens at 127.0.0.1:' + server.address().port);",
+          '});',
+        ].join('\n'),
+      ],
+    ];
+
+    try {
+      const result = await started(
+        { row: rowOf(1), command, env: process.env, folder: ROOT },
+        {
+          variablesOf: () => {
+            return { BEAD_WEB_SOCKET_LISTEN_PORT: String(port) };
+          },
+          redraw: async () => {
+            redraws += 1;
+            port = await freePortOf(taken);
+          },
+        }
+      );
+
+      process_ = result.process_;
+      assert.equal(result.held, true, process_.output.stderr);
+      assert.equal(redraws, 1);
+      assert.match(process_.output.stdout, new RegExp(`127\\.0\\.0\\.1:${String(port)}`));
+      assert.equal(occupied.listening, true);
+    } finally {
+      if (process_ !== undefined && !process_.isDone()) {
+        process_.child.kill();
+        assert.notEqual(await process_.endedWithin(STOP_MS), undefined);
+      }
+      await new Promise((settle) => {
+        occupied.close(settle);
+      });
+    }
+  });
+
+  for (const diagnostic of [
+    'EADDRINUSE: address already in use',
+    'System.Net.Sockets.SocketException (10048): Only one usage of each socket address is permitted',
+    'Address already in use (os error 98)',
+    'Only one usage of each socket address is permitted (os error 10048)',
+    'an error other than a bind collision',
+  ]) {
+    test(`a start bounds its draws for ${diagnostic}`, async () => {
+      let redraws = 0;
+      const result = await started(
+        {
+          row: rowOf(1),
+          folder: ROOT,
+          env: process.env,
+          command: [
+            process.execPath,
+            ['-e', `console.error(${JSON.stringify(diagnostic)}); process.exit(1);`],
+          ],
+        },
+        {
+          variablesOf: () => {
+            return {};
+          },
+          redraw: async () => {
+            redraws += 1;
+          },
+        }
+      );
+
+      assert.equal(result.held, false);
+      assert.equal(result.process_.isDone(), true);
+      assert.equal(redraws, diagnostic === 'an error other than a bind collision' ? 0 : 2);
+      assert.ok(result.process_.output.stderr.includes(diagnostic));
+    });
+  }
+
   test('on A, Echo answers the text bead its client sends, the whole line, and a failure is no answer', () => {
     const answers = answersOf(rowOf(1), rowOf(1));
 

@@ -198,6 +198,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `check-init` and a native MQTT fixture draw fresh ports when a competing listener takes one
+  between its probe and its bind. Each start tries at most three times, after the failed child
+  ends; other startup failures are reported at once.
 - beadc's wiring and init templates escape each language's reserved identifiers and keep service
   bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
 

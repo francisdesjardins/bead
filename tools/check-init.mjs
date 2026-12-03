@@ -1116,14 +1116,27 @@ const outputOf = (label, process_) => {
   ].join('\n');
 };
 
-// a process started and waited for until each of its server transports and its gateway listen
-const started = async (project, variables) => {
-  const process_ = launch(project, variables);
-  const held = await process_.until(({ stdout }) => {
-    return showsAll(stdout, listensOf(project.row));
-  }, START_MS);
+// a process started and waited for until each of its server transports and its gateway listen;
+// a port taken between its draw and its bind gets at most two fresh draws, once the child ends
+export const started = async (project, { variablesOf, redraw }) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const process_ = launch(project, variablesOf());
+    const held = await process_.until(({ stdout }) => {
+      return showsAll(stdout, listensOf(project.row));
+    }, START_MS);
 
-  return { process_, held };
+    if (
+      held ||
+      attempt === 3 ||
+      !process_.isDone() ||
+      !/\bEADDRINUSE\b|\bSocketException \((?:98|48|10048)\)|\bAddress already in use\b|\bos error (?:98|48|10048)\b/iu.test(
+        process_.output.stderr
+      )
+    ) {
+      return { process_, held };
+    }
+    await redraw();
+  }
 };
 
 // a run's brokers, each host's kinds by `docker compose up -d --wait` in its project; the hosts
@@ -1144,11 +1157,11 @@ const brokersUp = (plan, options) => {
 };
 
 // the ports of a run's processes, by their numbers: each transport that listens, and the gateway
-const portsOf = async (plan) => {
+const portsOf = async (plan, numbers = plan.order) => {
   const listen = {};
   const gateways = {};
 
-  for (const number of plan.order) {
+  for (const number of numbers) {
     const row = plan.rows[number];
 
     listen[number] = {};
@@ -1273,13 +1286,23 @@ const runOne = async (context, plan) => {
     for (const number of plan.order) {
       const project = context.projectOf(number);
       const { process_, held } = await started(project, {
-        ...project.dotenv,
-        ...variablesOf(project.row, {
-          listen: listen[number],
-          connect: connectOf(plan, number, listen),
-          gateway: gateways[number],
-        }),
-        ...linksOf(plan, number),
+        variablesOf: () => {
+          return {
+            ...project.dotenv,
+            ...variablesOf(project.row, {
+              listen: listen[number],
+              connect: connectOf(plan, number, listen),
+              gateway: gateways[number],
+            }),
+            ...linksOf(plan, number),
+          };
+        },
+        redraw: async () => {
+          const fresh = await portsOf(plan, [number]);
+
+          Object.assign(listen, fresh.listen);
+          Object.assign(gateways, fresh.gateways);
+        },
       });
 
       processes.set(number, process_);

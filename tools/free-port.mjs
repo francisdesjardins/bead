@@ -1,6 +1,8 @@
 // A port of the loopback that is free when asked, for a process started after the ask to listen on.
 // It is drawn from the registered ports below every system's ephemeral range (RFC 6335 §6): Linux's
 // starts at 32768, Windows' and macOS's at 49152.
+// The probe closes before it gives the port. A set keeps one run's draws apart; separate sets or
+// processes can draw the same port. A consumer that binds later handles EADDRINUSE at its start.
 // ! never a port the system gives on listen(0): that one comes from the ephemeral range, where
 // another process's outgoing connection may take it before the process it was drawn for listens
 

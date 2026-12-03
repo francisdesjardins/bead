@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -10,16 +14,151 @@ import {
   configurationOf,
   connackReasonOf,
   connectPacket,
+  listenNatively,
   parseCommand,
   usersOf,
   variableByteInteger,
 } from '../mqtt-broker.mjs';
+import { freePortOf } from '../free-port.mjs';
+
+// two real listeners, answering the fixture's readiness probes, with a bind error ending both
+const NATIVE_LISTENERS = [
+  "import { createServer } from 'node:net';",
+  "import { readFileSync } from 'node:fs';",
+  "const text = readFileSync(process.argv.at(-1), 'utf8');",
+  'const ports = [...text.matchAll(/^listener (\\d+)/gm)].map((match) => Number(match[1]));',
+  'for (const [index, port] of ports.entries()) {',
+  '  const server = createServer((socket) => {',
+  "    socket.on('error', () => {});",
+  "    socket.once('data', () => {",
+  '      socket.end(index === 0 ? Buffer.from([0x20, 3, 0, 0, 0])',
+  "        : 'HTTP/1.1 101 Switching Protocols\\r\\n\\r\\n');",
+  '    });',
+  '  });',
+  "  server.once('error', (error) => {",
+  '    console.error(error.code + ": " + error.message);',
+  '    process.exit(1);',
+  '  });',
+  "  server.listen(port, '127.0.0.1');",
+  '}',
+].join('\n');
+
+// the native start's child boundary: a Node process binds from the configuration Mosquitto takes
+const nativeFixture = (context, { source = NATIVE_LISTENERS } = {}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'bead-native-ports-test-'));
+  const children = [];
+
+  writeFileSync(join(folder, process.platform === 'win32' ? 'mosquitto.exe' : 'mosquitto'), '');
+  context.after(async () => {
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const closed = new Promise((settle) => {
+          child.once('close', settle);
+        });
+
+        child.kill();
+        await closed;
+      }
+    }
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  return {
+    folder,
+    native: folder,
+    password: 'test-password',
+    children,
+    spawn: (_command, args, options) => {
+      const child = spawn(
+        process.execPath,
+        ['--input-type=module', '-e', source, '--', args[1]],
+        options
+      );
+
+      children.push(child);
+
+      return child;
+    },
+  };
+};
 
 const BROKER = {
   maximumPacketSize: 4096,
   retainAvailable: false,
   users: ['peer', 'server'],
 };
+
+describe('the native broker’s drawn ports', () => {
+  for (const [index, kind] of ['MQTT', 'WebSocket'].entries()) {
+    test(`a ${kind} port taken between its probe and bind gets fresh listeners`, async (context) => {
+      const fixture = nativeFixture(context);
+      const taken = new Set();
+      const ports = [await freePortOf(taken), await freePortOf(taken)];
+      const occupied = createServer((socket) => {
+        socket.destroy();
+      });
+
+      context.after(async () => {
+        if (occupied.listening) {
+          await new Promise((settle) => {
+            occupied.close(settle);
+          });
+        }
+      });
+      await new Promise((settle, fail) => {
+        occupied.once('error', fail);
+        occupied.listen(ports[index], '127.0.0.1', settle);
+      });
+
+      let draws = 0;
+      const result = await listenNatively(BROKER, {
+        ...fixture,
+        portOf: async (asked) => {
+          const port = draws < 2 ? ports[draws] : await freePortOf(asked);
+
+          draws += 1;
+          asked.add(port);
+
+          return port;
+        },
+      });
+
+      assert.equal(draws, 4);
+      assert.equal(fixture.children.length, 2);
+      assert.equal(fixture.children[0].exitCode, 1);
+      assert.ok(!ports.includes(result.mqttPort));
+      assert.ok(!ports.includes(result.webSocketPort));
+      assert.equal(result.broker, String(fixture.children[1].pid));
+      assert.match(readFileSync(join(fixture.folder, 'broker.log'), 'utf8'), /EADDRINUSE/u);
+      assert.equal(occupied.listening, true);
+    });
+  }
+
+  test('a native broker stops after three bind failures and reports their diagnostic', async (context) => {
+    const fixture = nativeFixture(context, {
+      source: "console.error('Error: Address already in use'); process.exit(1);",
+    });
+
+    await assert.rejects(listenNatively(BROKER, fixture), /Address already in use/u);
+    assert.equal(fixture.children.length, 3);
+    assert.ok(
+      fixture.children.every((child) => {
+        return child.exitCode === 1;
+      })
+    );
+    assert.equal(existsSync(join(fixture.folder, 'broker.pid')), false);
+  });
+
+  test('a native broker reports a failure other than a bind collision without another draw', async (context) => {
+    const fixture = nativeFixture(context, {
+      source: "console.error('Error: Unable to open pwfile'); process.exit(1);",
+    });
+
+    await assert.rejects(listenNatively(BROKER, fixture), /Unable to open pwfile/u);
+    assert.equal(fixture.children.length, 1);
+    assert.equal(fixture.children[0].exitCode, 1);
+  });
+});
 
 describe('the broker the cases play against', () => {
   test('is read from spec/transports.json, its users each case names', () => {
