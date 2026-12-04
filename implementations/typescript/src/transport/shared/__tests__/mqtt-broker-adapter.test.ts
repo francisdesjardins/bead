@@ -2923,6 +2923,63 @@ test.describe('createMqttBrokerAdapter', () => {
     });
   });
 
+  test('fails its start on a CONNACK that refuses, says Session Present 1 or says Maximum QoS 0 beside a PUBREL and a PUBLISH of QoS 1 in one read, handing nothing on and acknowledging nothing (spec 15.26)', async () => {
+    const answers = [
+      { connack: [0x20, 0x03, 0x00, 0x86, 0x00], named: 'CONNACK 0x86, Bad User Name or Password' },
+      { connack: [0x20, 0x03, 0x01, 0x00, 0x00], named: 'Session Present 1' },
+      // * its properties a Maximum QoS (0x24) of 0
+      { connack: [0x20, 0x05, 0x00, 0x00, 0x02, 0x24, 0x00], named: 'Maximum QoS 0' },
+    ];
+    // ! the PUBREL first: behind a PUBLISH that stalls its client, a PUBCOMP could not show
+    const pubrel = [0x62, 0x02, 0x00, 0x07];
+    // * a PUBLISH of QoS 1 to its inbox, packet identifier 7, one byte of payload
+    const publish = [0x32, 0x10, 0x00, 0x0a, ...Buffer.from('bead/i/ada'), 0x00, 0x07, 0x00, 0xff];
+
+    await withClients(async (clients) => {
+      for (const [index, { connack, named }] of answers.entries()) {
+        const adapter = adapterOf(script);
+        const messages: IBrokerMessage[] = [];
+        const downs: IBrokerDown[] = [];
+
+        // * each message settled as it is heard, so that one handed on writes its PUBACK
+        adapter.on('message', (message) => {
+          messages.push(message);
+          message.settle();
+        });
+        adapter.on('down', (down) => {
+          downs.push(down);
+        });
+
+        try {
+          const starting = failureOf(adapter.start());
+          const link = await script.link();
+          const client = clients[index];
+          const bytes = [...connack, ...pubrel, ...publish];
+
+          expect(client).toBeDefined();
+
+          const pushed = oneReadOf(client!, bytes);
+
+          link.write(Uint8Array.from(bytes));
+
+          const failure = await starting;
+
+          expect(await closedWithin(link)).toBe(true);
+          expect(pushed.reads).toBe(1);
+          expect(failure).toBeInstanceOf(GenericError);
+          expect((failure as Error).message).toContain(named);
+          await sleep(50);
+          expect(messages).toEqual([]);
+          expect(downs).toEqual([]);
+          expect(adapter.isLinked).toBe(false);
+          expect(cmdsOf(link)).toEqual(['connect']);
+        } finally {
+          await adapter.stop();
+        }
+      }
+    });
+  });
+
   test('stops its link with a DISCONNECT of 0x00 after its CONNACK before its caller resumes, its start succeeding and no down told (spec 15.26)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);

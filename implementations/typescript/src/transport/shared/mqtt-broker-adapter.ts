@@ -36,6 +36,7 @@ import {
   publishBytes,
   REASON,
   topicOf,
+  UNSPECIFIED_ERROR,
 } from './mqtt-packets';
 import { guardPackets } from './mqtt-packet-guard';
 import {
@@ -453,7 +454,7 @@ const assertAuthentication = ({
  * one, awaited or not. Its link is up
  * as MQTT.js reads a CONNACK of 0x00 whose Session Present is 0 and Maximum QoS is not 0,
  * whatever comes after it; any other CONNACK fails its start, naming its code or the property that
- * fails it, and sends nothing. Its leg is secure under TLS or to the
+ * fails it, reads nothing past it and sends nothing. Its leg is secure under TLS or to the
  * loopback. It is refused as it is built given a URL that holds user information, before its scheme
  * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
  * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
@@ -1272,6 +1273,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
           if (packet.sessionPresent) {
+            // ! MQTT.js refuses a CONNACK by its code, after this listener: given one that fails,
+            // it reads nothing more of its stream and destroys it, no DISCONNECT, its _onConnect
+            // never called; the code goes nowhere else, and a bump of MQTT.js re-reads
+            // handlers/connack.js (spec 15.26)
+            packet.reasonCode = UNSPECIFIED_ERROR;
             fail(
               new GenericError(`the broker of ${id} says Session Present 1 under Clean Start 1`)
             );
@@ -1281,6 +1287,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * its subscriptions and its will are of QoS 1, which a broker of Maximum QoS 0 refuses
           if (properties.maximumQoS === 0) {
+            packet.reasonCode = UNSPECIFIED_ERROR;
             fail(
               new GenericError(`the broker of ${id} says Maximum QoS 0, and its link is of QoS 1`)
             );

@@ -3812,6 +3812,88 @@ async fn fails_its_start_on_a_connack_that_refuses_or_says_maximum_qos_0_beside_
     script.dispose();
 }
 
+/// A listener that settles each message as it hears it, so that one handed on writes its PUBACK.
+#[derive(Default)]
+struct Settling {
+    messages: Mutex<Vec<BrokerMessage>>,
+    downs: Mutex<Vec<BrokerDown>>,
+}
+
+impl BrokerListener for Settling {
+    fn on_message(&self, message: &BrokerMessage) {
+        self.messages.lock().unwrap().push(message.clone());
+        message.settle();
+    }
+
+    fn on_down(&self, down: BrokerDown) {
+        self.downs.lock().unwrap().push(down);
+    }
+}
+
+// spec 15.26
+#[tokio::test]
+async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_says_maximum_qos_0_beside_a_pubrel_and_a_publish_of_qos_1_in_one_read_handing_nothing_on_and_acknowledging_nothing()
+ {
+    let script = script().await;
+    let options = options_of(&script);
+    let answers = [
+        (
+            connack(&Connack {
+                reason_code: 0x86,
+                ..Connack::default()
+            }),
+            "CONNACK 0x86, Bad User Name or Password",
+        ),
+        (vec![0x20, 0x03, 0x01, 0x00, 0x00], "Session Present 1"),
+        (
+            connack(&Connack {
+                maximum_qos: Some(0),
+                ..Connack::default()
+            }),
+            "Maximum QoS 0",
+        ),
+    ];
+    // * the PUBREL comes first: an adapter that stalled at the PUBLISH would never reach it
+    let mut behind = vec![0x62, 0x02, 0x00, 0x07, 0x32, 0x10, 0x00, 0x0a];
+
+    behind.extend_from_slice(b"bead/i/ada");
+    behind.extend_from_slice(&[0x00, 0x07, 0x00, 0xff]);
+
+    for (answer, named) in answers {
+        let adapter = adapter_of(&options);
+        let heard = Arc::new(Settling::default());
+
+        adapter.listen(Arc::<Settling>::clone(&heard));
+
+        let starting = adapter.start(BrokerStart::default());
+        let link = script.link(PATIENCE).await.unwrap();
+        let mut bytes = answer;
+
+        bytes.extend_from_slice(&behind);
+        link.send(bytes);
+
+        let failed = crate::testing::patience(PATIENCE, starting)
+            .await
+            .unwrap()
+            .unwrap_err();
+        let message = message_of(&failed);
+
+        assert!(message.contains(named), "{message}");
+        assert!(link.closed(PATIENCE).await, "closed");
+        rest(Duration::from_millis(50)).await;
+        assert!(
+            heard.messages.lock().unwrap().is_empty(),
+            "nothing handed on"
+        );
+        assert!(heard.downs.lock().unwrap().is_empty(), "no down");
+        assert!(!adapter.is_linked(), "never up");
+        assert_eq!(link.kinds(), vec![Kind::Connect], "nothing acknowledged");
+        adapter.stop().await;
+    }
+
+    script.dispose();
+}
+
 // spec 15.26
 #[tokio::test]
 async fn stops_its_link_with_a_disconnect_of_0x00_after_its_connack_before_its_caller_resumes_its_start_succeeding_and_no_down_told()

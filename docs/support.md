@@ -447,6 +447,7 @@ that a test of each side does:
   `Bead.Transport.Mqtt.Tests/MqttBrokerAdapterTests`
   (`connects a link that keeps no session, its id its Client Identifier, its password under its id or none under a certificate, Topic Alias Maximum 0, its Maximum Packet Size and its Keep Alive (spec 15.26)`,
   `fails its start on a CONNACK whose Maximum QoS is 0, naming it (spec 15.26)`,
+  `fails its start on a CONNACK whose Session Present is 1, closing its network connection without a DISCONNECT`,
   `keeps a Server Keep Alive shorter than its own: a PINGREQ once nothing went for that long (spec 15.26)`,
   `keeps its own Keep Alive under a Server Keep Alive of 0 or longer than its own (spec 15.26)`,
   `loses its link once its PINGREQ has no PINGRESP within half its Keep Alive in force (spec 15.26)`,
@@ -483,6 +484,7 @@ that a test of each side does:
   `loses its link once on a packet past its Maximum Packet Size after its CONNACK before its caller resumes (spec 15.29)`,
   `loses its link once as its network connection ends after its CONNACK before its caller resumes (spec 15.26)`,
   `fails its start on a CONNACK that refuses or says Maximum QoS 0 beside a packet past its Maximum Packet Size in one read, naming the CONNACK (spec 15.26, 15.29)`,
+  `fails its start on a CONNACK that refuses, says Session Present 1 or says Maximum QoS 0 beside a PUBREL and a PUBLISH of QoS 1 in one read, handing nothing on and acknowledging nothing (spec 15.26)`,
   `stops its link with a DISCONNECT of 0x00 after its CONNACK before its caller resumes, its start succeeding and no down told (spec 15.26)`,
   `takes a start from its down’s listener once its link is lost beside its CONNACK (spec 15.26)`,
   `tells its link taken over, its start succeeding, on a DISCONNECT of 0x8E beside its CONNACK in one read (spec 15.21, 15.26)`,

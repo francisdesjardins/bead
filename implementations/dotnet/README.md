@@ -273,13 +273,13 @@ later answer serving nothing; what it throws fails it, an `IOException` its caus
 its stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
 The options' string says whether a password or a provider is set, never its value.
 
-Its link is up as a CONNACK of 0x00 whose Maximum QoS is not 0 is read: a loss right behind it is
-told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and its start succeeds all
-the same. A CONNACK of any other code fails its start, an `IOException` naming it, `CONNACK 0x86`
-say, as does one of Maximum QoS 0, and a start that fails sends no DISCONNECT; a stop once MQTTnet
-says it connected sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and
-none once a packet its client cannot read ended its link, which ends that stop at once, no down
-told (spec 15.29). A
+Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a
+loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
+its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
+naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0, and a start that
+fails reads nothing past its CONNACK and sends no DISCONNECT; a stop once MQTTnet says it connected
+sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and none once a packet
+its client cannot read ended its link, which ends that stop at once, no down told (spec 15.29). A
 subscription or a publication its token gives up once what it asked may have gone, at either QoS,
 a publication at most once given up before its packet is written among them, retires its link, so
 that nothing of it enters another: what else its link was asked fails with an `IOException` saying

@@ -28,8 +28,9 @@ internal sealed record MqttPacketGuardOptions
     public Action? ReadsEnded { get; init; }
 
     /// <summary>
-    /// Settled once its client's connect returned, whatever its outcome: a read after its CONNACK
-    /// waits for it; none waits for nothing.
+    /// Settled once its client's connect returned a CONNACK that put its link up: a read after its
+    /// CONNACK waits for it, and one that fails its start leaves it unsettled, its reads ended by its
+    /// client's dispose; none waits for nothing.
     /// </summary>
     public Task? Connected { get; init; }
 }
@@ -156,7 +157,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 
     /// <summary>
     /// The next packet, or none at its connection's end, its end told first; one after its CONNACK
-    /// read once its connect returned.
+    /// read once that CONNACK put its link up.
     /// </summary>
     public async Task<MqttPacket> ReceivePacketAsync(CancellationToken cancellationToken)
     {

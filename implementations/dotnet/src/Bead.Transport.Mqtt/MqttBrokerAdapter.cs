@@ -314,7 +314,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// does not authenticate it; settles once its CONNACK said 0x00 with Session Present 0 and a
     /// Maximum QoS that is not 0, a loss after it, before it settles, its link lost and
     /// <see cref="Down"/> told once. A CONNACK of any other code, of Session Present 1 or of Maximum
-    /// QoS 0 fails it naming it, a <see cref="IOException"/>, and sends
+    /// QoS 0 fails it naming it, a <see cref="IOException"/>, reads nothing past it and sends
     /// nothing; no password nor CONNACK within its connect timeout, a <see cref="TimeoutException"/>;
     /// a link up already, an <see cref="InvalidOperationException"/>. Refused with an
     /// <see cref="ObjectDisposedException"/> once disposed, before anything moves (decision 0003).
@@ -406,10 +406,24 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             {
                 var connecting = client.ConnectAsync(OptionsOf((start?.Will, password)), linked.Token);
 
-                // * its receive loop reads past its CONNACK once its connect returned, whatever
-                // context this continuation resumes on
-                _ = connecting.ContinueWith((_) =>
+                // * its receive loop reads past its CONNACK only once that CONNACK put its link up,
+                // whatever context this continuation resumes on
+                _ = connecting.ContinueWith((connect) =>
                 {
+                    // ! a start that fails never releases its receive loop, which its client's dispose
+                    // ends: nothing past its CONNACK is read (spec 15.26)
+                    if (!connect.IsCompletedSuccessfully)
+                    {
+                        return;
+                    }
+
+                    if (RefusalOf(connect.Result) is { } refused)
+                    {
+                        End((link, null), refused);
+
+                        return;
+                    }
+
                     returned.TrySetResult();
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 connected = await connecting;
@@ -430,27 +444,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 throw new IOException($"the link of {Id} ended before its CONNACK: {reason.Message}", reason);
             }
 
-            // * a code outside MQTT 5's CONNACK table has no name: its code alone
-            if (connected.ResultCode != MqttClientConnectResultCode.Success)
+            if (RefusalOf(connected) is { } refusal)
             {
-                var code = (int)connected.ResultCode;
-                var name = ConnAckNameOf(code);
-                var suffix = name is null ? "" : $", {name}";
-
-                throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the link of {Id}: CONNACK 0x{code:X2}{suffix}"));
-            }
-
-            // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
-            if (connected.IsSessionPresent)
-            {
-                throw new IOException($"the broker of {Id} says Session Present 1 under Clean Start 1");
-            }
-
-            // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither,
-            // and a start that fails sends nothing
-            if (connected.MaximumQoS == MqttQualityOfServiceLevel.AtMostOnce)
-            {
-                throw new IOException($"its broker's CONNACK gives the link of {Id} a Maximum QoS 0, and Bead's subscriptions and will are of QoS 1");
+                throw refusal;
             }
 
             bool isEnded;
@@ -1083,6 +1079,34 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
         }
+    }
+
+    // the failure a CONNACK gives its start, in its order: its Reason Code, its Session Present, its Maximum QoS
+    private IOException? RefusalOf(MqttClientConnectResult connected)
+    {
+        // * a code outside MQTT 5's CONNACK table has no name: its code alone
+        if (connected.ResultCode != MqttClientConnectResultCode.Success)
+        {
+            var code = (int)connected.ResultCode;
+            var name = ConnAckNameOf(code);
+            var suffix = name is null ? "" : $", {name}";
+
+            return new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the link of {Id}: CONNACK 0x{code:X2}{suffix}"));
+        }
+
+        // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+        if (connected.IsSessionPresent)
+        {
+            return new IOException($"the broker of {Id} says Session Present 1 under Clean Start 1");
+        }
+
+        // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither
+        if (connected.MaximumQoS == MqttQualityOfServiceLevel.AtMostOnce)
+        {
+            return new IOException($"its broker's CONNACK gives the link of {Id} a Maximum QoS 0, and Bead's subscriptions and will are of QoS 1");
+        }
+
+        return null;
     }
 
     // a CONNACK's Reason Code's name in MQTT 5.0 §3.2.2.2's Table 3-1, or none

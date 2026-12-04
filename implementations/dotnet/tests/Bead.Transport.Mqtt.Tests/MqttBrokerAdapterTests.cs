@@ -2810,6 +2810,79 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Fails_its_start_on_a_CONNACK_that_refuses_says_Session_Present_1_or_says_Maximum_QoS_0_beside_a_PUBREL_and_a_PUBLISH_of_QoS_1_in_one_read_handing_nothing_on_and_acknowledging_nothing_spec_15_26()
+    {
+        // * one broker write each: a CONNACK, a PUBREL of packet identifier 7, then a PUBLISH of QoS 1
+        // to its inbox, packet identifier 7, one byte of payload
+        (byte[] ConnAck, string Named)[] answers =
+        [
+            ([0x20, 0x03, 0, 0x86, 0], "CONNACK 0x86, Bad User Name or Password"),
+            ([0x20, 0x03, 0x01, 0, 0], "Session Present 1"),
+            ([0x20, 0x05, 0, 0, 0x02, 0x24, 0], "Maximum QoS 0"),
+        ];
+        byte[] publish = [0x32, 0x10, 0x00, 0x0a, .. "bead/i/ada"u8, 0x00, 0x07, 0x00, 0xff];
+
+        foreach (var (connAck, named) in answers)
+        {
+            await using var adapter = AdapterOf();
+            var messages = new ConcurrentQueue<BrokerMessage>();
+            var downs = new ConcurrentQueue<BrokerDown>();
+
+            adapter.Message += (message) =>
+            {
+                messages.Enqueue(message);
+                message.Settle();
+            };
+            adapter.Down += (down) =>
+            {
+                downs.Enqueue(down);
+            };
+
+            var held = new HeldContinuation();
+            var previous = SynchronizationContext.Current;
+            Task starting;
+
+            // * hold the adapter's await of ConnectAsync, so that only its client's own reading moves
+            SynchronizationContext.SetSynchronizationContext(held);
+            try
+            {
+                starting = adapter.Start();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+
+            var link = await _script.Link();
+
+            await link.Write([.. connAck, 0x62, 0x02, 0x00, 0x07, .. publish]);
+            var resume = await held.Posted.Task.WaitAsync(Patience, Cancelled);
+
+            try
+            {
+                await Task.WhenAny(link.Closed, Task.Delay(Patience, Cancelled));
+            }
+            finally
+            {
+                resume();
+            }
+
+            var failure = Assert.IsType<IOException>(await FailureOf(() =>
+            {
+                return starting;
+            }));
+
+            Assert.Contains(named, failure.Message, StringComparison.Ordinal);
+            await link.Closed.WaitAsync(Patience, Cancelled);
+            await Task.Delay(50, Cancelled);
+            Assert.Empty(messages);
+            Assert.Empty(downs);
+            Assert.False(adapter.IsLinked);
+            Assert.IsType<MqttConnectPacket>(Assert.Single(link.Packets));
+        }
+    }
+
+    [Fact]
     public async Task Stops_its_link_with_a_DISCONNECT_of_0x00_after_its_CONNACK_before_its_caller_resumes_its_start_succeeding_and_no_down_told_spec_15_26()
     {
         await using var adapter = AdapterOf();

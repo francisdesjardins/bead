@@ -234,9 +234,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Each MQTT 5 adapter refuses a CONNACK whose Session Present is 1 under Clean Start 1, closing
-  its network connection without a DISCONNECT (spec 15.26, MQTT-3.2.2-4).
-
+- Each MQTT 5 adapter fails its start on a CONNACK whose Session Present is 1, which a broker
+  must not answer to Bead's Clean Start 1, and closes its network connection, as MQTT-3.2.2-4
+  asks, reading nothing past that CONNACK; as at any failed start, it sends no DISCONNECT. A
+  broker that answers so no longer links. Behind a CONNACK of Maximum QoS 0, the TypeScript and
+  C# adapters no longer hand on or acknowledge what came after it (spec 15.26).
 - The local accessibility sweep passes its page URLs through Git Bash on Windows without path
   conversion, while other scoped commands keep Git Bash's path handling.
 - `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`
