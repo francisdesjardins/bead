@@ -423,6 +423,34 @@ async fn fails_its_start_on_a_refusing_connack_naming_its_code_and_its_mqtt_5_na
     assert_eq!(heard.downs(), Vec::new(), "no down");
 }
 
+// spec 15.26; MQTT-3.2.2-4
+#[tokio::test]
+async fn fails_its_start_on_a_connack_whose_session_present_is_1_closing_its_network_connection_without_a_disconnect()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let starting = adapter.start(BrokerStart::default());
+    let link = script.link(PATIENCE).await.unwrap();
+
+    link.send(vec![0x20, 0x03, 0x01, 0x00, 0x00]);
+    let failed = starting.await.unwrap_err();
+
+    assert!(
+        message_of(&failed).contains("Session Present 1"),
+        "{failed}"
+    );
+    assert!(!adapter.is_linked(), "down");
+    assert!(link.closed(PATIENCE).await, "closed");
+    assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+    assert!(heard.downs().is_empty(), "no down");
+
+    link_up((&adapter, &script), (&Connack::default(), None)).await;
+    assert!(adapter.is_linked(), "up");
+    adapter.stop().await;
+    assert!(heard.downs().is_empty(), "no down");
+}
+
 // spec 15.26
 #[tokio::test]
 async fn fails_its_start_on_a_connack_whose_maximum_qos_is_0_naming_it() {
@@ -3778,6 +3806,88 @@ async fn fails_its_start_on_a_connack_that_refuses_or_says_maximum_qos_0_beside_
         assert_eq!(heard.downs(), Vec::new(), "no down");
         assert!(!adapter.is_linked(), "never up");
         assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+        adapter.stop().await;
+    }
+
+    script.dispose();
+}
+
+/// A listener that settles each message as it hears it, so that one handed on writes its PUBACK.
+#[derive(Default)]
+struct Settling {
+    messages: Mutex<Vec<BrokerMessage>>,
+    downs: Mutex<Vec<BrokerDown>>,
+}
+
+impl BrokerListener for Settling {
+    fn on_message(&self, message: &BrokerMessage) {
+        self.messages.lock().unwrap().push(message.clone());
+        message.settle();
+    }
+
+    fn on_down(&self, down: BrokerDown) {
+        self.downs.lock().unwrap().push(down);
+    }
+}
+
+// spec 15.26
+#[tokio::test]
+async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_says_maximum_qos_0_beside_a_pubrel_and_a_publish_of_qos_1_in_one_read_handing_nothing_on_and_acknowledging_nothing()
+ {
+    let script = script().await;
+    let options = options_of(&script);
+    let answers = [
+        (
+            connack(&Connack {
+                reason_code: 0x86,
+                ..Connack::default()
+            }),
+            "CONNACK 0x86, Bad User Name or Password",
+        ),
+        (vec![0x20, 0x03, 0x01, 0x00, 0x00], "Session Present 1"),
+        (
+            connack(&Connack {
+                maximum_qos: Some(0),
+                ..Connack::default()
+            }),
+            "Maximum QoS 0",
+        ),
+    ];
+    // * the PUBREL comes first: an adapter that stalled at the PUBLISH would never reach it
+    let mut behind = vec![0x62, 0x02, 0x00, 0x07, 0x32, 0x10, 0x00, 0x0a];
+
+    behind.extend_from_slice(b"bead/i/ada");
+    behind.extend_from_slice(&[0x00, 0x07, 0x00, 0xff]);
+
+    for (answer, named) in answers {
+        let adapter = adapter_of(&options);
+        let heard = Arc::new(Settling::default());
+
+        adapter.listen(Arc::<Settling>::clone(&heard));
+
+        let starting = adapter.start(BrokerStart::default());
+        let link = script.link(PATIENCE).await.unwrap();
+        let mut bytes = answer;
+
+        bytes.extend_from_slice(&behind);
+        link.send(bytes);
+
+        let failed = crate::testing::patience(PATIENCE, starting)
+            .await
+            .unwrap()
+            .unwrap_err();
+        let message = message_of(&failed);
+
+        assert!(message.contains(named), "{message}");
+        assert!(link.closed(PATIENCE).await, "closed");
+        rest(Duration::from_millis(50)).await;
+        assert!(
+            heard.messages.lock().unwrap().is_empty(),
+            "nothing handed on"
+        );
+        assert!(heard.downs.lock().unwrap().is_empty(), "no down");
+        assert!(!adapter.is_linked(), "never up");
+        assert_eq!(link.kinds(), vec![Kind::Connect], "nothing acknowledged");
         adapter.stop().await;
     }
 

@@ -1481,6 +1481,12 @@ impl State {
                 "its broker refused the link of {}: CONNACK {reason}",
                 shared.id
             )))
+        } else if connack.session_present {
+            // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+            Some(BrokerError::failed(format!(
+                "the broker of {} says Session Present 1 under Clean Start 1",
+                shared.id
+            )))
         } else if connack.maximum_qos == Some(0) {
             // * its subscriptions and its will are of QoS 1, which a broker of Maximum QoS 0 refuses
             Some(BrokerError::failed(format!(

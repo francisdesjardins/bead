@@ -1508,12 +1508,13 @@ the `connectTimeout`, or that a stop meets, fails that start whether or not it h
 later answer serving nothing; what it throws fails it, its cause. Its CONNECT says a Receive Maximum
 of 65,535, a Topic Alias Maximum of 0, its `maximumPacketSize`, 16,777,216 bytes by default, and its
 `keepAlive`, 30 s by default; its start waits `connectTimeout`, 30 s by default, for its password,
-where it asks its provider, and a CONNACK of Reason Code 0x00 whose Maximum QoS is not 0. Its link
-is up as MQTT.js reads that CONNACK, before its start settles, whatever comes after it: an end of
-its network connection right behind it is its link lost, its down told once, and a DISCONNECT of
-0x8E its link taken over, its start succeeding all the same. Any other CONNACK fails its start by
-its own code, `CONNACK 0x86, Bad User Name or Password` say, or by its Maximum QoS of 0, and a start
-that fails sends no DISCONNECT (spec 15.26). Its will
+where it asks its provider, and a CONNACK of Reason Code 0x00, Session Present 0 and a Maximum QoS
+that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles, whatever
+comes after it: an end of its network connection right behind it is its link lost, its down told
+once, and a DISCONNECT of 0x8E its link taken over, its start succeeding all the same. Any other
+CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
+Session Present of 1, or by its Maximum QoS of 0. A start that fails reads nothing past its CONNACK
+and sends no DISCONNECT (spec 15.26). Its will
 is the participant's GONE, QoS 1, RETAIN 0, a Will Delay Interval of 0; its stop takes no publication,
 sends what waits on its Receive Maximum and awaits each PUBACK, fails what has not gone by then, then
 sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, and awaits their UNSUBACKs,
