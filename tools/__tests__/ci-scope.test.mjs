@@ -858,6 +858,38 @@ describe('the local commands', () => {
     }
   });
 
+  for (const [side, command] of [
+    ['typescript', 'yarn build && yarn build:external'],
+    ['dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'],
+    [
+      'rust',
+      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
+    ],
+    ['rust', 'cargo build --locked && cargo build --features external --locked'],
+  ]) {
+    test(`hello's ${command} precedes the pairs that run both message modes`, () => {
+      const ciCommand = command.replaceAll('yarn ', '$YARN ');
+      const body = CI.get('examples').body;
+      const built = body.indexOf(ciCommand);
+      assert.ok(built >= 0);
+      assert.ok(body.indexOf('node examples/hello/pairs.mjs') > built);
+      for (const platform of ['linux', 'darwin', 'win32']) {
+        const steps = stepsOf(['examples'], [], { platform });
+        const at = steps.findIndex((each) => {
+          return each.folder === `examples/hello/${side}` && each.command === command;
+        });
+        assert.ok(at > 0);
+        assert.equal(steps.at(-1).command, 'node examples/hello/pairs.mjs');
+        assert.equal(steps[at].skip, undefined);
+        assert.ok(
+          stepsOf(['examples'], [], { platform, gates: true }).some((each) => {
+            return each.command === command;
+          })
+        );
+      }
+    });
+  }
+
   for (const [area, folder, project] of [
     ['protobuf-conformance', 'Bead.ProtobufConformance', 'protobuf-conformance'],
     ['protovalidate-differential', 'Bead.ProtovalidateDifferential', 'protovalidate-differential'],

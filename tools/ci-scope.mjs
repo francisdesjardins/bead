@@ -958,16 +958,17 @@ export const LOCAL = Object.freeze({
     step('examples/hello', 'git diff --exit-code'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
-    step('examples/hello/typescript', 'yarn build'),
+    step('examples/hello/typescript', 'yarn build && yarn build:external'),
     step('examples/hello/dotnet', 'dotnet format Hello.csproj --verify-no-changes --exclude gen'),
-    step('examples/hello/dotnet', 'dotnet build'),
+    step('examples/hello/dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'),
     step('examples/hello/rust', 'cargo fmt --check'),
-    step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
-    step('examples/hello/rust', 'cargo build --locked'),
-    step('.', 'node examples/hello/pairs.mjs', {
-      suite: true,
-      note: "the external builds, beside protoc's own generators, are the examples job's",
-    }),
+    step(
+      'examples/hello/rust',
+      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
+      { note: "BUF names hello's TypeScript buf executable, as the examples job sets it" }
+    ),
+    step('examples/hello/rust', 'cargo build --locked && cargo build --features external --locked'),
+    step('.', 'node examples/hello/pairs.mjs', { suite: true }),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),
