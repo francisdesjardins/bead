@@ -796,7 +796,7 @@ export const LOCAL = Object.freeze({
       { suite: true }
     ),
     step(TYPESCRIPT, 'yarn test:interop --grep-invert "the Rust server"', { suite: true }),
-    step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
+    step(TYPESCRIPT, 'yarn test:browser --grep-invert "the Rust server"', { suite: true }),
   ],
   rust: [
     step(RUST, 'cargo fmt --all -- --check'),
@@ -853,6 +853,7 @@ export const LOCAL = Object.freeze({
     step(DOTNET, 'dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"', {
       suite: true,
     }),
+    step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
   ],
   mqtt: [
     step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt', {

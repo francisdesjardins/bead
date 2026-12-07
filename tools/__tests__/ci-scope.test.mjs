@@ -798,6 +798,37 @@ describe('verdictOf', () => {
 // ── Local ──────────────────────────────────────────────────────────────────────
 
 describe('the local commands', () => {
+  test('the C# browser step excludes the Rust server, whose binary belongs to the Rust interop job', () => {
+    const steps = stepsOf(['dotnet'], ['tools/ci-scope.mjs']);
+    const browser = steps.filter((each) => {
+      return each.command.startsWith('yarn test:browser');
+    });
+    assert.deepEqual(
+      browser.map((each) => {
+        return each.command;
+      }),
+      ['yarn test:browser --grep-invert "the Rust server"']
+    );
+  });
+
+  test('the Rust interop browser step follows the binary build and follows CI', () => {
+    const steps = stepsOf(closureOf(['interop-rust']), ['tools/ci-scope.mjs']);
+    const build = steps.findIndex((each) => {
+      return each.command === 'cargo build -p francisdesjardins-bead-interop-server --locked';
+    });
+    const browser = steps.findIndex((each) => {
+      return each.area === 'interop-rust' && each.command === 'yarn test:browser';
+    });
+    assert.ok(build >= 0);
+    assert.ok(browser > build);
+    assert.ok(CI.get('interop-rust').body.includes('run: $YARN test:browser'));
+    assert.ok(
+      !stepsOf(['interop-rust'], [], { gates: true }).some((each) => {
+        return each.command.startsWith('yarn test:browser');
+      })
+    );
+  });
+
   test('the added prerequisites follow the commands CI runs before their consumers', () => {
     for (const [area, commands] of [
       [
