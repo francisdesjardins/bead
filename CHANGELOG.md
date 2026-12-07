@@ -234,6 +234,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
+
 - Each MQTT 5 adapter fails its start on a CONNACK whose Session Present is 1, which a broker
   must not answer to Bead's Clean Start 1, and closes its network connection, as MQTT-3.2.2-4
   asks, reading nothing past that CONNACK; as at any failed start, it sends no DISCONNECT. A
