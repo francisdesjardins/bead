@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07
+
 ### Added
 
 - Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
@@ -61,6 +63,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   passes, with its time, and the last 150 lines of one that fails.
 
 ### Changed
+
+- The spec moves to 0.19.0 (`spec-v0.19.0`), its companion, `spec/debugging.md`, to 0.12.0
+  (`debugging-v0.12.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.9.0
+  (`transcoding-v0.9.0`).
+
+- The documents are brought to 0.18.0: the records and the root README state the libraries
+  attached to each release, a failure's escaped detail and init's wiring as what holds, and the
+  records' open items as ahead in the index.
 
 - Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
   subscription that matches a name's topic, its shared subscription among it, from a link it does
@@ -4018,7 +4028,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.17.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.0...develop
+[0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/francisdesjardins/bead/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/francisdesjardins/bead/compare/v0.14.0...v0.15.0

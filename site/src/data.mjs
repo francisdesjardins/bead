@@ -40,7 +40,11 @@ export const EXAMPLES = Object.freeze({
       ['11', ['RESULT', 'RESULT'], 'prefix'],
       ['08', ['CREDENTIAL', 'CREDENTIAL'], 'prefix'],
       ['07', ['7 words: 28 bytes', '7 mots : 28 octets'], 'prefix'],
-      ['00 00 00 03', ['callId 3: the same request', 'callId 3 : la même requête'], 'prefix'],
+      [
+        '00 00 00 03',
+        ['callId 3: the call it answers', 'callId 3 : l’appel auquel il répond'],
+        'prefix',
+      ],
       ['00 01', ['scheme: OPAQUE', 'schéma : OPAQUE'], 'block'],
       ['00 10', ['length: 16', 'longueur : 16'], 'block'],
       ['9F 3C 51 … 0B', ['the token, 16 bytes', 'le jeton, 16 octets'], 'block'],
@@ -470,10 +474,10 @@ export const FAILURES = Object.freeze([
   [
     'CAPACITY_EXCEEDED',
     35,
-    ['answered', 'rejected', 'ended'],
+    ['answered', 'reported', 'rejected', 'ended'],
     [
-      'Too many calls at once, no free callId left, or a full queue or budget.',
-      'Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein.',
+      'Too many calls at once, no free callId left, or a full queue or budget; a peer refused too often in a row loses its connection.',
+      'Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.',
     ],
   ],
   [
@@ -509,7 +513,7 @@ export const FAILURES = Object.freeze([
   [
     'TRANSFER_STALLED',
     51,
-    'answered',
+    ['answered', 'reported'],
     [
       'Nothing came for a transfer for 30 s, by default.',
       'Rien n’est venu pour un transfert pendant 30 s, par défaut.',
@@ -885,7 +889,10 @@ export const TRANSPORT_HEADINGS = Object.freeze([
 
 export const TRANSPORTS = Object.freeze([
   {
-    where: ['A page or a service', 'Une page ou un service'],
+    where: [
+      'A service, or a page on the TypeScript side',
+      'Un service, ou une page côté TypeScript',
+    ],
     name: ['WebSocket', 'WebSocket'],
     rows: ['WebSocket', 'WebSocket over TLS (`wss`)'],
     sides: ['TypeScript', 'C#', 'Rust'],
