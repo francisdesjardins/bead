@@ -11,8 +11,8 @@
       serveur et le client typés dans chaque langage. Une passerelle qu’offre chaque côté sert les
       mêmes procédures en HTTP et en JSON, pour les équipes qui ne parlent pas Bead. Une
       spécification tient les côtés à un même comportement, et chacun joue ses fichiers de
-      conformance. Le côté Rust en a les cas d’AMQP 1.0 à venir, avec sa liaison. La matrice de
-      support liste chaque endroit où les côtés diffèrent encore.
+      conformance. La liaison AMQP 1.0 du côté Rust est à venir, et avec elle les cas d’AMQP 1.0
+      de ces fichiers. La matrice de support liste chaque endroit où les côtés diffèrent encore.
     </p>
   </header>
   <section id="statut" class="status" data-toc="Où en est Bead">
@@ -29,7 +29,7 @@
     </p>
     <p id="methode-agents">
       Les idées, les valeurs du projet, la conception du protocole et les décisions sont de son
-      auteur, ainsi que les premières versions du côté TypeScript. Une bonne part du code a été
+      auteur, ainsi que les premières versions du côté TypeScript. Une bonne part du reste a été
       écrite par des agents d’IA sous les portes du dépôt : les autres implantations, le
       générateur, une grande partie de ce qui a changé depuis du côté TypeScript, et bien des
       lectures que la spécification fait des normes. Ces lectures et les idiomes de chaque langage
@@ -132,8 +132,8 @@
     </li>
     <li>
       <strong>Les fichiers de conformance sont la forme exécutable de la spécification</strong
-      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. Le côté Rust en a les cas
-        d’AMQP 1.0 à venir, avec sa liaison.</span>
+      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. La liaison AMQP 1.0 du côté
+        Rust est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
     </li>
   </ul>
   <p class="space">
@@ -157,8 +157,9 @@
   <p>
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
     les résolveurs et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
-    compile, démarre et répond, chaque résolveur échouant tant que l’équipe ne l’a pas écrit.
-    <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
+    compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
+    qui répond par le texte de sa requête. Un résolveur pas encore écrit fait échouer son appel
+    tant que l’équipe ne l’a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
     typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
     écrit aussi la table des routes, le document OpenAPI et le client HTTP.
   </p>
@@ -175,8 +176,8 @@
   </p>
   <h3 id="implantations-beadc">Généré d’un <code>.proto</code></h3>
   <p>
-    <code>beadc</code>, le générateur, lit un <code>.proto</code> compilé par buf et en tire un
-    blueprint, un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
+    <code>beadc</code>, le générateur, compile un <code>.proto</code> avec buf et en tire un
+    blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
     <code>beadc check</code> le juge par ses règles, chaque refus à sa ligne et sa colonne. La
     cible de chaque langage en écrit ensuite le code, et <code>beadc breaking</code> le tient à
     <a href="#versions">la dernière version sortie</a>. <code>beadc</code> tourne dans une image
@@ -205,8 +206,8 @@
     <a href="#memoire">transport en mémoire</a>. Chaque échange HTTP tire sa propre connexion Bead,
     fermée quand sa réponse finit. Une session ou un abonnement, que Bead lie à une connexion, reste
     ainsi à un seul appelant. Une connexion partagée prêterait au suivant la session du premier
-    (CWE-441). Ses appels passent par le routeur, l’admission, les sessions et les règles
-    du serveur, comme ceux de tout client.
+    (CWE-441). Les appels de la passerelle passent par le routeur, l’admission, les sessions
+    et les règles du serveur, comme ceux de tout client.
   </p>
   <p>
     Un compagnon de la spécification, <code>spec/transcoding.md</code>, la décrit sous sa propre
@@ -382,11 +383,11 @@
   </ul>
   <h3 id="versions-bead">Bead lui-même</h3>
   <p>
-    Les versions de Bead courent sur trois axes, chacun bougeant seul : la disposition, le premier
-    octet de chaque enveloppe ; la spécification ; et le produit, une même version que partagent
-    les trois implantations et <code>beadc</code>. Avant 1.0.0, une version
-    mineure peut casser, et <a href="{{blob path="CHANGELOG.md"}}">le journal des changements</a>
-    dit ce que change chaque version sortie.
+    Les versions de Bead courent sur trois axes, chacun bougeant seul : la disposition, qui est le
+    premier octet de chaque enveloppe ; la spécification ; et le produit. Les trois implantations
+    et <code>beadc</code> partagent une même version du produit. Avant 1.0.0, une version mineure
+    peut casser, et <a href="{{blob path="CHANGELOG.md"}}">le journal des changements</a> dit ce
+    que change chaque version sortie.
   </p>
 </section>
 
@@ -410,14 +411,16 @@
     Les trois côtés répondent à une même spécification, et aux fichiers de conformance qui en sont
     la forme exécutable : chaque unité de la spécification est citée par un fichier, ou porte la
     raison pour laquelle aucun ne la cite. Chaque côté joue ces fichiers depuis <code>spec/</code>,
-    et les trois s’appellent les uns les autres dans la CI. Le côté Rust en a les cas d’AMQP 1.0 à
-    venir, avec sa liaison. Là où les côtés diffèrent encore, chaque écart est une ligne de la
-    matrice de support, avec le test qui le montre.
+    et les trois s’appellent les uns les autres dans la CI. La liaison AMQP 1.0 du côté Rust est
+    à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers. Là où les côtés diffèrent encore,
+    chaque écart est une ligne de la matrice de support, qui nomme le test qui le montre là où il
+    y en a un.
   </p>
   <p>
     TypeScript et C# sont à parité de comportement. Chaque écart entre eux est une ligne de la
-    matrice. Le cœur du côté C# dans une page et dans un worker est à venir, avec son transport
-    Web Worker. Le côté Rust a les parties ci-dessous, et ce qui lui manque est à venir.
+    matrice. Le cœur dans une page et dans un worker est à venir côtés C# et Rust, en une même
+    étape, puis leur transport Web Worker. Le côté Rust a les parties ci-dessous, et ce qui lui
+    manque est à venir.
   </p>
   {{implementations}}
   <p class="space">
@@ -469,6 +472,14 @@
         {{fact of="readings"}} lectures, {{fact of="writings"}} écritures,
         {{fact of="bindings"}} liaisons, {{fact of="transcodingFailures"}} échecs,
         {{fact of="events"}} flux d’évènements et {{fact of="exchanges"}} échanges.</li>
+      <li><strong>Les identités</strong> : {{fact of="identityNames"}} noms de procédure, chacun
+        pris ou refusé pour sa raison.</li>
+      <li><strong>Les horloges</strong> : {{fact of="clocks"}} cas de ce que fait l’horloge de test
+        de chaque côté quand un test l’avance.</li>
+      <li><strong>Le débogage</strong> : {{fact of="debugFilters"}} filtres de débogage, chacun avec
+        ce qu’il garde ou pourquoi il est refusé ; pour les métriques, {{fact of="expositions"}}
+        expositions, le texte qu’écrit un registre, octet pour octet, et {{fact of="exits"}} issues
+        d’un appel, avec les séries que chacune fait bouger.</li>
       <li><strong>Le fuzzing</strong> : chaque suite passe ses lecteurs au fuzzing sur des
         mutations des vecteurs.</li>
     </ul>
@@ -479,7 +490,7 @@
       Un comportement s’écrit dans
       <a href="{{blob path="spec/spec.md"}}"><code>spec/spec.md</code></a> avant d’être codé, ses
       MUST et SHOULD au sens du BCP 14 (RFC 2119, RFC 8174). Les fichiers de conformance le jouent
-      ensuite. Là où aucun fichier ne peut le jouer,
+      ensuite. Là où aucun fichier ne le joue,
       chaque côté qui le porte a un test jumeau, nommé par une même phrase dans la casse de chaque
       langage : le
       <code>says at connect that it listens, then listens: a batch heard in order, acknowledged by the next listen</code>
@@ -494,7 +505,7 @@
     <summary>Le temps donné</summary>
     <p>
       Chaque côté prend le délai d’un appel, et tout ce que la spécification chronomètre, d’une
-      horloge qu’on lui donne. Un battement de cœur tourne sur l’horloge réelle, comme ce qui borne le
+      horloge qu’on lui donne. Un battement de cœur tourne sur l’horloge de la plateforme, comme ce qui borne le
       socket, l’analyseur et la fermeture d’une plateforme. <code>spec/clocks.json</code> tient ce que
       fait l’horloge de test de chaque côté. L’horloge du côté TypeScript est la part des globales
       qu’il appelle, si bien qu’un test lui donne une horloge qu’il avance à la main, et qu’un délai
@@ -504,8 +515,8 @@
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
       <code>crate::platform</code>, et par l’horloge seule. Le cœur se compile donc aussi pour le
-      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, et la CI le vérifie. Le
-      <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
+      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, et la CI le vérifie, mais
+      le faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
@@ -1163,8 +1174,9 @@
   </p>
   <p>
     Par défaut, au plus 64 appels d’un pair attendent leur réponse à la fois sur une connexion :
-    <code>maximumAnsweringCalls</code>. HTTP/2 borne de même les flux qu’un pair ouvre. Rien
-    n’annonce ce nombre : les deux bouts le règlent pareil. Le demandeur s’y tient. Le
+    <code>maximumAnsweringCalls</code>. HTTP/2 borne aussi les flux qu’un pair ouvre, et en
+    annonce la borne dans une trame SETTINGS. Rien n’annonce celle de Bead : les deux bouts la
+    règlent pareil. Le demandeur s’y tient. Le
     récepteur refuse une requête de plus avec <code>CAPACITY_EXCEEDED</code> dès que son en-tête
     se lit, avant d’en regarder la route, le justificatif ou la charge (§9.2). Un résolveur qui
     tourne encore après la réponse ou l’annulation de son appel compte jusqu’à ce qu’il se règle.
@@ -1233,8 +1245,8 @@
   </p>
   <p>
     Une REQUEST dont le préfixe se lit, de la parité du pair et sur un callId libre, reçoit une
-    FAILURE sur ce callId. Un RESULT ou une FAILURE de la disposition <code>0xA1</code> illisible
-    fait échouer l’appel qui l’attend, et le pair reçoit un CANCEL. Un CHUNK illisible de cette
+    FAILURE sur ce callId. Quand un RESULT ou une FAILURE de la disposition <code>0xA1</code> ne se
+    lit pas, l’appel qui l’attend échoue, et le pair reçoit un CANCEL. Un CHUNK illisible de cette
     disposition met fin à son transfert avec <code>CHUNK_INVALID</code>. Ce qui arrive en retard,
     sur un callId réservé ou pour un transfert déjà fini, est ignoré en silence. Tout le reste est
     signalé localement, et ne reçoit jamais de réponse.
@@ -1312,12 +1324,13 @@
   </p>
   {{bytes of="cancel"}}
   <p class="space">
-    Il l’envoie quand son délai expire, quand son signal l’interrompt ou quand il lâche un
-    abonnement. L’autre bout oublie l’appel, défait l’abonnement et interrompt le signal de son
-    résolveur. Le demandeur réserve le callId en même temps qu’il envoie le CANCEL, le
-    temps du délai de l’appel, 5 s s’il n’en avait pas, et ignore ce qui arrive en retard dessus. C’est le <code>RST_STREAM</code> de
-    HTTP/2, restreint au demandeur. Celui qui répond termine
-    un appel par une FAILURE, qui porte un code, et n’a donc pas besoin de CANCEL.
+    Il l’envoie quand son délai expire, quand son signal l’interrompt, quand il lâche un
+    abonnement, ou quand il ne peut prendre la réponse : une réponse illisible, ou un transfert
+    qu’il refuse. L’autre bout oublie l’appel, défait l’abonnement et interrompt le signal de son
+    résolveur. Le demandeur réserve le callId en même temps qu’il envoie le CANCEL. La réservation
+    dure le délai de l’appel, ou 5 s s’il n’en avait pas, et ce qui arrive en retard sur ce callId
+    est ignoré. C’est le <code>RST_STREAM</code> de HTTP/2, restreint au demandeur. Celui qui
+    répond termine un appel par une FAILURE, qui porte un code, et n’a donc pas besoin de CANCEL.
   </p>
   <figure class="figure">
     <figcaption>Un appel abandonné</figcaption>
@@ -1479,9 +1492,9 @@
     l’admission décide sur la session de l’appel, que le résolveur reçoit ensuite.
   </p>
   <p>
-    Une procédure ne reçoit jamais le justificatif porteur de son appel. Le jeton ne va qu’au
-    vérificateur et, à travers un relais, à la destination. C’est le modèle d’une passerelle :
-    celle qui vérifie un jeton ne le tend pas au code qu’elle sert.
+    Une procédure ne reçoit pas le justificatif porteur de son appel. Le jeton ne va qu’au
+    vérificateur et, à travers un relais, à la destination. Une option qui le remet à la procédure
+    qui le demande est à venir.
   </p>
 
   <h3 id="sessions-jwt">Un JWT, vérifié d’une seule façon</h3>
@@ -1544,8 +1557,9 @@
     <code>localhost</code> à la boucle locale elle-même, sans rien demander à un résolveur, et joint un
     hôte de la boucle locale sans passer par un mandataire. Dans une page, c’est le navigateur qui
     établit cette connexion. Dans Node sans undici, les clients WebSocket et HTTP du côté TypeScript la
-    laissent à la plateforme. Ailleurs, l’appel échoue avant de partir avec
-    <code>DESTINATION_UNREACHABLE</code>, et le justificatif reste. Un serveur derrière un mandataire
+    laissent à la plateforme. Un appel qui présente un justificatif porteur
+    sur un transport qui quitte la machine en clair échoue avant de partir, avec
+    <code>DESTINATION_UNREACHABLE</code>, et son justificatif reste. Un serveur derrière un mandataire
     TLS se déclare sûr par l’option <code>secure</code>.
   </p>
 </section>
@@ -1782,8 +1796,8 @@
   </details>
 </section>
 
-<section id="http" data-toc="Sur HTTP" data-bead-face="listening">
-  <h2 id="http-h">Sur HTTP</h2>
+<section id="http" data-toc="Sur WebSocket et HTTP" data-bead-face="listening">
+  <h2 id="http-h">Sur WebSocket et HTTP</h2>
   <p class="gist">
     Sur WebSocket, chaque enveloppe est un message binaire, dans les deux sens. HTTP sert là où
     WebSocket ne passe pas. Il ne garde pas de connexion, alors le transport en tire une, et chaque

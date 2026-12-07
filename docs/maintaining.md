@@ -81,7 +81,7 @@ can follow in its place.
 | [`bead-adversarial-review`](#bead-adversarial-review)     | before a freeze: a release, a version of the spec or a companion     | findings by severity and a verdict; nothing in the repository changes             |
 | [`bead-release-documents`](#bead-release-documents)       | on a release branch, after `prepare` and before the finish           | the documents as of the release, one commit                                       |
 | [`bead-page-audit`](#bead-page-audit)                     | at each release, and whenever the page may have drifted              | the page's findings in both languages; with `apply`, the fixes and the build      |
-| [`bead-onboarding-docs`](#bead-onboarding-docs)           | at each release, after the documents                                 | the guides under [`guides/`](guides/), proven by a project outside the repository |
+| [`bead-onboarding-docs`](#bead-onboarding-docs)           | at each release, after the documents, before the finish              | the guides under [`guides/`](guides/), proven by a project outside the repository |
 | [`bead-builder-design`](#bead-builder-design)             | the builder's design                                                 | a design document, its objections answered                                        |
 
 ### bead-tenth-man-round
@@ -217,9 +217,11 @@ By hand:
    `examples/hello`, the goldens, the implementations' READMEs and `docs/support.md`.
 2. From those facts alone, build the guides' scenario as a team would, in a folder outside the
    repository, and run it: a valid and an invalid request, the command's round trip, the paced
-   subscription. Correct each fact the run disproves.
-3. Write the guides from that project, its snippets copied from its files, and say plainly what is
-   not published.
+   subscription. The runtimes come from the release's files as the root README's Install takes
+   them, packed from the release branch while the release is not yet published, and beadc's image
+   is built from the branch under the release's tag. Correct each fact the run disproves.
+3. Write the guides from that project, its snippets copied from its files. They name the release
+   the branch makes and no earlier one, and they say plainly what is not published.
 4. Hold each claim and snippet to the facts and the project, then run the links, the format and,
    where a guide cites a test, the citations.
 

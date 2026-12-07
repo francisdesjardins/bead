@@ -10,8 +10,8 @@
       A service is declared once, in a <code>.proto</code>. <code>beadc</code> generates its typed
       server and client in each language. A gateway each side offers answers the same procedures in
       HTTP and JSON, for the teams that do not speak Bead. A specification holds the sides to one
-      behaviour, and each plays its conformance files. The Rust side has their AMQP 1.0 cases
-      ahead, with its binding. The support matrix lists each place where the sides still differ.
+      behaviour, and each plays its conformance files. The Rust side’s AMQP 1.0 binding is ahead,
+      and the files’ AMQP 1.0 cases with it. The support matrix lists each place where the sides still differ.
     </p>
   </header>
   <section id="statut" class="status" data-toc="Where Bead stands">
@@ -28,7 +28,7 @@
     </p>
     <p id="methode-agents">
       The ideas, the project’s values, the protocol’s design and the decisions are its author’s, and
-      so are the TypeScript side’s first versions. Much of the code was written by AI agents under
+      so are the TypeScript side’s first versions. Much of the rest was written by AI agents under
       the repository’s gates: the other implementations, the generator, much of what has changed on
       the TypeScript side since, and many of the spec’s readings of standards. Those readings and
       each language’s idioms were checked by the tests, the design rounds and the agents’
@@ -122,8 +122,8 @@
     </li>
     <li>
       <strong>The spec’s conformance files are its executable form</strong
-      ><span>Each side plays those files, not a copy of its own. The Rust side has their AMQP 1.0
-        cases ahead, with its binding.</span>
+      ><span>Each side plays those files, not a copy of its own. The Rust side’s AMQP 1.0 binding
+        is ahead, and the files’ AMQP 1.0 cases with it.</span>
     </li>
   </ul>
   <p class="space">
@@ -146,7 +146,9 @@
   <p>
     A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the
     resolvers and the calls. To start, <code>beadc init</code> writes a service that compiles,
-    starts and answers, each resolver failing until the team writes it. <code>beadc</code> writes
+    starts and answers. The contract it writes has one procedure, <code>Echo</code>, which answers
+    with its request’s text. A resolver not written yet fails its call until the team writes it.
+    <code>beadc</code> writes
     the rest, in each language: the messages, the typed server and client, the validators and the
     wiring that joins them to their transports. For a gateway, it also writes the route table, the
     OpenAPI document and the HTTP client.
@@ -164,8 +166,9 @@
   </p>
   <h3 id="implantations-beadc">Generated from a <code>.proto</code></h3>
   <p>
-    <code>beadc</code>, the generator, reads a <code>.proto</code> compiled by buf and draws a
-    blueprint from it, a JSON file that describes the API without depending on any language.
+    <code>beadc</code>, the generator, compiles a <code>.proto</code> with buf and draws a
+    blueprint from it. The blueprint is a JSON file that describes the API without depending on
+    any language.
     <code>beadc check</code> judges it by its rules, each refusal at its line and column. Each
     language’s target then writes its code from it, and <code>beadc breaking</code> holds it to
     <a href="#versions">the last release</a>. <code>beadc</code> runs in a Docker image, published
@@ -195,8 +198,8 @@
     <a href="#memoire">in-memory transport</a>. Each HTTP exchange draws its own Bead connection,
     closed when its response ends. So a session or a subscription, which Bead ties to a connection,
     stays with one caller. A shared connection would lend the next caller the first one’s session
-    (CWE-441). Its calls go through the server’s router, admission, sessions
-    and rules, like any client’s.
+    (CWE-441). The gateway’s calls go through the server’s router, admission,
+    sessions and rules, like any client’s.
   </p>
   <p>
     A companion of the specification, <code>spec/transcoding.md</code>, describes it under its own
@@ -367,9 +370,9 @@
   </ul>
   <h3 id="versions-bead">Bead itself</h3>
   <p>
-    Bead’s versions run on three axes, each moving alone: the layout, the first byte of every
-    envelope; the specification; and the product, one version that the three implementations and
-    <code>beadc</code> share. Before 1.0.0 a minor may break, and
+    Bead’s versions run on three axes, each moving alone: the layout, which is the first byte of
+    every envelope; the specification; and the product. The three implementations and
+    <code>beadc</code> share one product version. Before 1.0.0 a minor may break, and
     <a href="{{blob path="CHANGELOG.md"}}">the changelog</a> says what each release changes.
   </p>
 </section>
@@ -396,12 +399,13 @@
     executable form: every unit of the spec is cited by a file, or carries the reason none does.
     Each side plays those files from <code>spec/</code>, and the three call each other in CI. The
     Rust side has the files’ AMQP 1.0 cases ahead, with its binding. Where the sides still differ,
-    each difference is a row of the support matrix, with the test that shows it.
+    each difference is a row of the support matrix, which names the test that shows it where one
+    does.
   </p>
   <p>
     TypeScript and C# are at behavioural parity. Each difference between them is a row of the
-    matrix. The C# side’s core in a page and in a worker is ahead, with its Web Worker transport.
-    The Rust side has the parts below, and what it lacks is ahead.
+    matrix. The core in a page and in a worker is ahead on the C# and Rust sides, in one stage,
+    then their Web Worker transport. The Rust side has the parts below, and what it lacks is ahead.
   </p>
   {{implementations}}
   <p class="space">
@@ -452,6 +456,14 @@
         readings, {{fact of="writings"}} writings, {{fact of="bindings"}} bindings,
         {{fact of="transcodingFailures"}} failures, {{fact of="events"}} event streams and
         {{fact of="exchanges"}} exchanges.</li>
+      <li><strong>The identities</strong>: {{fact of="identityNames"}} procedure names, each taken
+        or refused by its reason.</li>
+      <li><strong>The clocks</strong>: {{fact of="clocks"}} cases of what every side’s test clock
+        does as a test advances it.</li>
+      <li><strong>Debugging</strong>: {{fact of="debugFilters"}} debug filters, each with what it
+        keeps or why it is refused; for the metrics, {{fact of="expositions"}} expositions, the text
+        a registry writes, byte for byte, and {{fact of="exits"}} exits of a call, with the series
+        each moves.</li>
       <li><strong>Fuzzing</strong>: each suite fuzzes its readers on mutations of the vectors.</li>
     </ul>
   </details>
@@ -460,7 +472,7 @@
     <p>
       A behaviour is written in <a href="{{blob path="spec/spec.md"}}"><code>spec/spec.md</code></a>
       before it is coded, its MUST and SHOULD in the sense of BCP 14 (RFC 2119, RFC 8174). The
-      conformance files then play it. Where no file can play it, each side that carries it has a twin test, named by one sentence in every
+      conformance files then play it. Where no file plays it, each side that carries it has a twin test, named by one sentence in every
       language’s case: the TypeScript side’s
       <code>says at connect that it listens, then listens: a batch heard in order, acknowledged by the next listen</code>
       is the C# side’s
@@ -473,7 +485,7 @@
     <summary>Time passed in</summary>
     <p>
       Each side takes a call’s timeout, and everything else the specification times, from a clock it
-      is given. A heartbeat runs on the real clock, and so do the bounds of a platform’s own socket,
+      is given. A heartbeat runs on the platform’s clock, and so do the bounds of a platform’s own socket,
       parser and close. <code>spec/clocks.json</code> holds what every side’s test clock does. The
       TypeScript side’s clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
@@ -482,7 +494,8 @@
     <p class="space">
       On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
       the clock alone. So the core also compiles for a browser’s WebAssembly,
-      <code>wasm32-unknown-unknown</code>, and CI checks that it does. Clippy’s
+      <code>wasm32-unknown-unknown</code>, and CI checks that it does, though running it in a page
+      is ahead. Clippy’s
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
@@ -1120,8 +1133,8 @@
   </p>
   <p>
     By default, at most 64 of a peer’s calls wait for their answer at once on a connection:
-    <code>maximumAnsweringCalls</code>. HTTP/2 bounds the streams a peer opens the same way. Nothing
-    announces this number: both ends set it alike. The requester keeps to it. The receiver
+    <code>maximumAnsweringCalls</code>. HTTP/2 also bounds the streams a peer opens, and
+    announces that bound in a SETTINGS frame. Nothing announces Bead’s: both ends set it alike. The requester keeps to it. The receiver
     refuses one more request with <code>CAPACITY_EXCEEDED</code> once its header reads, before it
     looks at its route, its credential or its payload (§9.2). A resolver that still runs once its
     call was answered or cancelled counts until it settles. Together, the calls being answered and
@@ -1266,12 +1279,13 @@
   </p>
   {{bytes of="cancel"}}
   <p class="space">
-    It sends one when its timeout expires, when its signal aborts it, or when it drops a
-    subscription. The other end forgets the call, undoes the subscription and aborts its
-    resolver’s signal. The requester reserves the callId as it sends the CANCEL,
-    for the call’s timeout, 5 s if it had none, and drops what arrives late on it. It is HTTP/2’s <code>RST_STREAM</code>, kept to the
-    requester. The side that answers ends a call with a FAILURE, which
-    carries a code, and so needs no CANCEL.
+    It sends one when its timeout expires, when its signal aborts it, when it drops a
+    subscription, or when it cannot take the answer: one that does not read, or a transfer it
+    refuses. The other end forgets the call, undoes the subscription and aborts its resolver’s
+    signal. The requester reserves the callId as it sends the CANCEL. The reservation lasts the
+    call’s timeout, or 5 s if it had none, and what arrives late on that callId is dropped. It is
+    HTTP/2’s <code>RST_STREAM</code>, narrowed to the requester. The side that answers ends a call
+    with a FAILURE, which carries a code, and so needs no CANCEL.
   </p>
   <figure class="figure">
     <figcaption>A call given up</figcaption>
@@ -1427,9 +1441,9 @@
     admission decides on the call’s session, which the resolver then receives.
   </p>
   <p>
-    A procedure never receives its call’s bearer credential. The token goes only to the verifier
-    and, through a relay, to the destination. It is a gateway’s model: the one that verifies a
-    token does not hand it to the code it serves.
+    A procedure does not receive its call’s bearer credential. The token goes only to the verifier
+    and, through a relay, to the destination. An option that hands it to the procedure that asks
+    for it is ahead.
   </p>
 
   <h3 id="sessions-jwt">A JWT, verified one way</h3>
@@ -1489,8 +1503,9 @@
     it names, never by the address that name resolves to. It connects a <code>localhost</code> name to
     the loopback itself, asking no resolver, and reaches a host on the loopback through no proxy. In a
     page, the browser makes that connection. In Node without undici, the TypeScript side’s WebSocket
-    and HTTP clients leave it to the platform. Elsewhere, the call fails before it goes with
-    <code>DESTINATION_UNREACHABLE</code>, and the credential stays. A server behind a TLS proxy declares
+    and HTTP clients leave it to the platform. A call that presents a bearer credential over a
+    transport that leaves the machine in the clear fails before it goes, with
+    <code>DESTINATION_UNREACHABLE</code>, and its credential stays. A server behind a TLS proxy declares
     itself secure with the <code>secure</code> option.
   </p>
 </section>
@@ -1717,8 +1732,8 @@
   </details>
 </section>
 
-<section id="http" data-toc="Over HTTP" data-bead-face="listening">
-  <h2 id="http-h">Over HTTP</h2>
+<section id="http" data-toc="Over WebSocket and HTTP" data-bead-face="listening">
+  <h2 id="http-h">Over WebSocket and HTTP</h2>
   <p class="gist">
     Over WebSocket, each envelope is a binary message, in both directions. HTTP serves where
     WebSocket cannot pass. It keeps no connection, so the transport draws one, and each

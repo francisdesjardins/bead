@@ -32,7 +32,7 @@
       "bead.protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.0, )",
+          "Bead.Core": "[0.18.1, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       }
