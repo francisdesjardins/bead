@@ -1154,6 +1154,9 @@ public sealed class BrokerParticipantTests
     {
         foreach (var path in new[] { "timed out", "closed as it opened", "cancelled as it opened", "disposed as it opened" })
         {
+            // ! the time out's clock stepped once its OPEN is held: on the real clock, a timeout
+            // that lapses before its participant's turn sends no OPEN to hold
+            var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
             var scheduler = new SerialScheduler();
             var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
             var acceptor = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "acceptor" });
@@ -1193,7 +1196,7 @@ public sealed class BrokerParticipantTests
                     }
                 },
             };
-            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
+            await using var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Clock = path == "timed out" ? clock : null, Scheduler = scheduler });
             await using var client = participant.Client();
             var reported = new ConcurrentQueue<string>();
             var told = new ConcurrentQueue<string>();
@@ -1224,7 +1227,7 @@ public sealed class BrokerParticipantTests
             var connecting = client.Connect(new BrokerTransportClientConnectOptions
             {
                 Server = "interop",
-                Timeout = path == "timed out" ? TimeSpan.FromMilliseconds(50) : System.Threading.Timeout.InfiniteTimeSpan,
+                Timeout = path == "timed out" ? TimeSpan.FromSeconds(1) : System.Threading.Timeout.InfiniteTimeSpan,
                 CancellationToken = cancelling.Token,
             });
 
@@ -1264,6 +1267,14 @@ public sealed class BrokerParticipantTests
             switch (path)
             {
                 case "timed out":
+                    await BrokerPair.Until(
+                        () =>
+                        {
+                            return holding.HeldKinds.Count == 1;
+                        },
+                        "its OPEN held: timed out");
+                    await clock.UntilArmed(TimeSpan.FromSeconds(1), BrokerPair.Patience);
+                    await clock.Advance(TimeSpan.FromSeconds(1));
                     await Assert.ThrowsAsync<TimeoutException>(() =>
                     {
                         return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
