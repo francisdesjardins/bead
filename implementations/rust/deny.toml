@@ -10,10 +10,12 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-# serde_json's RawValue read from a Map skips its validation: no graph here enables serde_json's
-# raw_value, so no RawValue is built; 1.0.157, published 2026-12-07, is taken once its three days end
+# serde_json's RawValue read from a Map skips its validation, and its token in a Value's input
+# passes the nesting limit: both need serde_json's raw_value, which no graph here enables; 1.0.157,
+# published 2026-12-07, is taken once its three days end
 ignore = [
     { id = "RUSTSEC-2026-0649", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
+    { id = "RUSTSEC-2026-0650", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
 ]
 
 [licenses]
