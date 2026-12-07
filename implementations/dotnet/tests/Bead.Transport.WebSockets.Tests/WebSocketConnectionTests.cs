@@ -37,6 +37,8 @@ public sealed class WebSocketConnectionTests
 
         public Queue<(byte[] Bytes, bool IsEnd)> Incoming { get; } = new();
 
+        public Action? Receiving { get; init; }
+
         public int Aborts { get; private set; }
 
         public Exception? AbortFailure { get; init; }
@@ -100,6 +102,8 @@ public sealed class WebSocketConnectionTests
 
         public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
         {
+            Receiving?.Invoke();
+
             if (Incoming.TryDequeue(out var frame))
             {
                 frame.Bytes.AsSpan().CopyTo(buffer.AsSpan());
@@ -207,11 +211,18 @@ public sealed class WebSocketConnectionTests
     }
 
     // decision 0056: what a message held is let go of with it
-    [Fact]
-    public async Task Gives_back_to_its_pool_the_buffer_of_a_message_of_several_reads_once_it_is_whole_renting_none_for_one_read()
+    [Theory]
+    [InlineData(16 * 1024)]
+    [InlineData(4093)]
+    public async Task Gives_back_to_its_pool_the_buffer_of_a_message_of_several_reads_once_it_is_whole_renting_none_for_one_read(int readBytes)
     {
-        using var socket = new HeldWebSocket();
-        var connection = new WebSocketConnection(socket, new WebSocketConnection.Bounds
+        WebSocketConnection? connection = null;
+        var capacities = new List<int>();
+        using var socket = new HeldWebSocket
+        {
+            Receiving = () => { capacities.Add(connection!.HeldCapacity); },
+        };
+        connection = new WebSocketConnection(socket, new WebSocketConnection.Bounds
         {
             MaximumMessageBytes = 1_048_576,
             CloseTimeout = Timeout.InfiniteTimeSpan,
@@ -221,13 +232,23 @@ public sealed class WebSocketConnectionTests
         // what its read held as each message was handed on
         var held = new List<int>();
 
-        // * a message of three reads of 16 KiB, each of its own octet, then one of a single octet
-        for (byte part = 1; part <= 3; part += 1)
+        // * past 64 KiB, with full reads and short reads that cross a segment's end
+        var bytes = Enumerable.Range(0, 80 * 1024 + 7).Select((index) =>
         {
-            socket.Incoming.Enqueue((Enumerable.Repeat(part, 16 * 1024).ToArray(), part == 3));
+            return (byte)(index % 251);
+        }).ToArray();
+        var expectedCapacities = new List<int>();
+
+        for (var offset = 0; offset < bytes.Length; offset += readBytes)
+        {
+            var count = Math.Min(readBytes, bytes.Length - offset);
+            socket.Incoming.Enqueue((bytes.AsSpan(offset, count).ToArray(), offset + count == bytes.Length));
+            expectedCapacities.Add(((offset + 16 * 1024 - 1) / (16 * 1024)) * 16 * 1024);
         }
 
         socket.Incoming.Enqueue(([4], true));
+        // the single read and the peer's close hold nothing from the message before them
+        expectedCapacities.AddRange([0, 0]);
 
         await connection.Read((message) =>
         {
@@ -235,15 +256,12 @@ public sealed class WebSocketConnectionTests
             held.Add(connection.HeldCapacity);
         }).WaitAsync(Patience, TestContext.Current.CancellationToken);
 
-        Assert.Equal([48 * 1024, 1], messages.Select((message) =>
-        {
-            return message.Bytes.Length;
-        }));
-        Assert.Equal([1, 2, 3, 4], messages.SelectMany((message) =>
-        {
-            return message.Bytes.ToArray();
-        }).Distinct());
+        Assert.Equal(2, messages.Count);
+        Assert.Equal(bytes, messages[0].Bytes.ToArray());
+        Assert.Equal(new byte[] { 4 }, messages[1].Bytes.ToArray());
+        Assert.Equal(expectedCapacities, capacities);
         Assert.Equal([0, 0], held);
+        Assert.Equal(0, connection.HeldCapacity);
     }
 
     [Theory]
@@ -272,14 +290,21 @@ public sealed class WebSocketConnectionTests
         Assert.False(connection.IsEndedHere);
     }
 
-    [Fact]
-    public async Task Discards_more_data_after_a_message_passes_its_bound_before_the_peer_answers_its_close()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Discards_more_data_after_a_message_passes_its_bound_before_the_peer_answers_its_close(bool isPartway)
     {
         using var socket = new HeldWebSocket();
         var connection = ConnectionOf(socket, false);
         var messages = new List<TransportMessage>();
 
-        socket.Incoming.Enqueue((new byte[65], true));
+        if (isPartway)
+        {
+            socket.Incoming.Enqueue((new byte[32], false));
+        }
+
+        socket.Incoming.Enqueue((new byte[isPartway ? 33 : 65], true));
         socket.Incoming.Enqueue(([1], true));
 
         await connection.Read(messages.Add).WaitAsync(Patience, TestContext.Current.CancellationToken);
@@ -290,6 +315,7 @@ public sealed class WebSocketConnectionTests
         Assert.Null(connection.Dropped);
         Assert.Equal(0, socket.Aborts);
         Assert.Equal(0, connection.UnsentBytes);
+        Assert.Equal(0, connection.HeldCapacity);
     }
 
     [Fact]

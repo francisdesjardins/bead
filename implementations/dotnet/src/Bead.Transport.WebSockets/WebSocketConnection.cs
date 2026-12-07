@@ -17,6 +17,8 @@ namespace Bead.Transport.WebSockets;
     Justification = "its read's source holds no timer, no wait handle and no link: cancelled once at most, it needs no dispose")]
 internal sealed class WebSocketConnection
 {
+    private const int ReadBufferBytes = 16 * 1024;
+
     private readonly (int MaximumMessageBytes, TimeSpan CloseTimeout) _bounds;
     // * the platform's clock its stack holds, which its close timeout and its pace run on
     private readonly TimeProvider _platform;
@@ -46,9 +48,9 @@ internal sealed class WebSocketConnection
     // once the connection closes, which reads on to its peer's Close (RFC 6455 §7.1.1)
     private readonly ReadGate _read;
 
-    // the message its read holds partway, its read's alone: a buffer rented from the shared pool once
-    // a message takes more than one read, given back once the message is whole, and its bytes so far
-    private byte[]? _message;
+    // the message its read holds partway, its read's alone: segments rented from the shared pool,
+    // each the read buffer's size, given back once the message is whole, and its bytes so far
+    private List<byte[]>? _message;
     private int _messageBytes;
 
     // a connection whose bounds may hold what waits for its socket to a pace, a server's
@@ -449,7 +451,7 @@ internal sealed class WebSocketConnection
         {
             // ! 16 KiB, by which .NET's keep-alive counts a read: a single frame slower than that a
             // heartbeat is dropped (docs/support.md)
-            var buffer = new byte[16 * 1024];
+            var buffer = new byte[ReadBufferBytes];
             var isClosing = false;
 
             while (Socket.State is WebSocketState.Open or WebSocketState.CloseSent)
@@ -514,7 +516,16 @@ internal sealed class WebSocketConnection
                 else
                 {
                     Append(buffer.AsSpan(0, received.Count));
-                    bytes = _message.AsSpan(0, _messageBytes).ToArray();
+                    bytes = new byte[_messageBytes];
+                    var offset = 0;
+
+                    foreach (var segment in _message!)
+                    {
+                        var count = Math.Min(ReadBufferBytes, _messageBytes - offset);
+                        segment.AsSpan(0, count).CopyTo(bytes.AsSpan(offset));
+                        offset += count;
+                    }
+
                     Release();
                 }
 
@@ -538,37 +549,38 @@ internal sealed class WebSocketConnection
         }
     }
 
-    // adds a read to the message partway, its buffer rented anew where it holds too little, twice as
-    // large up to the message's bound, what it held copied over and the old one given back
+    // * each segment holds at most 16 KiB, the read buffer's size: a pool miss stays below .NET's
+    // large object heap threshold. Short reads fill the last segment before another is rented.
     private void Append(ReadOnlySpan<byte> read)
     {
-        var needed = _messageBytes + read.Length;
-
-        if (_message is null || _message.Length < needed)
+        while (!read.IsEmpty)
         {
-            var grown = Math.Min((_message?.Length ?? 0) * 2L, _bounds.MaximumMessageBytes);
-            var rented = ArrayPool<byte>.Shared.Rent(Math.Max(needed, (int)grown));
+            var offset = _messageBytes % ReadBufferBytes;
 
-            if (_message is not null)
+            if (offset == 0)
             {
-                _message.AsSpan(0, _messageBytes).CopyTo(rented);
-                ArrayPool<byte>.Shared.Return(_message);
+                _message ??= [];
+                _message.Add(ArrayPool<byte>.Shared.Rent(ReadBufferBytes));
             }
 
-            _message = rented;
+            var count = Math.Min(read.Length, ReadBufferBytes - offset);
+            read[..count].CopyTo(_message![^1].AsSpan(offset));
+            _messageBytes += count;
+            read = read[count..];
         }
-
-        read.CopyTo(_message.AsSpan(_messageBytes));
-        _messageBytes = needed;
     }
 
-    // ! the message's buffer goes back to the pool once its message is whole or dropped: kept, it
+    // ! every segment goes back to the pool once its message is whole or dropped: kept, they
     // would hold what the connection's largest message took for its life
     private void Release()
     {
         if (_message is not null)
         {
-            ArrayPool<byte>.Shared.Return(_message);
+            foreach (var segment in _message)
+            {
+                ArrayPool<byte>.Shared.Return(segment);
+            }
+
             _message = null;
         }
 
@@ -592,12 +604,22 @@ internal sealed class WebSocketConnection
         _sendPace?.Stop();
     }
 
-    /// <summary>What its read's buffer holds room for right now, in bytes: the tests' way to see it let go.</summary>
+    /// <summary>What its read's segments hold room for, in bytes: the tests' way to see them let go.</summary>
     internal int HeldCapacity
     {
         get
         {
-            return _message?.Length ?? 0;
+            var capacity = 0;
+
+            if (_message is not null)
+            {
+                foreach (var segment in _message)
+                {
+                    capacity += segment.Length;
+                }
+            }
+
+            return capacity;
         }
     }
 

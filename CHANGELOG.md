@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
   release owes before the finish.
 
+### Changed
+
+- The C# side's WebSocket reader gathers a message of several reads in segments.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
