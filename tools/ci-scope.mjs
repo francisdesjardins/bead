@@ -718,9 +718,11 @@ const RUST = 'implementations/rust';
 // the folders the C# side's format leaves to their generator
 const DOTNET_EXCLUDED =
   '--exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated';
+const PROTOBUF_WINDOWS = 'the protobuf conformance runner has no Windows binary';
 
 // a command: its folder from the root, `suite` when it runs a whole suite, `unless` a pattern every
-// path that reaches its area matches where it is not owed, `note` a line before it
+// path that reaches its area matches where it is not owed, `note` a line before it, `windows` a
+// reason to leave it to CI on Windows
 const step = (folder, command, options = {}) => {
   return { folder, command, ...options };
 };
@@ -876,6 +878,8 @@ export const LOCAL = Object.freeze({
       suite: true,
       unless: APPS_ALONE,
     }),
+    step(TYPESCRIPT, 'yarn devtools:build', { suite: true }),
+    step(TYPESCRIPT, 'yarn playground:build:file', { suite: true }),
     step(
       TYPESCRIPT,
       'node ../../tools/mqtt-broker.mjs run -- yarn test:devtools --grep "over MQTT 5"',
@@ -950,6 +954,8 @@ export const LOCAL = Object.freeze({
   examples: [
     step('.', 'node tools/check-examples.mjs'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate --check'),
+    step('examples/hello', 'node ../../builder/src/cli.ts generate'),
+    step('examples/hello', 'git diff --exit-code'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
     step('examples/hello/typescript', 'yarn build'),
@@ -971,26 +977,34 @@ export const LOCAL = Object.freeze({
     }),
   ],
   'protobuf-conformance': [
-    ...['typescript', 'csharp', 'rust', 'differential'].map((side, index) => {
-      return step('.', `node tools/protobuf-conformance.mjs ${side}`, {
-        suite: true,
-        note: index === 0 ? 'on Linux or macOS, where the runner runs' : undefined,
-      });
+    step('.', 'node tools/protobuf-conformance.mjs typescript', {
+      suite: true,
+      windows: PROTOBUF_WINDOWS,
+    }),
+    step('.', 'node tools/protobuf-conformance.mjs csharp', {
+      windows: PROTOBUF_WINDOWS,
     }),
     step(
       `${DOTNET}/tools/Bead.ProtobufConformance`,
-      'dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated'
+      'dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated',
+      { windows: PROTOBUF_WINDOWS }
     ),
-    step(`${RUST}/tools/protobuf-conformance`, 'cargo fmt --check'),
+    step('.', 'node tools/protobuf-conformance.mjs rust', { windows: PROTOBUF_WINDOWS }),
+    step(`${RUST}/tools/protobuf-conformance`, 'cargo fmt --check', {
+      windows: PROTOBUF_WINDOWS,
+    }),
+    step('.', 'node tools/protobuf-conformance.mjs differential', { suite: true }),
   ],
   'protovalidate-differential': [
-    ...['oracle', 'typescript', 'csharp', 'rust'].map((side) => {
+    ...['oracle', 'typescript'].map((side) => {
       return step('.', `node tools/protovalidate-differential.mjs ${side}`, { suite: true });
     }),
+    step('.', 'node tools/protovalidate-differential.mjs csharp'),
     step(
       `${DOTNET}/tools/Bead.ProtovalidateDifferential`,
       'dotnet format Bead.ProtovalidateDifferential.csproj --verify-no-changes --exclude Generated'
     ),
+    step('.', 'node tools/protovalidate-differential.mjs rust'),
     step(`${RUST}/tools/protovalidate-differential`, 'cargo fmt --check'),
   ],
   site: [
@@ -1037,7 +1051,7 @@ const dotnetNarrowed = (projects) => {
 
 // the commands of the areas, the commits job's first, then in ci.yml's order: `all` gives each whole; otherwise a command whose
 // `unless` every path reaching its area matches is left out, and the C# side narrows to the test
-// projects that changed
+// projects that changed; a Windows-only omission carries its reason to both --local and --run
 export const stepsOf = (areas, paths, options = {}) => {
   const steps = [];
   const first = areas.filter((area) => {
@@ -1066,7 +1080,11 @@ export const stepsOf = (areas, paths, options = {}) => {
       if (options.gates && each.suite) {
         continue;
       }
-      steps.push({ ...each, area });
+      steps.push({
+        ...each,
+        area,
+        skip: (options.platform ?? process.platform) === 'win32' ? each.windows : undefined,
+      });
     }
   }
   return steps;
@@ -1095,6 +1113,10 @@ const scriptOf = (steps, base, head = 'HEAD') => {
       back();
       lines.push({ line: `# ${each.area}` });
       area = each.area;
+    }
+    if (each.skip) {
+      lines.push({ line: `# left to CI: ${each.command} (${each.skip})` });
+      continue;
     }
     if (each.folder !== folder) {
       back();

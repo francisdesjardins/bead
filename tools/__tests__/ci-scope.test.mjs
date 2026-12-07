@@ -38,6 +38,7 @@ const jobsOf = (text) => {
     const needs = /^ {4}needs:\s*(\[[^\]]*\]|[^\n]+)/m.exec(block);
     const condition = /^ {4}if: (.+)$/m.exec(block);
     jobs.set(header[1], {
+      body: block,
       needs: needs
         ? needs[1]
             .replace(/[[\]]/g, '')
@@ -275,9 +276,13 @@ describe('running the local commands', () => {
       assert.deepEqual(lines, linesOf(steps, 'origin/develop'));
       assert.deepEqual(
         commands,
-        steps.map(({ command }) => {
-          return command.replace('{base}', 'origin/develop').replace('{head}', 'HEAD');
-        })
+        steps
+          .filter((each) => {
+            return !each.skip;
+          })
+          .map(({ command }) => {
+            return command.replace('{base}', 'origin/develop').replace('{head}', 'HEAD');
+          })
       );
     }
   });
@@ -793,6 +798,184 @@ describe('verdictOf', () => {
 // ── Local ──────────────────────────────────────────────────────────────────────
 
 describe('the local commands', () => {
+  test('the added prerequisites follow the commands CI runs before their consumers', () => {
+    for (const [area, commands] of [
+      [
+        'examples',
+        [
+          'node ../../builder/src/cli.ts generate --check',
+          'node ../../builder/src/cli.ts generate',
+          'git diff --exit-code',
+          '$YARN check',
+        ],
+      ],
+      [
+        'protobuf-conformance',
+        [
+          'node tools/protobuf-conformance.mjs csharp',
+          'dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated',
+          'node tools/protobuf-conformance.mjs rust',
+          'cargo fmt --check',
+        ],
+      ],
+      [
+        'protovalidate-differential',
+        [
+          'node tools/protovalidate-differential.mjs csharp',
+          'dotnet format Bead.ProtovalidateDifferential.csproj --verify-no-changes --exclude Generated',
+          'node tools/protovalidate-differential.mjs rust',
+          'cargo fmt --check',
+        ],
+      ],
+      ['mqtt', ['$YARN devtools:build', '$YARN playground:build:file', '$YARN test:devtools']],
+    ]) {
+      let at = 0;
+      for (const command of commands) {
+        const found = CI.get(area).body.indexOf(command, at);
+        assert.ok(found >= at, `${area}: ${command}`);
+        at = found + command.length;
+      }
+    }
+  });
+
+  test('hello generates its ignored includes and checks its tracked output before its consumers', () => {
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      for (const gates of [false, true]) {
+        const steps = stepsOf(['examples'], [], { platform, gates });
+        assert.deepEqual(
+          steps.slice(1, 4).map(({ folder, command }) => {
+            return { folder, command };
+          }),
+          [
+            { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate --check' },
+            { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate' },
+            { folder: 'examples/hello', command: 'git diff --exit-code' },
+          ]
+        );
+        assert.equal(steps[4].command, 'yarn install --immutable');
+        assert.equal(steps[5].command, 'yarn check');
+      }
+    }
+  });
+
+  for (const [area, folder, project] of [
+    ['protobuf-conformance', 'Bead.ProtobufConformance', 'protobuf-conformance'],
+    ['protovalidate-differential', 'Bead.ProtovalidateDifferential', 'protovalidate-differential'],
+  ]) {
+    test(`${area} generates the C# format's input under --gates too`, () => {
+      for (const platform of ['linux', 'darwin']) {
+        for (const gates of [false, true]) {
+          const steps = stepsOf([area], [], { platform, gates });
+          const at = steps.findIndex((each) => {
+            return each.folder === `implementations/dotnet/tools/${folder}`;
+          });
+          assert.ok(at > 0);
+          assert.equal(steps[at - 1].command, `node tools/${project}.mjs csharp`);
+          assert.equal(steps[at - 1].folder, '.');
+          assert.equal(
+            steps[at].command,
+            `dotnet format ${folder}.csproj --verify-no-changes --exclude Generated`
+          );
+          assert.equal(steps[at - 1].skip, undefined);
+          assert.equal(steps[at].skip, undefined);
+        }
+      }
+    });
+
+    test(`${area} generates the Rust format's input under --gates too`, () => {
+      for (const platform of ['linux', 'darwin']) {
+        for (const gates of [false, true]) {
+          const steps = stepsOf([area], [], { platform, gates });
+          const at = steps.findIndex((each) => {
+            return each.folder === `implementations/rust/tools/${project}`;
+          });
+          assert.ok(at > 0);
+          assert.equal(steps[at - 1].command, `node tools/${project}.mjs rust`);
+          assert.equal(steps[at - 1].folder, '.');
+          assert.equal(steps[at].command, 'cargo fmt --check');
+          assert.equal(steps[at - 1].skip, undefined);
+          assert.equal(steps[at].skip, undefined);
+        }
+      }
+    });
+  }
+
+  test('Windows leaves the protobuf suites and their formats to CI, naming why without running them', () => {
+    for (const gates of [false, true]) {
+      const steps = stepsOf(['protobuf-conformance'], [], { platform: 'win32', gates });
+      const commands = [];
+      const lines = [];
+      assert.equal(
+        runSteps(steps, {
+          log: (line) => {
+            lines.push(line);
+          },
+          spawn: (_shell, args) => {
+            commands.push(args[1]);
+            return { status: 0 };
+          },
+        }),
+        0
+      );
+      assert.deepEqual(lines, linesOf(steps, 'origin/develop'));
+      assert.deepEqual(commands, gates ? [] : ['node tools/protobuf-conformance.mjs differential']);
+      const skipped = steps.filter((each) => {
+        return each.skip;
+      });
+      assert.equal(skipped.length, gates ? 4 : 5);
+      for (const each of skipped) {
+        assert.ok(
+          lines.includes(
+            `# left to CI: ${each.command} (the protobuf conformance runner has no Windows binary)`
+          )
+        );
+      }
+    }
+  });
+
+  test('Windows runs the protovalidate generators before both formats', () => {
+    for (const gates of [false, true]) {
+      const commands = stepsOf(['protovalidate-differential'], [], { platform: 'win32', gates })
+        .filter((each) => {
+          return !each.skip;
+        })
+        .map((each) => {
+          return each.command;
+        });
+      assert.deepEqual(commands.slice(-4), [
+        'node tools/protovalidate-differential.mjs csharp',
+        'dotnet format Bead.ProtovalidateDifferential.csproj --verify-no-changes --exclude Generated',
+        'node tools/protovalidate-differential.mjs rust',
+        'cargo fmt --check',
+      ]);
+    }
+  });
+
+  test('the MQTT job alone builds the extension and playground before their page tests', () => {
+    const paths = ['tools/mqtt-broker.mjs'];
+    assert.ok(!areasOf(paths).includes('typescript'));
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      const steps = stepsOf(areasOf(paths), paths, { platform });
+      const at = steps.findIndex((each) => {
+        return each.command.includes('run -- yarn test:devtools');
+      });
+      assert.ok(at >= 2);
+      assert.deepEqual(
+        steps.slice(at - 2, at).map(({ area, folder, command }) => {
+          return { area, folder, command };
+        }),
+        ['yarn devtools:build', 'yarn playground:build:file'].map((command) => {
+          return { area: 'mqtt', folder: 'implementations/typescript', command };
+        })
+      );
+    }
+    assert.ok(
+      !stepsOf(['mqtt'], paths, { gates: true }).some((each) => {
+        return each.command.endsWith(':build') || each.command.endsWith(':build:file');
+      })
+    );
+  });
+
   test('the accessibility pages reach Node through the shell as relative URL references', () => {
     const step = LOCAL.typescript.find((each) => {
       return each.command.startsWith('node tools/check-a11y.mjs ');
