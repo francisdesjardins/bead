@@ -350,7 +350,7 @@ and add the checked archives' folder as a feed, alongside nuget.org for third-pa
 
 ```sh
 dotnet new nugetconfig
-dotnet nuget add source "$PWD/bead-release-X.Y.Z" --name bead-release --configfile NuGet.Config
+dotnet nuget add source bead-release-X.Y.Z --name bead-release --configfile nuget.config
 dotnet add package Bead.Core --version X.Y.Z
 dotnet build
 ```

@@ -63,9 +63,10 @@ Each WebSocket end beats: once nothing of a connection has been read for `heartb
 §5.5.2), 8 bytes of a count of its own, ahead of what it holds unsent, and drops the connection once
 the pong that echoes them has not come within `heartbeat`; its `close` then says it was not clean. A
 peer gone without a word — a cable pulled, a machine asleep, a NAT that forgot — ends in a `close`
-within two heartbeats rather than never; one that keeps sending within each heartbeat is never
-pinged. A browser's socket cannot ping, but answers the server's pings by itself, so the server's
-heartbeat covers it; the client beats over `ws`. A heartbeat keeps nothing of a session alive: a
+within four heartbeats at most rather than never, each step up to a heartbeat late as its platform's
+timer runs (spec 15.2); one that keeps sending within each heartbeat is never pinged. A browser's
+socket cannot ping, but answers the server's pings by itself, so the server's heartbeat covers it;
+the client beats over `ws`. A heartbeat keeps nothing of a session alive: a
 session's timers count what the peer says, not that it answers. Bead has no ping of its own: whether
 a connection is alive is its transport's to know.
 

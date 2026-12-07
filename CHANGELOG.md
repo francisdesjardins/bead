@@ -15,6 +15,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   TypeScript tarball and the C# packages, checked by their sums and provenance) and the Rust crates
   by its Git tag, as the root README's Install says, where they took them from a clone at 0.17.0.
   They print a failure's detail escaped (spec 7.7).
+- The root README's C# install adds the release's folder as a relative feed in `nuget.config`, the
+  file `dotnet new nugetconfig` writes, where it named `NuGet.Config` and an absolute path.
+- The TypeScript side's README gives a peer gone without a word as dropped within four heartbeats
+  at most, as spec 15.2 bounds it, where it said two.
 
 ## [0.18.0] - 2026-12-07
 

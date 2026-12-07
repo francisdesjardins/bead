@@ -251,7 +251,7 @@ that meets the Tenth Man:
   round of its own, 7.7 widened to it (the gateway's report of a refused scheme, a WebSocket's close
   reason, the `bead-refusal` mark, a broker's REFUSE reason, the Rust side's
   `CallError::Disconnected`, the interop servers' lines); a failure printed whole, brought to 7.7's
-  rule; the guides and DevTools showing a failure's detail escaped; and a gate in
+  rule; DevTools showing a failure's detail escaped; and a gate in
   `tools/check-init.mjs` that runs a client of `beadc init` against a hostile stub;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
