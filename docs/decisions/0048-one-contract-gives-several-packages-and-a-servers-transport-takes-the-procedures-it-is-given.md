@@ -235,5 +235,5 @@ two broker transports over one participant for two sets; `ACCESS_DENIED`, a new 
 event, where the answer hides and the series tells; a list that refuses empty; the counter unmoved;
 one `NamesProcedures` member on the TypeScript side too, whose port models "not asked" as an absent
 member already; an interop case, since a peer reads codes 18 and 19 both ways already; a package
-name per output, publication being undecided; and a C# compile-time refusal of a resolver its server
+name per output, publication on a registry being undecided; and a C# compile-time refusal of a resolver its server
 does not serve, which would need a type tag per side.

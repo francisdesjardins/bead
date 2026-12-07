@@ -68,6 +68,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`debugging-v0.12.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.9.0
   (`transcoding-v0.9.0`).
 
+- The documents are brought to 0.18.0: the records and the root README state the libraries
+  attached to each release, a failure's escaped detail and init's wiring as what holds, and the
+  records' open items as ahead in the index.
+
 - Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
   subscription that matches a name's topic, its shared subscription among it, from a link it does
   not let read every name the filter matches, as record 0038 places who may accept on subscribing a

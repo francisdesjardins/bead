@@ -171,8 +171,9 @@ envelopes.
   `tools/protobuf-conformance.mjs differential` holds a `proto` payload; the transports' client part
   of the conformance over HTTP and a WebSocket, a relay across languages in the interop, the core in
   a page and in a worker, the DevTools extension on Firefox, a counted call's cost measured against
-  an uncounted one, a constrained C side and publication, each bound by the records that
-  [the index](docs/decisions/README.md#where-bead-goes) names, with what else is ahead.
+  an uncounted one, a constrained C side and publication on npm, NuGet and crates.io, each bound
+  by the records that [the index](docs/decisions/README.md#where-bead-goes) names, with what else
+  is ahead.
 
 ## Layout
 

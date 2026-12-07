@@ -20,8 +20,7 @@ repository = "https://github.com/francisdesjardins/bead"
 readme = "README.md"
 keywords = ["bead", "rpc", "protocol", "binary", "envelope"]
 categories = ["network-programming", "encoding"]
-# until a first publication sets it, as the TypeScript manifest stays private and the C# projects
-# carry no package id
+# the crates are taken by a git tag; their publication on crates.io is ahead, with npm's and NuGet's
 publish = false
 
 [workspace.dependencies]

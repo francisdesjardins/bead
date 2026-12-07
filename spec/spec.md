@@ -105,6 +105,8 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0056](../docs/decisions/0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md):
   a WebSocket message held partway to a budget and a rate, its frames read at their heads, sections
   15.3 and 15.12;
+- [0058](../docs/decisions/0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md):
+  a server's transport over a participant given one name twice, refused, section 15.16;
 - [0059](../docs/decisions/0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md):
   a client's dispose, which lets its router finish, then ends its transport for good, section
   15.15;
