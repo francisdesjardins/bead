@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-07
+
+### Fixed
+
+- The guides under `docs/guides/` take the runtimes from the release's GitHub Release (the
+  TypeScript tarball and the C# packages, checked by their sums and provenance) and the Rust crates
+  by its Git tag, as the root README's Install says, where they took them from a clone at 0.17.0.
+  They print a failure's detail escaped (spec 7.7).
+
 ## [0.18.0] - 2026-12-07
 
 ### Added
@@ -4028,7 +4037,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.1...develop
+[0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/francisdesjardins/bead/compare/v0.15.0...v0.16.0
