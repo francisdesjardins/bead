@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // A Mosquitto 2.1.2 of the run's own, which every MQTT 5 case, adapter suite and interop leg plays
 // against (spec 15.25 to 15.31, decision 0041): the broker `spec/transports.json`'s `brokers.mqtt`
-// describes, its access control 15.31's for the cases' users and the interop's, a password drawn for
-// the run, under a container name and loopback ports of its own, so that two runs on one machine
-// share no broker. Docker runs the image by its digest; a native Mosquitto runs where `--native`
-// names its folder.
+// describes, under its dynamic security plugin, its access control 15.31's for the cases' users and
+// the interop's, a password drawn for the run, under a container name and loopback ports of its
+// own, so that two runs on one machine share no broker. Docker runs the image by its digest; a
+// native Mosquitto runs where `--native` names its folder, its plugin the library `--plugin` names,
+// beside `mosquitto.exe` by default on Windows. A start checks that its broker refuses a name's
+// subscriptions to a user it does not let read the name before it hands the broker on.
 //
-//   node tools/mqtt-broker.mjs start [--native <folder>] [--github-env]
+//   node tools/mqtt-broker.mjs start [--native <folder> [--plugin <file>]] [--github-env]
 //   node tools/mqtt-broker.mjs stop [<broker>]
-//   node tools/mqtt-broker.mjs run [--native <folder>] -- <command…>
+//   node tools/mqtt-broker.mjs run [--native <folder> [--plugin <file>]] -- <command…>
 //
 // start prints BEAD_MQTT_URL, BEAD_MQTT_WS_URL, BEAD_MQTT_PASSWORD and BEAD_MQTT_BROKER as
 // PowerShell's `$env:` lines, or, with --github-env, appends them to $GITHUB_ENV, the password
@@ -20,10 +22,19 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createConnection, createServer } from 'node:net';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
+import { freePortOf } from './free-port.mjs';
 import {
   INTEROP,
   READINESS_USER,
@@ -55,6 +66,12 @@ const WEBSOCKET_PORT = 9001;
 // how long a broker has to answer an authenticated CONNECT once it runs
 const READY_WITHIN = 30_000;
 
+// the dynamic security plugin's library in the image, and its file's place there
+const DOCKER_PLUGIN = '/usr/lib/mosquitto_dynamic_security.so';
+
+// what the container's script writes in place of the run's hashed password
+const ENCODED = '@encoded_password@';
+
 // a broker's name, as start draws it: a container's, or a native process's id
 const BROKER = /^(?:bead-mqtt-[0-9a-f]{8}|[0-9]+)$/;
 
@@ -70,10 +87,11 @@ export const brokerOf = (document) => {
   if (
     broker === undefined ||
     !Array.isArray(broker.users) ||
+    !Array.isArray(broker.strangers) ||
     !Number.isInteger(broker.maximumPacketSize)
   ) {
     throw new Error(
-      'spec/transports.json describes no brokers.mqtt, its users and its maximumPacketSize'
+      'spec/transports.json describes no brokers.mqtt, its users, its strangers and its maximumPacketSize'
     );
   }
 
@@ -85,6 +103,7 @@ export const usersOf = (broker) => {
   return [
     ...new Set([
       ...broker.users,
+      ...(broker.strangers ?? []),
       ...Object.keys(INTEROP.servers),
       ...INTEROP.clients,
       READINESS_USER,
@@ -92,12 +111,13 @@ export const usersOf = (broker) => {
   ];
 };
 
-// mosquitto.conf, its paths those the broker reads them from and its listeners on the ports given
-export const configurationOf = (broker, { folder, mqttPort, webSocketPort, bind }) => {
+// mosquitto.conf, its paths those the broker reads them from, its plugin the library given, and its
+// listeners on the ports given; global_plugin holds on both listeners (mosquitto.conf(5))
+export const configurationOf = (broker, { folder, plugin, mqttPort, webSocketPort, bind }) => {
   return [
     'allow_anonymous false',
-    `password_file ${folder}/passwords`,
-    `acl_file ${folder}/acl`,
+    `global_plugin ${plugin}`,
+    `plugin_opt_config_file ${folder}/dynamic-security.json`,
     'persistence false',
     'log_dest stdout',
     'log_type error',
@@ -125,32 +145,85 @@ export const configurationOf = (broker, { folder, mqttPort, webSocketPort, bind 
   ].join('\n');
 };
 
-// the access control of spec 15.31, by the id each link authenticated: a participant reads its own
-// inbox and its will writes its own departure; every participant writes any inbox and reads any
-// departure; each case's user reads and writes every name, so that a peer plays an acceptor; and
-// the interop's servers read their names alone, on the names' own topics, its clients write them
-export const aclOf = (broker) => {
-  const lines = [
-    'pattern read bead/i/%u',
-    'pattern write bead/d/%u',
-    'pattern write bead/i/+',
-    'pattern read bead/d/+',
-    '',
-  ];
+// a role's grant of a topic, as the dynamic security plugin reads it
+const grant = (acltype, topic) => {
+  return { acltype, topic, allow: true };
+};
 
-  for (const user of broker.users) {
-    lines.push(`user ${user}`, 'topic readwrite bead/s/#', '');
-  }
+// the dynamic security plugin's file, spec 15.31's access control by the id each link
+// authenticated, every user's password the one `encoded` hash: every subscription is judged as the
+// SUBSCRIBE asks it, and granted only where its filter falls within a role's topic, `%u` the user's
+// name. A participant subscribes its own inbox and any departure, writes any inbox and its own
+// departure; each case user but a stranger subscribes every name, by its topic and by its shared
+// subscription, and writes it, so that a peer plays an acceptor; a stranger writes every name and
+// reads none; each interop server subscribes its own names by both forms, and its clients write them
+// ! no read is granted at delivery: publishClientReceive is true by default and no role holds it, so
+// a link reads what its subscriptions name, and every read is judged at the SUBSCRIBE
+export const dynamicSecurityOf = (broker, encoded) => {
+  const strangers = new Set(broker.strangers ?? []);
+  const rolesOf = (user) => {
+    return [
+      'participant',
+      ...(broker.users.includes(user) && !strangers.has(user) ? ['case'] : []),
+      ...(strangers.has(user) ? ['stranger'] : []),
+      ...(user in INTEROP.servers ? [user] : []),
+      ...(INTEROP.clients.includes(user) ? ['client'] : []),
+    ].map((rolename) => {
+      return { rolename };
+    });
+  };
 
-  for (const [user, names] of Object.entries(INTEROP.servers)) {
-    lines.push(`user ${user}`, ...names.map((name) => `topic read bead/s/${name}`), '');
-  }
+  const document = {
+    defaultACLAccess: {
+      publishClientSend: false,
+      publishClientReceive: true,
+      subscribe: false,
+      unsubscribe: true,
+    },
+    clients: usersOf(broker).map((username) => {
+      return { username, encoded_password: encoded, roles: rolesOf(username) };
+    }),
+    groups: [],
+    roles: [
+      {
+        rolename: 'participant',
+        acls: [
+          grant('subscribePattern', 'bead/i/%u'),
+          grant('subscribePattern', 'bead/d/+'),
+          grant('publishClientSend', 'bead/i/+'),
+          grant('publishClientSend', 'bead/d/%u'),
+        ],
+      },
+      {
+        rolename: 'case',
+        acls: [
+          grant('subscribePattern', 'bead/s/+'),
+          grant('subscribePattern', '$share/+/bead/s/+'),
+          grant('publishClientSend', 'bead/s/+'),
+        ],
+      },
+      { rolename: 'stranger', acls: [grant('publishClientSend', 'bead/s/+')] },
+      ...Object.entries(INTEROP.servers).map(([rolename, names]) => {
+        return {
+          rolename,
+          acls: names.flatMap((name) => {
+            return [
+              grant('subscribeLiteral', `bead/s/${name}`),
+              grant('subscribeLiteral', `$share/${name}/bead/s/${name}`),
+            ];
+          }),
+        };
+      }),
+      {
+        rolename: 'client',
+        acls: INTEROP.names.map((name) => {
+          return grant('publishClientSend', `bead/s/${name}`);
+        }),
+      },
+    ],
+  };
 
-  for (const user of INTEROP.clients) {
-    lines.push(`user ${user}`, ...INTEROP.names.map((name) => `topic write bead/s/${name}`), '');
-  }
-
-  return lines.join('\n');
+  return `${JSON.stringify(document, null, 2)}\n`;
 };
 
 // ── MQTT 5, by hand ───────────────────────────────────────────────────────────
@@ -199,6 +272,196 @@ export const connectPacket = ({ user, password, keepAlive }) => {
 
 // a DISCONNECT of Reason Code 0x00, so that no will goes (MQTT 5.0 §3.14)
 export const DISCONNECT = Buffer.from([0xe0, 0x00]);
+
+// a SUBSCRIBE of one filter at QoS 1, its options byte 0x01, and no property (MQTT 5.0 §3.8)
+export const subscribePacket = ({ packetId, filter }) => {
+  const id = Buffer.alloc(2);
+  id.writeUInt16BE(packetId);
+  const rest = Buffer.concat([id, Buffer.from([0]), lengthPrefixed(filter), Buffer.from([0x01])]);
+  return Buffer.concat([Buffer.from([0x82]), variableByteInteger(rest.length), rest]);
+};
+
+// the packet at the head of what a broker sent, framed by its fixed header's Remaining Length:
+// its type, its body and its size, fixed header and body together; undefined while it is not
+// whole, null where its Remaining Length runs past four bytes (MQTT 5.0 §2.1.4)
+export const packetOf = (received) => {
+  let length = 0;
+  let at = 1;
+
+  for (let multiplier = 1; ; multiplier *= 128, at += 1) {
+    if (at >= received.length) {
+      return undefined;
+    }
+
+    length += (received[at] & 0x7f) * multiplier;
+
+    if ((received[at] & 0x80) === 0) {
+      break;
+    }
+
+    if (at === 4) {
+      return null;
+    }
+  }
+
+  const size = at + 1 + length;
+
+  if (received.length < size) {
+    return undefined;
+  }
+
+  return { type: received[0] >> 4, body: received.subarray(at + 1, size), size };
+};
+
+// the first Reason Code of one SUBACK's body, after its packet id and its properties; null where
+// the body holds none (MQTT 5.0 §3.9)
+export const subackReasonOf = (body) => {
+  let length = 0;
+  let at = 2;
+
+  for (let multiplier = 1; ; multiplier *= 128, at += 1) {
+    if (at >= body.length || at === 6) {
+      return null;
+    }
+
+    length += (body[at] & 0x7f) * multiplier;
+
+    if ((body[at] & 0x80) === 0) {
+      break;
+    }
+  }
+
+  const code = at + 1 + length;
+
+  return code < body.length ? body[code] : null;
+};
+
+// the filters a name is asked by: its topic, its shared subscription, a wildcard over each, and #
+// (spec 15.25, 15.31; MQTT 5.0 §4.7.1, §4.8.2)
+export const nameFiltersOf = (name) => {
+  return [
+    `bead/s/${name}`,
+    `$share/${name}/bead/s/${name}`,
+    'bead/s/+',
+    `$share/${name}/bead/s/+`,
+    '#',
+  ];
+};
+
+// a user's SUBSCRIBEs of each filter in turn, on one link to the broker on that port: each goes
+// once the SUBACK of the one before came, every read framed by its Remaining Length. It settles
+// with the CONNACK's Reason Code, null where none came, and each SUBACK's first Reason Code in the
+// filters' order, fewer where one did not come: at once on a CONNACK other than 0x00, on the
+// link's end, or once no byte came for 2 s; after the last SUBACK, a DISCONNECT of 0x00 goes, so
+// that no will goes
+export const subackOf = (port, { user, password, filters }) => {
+  return new Promise((settle) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const codes = [];
+    let received = Buffer.alloc(0);
+    let connack = null;
+    let settled = false;
+
+    const end = (isClean) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+
+      if (isClean) {
+        socket.end(DISCONNECT);
+      } else {
+        socket.destroy();
+      }
+
+      settle({ connack, codes });
+    };
+
+    const next = () => {
+      if (codes.length === filters.length) {
+        end(true);
+        return;
+      }
+
+      socket.write(subscribePacket({ packetId: codes.length + 1, filter: filters[codes.length] }));
+    };
+
+    socket.setTimeout(2_000, () => {
+      end(false);
+    });
+    socket.on('connect', () => {
+      socket.write(connectPacket({ user, password, keepAlive: 10 }));
+    });
+    socket.on('data', (data) => {
+      received = Buffer.concat([received, data]);
+
+      for (let packet = packetOf(received); !settled; packet = packetOf(received)) {
+        if (packet === undefined) {
+          return;
+        }
+
+        if (packet === null) {
+          end(false);
+          return;
+        }
+
+        received = received.subarray(packet.size);
+
+        if (connack === null) {
+          connack = packet.type === 2 && packet.body.length >= 2 ? packet.body[1] : -1;
+
+          if (connack !== 0) {
+            end(false);
+            return;
+          }
+
+          next();
+        } else if (packet.type === 9) {
+          codes.push(subackReasonOf(packet.body));
+          next();
+        }
+      }
+    });
+    socket.on('error', () => {
+      end(false);
+    });
+    socket.on('close', () => {
+      end(false);
+    });
+  });
+};
+
+// why the SUBACKs a broker answered a user's filters do not show each refused (spec 15.31), or
+// null where each is: its CONNACK missing or refused, a SUBACK that did not come, or one that
+// granted its filter, a Reason Code under 0x80
+export const subackProblemOf = ({ connack, codes }, { user, filters, broker = 'the broker' }) => {
+  const hex = (code) => {
+    return `0x${code.toString(16).padStart(2, '0')}`;
+  };
+
+  if (connack === null) {
+    return `${broker} answered no CONNECT of ${user} within 2 s`;
+  }
+
+  if (connack !== 0) {
+    return `${broker} refused ${user}'s CONNECT, CONNACK ${connack < 0 ? 'none' : hex(connack)}`;
+  }
+
+  for (const [index, filter] of filters.entries()) {
+    const code = codes[index];
+
+    if (code === undefined || code === null) {
+      return `no SUBACK came for ${user}'s ${filter} within 2 s`;
+    }
+
+    if (code < 0x80) {
+      return `${broker} granted ${user} ${filter}, SUBACK ${hex(code)} (spec 15.31)`;
+    }
+  }
+
+  return null;
+};
 
 // the Reason Code of the CONNACK at the head of what a broker sent: undefined while it is not whole,
 // null where what came is no CONNACK (MQTT 5.0 §3.2)
@@ -320,15 +583,28 @@ const upgradeOf = (port) => {
 };
 
 // ! an open port alone proves nothing: Docker's proxy takes a connection before Mosquitto listens,
-// so the broker is up once it answers an authenticated CONNECT with CONNACK 0x00
-const awaitReady = async ({ mqttPort, webSocketPort, password }) => {
+// so the broker is up once it answers an authenticated CONNECT with CONNACK 0x00; it is then asked
+// once, with no retry, each of a name's filters for the readiness user, a participant granted no
+// name, and each must be refused (spec 15.31), so that no run plays against a broker that grants a
+// subscription it judges only as it delivers
+const awaitReady = async ({ mqttPort, webSocketPort, password, isDone = () => false }) => {
   const deadline = Date.now() + READY_WITHIN;
   let reason = null;
 
   while (Date.now() < deadline) {
+    if (isDone()) {
+      throw new Error('the native broker ends before its listeners answer');
+    }
     reason = await connackOf(mqttPort, password);
 
     if (reason === 0 && (await upgradeOf(webSocketPort))) {
+      const asked = { user: READINESS_USER, password, filters: nameFiltersOf('interop-both') };
+      const problem = subackProblemOf(await subackOf(mqttPort, asked), asked);
+
+      if (problem !== null) {
+        throw new Error(problem);
+      }
+
       return;
     }
 
@@ -344,18 +620,22 @@ const awaitReady = async ({ mqttPort, webSocketPort, password }) => {
 
 // ── Docker ────────────────────────────────────────────────────────────────────
 
-// the script the container runs: its files copied out of the read-only mount and owned by
-// mosquitto, each user's password hashed by the image's own mosquitto_passwd, then the broker
-// ! a password file or an ACL its user cannot read stops Mosquitto, and a file of a bind mount from
-// Windows keeps the host's owner whatever chown says, so the broker reads its own copies
+// the script the container runs: its configuration copied out of the read-only mount, the run's
+// password hashed once by the image's own mosquitto_passwd, its `$7$` line put in the plugin's file
+// in place of the marker, `|` its delimiter since the hash's base64 holds `/` and `+`, the file owned
+// by mosquitto, then the broker
+// ! a file its user cannot read stops Mosquitto, and a file of a bind mount from Windows keeps the
+// host's owner whatever chown says, so the broker reads its own copies
 const CONTAINER_SCRIPT = [
+  'umask 077',
   'mkdir -p /mosquitto/config',
-  'cp /bead/mosquitto.conf /bead/acl /mosquitto/config/',
-  'password="$(cat /bead/password)"',
-  'first=-c',
-  'for user in $(cat /bead/users); do mosquitto_passwd $first -b /mosquitto/config/passwords "$user" "$password"; first=; done',
-  'chown mosquitto:mosquitto /mosquitto/config/passwords /mosquitto/config/acl',
-  'chmod 0600 /mosquitto/config/passwords /mosquitto/config/acl',
+  'cp /bead/mosquitto.conf /mosquitto/config/',
+  'mosquitto_passwd -c -b /mosquitto/config/hash fixture "$(cat /bead/password)"',
+  'encoded="$(cut -d: -f2- /mosquitto/config/hash)"',
+  'rm -f /mosquitto/config/hash',
+  `sed "s|${ENCODED}|$encoded|" /bead/dynamic-security.json > /mosquitto/config/dynamic-security.json`,
+  'chown mosquitto:mosquitto /mosquitto/config/dynamic-security.json',
+  'chmod 0600 /mosquitto/config/dynamic-security.json',
   'exec mosquitto -c /mosquitto/config/mosquitto.conf',
 ].join('\n');
 
@@ -365,10 +645,13 @@ const startInDocker = (broker, { folder, password }) => {
 
   writeFileSync(
     join(folder, 'mosquitto.conf'),
-    configurationOf(broker, { folder: '/mosquitto/config', ...configuration })
+    configurationOf(broker, {
+      folder: '/mosquitto/config',
+      plugin: DOCKER_PLUGIN,
+      ...configuration,
+    })
   );
-  writeFileSync(join(folder, 'acl'), aclOf(broker));
-  writeFileSync(join(folder, 'users'), `${usersOf(broker).join('\n')}\n`);
+  writeFileSync(join(folder, 'dynamic-security.json'), dynamicSecurityOf(broker, ENCODED));
   writeFileSync(join(folder, 'password'), password, { mode: 0o600 });
 
   pullImage(IMAGE);
@@ -387,20 +670,6 @@ const startInDocker = (broker, { folder, password }) => {
 
 // ── Natively ──────────────────────────────────────────────────────────────────
 
-// a port free on the loopback, as the system gives one
-const freePort = () => {
-  return new Promise((settle, fail) => {
-    const server = createServer();
-    server.on('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => {
-        settle(port);
-      });
-    });
-  });
-};
-
 const executableIn = (native, name) => {
   const path = join(native, process.platform === 'win32' ? `${name}.exe` : name);
 
@@ -413,51 +682,151 @@ const executableIn = (native, name) => {
   return path;
 };
 
-const startNatively = async (broker, { folder, password, native }) => {
-  const configuration = {
-    mqttPort: await freePort(),
-    webSocketPort: await freePort(),
-    bind: '127.0.0.1',
-  };
-  const forward = folder.replaceAll('\\', '/');
-  const passwords = join(folder, 'passwords');
+// the dynamic security plugin's library a native broker loads: the one --plugin names, or, on
+// Windows, the one Mosquitto 2.1.2's installer puts beside mosquitto.exe; elsewhere its place
+// varies, so --native takes --plugin
+export const pluginOf = ({ native, plugin }, platform = process.platform) => {
+  if (plugin !== undefined) {
+    return plugin;
+  }
 
-  writeFileSync(
-    join(folder, 'mosquitto.conf'),
-    configurationOf(broker, { folder: forward, ...configuration })
+  if (platform === 'win32') {
+    return join(native, 'mosquitto_dynamic_security.dll');
+  }
+
+  throw new Error(
+    "--native takes --plugin <file> off Windows: the dynamic security plugin's library"
   );
-  writeFileSync(join(folder, 'acl'), aclOf(broker));
+};
 
-  usersOf(broker).forEach((user, index) => {
-    execFileSync(
-      executableIn(native, 'mosquitto_passwd'),
-      [...(index === 0 ? ['-c'] : []), '-b', passwords, user, password],
-      {
-        stdio: 'ignore',
-      }
-    );
-  });
+const startNatively = async (broker, { folder, password, native, plugin }) => {
+  const hash = join(folder, 'hash');
 
-  const child = spawn(executableIn(native, 'mosquitto'), ['-c', join(folder, 'mosquitto.conf')], {
-    detached: true,
+  execFileSync(executableIn(native, 'mosquitto_passwd'), ['-c', '-b', hash, 'fixture', password], {
     stdio: 'ignore',
-    windowsHide: true,
   });
-  child.unref();
-  writeFileSync(join(folder, 'broker.pid'), String(child.pid));
 
-  return {
-    broker: String(child.pid),
-    mqttPort: configuration.mqttPort,
-    webSocketPort: configuration.webSocketPort,
-  };
+  const line = readFileSync(hash, 'utf8').trim();
+  rmSync(hash, { force: true });
+  writeFileSync(
+    join(folder, 'dynamic-security.json'),
+    dynamicSecurityOf(broker, line.slice(line.indexOf(':') + 1)),
+    { mode: 0o600 }
+  );
+
+  return listenNatively(broker, { folder, password, native, plugin });
+};
+
+// a native broker's listeners up: a port taken after its probe gets two fresh draws at most;
+// each failed process ends before another starts, its diagnostic kept in the run's folder
+export const listenNatively = async (
+  broker,
+  { folder, password, native, plugin, portOf = freePortOf, spawn: spawnChild = spawn }
+) => {
+  const taken = new Set();
+
+  for (let attempt = 1; ; attempt += 1) {
+    const configuration = {
+      mqttPort: await portOf(taken),
+      webSocketPort: await portOf(taken),
+      bind: '127.0.0.1',
+    };
+
+    writeFileSync(
+      join(folder, 'mosquitto.conf'),
+      configurationOf(broker, {
+        folder: folder.replaceAll('\\', '/'),
+        plugin: plugin.replaceAll('\\', '/'),
+        ...configuration,
+      })
+    );
+
+    const log = join(folder, 'broker.log');
+    const offset = existsSync(log) ? readFileSync(log, 'utf8').length : 0;
+    const descriptor = openSync(log, 'a');
+    let child;
+
+    try {
+      child = spawnChild(
+        executableIn(native, 'mosquitto'),
+        ['-c', join(folder, 'mosquitto.conf')],
+        {
+          detached: true,
+          stdio: ['ignore', descriptor, descriptor],
+          windowsHide: true,
+        }
+      );
+    } finally {
+      closeSync(descriptor);
+    }
+
+    let done = false;
+    let spawnError;
+    const closed = new Promise((settle) => {
+      child.once('error', (error) => {
+        spawnError = error;
+        done = true;
+        settle();
+      });
+      child.once('close', () => {
+        done = true;
+        settle();
+      });
+    });
+
+    child.unref();
+    try {
+      await awaitReady({ ...configuration, password, isDone: () => done });
+    } catch (error) {
+      if (!done) {
+        child.kill();
+        let timer;
+
+        await Promise.race([
+          closed,
+          new Promise((settle) => {
+            timer = setTimeout(settle, 5_000);
+          }),
+        ]).finally(() => {
+          clearTimeout(timer);
+        });
+      }
+
+      const text = readFileSync(log, 'utf8').slice(offset);
+
+      if (
+        done &&
+        spawnError === undefined &&
+        attempt < 3 &&
+        /\bEADDRINUSE\b|\bAddress already in use\b|Only one usage of each socket address/iu.test(
+          text
+        )
+      ) {
+        continue;
+      }
+      throw new Error(`${spawnError?.message ?? error.message}\n${text}`);
+    }
+
+    writeFileSync(join(folder, 'broker.pid'), String(child.pid));
+
+    return {
+      broker: String(child.pid),
+      mqttPort: configuration.mqttPort,
+      webSocketPort: configuration.webSocketPort,
+    };
+  }
 };
 
 // ── Start and stop ────────────────────────────────────────────────────────────
 
 // a broker of the run's own, up: its variables, the URLs its clients link to
-export const start = async ({ native } = {}) => {
+export const start = async ({ native, plugin } = {}) => {
+  if (native === undefined && plugin !== undefined) {
+    throw new Error("--plugin names a native broker's plugin, and takes --native");
+  }
+
   const broker = brokerOf(transportsDocument());
+  const library = native === undefined ? undefined : pluginOf({ native, plugin });
   const password = drawPassword();
   const folder = folderFor(KIND);
   let started;
@@ -466,8 +835,10 @@ export const start = async ({ native } = {}) => {
     started =
       native === undefined
         ? startInDocker(broker, { folder, password })
-        : await startNatively(broker, { folder, password, native });
-    await awaitReady({ ...started, password });
+        : await startNatively(broker, { folder, password, native, plugin: library });
+    if (native === undefined) {
+      await awaitReady({ ...started, password });
+    }
   } catch (error) {
     if (started !== undefined) {
       process.stderr.write(logsOf(started.broker));
@@ -534,16 +905,23 @@ export const stop = (broker) => {
 // ── The command line ──────────────────────────────────────────────────────────
 
 const USAGE = [
-  'usage: node tools/mqtt-broker.mjs start [--native <folder>] [--github-env]',
+  'usage: node tools/mqtt-broker.mjs start [--native <folder> [--plugin <file>]] [--github-env]',
   '       node tools/mqtt-broker.mjs stop [<broker>]',
-  '       node tools/mqtt-broker.mjs run [--native <folder>] -- <command…>',
+  '       node tools/mqtt-broker.mjs run [--native <folder> [--plugin <file>]] -- <command…>',
 ];
 
 // what the command line asks, or the reason it is no usage
 export const parseCommand = (args) => {
-  return parseFixtureCommand(args, { brokers: BROKER, options: ['--native'] });
+  return parseFixtureCommand(args, { brokers: BROKER, options: ['--native', '--plugin'] });
 };
 
 if (import.meta.main) {
-  runFixture({ broker: KIND, usage: USAGE, brokers: BROKER, options: ['--native'], start, stop });
+  runFixture({
+    broker: KIND,
+    usage: USAGE,
+    brokers: BROKER,
+    options: ['--native', '--plugin'],
+    start,
+    stop,
+  });
 }

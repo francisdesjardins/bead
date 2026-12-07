@@ -1,16 +1,45 @@
 //! The grammar's selectors and the last valid filter kept for calls and envelopes.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::constants::EnvelopeKind;
 use crate::debug::{
     CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
-    FilterKeeper, GivenFilter, parse_debug_filter,
+    FilterKeeper, GivenFilter, TracedEnvelope, filter_envelope_debug, parse_debug_filter,
 };
+use crate::envelope::{CancelHeader, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
 
 fn spec(value: &str) -> DebugFilterSource {
     DebugFilterSource::Given(GivenFilter::Spec(value.to_owned()))
+}
+
+#[test]
+fn matches_supplementary_characters_in_a_debug_filter_and_quotes_them_in_a_refusal() {
+    for (pattern, expected) in [
+        ("get😀", vec!["get😀"]),
+        ("get😀*", vec!["get😀", "get😀Status"]),
+        ("*😀*", vec!["get😀", "get😀Status"]),
+    ] {
+        let keeper = FilterKeeper::new(spec(pattern)).expect("a filter");
+        let heard: Vec<_> = ["get😀", "get😁", "get😀Status"]
+            .into_iter()
+            .filter(|procedure_name| {
+                keeper.keeps_call(&CallAsked {
+                    direction: DebugDirection::Tx,
+                    call_type: DebugType::Request,
+                    procedure_name,
+                })
+            })
+            .collect();
+        assert_eq!(heard, expected);
+    }
+    assert_eq!(
+        parse_debug_filter("d(😀)")
+            .expect_err("not a direction")
+            .to_string(),
+        "a debug filter takes a direction among rx, tx, not \"😀\""
+    );
 }
 
 fn events() -> [CallAsked<'static>; 5] {
@@ -227,6 +256,25 @@ fn leaves_out_what_an_exclusion_names_which_wins_over_what_is_kept() {
 
 #[test]
 fn takes_a_filter_given_whole_its_values_checked_once_as_it_is_given() {
+    for pattern in ["get(", "get,ping", "get ping"] {
+        assert!(
+            heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
+                include: vec![pattern.to_owned()],
+                ..DebugFilter::default()
+            })))
+            .is_empty(),
+            "include {pattern}"
+        );
+        assert_eq!(
+            heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
+                exclude: vec![pattern.to_owned()],
+                ..DebugFilter::default()
+            }))),
+            heard(spec("")),
+            "exclude {pattern}"
+        );
+    }
+
     assert_eq!(
         heard(DebugFilterSource::Given(GivenFilter::Filter(DebugFilter {
             directions: vec![DebugDirection::Tx],
@@ -341,13 +389,63 @@ fn envelopes() -> [EnvelopeAsked; 4] {
     .map(|(kind, direction)| EnvelopeAsked { direction, kind })
 }
 
+fn traced(event: EnvelopeAsked) -> Option<TracedEnvelope> {
+    let header = match event.kind {
+        EnvelopeKind::Request => EnvelopeHeader::Request(RequestHeader {
+            call_id: 3,
+            service_id: 2,
+            procedure_id: 1,
+            destination_id: None,
+            opens_subscription: false,
+            paced: false,
+            total: None,
+            credential: None,
+        }),
+        EnvelopeKind::Result => EnvelopeHeader::Result(ResultHeader {
+            call_id: 3,
+            total: None,
+            credential: None,
+        }),
+        EnvelopeKind::Failure => EnvelopeHeader::Failure(FailureHeader {
+            call_id: 3,
+            credential: None,
+        }),
+        EnvelopeKind::Cancel => EnvelopeHeader::Cancel(CancelHeader { call_id: 3 }),
+        EnvelopeKind::Notification | EnvelopeKind::Chunk | EnvelopeKind::Credit => return None,
+    };
+
+    Some(TracedEnvelope::new(&Arc::from("a"), &header))
+}
+
+fn recorded_envelopes(
+    source: DebugFilterSource,
+    events: &[EnvelopeAsked],
+) -> Vec<(u8, DebugDirection)> {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&heard);
+    let listener = filter_envelope_debug(
+        Arc::new(move |direction, envelope| {
+            hearing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((envelope.header.kind().byte(), direction));
+        }),
+        source,
+    )
+    .expect("a filtered listener");
+
+    for event in events {
+        listener(
+            event.direction,
+            &traced(*event).expect("an envelope fixture's kind"),
+        );
+    }
+
+    heard.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 fn kept_envelopes(source: DebugFilterSource) -> Vec<(u8, DebugDirection)> {
-    let keeper = FilterKeeper::new(source).expect("a filter");
-    envelopes()
-        .into_iter()
-        .filter(|&event| keeper.keeps_envelope(event))
-        .map(|event| (event.kind.byte(), event.direction))
-        .collect()
+    recorded_envelopes(source, &envelopes())
 }
 
 fn envelope_selections() {
@@ -387,25 +485,26 @@ fn call_and_envelope_spec() {
 }
 
 fn last_envelope_filter() {
-    FilterKeeper::new(spec("e(nothing)")).expect_err("invalid first filter");
+    assert!(filter_envelope_debug(Arc::new(|_, _| {}), spec("e(nothing)")).is_err());
     crate::testing::surface::Consumer::new().refuses(
         "pub fn check(f: &mut bead::DebugFilter) { f.kinds = vec![0x99]; }",
         ("E0308", "mismatched types"),
     );
     let asked = Arc::new(AtomicUsize::new(0));
     let asking = Arc::clone(&asked);
-    let keeper = FilterKeeper::new(DebugFilterSource::Function(Arc::new(move || {
+    let source = DebugFilterSource::Function(Arc::new(move || {
         let index = asking.fetch_add(1, Ordering::SeqCst);
         Ok(Some(GivenFilter::Spec(
             ["e(result)", "e(result)", "e(nothing)", "e(cancel)"][index.min(3)].to_owned(),
         )))
-    })))
-    .expect("a first filter");
-    let heard = envelopes()
+    }));
+    let events = envelopes()
         .into_iter()
         .chain(envelopes())
-        .filter(|&event| keeper.keeps_envelope(event))
-        .map(|event| event.kind.byte())
+        .collect::<Vec<_>>();
+    let heard = recorded_envelopes(source, &events)
+        .into_iter()
+        .map(|(kind, _)| kind)
         .collect::<Vec<_>>();
     assert_eq!(heard, [17, 22, 22]);
 }

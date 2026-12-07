@@ -28,6 +28,19 @@ mod elsewhere_bound;
 mod key_sets;
 mod values;
 
+#[test]
+fn prints_a_key_set_key_s_algorithm_without_its_key_material() {
+    let key = JwtSetKey {
+        algorithm: JwtAlgorithm::Hs256,
+        jwk: json!({ "kty": "oct", "k": "private-key-material", "kid": "private-key-id" })
+            .as_object()
+            .unwrap()
+            .clone(),
+    };
+
+    assert_eq!(format!("{key:?}"), "JwtSetKey { algorithm: Hs256, .. }");
+}
+
 #[tokio::test]
 async fn a_redacted_credential_has_no_token_to_resolve() {
     let (_clock, resolver) = resolver_of(&Credentials::default());
@@ -626,5 +639,34 @@ fn a_session_request_writes_no_transport_credential_nor_whether_one_was_carried(
         written,
         format!("{request:?}"),
         "nor whether one was carried"
+    );
+}
+
+#[tokio::test]
+async fn credential_diagnostics_name_their_configuration_without_calling_their_callbacks() {
+    let key_set = super::JwtKeySet {
+        ask: Arc::new(|_, _| panic!("formatting fetches no keys")),
+        issuers: vec!["https://issuer.example".to_owned()],
+        maximum_waiting_calls: Some(3),
+    };
+    assert_eq!(
+        format!("{key_set:?}"),
+        "JwtKeySet { issuers: [\"https://issuer.example\"], maximum_waiting_calls: Some(3), .. }"
+    );
+    let credentials = Credentials {
+        audience: Some("a client".to_owned()),
+        key_set: Some(key_set),
+        verify: Some(Arc::new(|_, _| panic!("formatting verifies no credential"))),
+        ..Credentials::default()
+    };
+    assert_eq!(
+        format!("{credentials:?}"),
+        "Credentials { audience: Some(\"a client\"), keys: 0, key_set: Some(JwtKeySet { issuers: [\"https://issuer.example\"], maximum_waiting_calls: Some(3), .. }), verify: true }"
+    );
+    let (_clock, resolver) = resolver_of(&credentials);
+    assert_eq!(format!("{resolver:?}"), "CredentialResolver { .. }");
+    assert_eq!(
+        format!("{:?}", Credentials::default()),
+        "Credentials { audience: None, keys: 0, key_set: None, verify: false }"
     );
 }

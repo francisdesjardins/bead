@@ -6,6 +6,46 @@ namespace Bead.Tests;
 
 public sealed class ParticipantDebugEventTests
 {
+    // debugging 2.1
+    [Fact]
+    public async Task Publishes_the_same_parcels_whether_it_is_traced_or_nobody_listens()
+    {
+        await using var traced = await TracePair.Recorded(isTraced: true);
+        await using var unheard = await TracePair.Recorded(isTraced: false);
+
+        // a data parcel, then a close, after the open each pair made
+        static async Task Play(TracePair pair)
+        {
+            await pair.Client.Send(new TransportMessage(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, false));
+            await pair.Scheduler.WhenIdle();
+            await pair.Client.CloseConnection();
+            await pair.Scheduler.WhenIdle();
+        }
+
+        await Play(traced);
+        await Play(unheard);
+
+        Assert.NotEmpty(traced.Events);
+        Assert.NotEmpty(traced.ServerEvents);
+        Assert.Empty(unheard.Events);
+        Assert.Empty(unheard.ServerEvents);
+        Assert.Equal(PublishedOf(unheard.ClientRecording), PublishedOf(traced.ClientRecording));
+        Assert.Equal(PublishedOf(unheard.ServerRecording), PublishedOf(traced.ServerRecording));
+        // the client's OPEN, PING, DATA and CLOSE, the server's ACCEPT and PONG
+        Assert.Equal(
+            [BrokerParcelKinds.Open, BrokerParcelKinds.Ping, BrokerParcelKinds.Data, BrokerParcelKinds.Close],
+            unheard.ClientRecording.Publications.Select((publication) =>
+            {
+                return publication.Payload[1];
+            }));
+        Assert.Equal(
+            [BrokerParcelKinds.Accept, BrokerParcelKinds.Pong],
+            unheard.ServerRecording.Publications.Select((publication) =>
+            {
+                return publication.Payload[1];
+            }));
+    }
+
     // debugging 13.2, 13.4
     [Fact]
     public async Task Traces_each_incoming_verdict_once_after_judgment_and_names_a_loss_by_its_awaited_and_received_sequences()
@@ -167,6 +207,102 @@ public sealed class ParticipantDebugEventTests
         Assert.True(close >= 0 && close < names && names < stopped, $"its CLOSE at {close}, its name let go at {names}, its stopped at {stopped}");
         Assert.Equal([("interop", (bool?)false, (string?)null)], told.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); }));
         Assert.Empty(pair.ServerParticipant.Names);
+    }
+
+    // debugging 13.5
+    [Fact]
+    public async Task Tells_each_name_its_stop_lets_go_once_its_adapter_let_it_go_at_once_after_its_CLOSEs_and_before_its_stopped()
+    {
+        await using var pair = await TracePair.LettingGoAtOnce();
+        var from = pair.ServerEvents.Count;
+
+        await pair.ServerParticipant.Stop();
+
+        var told = pair.ServerEvents.Skip(from).ToList();
+        var close = told.FindIndex((item) => { return item.Kind == "CLOSE" && item.Direction == "tx"; });
+        var names = told.FindIndex((item) => { return item.Event == "names"; });
+        var stopped = told.FindIndex((item) => { return item.Event == "link" && item.State == "stopped"; });
+
+        // * its CLOSE, then its name let go, once, then its stopped
+        Assert.True(close >= 0 && close < names && names < stopped, $"its CLOSE at {close}, its name let go at {names}, its stopped at {stopped}");
+        Assert.Equal(1001, told[close].Code);
+        Assert.Equal([("interop", (bool?)false, (string?)null)], told.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); }));
+        Assert.Empty(pair.ServerParticipant.Names);
+    }
+
+    // debugging 13.5
+    [Fact]
+    public async Task Tells_each_name_its_server_s_transport_lets_go_as_it_stops_once_its_adapter_let_it_go_at_once_after_its_CLOSEs_and_tells_no_link_event()
+    {
+        await using var pair = await TracePair.LettingGoAtOnce();
+        var from = pair.ServerEvents.Count;
+
+        // * a link event of its own would come in the stop's turns or the jobs they post: no timer
+        // tells one later, the pair's heartbeats off and its clocks never stepped
+        await pair.Server.Stop();
+        await pair.Scheduler.WhenIdle();
+
+        var told = pair.ServerEvents.Skip(from).ToList();
+        var close = told.FindIndex((item) => { return item.Kind == "CLOSE" && item.Direction == "tx"; });
+        var names = told.FindIndex((item) => { return item.Event == "names"; });
+
+        // * its CLOSE, then its name let go, once, and its participant linked still
+        Assert.True(close >= 0 && close < names, $"its CLOSE at {close}, its name let go at {names}");
+        Assert.Equal(1001, told[close].Code);
+        Assert.Equal([("interop", (bool?)false, (string?)null)], told.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); }));
+        Assert.DoesNotContain(told, (item) => { return item.Event == "link"; });
+        Assert.True(pair.ServerParticipant.IsLinked);
+        Assert.Empty(pair.ServerParticipant.Names);
+    }
+
+    // debugging 13.5
+    [Fact]
+    public async Task Tells_each_name_its_server_s_transport_lets_go_as_it_stops_once_its_broker_let_it_go_after_its_CLOSEs_and_tells_no_link_event()
+    {
+        await using var pair = await TracePair.Of();
+        var from = pair.ServerEvents.Count;
+
+        // * a link event of its own would come in the stop's turns or the jobs they post: no timer
+        // tells one later, the pair's heartbeats off and its clocks never stepped
+        await pair.Server.Stop();
+        await pair.Scheduler.WhenIdle();
+
+        var told = pair.ServerEvents.Skip(from).ToList();
+        var close = told.FindIndex((item) => { return item.Kind == "CLOSE" && item.Direction == "tx"; });
+        var names = told.FindIndex((item) => { return item.Event == "names"; });
+
+        // * its CLOSE, then its name let go, once, and its participant linked still
+        Assert.True(close >= 0 && close < names, $"its CLOSE at {close}, its name let go at {names}");
+        Assert.Equal(1001, told[close].Code);
+        Assert.Equal([("interop", (bool?)false, (string?)null)], told.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); }));
+        Assert.DoesNotContain(told, (item) => { return item.Event == "link"; });
+        Assert.True(pair.ServerParticipant.IsLinked);
+        Assert.Empty(pair.ServerParticipant.Names);
+    }
+
+    // debugging 13.5
+    [Fact]
+    public async Task Tells_a_name_its_server_s_transport_lets_go_at_MaximumConnections_while_its_participant_stays_linked_then_tells_it_held_again_below_it()
+    {
+        // * the pair's client connects as the pair is built, so its name is let go then: its events
+        // are read whole, from the first, and one idle reaches each read
+        await using var pair = await TracePair.InGroupOf(1);
+        static List<(string?, bool?, string?)> NamesOf(TracePair pair)
+        {
+            return [.. pair.ServerEvents.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); })];
+        }
+
+        // * held, then let go at its bound, its participant linked
+        Assert.Equal([("interop", (bool?)true, (string?)"interop"), ("interop", (bool?)false, (string?)"interop")], NamesOf(pair));
+        Assert.True(pair.ServerParticipant.IsLinked);
+        Assert.Empty(pair.ServerParticipant.Names);
+
+        // * held again once its one connection ended
+        await pair.ClientParticipant.Stop();
+        await pair.Scheduler.WhenIdle();
+        Assert.Equal(("interop", (bool?)true, (string?)"interop"), NamesOf(pair)[^1]);
+        Assert.True(pair.ServerParticipant.IsLinked);
+        Assert.Equal(["interop"], pair.ServerParticipant.Names);
     }
 
     [Fact]
@@ -332,7 +468,20 @@ public sealed class ParticipantDebugEventTests
             Assert.Equal("0102030405060708", item.Opener);
             Assert.Equal(3UL, item.Sequence);
             Assert.Equal((byte)7, item.Flags);
-            Assert.Equal(kind == 0x80 ? "advisory 128" : BrokerParcels.NameOf(kind), item.Kind);
+            Assert.Equal(kind switch
+            {
+                1 => "OPEN",
+                2 => "ACCEPT",
+                3 => "REFUSE",
+                4 => "DATA",
+                5 => "PING",
+                6 => "PONG",
+                7 => "CLOSE",
+                8 => "RESET",
+                9 => "GONE",
+                0x80 => "advisory 128",
+                _ => "0x0A",
+            }, item.Kind);
             Assert.Equal(kind is 1 or 2 or 9 ? "ada" : null, item.Id);
             Assert.Equal(kind is 1 or 2 or 9 ? string.Concat(Enumerable.Repeat("01", 16)) : null, item.Incarnation);
             Assert.Equal(kind is 1 or 2 ? 1024 : (long?)null, item.Bound);
@@ -396,7 +545,7 @@ public sealed class ParticipantDebugEventTests
 
             // * what is sent, pinned up to its broker's turn, which their one scheduler queues behind
             // this one and routes there (decision 0045)
-            Assert.Equal(new long[] { 0, 1736 }, unheard);
+            Assert.Equal(new long[] { 0, 1752 }, unheard);
             pair.ClientParticipant.Debug += pair.Events.Enqueue;
             var heard = Allocated();
             Assert.True(heard[0] > unheard[0]);
@@ -412,23 +561,59 @@ public sealed class ParticipantDebugEventTests
         return item.Direction == "rx";
     }
 
+    // each publication as its topic, its length and its bytes, with what a participant draws zeroed
+    // at its place in spec 15.17's layout: the opener's half, the acceptor's half, and an OPEN's or
+    // an ACCEPT's incarnation, after its id
+    private static List<string> PublishedOf(RecordingAdapter adapter)
+    {
+        return [.. adapter.Publications.Select((publication) =>
+        {
+            var bytes = publication.Payload.ToArray();
+
+            Array.Clear(bytes, 4, 16);
+
+            if (bytes[1] is BrokerParcelKinds.Open or BrokerParcelKinds.Accept)
+            {
+                Array.Clear(bytes, 28 + 1 + bytes[28], 16);
+            }
+
+            return $"{publication.Topic} {bytes.Length} {Convert.ToHexString(bytes)}";
+        })];
+    }
+
     private sealed class TracePair : IAsyncDisposable
     {
-        private TracePair()
+        private TracePair(Made made)
         {
             Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
             ClientAdapter = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" });
             ServerAdapter = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
-            ClientParticipant = new BrokerParticipant(ClientAdapter, new BrokerParticipantOptions
+            ClientRecording = new RecordingAdapter(ClientAdapter);
+            ServerRecording = new RecordingAdapter(ServerAdapter);
+
+            // ! a recording allocates as it publishes: a pair that pins allocations publishes bare
+            ClientParticipant = new BrokerParticipant(made.IsRecorded ? ClientRecording : ClientAdapter, new BrokerParticipantOptions
             {
                 Scheduler = Scheduler,
                 Clock = Clock,
                 Heartbeat = Timeout.InfiniteTimeSpan,
                 Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
             });
-            ServerParticipant = new BrokerParticipant(ServerAdapter, new BrokerParticipantOptions { Scheduler = Scheduler, Heartbeat = Timeout.InfiniteTimeSpan });
-            ClientParticipant.Debug += Events.Enqueue;
-            ServerParticipant.Debug += ServerEvents.Enqueue;
+            IBrokerAdapter serverAdapter = made switch
+            {
+                { IsAtOnce: true } => new AtOnceAdapter(ServerAdapter),
+                { IsRecorded: true } => ServerRecording,
+                _ => ServerAdapter,
+            };
+            ServerParticipant = new BrokerParticipant(serverAdapter, new BrokerParticipantOptions { Scheduler = Scheduler, Heartbeat = Timeout.InfiniteTimeSpan });
+
+            // a pair that nobody listens to leaves its events empty
+            if (made.IsTraced)
+            {
+                ClientParticipant.Debug += Events.Enqueue;
+                ServerParticipant.Debug += ServerEvents.Enqueue;
+            }
+
             ClientAdapter.Message += (message) =>
             {
                 if (BrokerParcels.Read(message.Payload).Parcel is { Kind: BrokerParcelKinds.Accept } accept)
@@ -436,7 +621,12 @@ public sealed class ParticipantDebugEventTests
                     Accept = accept;
                 }
             };
-            Server = ServerParticipant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            var serving = new BrokerTransportServerOptions { Names = ["interop"] };
+            if (made.MaximumConnections is { } maximumConnections)
+            {
+                serving = serving with { IsInGroup = true, MaximumConnections = maximumConnections };
+            }
+            Server = ServerParticipant.Server(serving);
             Server.Connection += (handle) => { Handle = handle; };
             Client = ClientParticipant.Client();
         }
@@ -446,6 +636,10 @@ public sealed class ParticipantDebugEventTests
         public MemoryBroker Broker { get; }
         public MemoryBrokerAdapter ClientAdapter { get; }
         public MemoryBrokerAdapter ServerAdapter { get; }
+
+        // what each participant published, through its adapter, on a pair made to record it
+        public RecordingAdapter ClientRecording { get; }
+        public RecordingAdapter ServerRecording { get; }
         public BrokerParticipant ClientParticipant { get; }
         public BrokerParticipant ServerParticipant { get; }
         public BrokerTransportClient Client { get; }
@@ -455,9 +649,33 @@ public sealed class ParticipantDebugEventTests
         public ConcurrentQueue<ParticipantDebugEvent> Events { get; } = new();
         public ConcurrentQueue<ParticipantDebugEvent> ServerEvents { get; } = new();
 
-        public static async Task<TracePair> Of()
+        public static Task<TracePair> Of()
         {
-            var pair = new TracePair();
+            return Of(new Made { IsTraced = true });
+        }
+
+        // a pair that records what each participant publishes, listened to or not
+        public static Task<TracePair> Recorded(bool isTraced)
+        {
+            return Of(new Made { IsTraced = isTraced, IsRecorded = true });
+        }
+
+        // a pair whose server participant's adapter lets a name go at once (spec 15.24, 15.33)
+        public static Task<TracePair> LettingGoAtOnce()
+        {
+            return Of(new Made { IsTraced = true, IsAtOnce = true });
+        }
+
+        // a pair whose server's transport serves its name in a group, up to that many connections
+        // (spec 15.18)
+        public static Task<TracePair> InGroupOf(int maximumConnections)
+        {
+            return Of(new Made { IsTraced = true, MaximumConnections = maximumConnections });
+        }
+
+        private static async Task<TracePair> Of(Made made)
+        {
+            var pair = new TracePair(made);
             await pair.Server.Start();
             await pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
             await pair.Scheduler.WhenIdle();
@@ -476,6 +694,19 @@ public sealed class ParticipantDebugEventTests
         {
             await ClientParticipant.DisposeAsync();
             await ServerParticipant.DisposeAsync();
+        }
+
+        // how a pair is made: listened to, recorded, its server's adapter letting a name go at once,
+        // and its server's transport in a group of that many connections
+        private sealed record Made
+        {
+            public bool IsTraced { get; init; }
+
+            public bool IsRecorded { get; init; }
+
+            public bool IsAtOnce { get; init; }
+
+            public int? MaximumConnections { get; init; }
         }
     }
 

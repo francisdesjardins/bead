@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,8 +14,8 @@ use tungstenite::handshake::server::{
 use tungstenite::protocol::Message;
 
 use super::*;
-use crate::testing::closed_port::closed_port;
-use crate::testing::{Instant, SteppingClock, patience, spawn, yield_now};
+use crate::testing::closed_port::{closed_port, started_alone_on};
+use crate::testing::{Instant, SteppingClock, patience, platform_clock, spawn, yield_now};
 use crate::transport::TransportServerStartOptions;
 use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
 use crate::{ServerTransport, TransportServerAddress};
@@ -472,7 +473,7 @@ async fn end(ending: Ending, ends: &Ends<'_>) {
     match ending {
         Ending::Cancel => ends.signal.cancel(),
         Ending::Timeout => ends.clock.advance(Duration::from_millis(100)).await,
-        Ending::Dispose => ends.client.dispose(),
+        Ending::Dispose => ends.client.inner.drop_all(),
     }
 }
 
@@ -504,7 +505,7 @@ async fn resolves_when_connecting_to_a_valid_endpoint() {
     settled(client.connect(&to(server.port))).await.unwrap();
 
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // spec 15.2
@@ -523,7 +524,7 @@ async fn writes_no_origin_on_its_upgrade() {
             .is_none(),
         "no Origin"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -540,7 +541,7 @@ async fn offers_no_extension_in_its_upgrade_permessage_deflate_among_them() {
             .is_none(),
         "no extension offered"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // the twin of `WebSocketTransportClientTests`' own
@@ -673,7 +674,7 @@ async fn answered_101(offered: Option<Vec<String>>, fields: &str) -> Result<(), 
         assert!(ends(&mut socket).await, "its socket let go");
     }
 
-    client.dispose();
+    client.inner.drop_all();
     held.stop.cancel();
     outcome
 }
@@ -768,7 +769,7 @@ async fn compares_a_refused_connect_and_its_retry() {
         ReadyState::Open,
         "the same client opens again"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -806,7 +807,7 @@ async fn rejects_with_a_programmer_error_when_connecting_twice() {
         "{refused:?}"
     );
     assert!(is_state(&client, ReadyState::Open), "still open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -823,7 +824,7 @@ async fn rejects_a_second_connect_while_the_first_is_connecting_opening_one_sock
     settled(first).await.unwrap();
     assert!(is_state(&client, ReadyState::Open), "open");
     assert_eq!(server.accepted.load(Ordering::SeqCst), 1, "one socket");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // spec 15.15
@@ -982,7 +983,7 @@ async fn passes_the_protocols_to_the_handshake() {
         Some("echo".to_owned()),
         "offered"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -1000,7 +1001,7 @@ async fn requests_the_path_its_pathname_names() {
         }))
         .await
         .unwrap();
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(
@@ -1117,7 +1118,7 @@ async fn asks_for_wss_when_secured() {
         ),
         "heard over TLS, HTTP/1.1 its protocol"
     );
-    secured.dispose();
+    secured.inner.drop_all();
 }
 
 #[tokio::test]
@@ -1133,7 +1134,7 @@ async fn brackets_an_ipv6_literal_host() {
         )))
         .await
         .unwrap();
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(
@@ -1167,7 +1168,7 @@ async fn brackets_an_ipv6_literal_host() {
             .unwrap();
 
         assert!(is_state(&client, ReadyState::Open), "open by {host}");
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(
@@ -1215,27 +1216,38 @@ async fn bounds_an_unresponsive_websocket_handshake_by_cancellation_timeout_and_
     }
 }
 
-// spec 15.15
-#[tokio::test]
-async fn defers_its_credential_provider_until_after_connect_returns() {
+// spec 15.2: on threads of their own, the provider is asked outside the application's call to
+// connect, which a mark of that call's own thread shows
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_its_credential_provider_outside_the_call_to_connect_before_the_connect_settles() {
+    thread_local! {
+        // whether the application's call to connect runs on this thread
+        static IS_CALLING: Cell<bool> = const { Cell::new(false) };
+    }
+
     let server = hearing(None).await;
     let client = client();
-    let called = Arc::new(AtomicBool::new(false));
-    let calling = Arc::clone(&called);
+    let asked: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let asking = Arc::clone(&asked);
+
+    IS_CALLING.set(true);
+
     let connecting = client.connect(&WebSocketTransportClientConnectOptions {
         credential_provider: Some(Arc::new(move |_signal| {
-            calling.store(true, Ordering::SeqCst);
+            locked(&asking).push(IS_CALLING.get());
 
             Box::pin(async { Ok(BEARER.to_owned()) })
         })),
         ..to(server.port)
     });
 
-    assert!(!called.load(Ordering::SeqCst), "not called within connect");
+    IS_CALLING.set(false);
     settled(connecting).await.unwrap();
-    assert!(called.load(Ordering::SeqCst), "called");
+
+    // read once the connect settled: a provider not asked yet would pass a read before it
+    assert_eq!(*locked(&asked), [false], "asked once, outside");
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[test]
@@ -1278,7 +1290,7 @@ async fn writes_no_credential_that_settles_in_the_turn_its_client_is_disposed() 
     let disposing = client.clone();
     let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
         credential_provider: Some(Arc::new(move |_signal| {
-            disposing.dispose();
+            disposing.inner.drop_all();
 
             Box::pin(async { Ok(BEARER.to_owned()) })
         })),
@@ -1292,7 +1304,7 @@ async fn writes_no_credential_that_settles_in_the_turn_its_client_is_disposed() 
     let probe = self::client();
 
     settled(probe.connect(&to(server.port))).await.unwrap();
-    probe.dispose();
+    probe.inner.drop_all();
 
     assert_eq!(server.heard.lock().unwrap().len(), 1, "the probe's alone");
     assert!(is_state(&client, ReadyState::Closed), "closed");
@@ -1513,7 +1525,7 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
         );
         assert!(is_state(&client, ReadyState::Open), "open");
         assert!(client.carries(BEARER), "the other's");
-        client.dispose();
+        client.inner.drop_all();
 
         let held = client.connect(&WebSocketTransportClientConnectOptions {
             credential_provider: Some(Arc::clone(&provider.provider)),
@@ -1553,7 +1565,7 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
             [true, false, false],
             "the renewed one alone"
         );
-        client.dispose();
+        client.inner.drop_all();
     }
 }
 
@@ -1668,7 +1680,7 @@ async fn waits_for_an_abandoned_provider_call_to_settle_before_invoking_the_prov
             }
 
             assert_eq!(calls.load(Ordering::SeqCst), 2, "twice in all");
-            client.dispose();
+            client.inner.drop_all();
         }
     }
 }
@@ -1723,7 +1735,7 @@ async fn bounds_the_wait_for_an_abandoned_provider_call_by_cancellation_timeout_
             assert!(is_state(&client, ReadyState::Open), "open");
             assert!(!client.carries(BEARER), "carries none");
             assert_eq!(provider.calls(), 1, "never called anew");
-            client.dispose();
+            client.inner.drop_all();
         }
     }
 }
@@ -1759,7 +1771,7 @@ async fn carries_no_credential_its_upgrade_did_not_carry_and_is_secure_under_wss
         let client = client();
         let connecting = client.connect(target);
 
-        client.dispose();
+        client.inner.drop_all();
         drop(settled(connecting).await);
 
         [client.carries(BEARER), client.is_secure()]
@@ -1821,7 +1833,7 @@ async fn carries_no_credential_its_upgrade_did_not_carry_and_is_secure_under_wss
         [false, true],
         "connected on the loopback"
     );
-    connected.dispose();
+    connected.inner.drop_all();
 }
 
 // spec 15.1 and 15.2
@@ -1875,7 +1887,7 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
         "no other"
     );
 
-    client.dispose();
+    client.inner.drop_all();
 
     // none once its connection is gone
     assert!(!client.carries(BEARER), "none once gone");
@@ -1896,7 +1908,7 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
             [false, false],
             "carries none"
         );
-        bare.dispose();
+        bare.inner.drop_all();
     }
 
     assert_eq!(
@@ -2039,13 +2051,9 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
             ..WebSocketTransportServerOptions::default()
         })
         .unwrap();
-        let TransportServerAddress { port, .. } = patience(
+        let held = patience(
             PATIENCE,
-            server.start(&TransportServerStartOptions {
-                address: Some(address.to_owned()),
-                find_open_port: Some(true),
-                ..TransportServerStartOptions::default()
-            }),
+            started_alone_on(|options| server.start(options), address),
         )
         .await
         .unwrap()
@@ -2055,7 +2063,7 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
 
         settled(client.connect(&WebSocketTransportClientConnectOptions::new(
             "localhost",
-            port,
+            held.port(),
         )))
         .await
         .unwrap();
@@ -2070,7 +2078,7 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
             (address, ReadyState::Open, true),
             "raced"
         );
-        client.dispose();
+        client.inner.drop_all();
         patience(PATIENCE, server.stop()).await.unwrap().unwrap();
     }
 }
@@ -2078,7 +2086,7 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
 // a client whose resolver answers 192.0.2.7 and records each name it is asked
 fn resolving_client(asked: &Arc<Mutex<Vec<String>>>) -> WebSocketTransportClient {
     let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
-    let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
+    let platform: SharedClock = Arc::new(platform_clock().unwrap());
 
     WebSocketTransportClient::resolving(
         (runtime, platform),
@@ -2088,7 +2096,7 @@ fn resolving_client(asked: &Arc<Mutex<Vec<String>>>) -> WebSocketTransportClient
     .unwrap()
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolver_answers() {
     let server = hearing(None).await;
@@ -2112,10 +2120,10 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
         "its name kept"
     );
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no_resolver_asked() {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -2134,7 +2142,7 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
  {
@@ -2164,7 +2172,7 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
             Vec::<String>::new(),
             "{host}: none asked"
         );
-        client.dispose();
+        client.inner.drop_all();
     }
 }
 
@@ -2402,6 +2410,25 @@ async fn messages_within(recorder: &Recorder, count: usize) -> Vec<Bytes> {
     .expect("the messages within patience")
 }
 
+// waits until the heartbeat of `client`'s open connection has the echo of its ping read
+async fn answered(client: &WebSocketTransportClient) {
+    patience(PATIENCE, async {
+        while !client
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .current
+            .as_ref()
+            .is_some_and(|open| open.heartbeat.is_answered())
+        {
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("its ping answered within patience");
+}
+
 // a client whose timers that bound its socket run on `platform`, a test's clock
 fn on_platform(
     platform: &Arc<SteppingClock>,
@@ -2481,7 +2508,7 @@ async fn rejects_a_connect_while_reconnecting() {
         matches!(&cancelled, Err(TransportError::Cancelled { message, .. }) if message == RECONNECTION_CANCELLED),
         "{cancelled:?}"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -2501,7 +2528,7 @@ async fn rejects_a_connect_while_a_disconnect_is_pending() {
         matches!(&refused, Err(TransportError::Refused(error)) if error.to_string() == "the transport client is already closing"),
         "{refused:?}"
     );
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, disconnecting).await.unwrap();
 }
 
@@ -2523,7 +2550,7 @@ async fn delivers_binary_as_bytes() {
         Some(Message::Binary(Bytes::from_static(b"hello"))),
         "binary"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -2547,7 +2574,7 @@ async fn carries_no_credential_the_envelope_alone_goes() {
         Some(Message::Binary(Bytes::from_static(b"hello"))),
         "the envelope alone"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // debugging 9.7
@@ -2588,7 +2615,7 @@ async fn delivers_a_fragmented_message_whole_then_the_next_message_separately() 
         [Bytes::from_static(&[1, 2, 3]), Bytes::from_static(&[4])],
         "whole, then the next"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // ── Its "message" event ──────────────────────────────────────────────────────────────────────
@@ -2615,7 +2642,7 @@ async fn compares_incoming_text_and_binary() {
     );
     assert_eq!(recorder.texts(), [true, false], "the text one marked");
     assert!(recorder.errors().is_empty(), "nothing reported");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -2639,7 +2666,7 @@ async fn echoes_a_round_trip() {
         [Bytes::from_static(b"ping")],
         "echoed"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -2682,7 +2709,7 @@ async fn hears_the_next_message_after_a_message_listener_throws_the_throw_report
         recorder.errors()
     );
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -2874,7 +2901,10 @@ async fn compares_a_server_close() {
 
 async fn compares_disposal_during_a_close(ending: ClientTeardown) {
     let mut server = raw().await;
-    let client = client();
+    let client = client_of(&WebSocketTransportClientOptions {
+        close_timeout: Some(CLOSE_WAIT),
+        ..WebSocketTransportClientOptions::default()
+    });
     let recorder = recorded(&client);
 
     settled(client.connect(&to(server.port))).await.unwrap();
@@ -2892,15 +2922,13 @@ async fn compares_disposal_during_a_close(ending: ClientTeardown) {
     patience(Duration::from_secs(2), disconnecting)
         .await
         .unwrap();
+    // * past its close timeout, and a second beside, so a close its timer would tell is told
+    crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
     // dropped, not closed by a handshake
     assert!(recorder.closes().is_empty(), "no close");
     assert!(is_state(&client, ReadyState::Closed), "closed");
-
-    settled(client.connect(&to(server.port))).await.unwrap();
-
-    assert!(is_state(&client, ReadyState::Open), "open again");
-    client.dispose();
+    ending.connects_again(&client, server.port).await;
 }
 
 #[tokio::test]
@@ -2951,16 +2979,16 @@ async fn compares_disposal_while_open(ending: ClientTeardown) {
         );
     }
 
-    settled(client.connect(&to(server.port))).await.unwrap();
-
-    assert!(is_state(&client, ReadyState::Open), "open again");
-    client.dispose();
+    ending.connects_again(&client, server.port).await;
 }
 
 #[tokio::test]
 async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_with_no_close() {
     let mut server = raw().await;
-    let client = client();
+    let client = client_of(&WebSocketTransportClientOptions {
+        close_timeout: Some(CLOSE_WAIT),
+        ..WebSocketTransportClientOptions::default()
+    });
     let recorder = recorded(&client);
 
     settled(client.connect(&to(server.port))).await.unwrap();
@@ -2979,8 +3007,10 @@ async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_wit
         "the second refused"
     );
 
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, first).await.unwrap();
+    // * past its close timeout, and a second beside, so a close its timer would tell is told
+    crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
     assert!(is_state(&client, ReadyState::Closed), "closed");
     // dropped without a handshake, as a dispose does: no close says otherwise
@@ -2989,7 +3019,7 @@ async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_wit
     settled(client.connect(&to(server.port))).await.unwrap();
 
     assert!(is_state(&client, ReadyState::Open), "open again");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // ── Its reconnect ────────────────────────────────────────────────────────────────────────────
@@ -3006,7 +3036,7 @@ async fn reconnects_after_a_disconnect() {
         .unwrap();
 
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -3044,7 +3074,7 @@ async fn reconnects_though_a_reconnect_listener_throws_the_throw_reported_the_ne
         "{:?}",
         recorder.errors()
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 async fn compares_replacing_an_open_connection() {
@@ -3074,7 +3104,7 @@ async fn compares_replacing_an_open_connection() {
         2,
         "its replacement opened"
     );
-    client.dispose();
+    client.inner.drop_all();
 
     // The source server observes each concrete handle, not only a closed raw socket.
     let mut observed = transport_peers().await;
@@ -3124,7 +3154,7 @@ async fn compares_replacing_an_open_connection() {
         recorder.closes().is_empty(),
         "no client close event during replacement"
     );
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, observed.server.stop())
         .await
         .unwrap()
@@ -3151,7 +3181,7 @@ async fn reconnects_to_the_target_of_the_last_accepted_connect() {
 
     assert!(is_state(&client, ReadyState::Open), "open");
     assert_eq!(server.heard.lock().unwrap().len(), 2, "both to it");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -3171,7 +3201,7 @@ async fn rejects_while_a_disconnect_is_pending() {
         matches!(&refused, Err(TransportError::Refused(error)) if error.to_string() == "the transport client cannot reconnect while closing"),
         "refused"
     );
-    client.dispose();
+    client.inner.drop_all();
     patience(PATIENCE, disconnecting).await.unwrap();
 }
 
@@ -3194,7 +3224,7 @@ async fn rejects_while_a_connect_is_pending_and_that_connect_still_opens() {
     );
     settled(connecting).await.unwrap();
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -3352,7 +3382,7 @@ async fn calls_its_credential_provider_at_each_attempt_a_reconnection_s_included
     }
 
     assert_eq!(told.len(), 3, "three attempts");
-    client.dispose();
+    client.inner.drop_all();
 
     // a provider's failure fails the connect, its cause
     let failing = self::client();
@@ -3809,12 +3839,14 @@ async fn holds_its_close_timeout_to_a_whole_number_of_milliseconds_rounded_refus
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
 
     assert!(
-        stepping_client(&clock)
-            .clock()
-            .is_some_and(|given| Arc::ptr_eq(&given, &shared)),
+        Arc::ptr_eq(&stepping_client(&clock).clock(), &shared),
         "the clock it was given"
     );
-    assert!(client().clock().is_none(), "none given");
+    assert_eq!(
+        client().clock().description(),
+        "the platform's",
+        "none given"
+    );
 
     for (given, held) in [
         (Duration::from_micros(1_400), true),
@@ -3954,7 +3986,7 @@ async fn pings_its_server_once_silent_for_its_heartbeat_over_a_socket_that_can_a
             socket.write_all(&frame_of(0xa, &payload)).await.unwrap();
 
             // its pong read before the next beat
-            crate::testing::rest(Duration::from_millis(50)).await;
+            answered(&client).await;
         }
     }
 
@@ -3989,7 +4021,7 @@ async fn pings_once_silent_for_heartbeat_when_told_nothing() {
         "/",
         "the root"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -4012,7 +4044,7 @@ async fn beats_nothing_over_a_socket_that_cannot_ping_a_browser_s_nor_with_a_hea
     assert!(platform.dues().is_empty(), "nothing armed");
     platform.advance(Duration::from_hours(24)).await;
     assert!(is_state(&client, ReadyState::Open), "open");
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -4042,7 +4074,7 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
         .disconnect(&TransportClientDisconnectOptions::default())
         .unwrap();
 
-    dropped.dispose();
+    dropped.inner.drop_all();
     upgraded[2].send(Message::Close(None));
     closes_within(&recorder, 1).await;
 
@@ -4078,6 +4110,30 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
         patience(PATIENCE, frame_from(&mut socket)).await.unwrap(),
         None,
         "no ping"
+    );
+}
+
+#[tokio::test]
+async fn runs_on_its_platform_s_clock_when_given_none_and_on_a_test_s_once_one_replaces_it() {
+    let platform = stepping();
+    let replaced: SharedClock = Arc::<SteppingClock>::clone(&platform);
+    let on_its_platform = client();
+    let on_a_test = on_platform(&platform, &WebSocketTransportClientOptions::default());
+
+    assert_eq!(
+        on_its_platform.inner.clock.description(),
+        "the platform's",
+        "its platform's clock when given none"
+    );
+    assert!(
+        Arc::ptr_eq(&on_a_test.inner.clock, &replaced),
+        "the test's once it replaces the platform's"
+    );
+    // * a replaced platform clock is one of its own, as any clock that is not the platform's
+    assert_eq!(
+        on_a_test.inner.clock.description(),
+        "one of its own",
+        "named as one of its own"
     );
 }
 
@@ -4189,7 +4245,7 @@ async fn a_paused_connection_closes_cleanly() {
         [Bytes::from_static(&[7])],
         "handed once resumed"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 // pauses its client within the hand of each message, as a router at its intake's bound pauses
@@ -4426,7 +4482,7 @@ fn runs_on_the_runtime_it_is_given_and_on_the_current_one_alone_when_given_none(
         )))
         .expect("connected");
     assert_eq!(client.ready_state(), ReadyState::Open, "open");
-    runtime.block_on(client.close());
+    runtime.block_on(client.dispose()).expect("disposed");
     runtime.block_on(server.stop()).expect("stopped");
 }
 
@@ -4569,27 +4625,28 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
         ],
         "each state's"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
-async fn dispose_on_a_client_never_connected_does_nothing() {
+async fn a_drop_on_a_client_never_connected_does_nothing() {
     compares_disposal_before_connecting(ClientTeardown::Drop).await;
 }
 
 #[tokio::test]
 async fn a_dispose_on_a_client_never_connected_does_nothing() {
-    compares_disposal_before_connecting(ClientTeardown::Close).await;
+    compares_disposal_before_connecting(ClientTeardown::Dispose).await;
 }
 
 #[tokio::test]
-async fn dispose_on_an_open_client_leaves_it_closed_and_ready_to_connect_again() {
+async fn a_drop_on_an_open_client_leaves_it_closed_refusing_a_send_and_ready_to_connect_again() {
     compares_disposal_while_open(ClientTeardown::Drop).await;
 }
 
+// spec 15.15
 #[tokio::test]
-async fn a_dispose_on_an_open_client_leaves_it_closed_refusing_a_send_and_ready_to_connect_again() {
-    compares_disposal_while_open(ClientTeardown::Close).await;
+async fn a_dispose_on_an_open_client_leaves_it_closed_refusing_a_send_and_a_connect() {
+    compares_disposal_while_open(ClientTeardown::Dispose).await;
 }
 
 #[tokio::test]
@@ -4658,7 +4715,7 @@ async fn dispose_while_connecting_rejects_the_connect_with_a_connect_error() {
 
 #[tokio::test]
 async fn dispose_async_while_connecting_fails_the_connect_ending_closed_and_closes_its_socket() {
-    compares_disposal_during_a_handshake(ClientTeardown::Close).await;
+    compares_disposal_during_a_handshake(ClientTeardown::Dispose).await;
 }
 
 #[tokio::test]
@@ -4719,7 +4776,7 @@ async fn a_connect_cancelled_before_its_handshake_changes_nothing_and_one_cancel
         ReadyState::Open,
         "the same client connects again"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -4754,7 +4811,7 @@ async fn pings_once_silent_for_30_seconds_waits_30_seconds_and_asks_for_the_root
         reconnect.delay.is_none() && reconnect.tap.is_none(),
         "no delay or tap supplied"
     );
-    defaults.dispose();
+    defaults.inner.drop_all();
 
     // The real default disconnect renders is_clean=true and is_quick=false.
     let server = hearing(None).await;
@@ -4952,7 +5009,7 @@ async fn throws_a_reconnect_exception_from_what_its_socket_threw_when_the_server
         ReadyState::Closed,
         "closed after its one attempt"
     );
-    client.dispose();
+    client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -4977,31 +5034,53 @@ async fn says_a_close_the_server_made_was_neither_clean_nor_quick_and_refuses_a_
 }
 
 #[tokio::test]
-async fn dispose_during_a_disconnect_settles_it_without_a_close_and_the_client_can_connect_again() {
+async fn a_drop_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_it_can_connect_again()
+ {
     compares_disposal_during_a_close(ClientTeardown::Drop).await;
 }
 
+// spec 15.15
 #[tokio::test]
-async fn a_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_it_can_connect_again()
+async fn a_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
  {
-    compares_disposal_during_a_close(ClientTeardown::Close).await;
+    compares_disposal_during_a_close(ClientTeardown::Dispose).await;
 }
 
-// `close` is the asynchronous clean-then-drop operation corresponding to DisposeAsync.
-// `dispose` is the separate silent drop; retain its existing source sentences too.
+// `Dispose` is the public dispose, final: a clean close, then the drop, as `DisposeAsync` and
+// `[Symbol.asyncDispose]` are; `Drop` is the drop alone, which a reconnection uses, not final
 #[derive(Clone, Copy)]
 enum ClientTeardown {
     Drop,
     Disconnect,
     DefaultedDisconnect,
-    Close,
+    Dispose,
 }
 
+// the close timeout of a client whose close waits on a server that never answers it
+const CLOSE_WAIT: Duration = Duration::from_millis(200);
+
 impl ClientTeardown {
+    // a connect once it ended: open again after a drop; refused after a dispose, its state kept
+    async fn connects_again(self, client: &WebSocketTransportClient, port: u16) {
+        let connected = settled(client.connect(&to(port))).await;
+
+        if matches!(self, Self::Dispose) {
+            assert!(
+                matches!(&connected, Err(TransportError::Refused(refusal)) if refusal.message() == "the transport client is disposed"),
+                "refused once disposed: {connected:?}"
+            );
+            assert!(is_state(client, ReadyState::Closed), "still closed");
+        } else {
+            connected.unwrap();
+            assert!(is_state(client, ReadyState::Open), "open again");
+            client.inner.drop_all();
+        }
+    }
+
     async fn finish(self, client: &WebSocketTransportClient) {
         let closing = match self {
             Self::Drop => {
-                client.dispose();
+                client.inner.drop_all();
                 return;
             }
             Self::Disconnect => client
@@ -5013,7 +5092,10 @@ impl ClientTeardown {
                     is_quick: Some(false),
                 })
                 .unwrap(),
-            Self::Close => client.close(),
+            Self::Dispose => {
+                patience(PATIENCE, client.dispose()).await.unwrap().unwrap();
+                return;
+            }
         };
         patience(PATIENCE, closing).await.unwrap();
     }
@@ -5024,7 +5106,7 @@ async fn its_own_close_or_dispose_raises_a_clean_close_not_quick_on_both_ends() 
     for ending in [
         ClientTeardown::Disconnect,
         ClientTeardown::DefaultedDisconnect,
-        ClientTeardown::Close,
+        ClientTeardown::Dispose,
     ] {
         let mut observed = transport_peers().await;
         let client = client();
@@ -5307,4 +5389,252 @@ async fn reads_a_message_of_frames_past_64_kib_whose_first_came_with_its_101() {
         "one message, as it was sent"
     );
     assert_eq!(recorder.errors(), Vec::<String>::new(), "no error");
+}
+
+// ── Its dispose, final (spec 15.15, decision 0059) ────────────────────────────────────────────
+
+// what a connect or a reconnect after a dispose is refused with
+fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
+    matches!(outcome, Err(TransportError::Refused(refusal)) if refusal.message() == "the transport client is disposed")
+}
+
+#[tokio::test]
+async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+    let mut observed = transport_peers().await;
+    let client = client();
+    let recorder = recorded(&client);
+
+    settled(client.connect(&to(observed.port))).await.unwrap();
+
+    let handle = patience(PATIENCE, observed.connections.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    patience(PATIENCE, client.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+
+    assert_eq!(recorder.closes(), [(true, false)], "its clean close");
+    assert_eq!(
+        patience(PATIENCE, observed.closes.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        (true, handle),
+        "closed cleanly at its server"
+    );
+    assert!(is_state(&client, ReadyState::Closed), "closed");
+
+    let fresh = self::client();
+    let at_fresh = recorded(&fresh);
+
+    patience(PATIENCE, fresh.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+
+    assert!(at_fresh.closes().is_empty(), "nothing told");
+    assert!(is_state(&fresh, ReadyState::Uninitialized), "dropped");
+    patience(PATIENCE, observed.server.stop())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told() {
+    let server = hearing(None).await;
+    let client = client();
+    let recorder = recorded(&client);
+    let timed = WebSocketTransportClientConnectOptions {
+        timeout: Some(Duration::from_millis(100)),
+        ..to(server.port)
+    };
+
+    settled(client.connect(&timed)).await.unwrap();
+    patience(PATIENCE, client.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+
+    let accepted = server.accepted.load(Ordering::SeqCst);
+
+    // * refused ahead of what else it would refuse: a timeout out of bounds, a credential off the
+    // machine in the clear, a client closed
+    assert!(
+        is_refused_as_disposed(
+            &settled(client.connect(&WebSocketTransportClientConnectOptions {
+                timeout: Some(Duration::ZERO),
+                ..timed.clone()
+            }))
+            .await
+        ),
+        "a timeout out of bounds"
+    );
+    assert!(
+        is_refused_as_disposed(
+            &settled(client.connect(&WebSocketTransportClientConnectOptions {
+                credential: Some("Bearer t".to_owned()),
+                ..WebSocketTransportClientConnectOptions::new("bead.example", server.port)
+            }))
+            .await
+        ),
+        "a credential in the clear"
+    );
+    assert!(
+        is_refused_as_disposed(&settled(client.connect(&timed)).await),
+        "a connect"
+    );
+    assert!(
+        is_refused_as_disposed(
+            &client
+                .reconnect(&reconnecting_by((Duration::ZERO, 1)))
+                .map(drop)
+        ),
+        "a reconnect"
+    );
+
+    // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+    crate::testing::rest(Duration::from_millis(100 + 1_000 + 1)).await;
+
+    assert_eq!(
+        recorder.told.lock().unwrap().reconnects,
+        0,
+        "no reconnect told"
+    );
+    assert_eq!(
+        server.accepted.load(Ordering::SeqCst),
+        accepted,
+        "no connection"
+    );
+    assert!(is_state(&client, ReadyState::Closed), "closed still");
+
+    // never connected: refused as disposed, not as never connected, uninitialized still
+    let never = self::client();
+
+    patience(PATIENCE, never.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+    assert!(
+        is_refused_as_disposed(
+            &never
+                .reconnect(&reconnecting_by((Duration::ZERO, 1)))
+                .map(drop)
+        ),
+        "a reconnect, never connected"
+    );
+    assert!(
+        is_refused_as_disposed(&settled(never.connect(&timed)).await),
+        "a connect, never connected"
+    );
+    assert!(is_state(&never, ReadyState::Uninitialized), "uninitialized");
+}
+
+// ! its server refuses each upgrade until the dispose, then takes them: a port held and never
+// listening would serve as well, but a connect given up by its timeout may still reach a listener
+// bound there later on some platforms, which is not what this test is about
+#[tokio::test]
+async fn a_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection() {
+    let server = hearing(Some(FORBIDDEN)).await;
+    let client = client();
+    let (waited, mut waits) = mpsc::unbounded_channel();
+    let timed = WebSocketTransportClientConnectOptions {
+        timeout: Some(Duration::from_millis(100)),
+        ..to(server.port)
+    };
+
+    // its first attempt refused
+    assert!(
+        matches!(
+            settled(client.connect(&timed)).await,
+            Err(TransportError::Connect(_))
+        ),
+        "refused"
+    );
+
+    let reconnection = client
+        .reconnect(&TransportClientReconnectOptions {
+            tap: Some(Arc::new(move |delay, attempt| {
+                waited.send((delay, attempt)).ok();
+            })),
+            ..reconnecting_by((Duration::from_millis(50), 3))
+        })
+        .unwrap();
+
+    assert_eq!(
+        patience(PATIENCE, waits.recv()).await.unwrap(),
+        Some((Duration::from_millis(50), 1)),
+        "waiting after its first attempt"
+    );
+
+    // * the dispose between two attempts; its server takes connections again after it
+    patience(PATIENCE, client.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+
+    let accepted = server.accepted.load(Ordering::SeqCst);
+
+    *server.refusal.lock().unwrap() = None;
+    // past the attempts left, each its delay and its connect's timeout, and 1 s
+    crate::testing::rest(Duration::from_millis(1_500)).await;
+
+    let refused = patience(PATIENCE, reconnection).await.unwrap();
+
+    assert!(
+        matches!(&refused, Err(TransportError::Cancelled { .. })),
+        "cancelled: {refused:?}"
+    );
+    assert_eq!(
+        server.accepted.load(Ordering::SeqCst),
+        accepted,
+        "no connection"
+    );
+    assert!(is_state(&client, ReadyState::Closed), "closed");
+}
+
+#[tokio::test]
+async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
+    let mut server = raw().await;
+    let client = client_of(&WebSocketTransportClientOptions {
+        close_timeout: Some(CLOSE_WAIT),
+        ..WebSocketTransportClientOptions::default()
+    });
+    let recorder = recorded(&client);
+
+    settled(client.connect(&to(server.port))).await.unwrap();
+
+    // its server never answers the close
+    let _socket = server.next().await;
+
+    // * the second made while the first's clean close waits on its server
+    let first = client.dispose();
+
+    yield_now().await;
+
+    let second = client.dispose();
+
+    assert!(is_state(&client, ReadyState::Closing), "its close waits");
+    patience(PATIENCE, first)
+        .await
+        .unwrap()
+        .expect("the first disposed");
+    patience(PATIENCE, second)
+        .await
+        .unwrap()
+        .expect("the second disposed, alike");
+    // * past its close timeout, and a second beside
+    crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
+
+    assert_eq!(recorder.closes().len(), 1, "one close told");
+
+    // a third, after both, settles with them
+    patience(PATIENCE, client.dispose())
+        .await
+        .unwrap()
+        .expect("disposed");
+    assert_eq!(recorder.closes().len(), 1, "no other close");
 }

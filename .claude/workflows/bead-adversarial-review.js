@@ -11,7 +11,8 @@ export const meta = {
   ],
 };
 
-// args: { scope, slug?, lenses?, effort?, model?, serial?, repo?, scratch?, venv?, toolchain? }
+// args: { scope, slug?, lenses?, effort?, model?, serial?, width?, repo?, scratch?, venv?, toolchain? }
+// - width: so many lenses at a time, two on a night the user allows it; every lens at once without it
 // - scope: what is reviewed, in full: the ref and its commit, the versions, what is out of scope;
 // - slug: the folder under `scratch`, `review` by default;
 // - lenses: [{ key, focus, effort? }], the five below by default, each at `effort` but where it
@@ -79,8 +80,10 @@ You review Bead, at ${REPO}. What is reviewed:
 ${SCOPE}
 CLAUDE.md's rules are injected; these are the ones a stage most often misses:
 - **Change nothing in the repository**, and do not stage, commit, branch or push: write only under ${OUT}/.
-- Temporary files and probes go under ${OUT}/ and nowhere else; run builds and tests with \`TMP=${SCRATCH}/tmp TEMP=${SCRATCH}/tmp\`. \`${VENV}\` runs \`spec/check.py\` and the generators.
+- **Start no agent of your own**: no sub-agent, no workflow, no fork. You are one of a counted few; the user pays for each.
+- Temporary files and probes go under ${OUT}/ and nowhere else; run builds and tests with \`TMP=${SCRATCH}/tmp TEMP=${SCRATCH}/tmp CARGO_INCREMENTAL=0\`. \`${VENV}\` runs \`spec/check.py\` and the generators.
 - The toolchain: ${TOOLCHAIN}.
+- Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
 - Before 1.0.0, a decision record or a released behaviour yields to a standard, an industry practice, a cleaner split, stability or clarity: name it and recommend the revision outright.
@@ -115,8 +118,30 @@ const serially = async () => {
   return tables;
 };
 
+// `width` lenses at a time, each reviewed then verified, the next pair once both are done
+const widely = async (width) => {
+  const tables = [];
+  for (let start = 0; start < LENSES.length; start += width) {
+    const lenses = LENSES.slice(start, start + width);
+    tables.push(
+      ...(await parallel(
+        lenses.map((lens) => {
+          return async () => {
+            return verify(await review(lens), lens);
+          };
+        })
+      ))
+    );
+  }
+  return tables;
+};
+
 // * each lens's findings and verdicts on disk, which the synthesis reads
-await (args.serial ? serially() : pipeline(LENSES, review, verify));
+await (args.serial
+  ? serially()
+  : args.width
+    ? widely(args.width)
+    : pipeline(LENSES, review, verify));
 
 phase('Synthesize');
 const synthesis = await agent(

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
@@ -40,7 +41,39 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     // how often a Server Keep Alive shorter than its own is looked at, as MQTTnet looks at its own
     private static readonly TimeSpan PingCheck = TimeSpan.FromMilliseconds(250);
 
+    // MQTT 5.0 §3.2.2.2, Table 3-1: the name of each CONNACK Reason Code, code for code
+    private static readonly FrozenDictionary<int, string> ConnAckNames = new Dictionary<int, string>
+    {
+        [0x00] = "Success",
+        [0x80] = "Unspecified error",
+        [0x81] = "Malformed Packet",
+        [0x82] = "Protocol Error",
+        [0x83] = "Implementation specific error",
+        [0x84] = "Unsupported Protocol Version",
+        [0x85] = "Client Identifier not valid",
+        [0x86] = "Bad User Name or Password",
+        [0x87] = "Not authorized",
+        [0x88] = "Server unavailable",
+        [0x89] = "Server busy",
+        [0x8A] = "Banned",
+        [0x8C] = "Bad authentication method",
+        [0x90] = "Topic Name invalid",
+        [0x95] = "Packet too large",
+        [0x97] = "Quota exceeded",
+        [0x99] = "Payload format invalid",
+        [0x9A] = "Retain not supported",
+        [0x9B] = "QoS not supported",
+        [0x9C] = "Use another server",
+        [0x9D] = "Server moved",
+        [0x9F] = "Connection rate exceeded",
+    }.ToFrozenDictionary();
+
     private readonly MqttBrokerAdapterOptions _options;
+    // * the platform's clock its own bounds of a platform run on: its connect timeout, its pinger
+    // and its race
+    private readonly TimeProvider _platform;
+    // what races its broker's name over TCP, on its platform's clock
+    private readonly RacingStreamProvider _streams;
     private readonly bool _isSecure;
     // what its TLS holds, its key among it, read once and let go of at its dispose
     private readonly TlsCredentials? _tls;
@@ -63,13 +96,24 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// empty id, or a password refused (a password and its provider both, either beside a client
     /// certificate, or one that is empty or holds a NUL), is an
     /// <see cref="ArgumentException"/>; a bound or a duration out of its range an
-    /// <see cref="ArgumentOutOfRangeException"/> naming it.
+    /// <see cref="ArgumentOutOfRangeException"/> naming it. A URL that holds user information is
+    /// refused first, before its scheme is judged, in words that name nothing of it; a password or
+    /// its provider over <c>mqtt</c> or <c>ws</c> to a host off the loopback last, unless
+    /// <see cref="MqttBrokerAdapterOptions.SecuredElsewhere"/> says its leg is secured elsewhere
+    /// (spec 15.26).
     /// </summary>
     public MqttBrokerAdapter(MqttBrokerAdapterOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.Uri, nameof(options));
         ArgumentNullException.ThrowIfNull(options.Id, nameof(options));
+
+        // ! its URL's text read before anything reads its scheme, which a relative URI has none of,
+        // and refused in words that name nothing of it: its id is its user (spec 15.26)
+        if (BrokerUrls.HoldsUserInformation(options.Uri.OriginalString))
+        {
+            throw new ArgumentException(BrokerUrls.UserInformationRefusal, nameof(options));
+        }
 
         if (options.Uri.Scheme is not ("mqtt" or "mqtts" or "ws" or "wss"))
         {
@@ -116,7 +160,19 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             KeepAlive = Clocks.AssertHeldWithin((nameof(MqttBrokerAdapterOptions.KeepAlive), nameof(MqttBrokerAdapterOptions.KeepAlive)), (options.KeepAlive, LongestKeepAlive)),
             ConnectTimeout = Clocks.AssertHeldFinite((nameof(MqttBrokerAdapterOptions.ConnectTimeout), nameof(MqttBrokerAdapterOptions.ConnectTimeout)), options.ConnectTimeout),
         };
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
+        _streams = new RacingStreamProvider(_platform);
         _isSecure = TransportSecurity.IsSecure((options.Uri.Scheme is "mqtts" or "wss", host));
+
+        // * its password crosses off the machine under TLS, or over a leg its application says is
+        // secured elsewhere, judged after its password's other refusals and its host's (spec 15.26)
+        if (BrokerPasswords.ClearRefusalOf((options.Password is not null || options.PasswordProvider is not null, _isSecure || options.SecuredElsewhere), "mqtts or wss") is { } clear)
+        {
+            throw new ArgumentException(clear, nameof(options));
+        }
+
         _tls = tls is null ? null : Tls.CredentialsOf(tls);
 
         // * a handler of its own: no cookie, no redirect followed, a host on the loopback connected to
@@ -125,7 +181,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         _upgrading = new HttpMessageInvoker(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            ConnectCallback = HappyEyeballs.ConnectCallback,
+            ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform),
             PooledConnectionLifetime = TimeSpan.Zero,
             Proxy = LoopbackBypassProxy.Instance,
             UseCookies = false,
@@ -199,7 +255,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    /// <summary>The messages it handed its participant at least once that are not acknowledged yet.</summary>
+    /// <summary>
+    /// The messages it handed its participant at least once that are not acknowledged yet. It falls as
+    /// its acknowledgement goes: at the settle, which writes its PUBACK at once.
+    /// </summary>
     public int Unsettled
     {
         get
@@ -252,9 +311,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// Start 1, Session Expiry 0, Receive Maximum 65,535, Topic Alias Maximum 0, its Maximum Packet
     /// Size and its Keep Alive, its will the GONE given, of QoS 1, RETAIN 0 and Will Delay 0, its User
     /// Name its id, and its Password the one given or its provider's answer, where its certificate
-    /// does not authenticate it; settles once its CONNACK said 0x00 with a Maximum QoS that is not 0, a
-    /// loss after it, before it settles, its link lost and <see cref="Down"/> told once. A CONNACK of
-    /// any other code, or of Maximum QoS 0, fails it naming it, a <see cref="IOException"/>, and sends
+    /// does not authenticate it; settles once its CONNACK said 0x00 with Session Present 0 and a
+    /// Maximum QoS that is not 0, a loss after it, before it settles, its link lost and
+    /// <see cref="Down"/> told once. A CONNACK of any other code, of Session Present 1 or of Maximum
+    /// QoS 0 fails it naming it, a <see cref="IOException"/>, reads nothing past it and sends
     /// nothing; no password nor CONNACK within its connect timeout, a <see cref="TimeoutException"/>;
     /// a link up already, an <see cref="InvalidOperationException"/>. Refused with an
     /// <see cref="ObjectDisposedException"/> once disposed, before anything moves (decision 0003).
@@ -284,7 +344,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             },
         }, _upgrading));
         var client = _options.ClientOf?.Invoke(made) ?? made;
-        var link = guarded = new Link(client);
+        var link = guarded = new Link(client, _platform);
 
         lock (_gate)
         {
@@ -311,7 +371,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         var token = start?.CancellationToken ?? CancellationToken.None;
 
         // * one connectTimeout from its call: its password's ask, then its CONNACK
-        using var timeout = new CancellationTokenSource(_options.ConnectTimeout, TimeProvider.System);
+        using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
 
         // its provider's token, its start's, its timeout's and its stop's, cancelled once its start ends, linked or not
         var asking = _options.PasswordProvider is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token, link.Life.Token);
@@ -346,10 +406,24 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             {
                 var connecting = client.ConnectAsync(OptionsOf((start?.Will, password)), linked.Token);
 
-                // * its receive loop reads past its CONNACK once its connect returned, whatever
-                // context this continuation resumes on
-                _ = connecting.ContinueWith((_) =>
+                // * its receive loop reads past its CONNACK only once that CONNACK put its link up,
+                // whatever context this continuation resumes on
+                _ = connecting.ContinueWith((connect) =>
                 {
+                    // ! a start that fails never releases its receive loop, which its client's dispose
+                    // ends: nothing past its CONNACK is read (spec 15.26)
+                    if (!connect.IsCompletedSuccessfully)
+                    {
+                        return;
+                    }
+
+                    if (RefusalOf(connect.Result) is { } refused)
+                    {
+                        End((link, null), refused);
+
+                        return;
+                    }
+
                     returned.TrySetResult();
                 }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 connected = await connecting;
@@ -370,21 +444,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 throw new IOException($"the link of {Id} ended before its CONNACK: {reason.Message}", reason);
             }
 
-            // * a code outside MQTT 5's CONNACK table has no name: its code alone
-            if (connected.ResultCode != MqttClientConnectResultCode.Success)
+            if (RefusalOf(connected) is { } refusal)
             {
-                var code = (int)connected.ResultCode;
-                var name = ConnAckNameOf(code);
-                var suffix = name is null ? "" : $", {name}";
-
-                throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the link of {Id}: CONNACK 0x{code:X2}{suffix}"));
-            }
-
-            // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither,
-            // and a start that fails sends nothing
-            if (connected.MaximumQoS == MqttQualityOfServiceLevel.AtMostOnce)
-            {
-                throw new IOException($"its broker's CONNACK gives the link of {Id} a Maximum QoS 0, and Bead's subscriptions and will are of QoS 1");
+                throw refusal;
             }
 
             bool isEnded;
@@ -444,10 +506,20 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// is its link's as its SUBSCRIBE goes, so that its stop lets it go whether or not its SUBACK
     /// came, until a SUBACK of 0x80 or more says its broker installed none; one whose SUBACK comes as
     /// its link stops fails with its stop. A group its broker offers none of is refused, naming why;
-    /// a link down, an <see cref="InvalidOperationException"/>.
+    /// a link down, an <see cref="InvalidOperationException"/>; a topic that is not of tokens, an
+    /// <see cref="ArgumentException"/> naming no topic, nothing sent (spec 15.24).
     /// </summary>
     public async Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
+        ArgumentNullException.ThrowIfNull(topic);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(topic))
+        {
+            throw new ArgumentException(BrokerParcels.SubscriptionNotOfTokens);
+        }
+
         var group = subscription?.Group;
 
         // ! a group its options say its broker offers none of is a programmer's error, one its
@@ -522,7 +594,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         // * refused of 0x80 or more, its broker installed none; QoS 0 granted, refused all the
         // same, is one its broker holds, which its stop lets go
-        if ((int)code >= 0x80)
+        if ((int)code >= MqttPackets.FirstFailure)
         {
             Forget((link, key), held);
         }
@@ -539,10 +611,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// Lets the subscription to <paramref name="topic"/> go, by the filter its SUBSCRIBE named, or
     /// the topic itself where it held none, its UNSUBSCRIBE sent as it is called; settles once its
     /// UNSUBACK came of 0x00, or 0x11 where its broker held none, each PUBLISH its broker sent of it
-    /// before then read first, its connection carrying both in order ([MQTT-3.10.4-3]); fails on a
-    /// code of 0x80 or more, whether or not UNSUBACK's table names it, an <see cref="IOException"/>
-    /// naming it, with its link's loss on one under 0x80 it does not name or of a count of codes
-    /// other than one (spec 15.29), and with none within
+    /// before then handed on first, its connection carrying both in order ([MQTT-3.10.4-3]); fails
+    /// on a code of 0x80 or more, whether or not UNSUBACK's table names it, an
+    /// <see cref="IOException"/> naming it, with its link's loss on one under 0x80 it does not name
+    /// or of a count of codes other than one (spec 15.29), and with none within
     /// <see cref="MqttBrokerAdapterOptions.ConnectTimeout"/> of its call, a
     /// <see cref="TimeoutException"/> naming it, its link kept so that no will goes (spec 15.27).
     /// Its filter stays its link's until such an UNSUBACK came, a late one among them, so that a
@@ -567,7 +639,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         try
         {
-            await leaving.WaitAsync(_options.ConnectTimeout, TimeProvider.System);
+            await leaving.WaitAsync(_options.ConnectTimeout, _platform);
         }
         catch (TimeoutException reason)
         {
@@ -590,6 +662,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     {
         var (link, (key, held)) = asked;
         var left = await unsubscribing;
+
+        // ! MQTTnet hands a PUBLISH on from a queue of its own, and an UNSUBACK at once: its word
+        // waits for each PUBLISH its broker sent before it, so that an OPEN matched before the name
+        // went reaches its participant first (spec 15.21, 15.31). It resumes off its caller's
+        // scheduler: one that resumed it late, after those PUBLISH packets posted to it, would
+        // otherwise go on inline, ahead of what they posted
+        await CaughtUp(link).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
         var code = left.Items.Single().ResultCode;
 
         if (code is not (MqttClientUnsubscribeResultCode.Success or MqttClientUnsubscribeResultCode.NoSubscriptionExisted))
@@ -610,14 +690,22 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// <see cref="IOException"/> naming it on a code of 0x80 or more, whether or not PUBACK's table
     /// names it, and its link's loss on one under 0x80 it does not name (spec 15.29); of QoS 0 at
     /// most once, taken as it goes; RETAIN 0, its life in whole seconds rounded up where one is
-    /// asked, no other property. One whose packet would pass its CONNACK's Maximum Packet Size is an
-    /// <see cref="ArgumentException"/>, nothing sent; a link down, an
+    /// asked, no other property. One to a topic that is not of tokens is an
+    /// <see cref="ArgumentException"/> naming no topic, and one whose packet would pass its CONNACK's
+    /// Maximum Packet Size is one too, nothing sent either way; a link down, an
     /// <see cref="InvalidOperationException"/>. Given up while it waits for the quota, it leaves
     /// unsent, its link kept; given up once it may have gone, at either QoS, its link is retired.
     /// </summary>
     public async Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         ArgumentNullException.ThrowIfNull(publication);
+
+        // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+        // 15.24)
+        if (!BrokerParcels.IsOfTokens(publication.Topic))
+        {
+            throw new ArgumentException(BrokerParcels.PublicationNotOfTokens);
+        }
 
         var link = LinkUp();
         var token = publication.CancellationToken;
@@ -633,7 +721,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // ([MQTT-3.2.2-15]), every connection of its participant with it
         if (bytes > link.PublicationBound)
         {
-            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a PUBLISH of {FailureException.ByteCountOf(bytes)} to {topic}, past its broker's Maximum Packet Size, {FailureException.ByteCountOf(link.PublicationBound)}"), nameof(publication));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a PUBLISH of {FailureException.ByteCountOf(bytes)}, past its broker's Maximum Packet Size, {FailureException.ByteCountOf(link.PublicationBound)}"));
         }
 
         var builder = new MqttApplicationMessageBuilder()
@@ -705,9 +793,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             return BrokerPublished.NoSubscriber;
         }
 
-        if (code >= 0x80)
+        if (code >= MqttPackets.FirstFailure)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the publication of {Id} to {topic}: PUBACK 0x{code:X2}"));
+            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused a publication, PUBACK 0x{code:X2}"));
         }
 
         return BrokerPublished.Taken;
@@ -761,7 +849,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             // * one connectTimeout from its call: what it was handed, then its broker's let-go; and
             // its link's end, a packet its client cannot read among it, ending both waits at once
-            using var bounded = new CancellationTokenSource(_options.ConnectTimeout, TimeProvider.System);
+            using var bounded = new CancellationTokenSource(_options.ConnectTimeout, _platform);
             using var letting = CancellationTokenSource.CreateLinkedTokenSource(bounded.Token, life);
 
             // * what it was handed goes first, no new publication taken meanwhile: its quota drained,
@@ -815,7 +903,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // which MQTTnet may say connected a moment more
             if (!isLost && IsReading(link))
             {
-                using var timeout = new CancellationTokenSource(_options.ConnectTimeout, TimeProvider.System);
+                using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
 
                 await Quietly(link.Client.DisconnectAsync(new MqttClientDisconnectOptionsBuilder().WithReason(MqttClientDisconnectOptionsReason.NormalDisconnection).Build(), timeout.Token));
             }
@@ -983,45 +1071,51 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new OperationCanceledException($"what the link of {Id} was asked was given up", reason, asked.Token);
         }
         // ! MQTTnet may fail what waits on a link as it goes down before its end is told, or refuse
-        // what is asked once it knows itself down: a lost link all the same
+        // what is asked once it knows itself down: a lost link all the same, failed once its end was
+        // told, so that its participant hears its link down before what failed of it (spec 15.21)
         catch (Exception reason) when (asked.Link.IsEnded || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException)
         {
+            await asked.Link.Told.Task;
+
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
         }
     }
 
-    // the connect's options: one network connection that keeps no session, its id and its means
-    // MQTT 5.0 §3.2.2.2, Table 3-1: a CONNACK's Reason Code names.
-    private static string? ConnAckNameOf(int code)
+    // the failure a CONNACK gives its start, in its order: its Reason Code, its Session Present, its Maximum QoS
+    private IOException? RefusalOf(MqttClientConnectResult connected)
     {
-        return code switch
+        // * a code outside MQTT 5's CONNACK table has no name: its code alone
+        if (connected.ResultCode != MqttClientConnectResultCode.Success)
         {
-            0x00 => "Success",
-            0x80 => "Unspecified error",
-            0x81 => "Malformed Packet",
-            0x82 => "Protocol Error",
-            0x83 => "Implementation specific error",
-            0x84 => "Unsupported Protocol Version",
-            0x85 => "Client Identifier not valid",
-            0x86 => "Bad User Name or Password",
-            0x87 => "Not authorized",
-            0x88 => "Server unavailable",
-            0x89 => "Server busy",
-            0x8A => "Banned",
-            0x8C => "Bad authentication method",
-            0x90 => "Topic Name invalid",
-            0x95 => "Packet too large",
-            0x97 => "Quota exceeded",
-            0x99 => "Payload format invalid",
-            0x9A => "Retain not supported",
-            0x9B => "QoS not supported",
-            0x9C => "Use another server",
-            0x9D => "Server moved",
-            0x9F => "Connection rate exceeded",
-            _ => null,
-        };
+            var code = (int)connected.ResultCode;
+            var name = ConnAckNameOf(code);
+            var suffix = name is null ? "" : $", {name}";
+
+            return new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the link of {Id}: CONNACK 0x{code:X2}{suffix}"));
+        }
+
+        // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+        if (connected.IsSessionPresent)
+        {
+            return new IOException($"the broker of {Id} says Session Present 1 under Clean Start 1");
+        }
+
+        // * subscriptions of QoS 1 and a will of QoS 1: a broker of Maximum QoS 0 carries neither
+        if (connected.MaximumQoS == MqttQualityOfServiceLevel.AtMostOnce)
+        {
+            return new IOException($"its broker's CONNACK gives the link of {Id} a Maximum QoS 0, and Bead's subscriptions and will are of QoS 1");
+        }
+
+        return null;
     }
 
+    // a CONNACK's Reason Code's name in MQTT 5.0 §3.2.2.2's Table 3-1, or none
+    private static string? ConnAckNameOf(int code)
+    {
+        return ConnAckNames.GetValueOrDefault(code);
+    }
+
+    // the connect's options: one network connection that keeps no session, its id and its means
     private MqttClientOptions OptionsOf((BrokerPublication? Will, string? Password) connect)
     {
         var (will, password) = connect;
@@ -1051,7 +1145,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 .WithoutPacketFragmentation()
             : builder.WithTcpServer(host, uri.IsDefaultPort || uri.Port < 0 ? (isTls ? 8883 : 1883) : uri.Port)
                 // * its broker's name raced, a localhost name connected to the loopback (spec 13.4)
-                .WithStreamProvider(RacingStreamProvider.Instance);
+                .WithStreamProvider(_streams);
 
         // * what its channel over TCP reads; over a WebSocket, the adapter's handler speaks its TLS
         if (isTls)
@@ -1107,7 +1201,15 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             // ! acknowledged by its participant's settle alone, never by the library
             received.AutoAcknowledge = false;
-            Take((link, received));
+
+            try
+            {
+                Take((link, received));
+            }
+            finally
+            {
+                HandedOn(link);
+            }
 
             return Task.CompletedTask;
         };
@@ -1128,11 +1230,24 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             if (inspected.Direction == MqttPacketFlowDirection.Outbound)
             {
-                Interlocked.Exchange(ref link.LastSent, TimeProvider.System.GetTimestamp());
+                Interlocked.Exchange(ref link.LastSent, _platform.GetTimestamp());
+
+                return Task.CompletedTask;
             }
+
+            // ! each PUBLISH counted as its receive loop reads it, in its connection's order, before
+            // MQTTnet queues it to hand on. MQTTnet queues each PUBLISH it decodes, whatever its
+            // topic or QoS, none dropped as a duplicate, and dispatches each to the one handler
+            // above while its link is up. It reads one it never dispatches only as its link ends, one
+            // it cannot decode among them, and that end settles what waits on the count
+            if (inspected.Buffer is [var header, ..] && header >> MqttPackets.PacketTypeShift == MqttPackets.Publish)
+            {
+                Interlocked.Increment(ref link.Received);
+            }
+
             // ! judged whole, before MQTTnet decodes it: its end cancels what awaits it before
             // MQTTnet hands that a code, whatever context its caller resumes on
-            else if (MqttPackets.UnreadableOf(inspected.Buffer) is { } words)
+            if (MqttPackets.UnreadableOf(inspected.Buffer) is { } words)
             {
                 Lost((link, new IOException($"the link of {Id} went down: its broker sent {words}")));
             }
@@ -1226,6 +1341,54 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
+    // a PUBLISH MQTTnet dispatched, handed on or dropped: each wait for the ones read before it that
+    // it completes settles
+    private void HandedOn(Link link)
+    {
+        List<TaskCompletionSource> caught = [];
+
+        lock (_gate)
+        {
+            link.Dispatched += 1;
+            link.Behind.RemoveAll((waiting) =>
+            {
+                if (waiting.Through > link.Dispatched)
+                {
+                    return false;
+                }
+
+                caught.Add(waiting.Caught);
+
+                return true;
+            });
+        }
+
+        foreach (var waiting in caught)
+        {
+            waiting.TrySetResult();
+        }
+    }
+
+    // settles once MQTTnet dispatched each PUBLISH its link read so far, or once its link ended
+    private Task CaughtUp(Link link)
+    {
+        lock (_gate)
+        {
+            var through = Interlocked.Read(ref link.Received);
+
+            if (link.IsEnded || link.Dispatched >= through)
+            {
+                return Task.CompletedTask;
+            }
+
+            var caught = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            link.Behind.Add((through, caught));
+
+            return caught.Task;
+        }
+    }
+
     // a message taken, to its participant
     private void HandOn((Link Link, MqttApplicationMessageReceivedEventArgs Received) taken, bool isAcknowledged)
     {
@@ -1277,7 +1440,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             return;
         }
 
-        var pinger = TimeProvider.System.CreateTimer(
+        var pinger = _platform.CreateTimer(
             (_) =>
             {
                 if (link.IsEnded || Interlocked.CompareExchange(ref link.IsPinging, 1, 0) != 0)
@@ -1285,7 +1448,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                     return;
                 }
 
-                if (TimeProvider.System.GetElapsedTime(Interlocked.Read(ref link.LastSent)) < serverKeepAlive)
+                if (_platform.GetElapsedTime(Interlocked.Read(ref link.LastSent)) < serverKeepAlive)
                 {
                     Interlocked.Exchange(ref link.IsPinging, 0);
 
@@ -1296,7 +1459,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 {
                     try
                     {
-                        using var deadline = new CancellationTokenSource(serverKeepAlive / 2, TimeProvider.System);
+                        using var deadline = new CancellationTokenSource(serverKeepAlive / 2, _platform);
                         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(link.Life.Token, deadline.Token);
 
                         try
@@ -1366,6 +1529,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     {
         var (link, down) = ending;
         bool wasUp;
+        List<TaskCompletionSource> behind;
 
         lock (_gate)
         {
@@ -1377,6 +1541,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             link.IsEnded = true;
             link.Ended = reason;
             wasUp = link.IsUp;
+
+            // * what MQTTnet has not dispatched by its end it never will
+            behind = [.. link.Behind.Select((waiting) =>
+            {
+                return waiting.Caught;
+            })];
+            link.Behind.Clear();
 
             // * a loss before its start's continuation, told by it where its CONNACK put it up,
             // dropped where its start fails
@@ -1403,6 +1574,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         if (wasUp && down is not null && !link.IsStopping)
         {
             Down?.Invoke(down);
+        }
+
+        link.Told.TrySetResult();
+
+        foreach (var waiting in behind)
+        {
+            waiting.TrySetResult();
         }
 
         link.Quota?.End(new IOException(reason.Message, reason));
@@ -1434,11 +1612,21 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
     // one incarnation: its client, what ends with it, its quota and bounds, and the filters it
     // asked, by topic, each until its broker let it go
-    private sealed class Link(IMqttClient client)
+    private sealed class Link(IMqttClient client, TimeProvider platform)
     {
-        public long LastSent = TimeProvider.System.GetTimestamp();
+        // what it last sent, on its adapter's platform clock
+        public long LastSent = platform.GetTimestamp();
 
         public int IsPinging;
+
+        // the PUBLISH packets its receive loop read, which MQTTnet dispatches from a queue of its
+        // own, and those it dispatched; and what waits for it to dispatch each read before it, by
+        // that count
+        public long Received;
+
+        public long Dispatched { get; set; }
+
+        public List<(long Through, TaskCompletionSource Caught)> Behind { get; } = [];
 
         public IMqttClient Client { get; } = client;
 
@@ -1468,6 +1656,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         public BrokerDown? Withheld { get; set; }
 
         public Exception? Ended { get; set; }
+
+        // its end told, its down first where it was up: what failed of it as it went down settles
+        // after it, MQTTnet failing it before its end is told; its stop ends it too, so it comes
+        public TaskCompletionSource Told { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // a packet its client cannot read, set before it ends it, so that its start fails with it,
         // never as a stop's end

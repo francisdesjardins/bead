@@ -3,6 +3,7 @@
 // dependencies
 
 import { byteCountOf, ProgrammerError } from './errors';
+import { GOING_AWAY, MESSAGE_TOO_BIG, NORMAL_CLOSURE, PROTOCOL_ERROR } from './websocket-frame';
 import { isFieldValue } from '../client/transport-client';
 
 // interfaces
@@ -115,12 +116,15 @@ export const REFUSE_REASONS: Readonly<Record<number, string>> = Object.freeze({
   503: 'busy',
 });
 
-/** A CLOSE's codes, a WebSocket's (RFC 6455 §7.4.1), 4000 and 4001 of its private range. */
+/**
+ * A CLOSE's codes (spec 15.17): a WebSocket's, named as RFC 6455 §7.4.1 names them, and 4000 and
+ * 4001, Bead's own, of its private range.
+ */
 export const CloseCode = Object.freeze({
-  NORMAL: 1_000,
-  GOING_AWAY: 1_001,
-  PROTOCOL_ERROR: 1_002,
-  TOO_BIG: 1_009,
+  NORMAL_CLOSURE,
+  GOING_AWAY,
+  PROTOCOL_ERROR,
+  MESSAGE_TOO_BIG,
   LOST: 4_000,
   UNANSWERED: 4_001,
 });
@@ -152,11 +156,24 @@ const TOKEN = /^[A-Za-z0-9_-]{1,64}$/u;
 
 const TWO_32 = 2 ** 32;
 
+// the largest character a byte writes, U+00FF, as an id and a credential are written
+const LARGEST_BYTE = 0xff;
+
 // helpers
 
 /** Whether `id` is a token, as a participant's id and a server's name are (spec 15.16). */
 export const isToken = (id: string): boolean => {
   return TOKEN.test(id);
+};
+
+/**
+ * Whether each segment of `topic` is a token: a topic that is not of tokens is its caller's misuse,
+ * which every adapter refuses as it is asked (spec 15.16, 15.24).
+ */
+export const isOfTokens = (topic: readonly string[]): boolean => {
+  return topic.every((segment) => {
+    return isToken(segment);
+  });
 };
 
 /** Whether `bytes` are all zero: a half or an incarnation that names none. */
@@ -197,7 +214,7 @@ const bytesOfLatin1 = (text: string, what: string): Uint8Array => {
   return Uint8Array.from(text, (character) => {
     const code = character.charCodeAt(0);
 
-    if (code > 0xff) {
+    if (code > LARGEST_BYTE) {
       throw new ProgrammerError(
         `${what} is written a character a byte, not ${JSON.stringify(text)}`
       );
@@ -290,9 +307,9 @@ const bodyOf = (
         return "a body shorter than its kind's";
       }
 
-      // an OPEN's id that is no token, or its bound under 1,024, is its acceptor's to refuse, 400
-      // (spec 15.18); an ACCEPT's does not read
-      if (kind === ParcelKind.ACCEPT && !isToken(id)) {
+      // * an OPEN's id or an ACCEPT's that is no token does not read: an OPEN's receive bound under
+      // 1,024 is its acceptor's to refuse, 400, its id then a token (spec 15.17, 15.18)
+      if (!isToken(id)) {
         return 'an id that is no token';
       }
 
@@ -411,16 +428,20 @@ const prefixFaultOf = ({ kind, opener, acceptor, sequence }: IParcelPrefix): str
 };
 
 // a parcel of a layout to come, read as every layout keeps it: its prefix, an OPEN's id, a
-// REFUSE whole
+// REFUSE whole; an OPEN whose id is no token does not read, whatever its layout (spec 15.17)
 const readOfLayoutToCome = (prefix: IParcelPrefix, bytes: Uint8Array): ParcelRead => {
   const body = bytes.subarray(PARCEL_PREFIX_BYTES);
 
   if (prefix.kind === ParcelKind.OPEN) {
     const id = idOf(createBodyReader(body));
 
-    return id === undefined
-      ? { prefix, reason: 'an OPEN whose id runs past its bytes', refused: 'does-not-read' }
-      : { parcel: { ...prefix, id } };
+    if (id === undefined) {
+      return { prefix, reason: 'an OPEN whose id runs past its bytes', refused: 'does-not-read' };
+    }
+
+    return isToken(id)
+      ? { parcel: { ...prefix, id } }
+      : { prefix, reason: 'an id that is no token', refused: 'does-not-read' };
   }
 
   if (prefix.kind !== ParcelKind.REFUSE) {
@@ -529,7 +550,11 @@ const u64Of = (value: number): Uint8Array => {
 const bodyBytesOf = (fields: ParcelFields): Uint8Array[] => {
   const { kind } = fields;
   const u16 = (value: number): Uint8Array => {
-    return Uint8Array.of(value >>> 8, value & 0xff);
+    const bytes = new Uint8Array(2);
+
+    new DataView(bytes.buffer).setUint16(0, value);
+
+    return bytes;
   };
   const u32 = (value: number): Uint8Array => {
     const bytes = new Uint8Array(4);

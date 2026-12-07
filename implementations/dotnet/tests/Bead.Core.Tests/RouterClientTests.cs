@@ -10,6 +10,178 @@ namespace Bead.Tests;
 /// </summary>
 public sealed partial class RouterClientTests
 {
+    [Fact]
+    public async Task Holds_for_its_manager_the_failure_it_answered_in_a_resolver_s_place_and_none_its_resolver_answered()
+    {
+        using var scripted = new ScriptedRouter();
+        var targets = new List<AnswerTarget>();
+        var own = Failure.OfApplication(21, "nothing to echo");
+
+        scripted.Router.RegisterResolver(new ScriptedResolver(Service, (props) =>
+        {
+            var target = new AnswerTarget(props.ConnectionHandle, props.Header);
+
+            targets.Add(target);
+            Assert.Null(scripted.Router.AnsweredOf(target));
+            return props.Payload.Span[0] switch
+            {
+                1 => Task.FromException(new InvalidOperationException("the resolver failed")),
+                2 => scripted.Router.Respond(RouterAnswer.OfFailure(own), target),
+                _ => scripted.Router.Respond(RouterAnswer.OfPayload(new byte[] { 1 }), target),
+            };
+        }));
+        foreach (var value in new byte[] { 1, 2, 3 })
+        {
+            scripted.Transport.Deliver(new Envelope { Header = RequestHeaderOf((uint)value * 2), Payload = new byte[] { value } });
+            await scripted.Settle();
+        }
+
+        await scripted.Settle();
+        Assert.Equal(3, targets.Count);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.ProcedureFailed), scripted.Router.AnsweredOf(targets[0]));
+        Assert.Null(scripted.Router.AnsweredOf(targets[1]));
+        Assert.Null(scripted.Router.AnsweredOf(targets[2]));
+        Assert.Equal([Failure.OfProtocol(ProtocolCode.ProcedureFailed), own, null], scripted.Transport.Envelopes.Select((envelope) =>
+        {
+            return envelope.Failure;
+        }));
+        Assert.Equal(new byte[] { 1 }, scripted.Transport.Envelopes[2].Payload.ToArray());
+    }
+
+    [Fact]
+    public async Task A_client_transport_s_default_close_completes_without_sending_or_telling_a_close()
+    {
+        var bare = new BareTransport();
+        IRouterClientTransport transport = bare;
+        var closed = false;
+
+        transport.Close += (_, _) =>
+        {
+            closed = true;
+        };
+        await transport.CloseConnection().WaitAsync(Patience, Cancelled);
+        Assert.False(closed);
+        Assert.Empty(bare.Sent);
+    }
+
+    private sealed class BareTransport : IRouterClientTransport
+    {
+        public TimeProvider Clock { get; } = TimeProvider.System;
+
+        public List<TransportMessage> Sent { get; } = [];
+
+        public event Action<TransportMessage>? Message
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<bool, bool>? Close
+        {
+            add { }
+            remove { }
+        }
+
+        public Task Send(TransportMessage message)
+        {
+            Sent.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public void Pause()
+        {
+        }
+
+        public void Resume()
+        {
+        }
+    }
+
+    [Fact]
+    public async Task Reports_an_application_error_without_sending_anything()
+    {
+        using var scripted = new ScriptedRouter();
+        var reason = new InvalidOperationException("application error");
+
+        scripted.Router.Report(reason, null);
+        await scripted.Settle();
+
+        Assert.Same(reason, Assert.Single(scripted.Errors));
+        Assert.Empty(scripted.Transport.Envelopes);
+    }
+
+    [Fact]
+    public void Refuses_an_empty_JWT_default_credential_as_a_client_router_is_built()
+    {
+        var transport = new ScriptedTransport();
+        var refused = Assert.Throws<ArgumentException>(() =>
+        {
+            return new RouterClient(transport, new RouterClientOptions { Credential = Credential.Jwt("") });
+        });
+        Assert.StartsWith("a call that presents a JWT gives its token, a string", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(transport.Envelopes);
+    }
+
+    [Fact]
+    public async Task Refuses_a_client_router_notification_before_sending_anything()
+    {
+        using var scripted = new ScriptedRouter();
+        var request = new NotifyRequest { Procedure = Service.Address };
+        var bytes = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return scripted.Router.Notify(ReadOnlyMemory<byte>.Empty, request);
+        });
+        var unwritten = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return scripted.Router.Notify(new InvalidOperationException("unwritten"), request);
+        });
+        Assert.Equal("only a server notifies; a client hears notifications", bytes.Message);
+        Assert.Equal(bytes.Message, unwritten.Message);
+        Assert.Empty(scripted.Transport.Envelopes);
+    }
+
+    [Fact]
+    public async Task Go_to_the_resolver_registered_for_their_procedure_on_even_call_ids_which_answers()
+    {
+        using var scripted = new ScriptedRouter();
+        var seen = new List<(string ConnectionHandle, string Payload)>();
+
+        scripted.Router.RegisterResolver(new ScriptedResolver(Service, (props) =>
+        {
+            seen.Add((props.ConnectionHandle, Convert.ToHexString(props.Payload.Span)));
+            return scripted.Router.Respond(RouterAnswer.OfPayload(new byte[] { 7 }), new AnswerTarget(props.ConnectionHandle, props.Header));
+        }));
+        scripted.Transport.Deliver(new Envelope { Header = RequestHeaderOf(30), Payload = new byte[] { 3 } });
+        await scripted.Settle();
+
+        var answer = Assert.Single(scripted.Transport.Envelopes);
+
+        Assert.Equal([(RouterClient.ServerConnectionHandle, "03")], seen);
+        Assert.Equal((EnvelopeKind.Result, 30u, (Credential?)null, "07"), (answer.Kind, answer.Header.CallId, Assert.IsType<ResultHeader>(answer.Header).Credential, Convert.ToHexString(answer.Payload.Span)));
+        Assert.Empty(scripted.Errors);
+
+        using var link = new Link();
+        var ask = Service with { ProcedureId = 2, ProcedureName = "ask" };
+        var clock = Service with { ProcedureId = 3, ProcedureName = "clock" };
+        var command = link.ServerServices.GetCommand(clock, new RequestDependencies<string, string> { Serializer = Text });
+        var reports = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+
+        link.Server.Error += (reason, _) => { reports.Enqueue(reason); };
+        link.Client.Error += reports.Enqueue;
+        link.ServerServices.GetRequestResolver(ask, new RequestResolverDependencies<string, string> { Serializer = Text })(async (request, response) =>
+        {
+            await response.Answer(await command("now")(new CommandOptions { ConnectionHandle = request.ConnectionHandle, Timeout = TimeSpan.FromSeconds(1) }));
+        });
+        link.ClientServices.GetCommandResolver(clock, new RequestResolverDependencies<string, string> { Serializer = Text })((_, response) =>
+        {
+            return response.Answer("noon");
+        });
+
+        Assert.Equal("noon", await link.ClientServices.GetRequest(ask, new RequestDependencies<string, string> { Serializer = Text })("")().WaitAsync(Patience, Cancelled));
+        Assert.Equal([2u], link.ClientReceived.OfType<RequestHeader>().Select((header) => { return header.CallId; }));
+        Assert.Empty(reports);
+    }
+
     // constants
 
     private const string Handle = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
@@ -103,6 +275,10 @@ public sealed partial class RouterClientTests
     // definition
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "its dispose's mark, set at once before its job runs, is what it reads")]
     public async Task A_command_its_transport_tells_once_its_router_is_disposed_reaches_no_resolver()
     {
         using var scripted = new ScriptedRouter();
@@ -391,23 +567,32 @@ public sealed partial class RouterClientTests
     [Fact]
     public async Task Rejects_what_waits_once_its_connection_closed_and_forgets_its_session()
     {
-        var transport = new ScriptedTransport();
-        var scheduler = new SerialScheduler();
-
-        using var router = new RouterClient(transport, new RouterClientOptions { Scheduler = scheduler, ResolverScheduler = scheduler });
-
-        transport.Deliver(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new ResultHeader { CallId = 9, Credential = Token } }));
-
-        var waiting = RequesterOf(new ServiceManager(router), "slow")(JsonOf("{\"milliseconds\":3600000}"))();
-
-        await scheduler.WhenIdle();
-        Assert.Equal(Token, router.SessionToken);
-        transport.CloseConnection();
-        await Assert.ThrowsAsync<DisconnectException>(() =>
+        foreach (var usesServices in new[] { false, true })
         {
-            return waiting.WaitAsync(Patience, Cancelled);
-        });
-        Assert.Null(router.SessionToken);
+            var transport = new ScriptedTransport();
+            var scheduler = new SerialScheduler();
+
+            using var router = new RouterClient(transport, new RouterClientOptions { Scheduler = scheduler, ResolverScheduler = scheduler });
+
+            var reported = new List<Exception>();
+
+            router.Error += reported.Add;
+            transport.Deliver(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new ResultHeader { CallId = 9, Credential = Token } }));
+
+            Task waiting = usesServices
+                ? RequesterOf(new ServiceManager(router), "slow")(JsonOf("{\"milliseconds\":3600000}"))()
+                : router.Request(ReadOnlyMemory<byte>.Empty, RequestOf());
+
+            await scheduler.WhenIdle();
+            Assert.Equal(Token, router.SessionToken);
+            transport.CloseConnection();
+            await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return waiting.WaitAsync(Patience, Cancelled);
+            });
+            Assert.Null(router.SessionToken);
+            Assert.Equal((ushort)ProtocolCode.CallUnknown, Assert.IsType<FailureException>(Assert.Single(reported)).Code);
+        }
     }
 
     [Fact]
@@ -431,6 +616,29 @@ public sealed partial class RouterClientTests
         Assert.Equal(
             "a client's router runs on the clock of its transport, one of its own, and was given another, the platform's",
             refusal.Message);
+    }
+
+    [Fact]
+    public void Refuses_a_transport_that_names_no_clock_which_only_a_caller_past_its_types_can_give()
+    {
+        var refused = new[]
+        {
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new RouterClient(new ScriptedTransport { Clock = null! });
+            }),
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new RouterClient(
+                    new ScriptedTransport { Clock = null! },
+                    new RouterClientOptions { Clock = TimeProvider.System });
+            }),
+        };
+
+        Assert.All(refused, (refusal) =>
+        {
+            Assert.Equal("a client's router runs on the clock of its transport, which names none", refusal.Message);
+        });
     }
 
     [Fact]
@@ -549,7 +757,7 @@ public sealed partial class RouterClientTests
 
     // spec 12.1, 12.3
     [Fact]
-    public async Task Takes_a_result_s_opening_that_carries_an_announcement_OPAQUE_or_NONE_counted_as_its_sender_placed_it()
+    public async Task Take_a_result_s_opening_that_carries_an_announcement_opaque_or_none_counted_as_its_sender_placed_it()
     {
         using var scripted = new ScriptedRouter(SmallChunks);
         var (router, transport) = (scripted.Router, scripted.Transport);
@@ -620,7 +828,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task Times_out_and_cancels_its_call_and_a_result_too_late_says_nothing_while_its_call_id_is_reserved()
+    public async Task Times_out_and_cancels_its_call_a_result_too_late_says_nothing_while_its_call_id_is_reserved()
     {
         var time = new FakeTimeProvider();
 
@@ -697,7 +905,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task Writes_the_destination_a_request_names_refuses_a_destination_of_0_and_writes_none_left_null()
+    public async Task Writes_the_destination_a_request_names_refuses_a_destination_of_0_and_writes_none_left_undefined()
     {
         using var scripted = new ScriptedRouter();
         var (router, transport) = (scripted.Router, scripted.Transport);
@@ -719,7 +927,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task Requests_are_held_to_the_limits_the_router_is_built_with_which_must_hold_together_and_show_them()
+    public async Task Are_held_to_the_limits_the_router_is_built_with_which_must_hold_together_and_show_them()
     {
         var limits = RouterLimits.Default with { MaximumPayloadBytes = 8 };
 
@@ -1096,7 +1304,7 @@ public sealed partial class RouterClientTests
         });
     }
 
-    // spec 12.9.2
+    // spec 10.3, 12.9.2
     [Fact]
     public async Task A_failure_after_its_result_ends_the_subscription_no_call_unknown_the_notification_told_the_next_registration_asks_anew()
     {
@@ -1231,7 +1439,7 @@ public sealed partial class RouterClientTests
         Assert.False(router.HasNotification(replaced));
 
         await router.RegisterNotification(disposed).WaitAsync(Patience, Cancelled);
-        router.Dispose();
+        await router.DisposeAsync();
         await scripted.Settle();
         Assert.Single(closed.Dropped);
         Assert.Single(replaced.Dropped);
@@ -1567,7 +1775,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task The_server_s_requests_resolve_their_credential_as_a_server_does_none_and_the_session_it_learned_run_in_it_another_token_is_refused_SESSION_REQUIRED_a_JWT_CREDENTIAL_UNSUPPORTED()
+    public async Task Resolve_their_credential_as_a_server_does_none_and_the_session_it_learned_run_in_it_another_token_is_refused_session_required_a_jwt_credential_unsupported()
     {
         using var scripted = new ScriptedRouter();
         var (router, transport) = (scripted.Router, scripted.Transport);
@@ -1617,7 +1825,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task The_server_s_requests_cancelled_by_the_server_abort_their_resolver_s_signal_and_are_answered_by_nothing()
+    public async Task Cancelled_by_the_server_abort_their_resolvers_signal_and_are_answered_by_nothing()
     {
         using var scripted = new ScriptedRouter();
         var (router, transport) = (scripted.Router, scripted.Transport);
@@ -1748,7 +1956,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task The_server_s_requests_of_the_client_s_own_parity_are_reported_and_never_answered()
+    public async Task Of_the_clients_own_parity_are_reported_and_never_answered()
     {
         using var scripted = new ScriptedRouter();
         var transport = scripted.Transport;
@@ -1764,7 +1972,7 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
-    public async Task The_server_s_requests_for_a_service_a_procedure_or_a_destination_it_does_not_know_are_refused_with_the_client_s_failures()
+    public async Task For_a_service_a_procedure_or_a_destination_it_does_not_know_are_refused_with_the_clients_failures()
     {
         using var scripted = new ScriptedRouter();
         var transport = scripted.Transport;
@@ -1855,7 +2063,7 @@ public sealed partial class RouterClientTests
 
     // debugging 1.1 and 5.1
     [Fact]
-    public async Task Tells_each_envelope_out_and_in_with_its_connection_server_its_header_and_never_its_session_token()
+    public async Task Tells_each_envelope_out_and_in_with_its_connection_server_a_copy_of_its_header_and_never_its_session_token()
     {
         using var scripted = new ScriptedRouter();
         var (router, transport) = (scripted.Router, scripted.Transport);
@@ -2141,6 +2349,10 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "its dispose's mark, set at once before its job runs, is what it reads")]
     public async Task Dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_nothing_more()
     {
         using var scripted = new ScriptedRouter();
@@ -2171,6 +2383,76 @@ public sealed partial class RouterClientTests
         Assert.Single(transport.Sent);
         Assert.Empty(scripted.Errors);
         Assert.Equal(0, transport.Listeners);
+    }
+
+    // spec 9.1; decision 0045, rule 4: its handle's mark at the call, its awaited dispose settled
+    // once its own job ran, behind a call made before it
+    [Fact]
+    public async Task An_awaited_dispose_settles_once_a_call_made_before_it_went()
+    {
+        static List<byte[]> PayloadsOf(ScriptedTransport transport)
+        {
+            return [.. transport.Envelopes.Where((envelope) =>
+            {
+                return envelope.Header.Kind == EnvelopeKind.Request;
+            }).Select((envelope) =>
+            {
+                return envelope.Payload.ToArray();
+            })];
+        }
+
+        // outside a telling: the call goes at once
+        {
+            using var scripted = new ScriptedRouter();
+            var (router, transport) = (scripted.Router, scripted.Transport);
+            var calling = router.Request(new byte[] { 1 }, RequestOf());
+
+            await router.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal([[1]], PayloadsOf(transport));
+            Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return calling.WaitAsync(Patience, Cancelled);
+            })).Message);
+        }
+
+        // * within a telling: the call and the dispose its listener makes both deferred, the call first
+        {
+            using var scripted = new ScriptedRouter();
+            var (router, transport) = (scripted.Router, scripted.Transport);
+            var made = new List<(Task<RouterResult> Calling, Task Disposing, int Within)>();
+
+            router.Debug += (direction, envelope) =>
+            {
+                if (direction != DebugDirection.Rx || envelope.Header.CallId != 1 || made.Count > 0)
+                {
+                    return;
+                }
+
+                made.Add((router.Request(new byte[] { 2 }, RequestOf()), router.DisposeAsync().AsTask(), PayloadsOf(transport).Count));
+            };
+
+            var first = router.Request(new byte[] { 1 }, RequestOf());
+
+            await scripted.Settle();
+            transport.Deliver(ResultOf(1));
+            await first.WaitAsync(Patience, Cancelled);
+
+            var (calling, disposing, within) = Assert.Single(made);
+
+            await disposing.WaitAsync(Patience, Cancelled);
+
+            // sent by the time its dispose settled, none of it within the listener
+            Assert.Equal(1, within);
+            Assert.Equal([[1], [2]], PayloadsOf(transport));
+
+            // a second settles with the first
+            Assert.True(router.DisposeAsync().AsTask().IsCompletedSuccessfully);
+            Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
+            {
+                return calling.WaitAsync(Patience, Cancelled);
+            })).Message);
+        }
     }
 
     // spec 9.0, 15.1; decision 0045: the client's side of the conversation of a call made as a
@@ -2386,7 +2668,7 @@ public sealed partial class RouterClientTests
     }
 
     // text in UTF-8, a request, its result and a notification alike
-    private sealed class TextPayloads : INotificationSerializerClient<string, string, string>
+    private sealed class TextPayloads : INotificationSerializerClient<string, string, string>, IRequestSerializerServer<string, string>
     {
         public ReadOnlyMemory<byte> Encode(string request)
         {

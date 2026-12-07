@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
 
-import { initProject } from '../init.ts';
+import { initProject } from '../init/init.ts';
 import { protocPin } from '../protoc.ts';
 import { beadcVersion, specVersion } from '../version.ts';
 import { IMAGE, WRAPPERS, type WrapperName, wrapperText } from '../wrappers.ts';
@@ -1065,12 +1065,12 @@ const CASES: readonly ICase[] = [
   },
 ];
 
-test('the wrappers are ASCII and LF, and name one image, the version wrapper and init write', () => {
+test('the wrappers are ASCII and LF, and name one image, the version wrapper and init write', async () => {
   const version = beadcVersion();
   const folder = test.info().outputPath('project');
 
   mkdirSync(folder, { recursive: true });
-  initProject('hello', { folder, version });
+  await initProject('hello', { folder, version });
 
   for (const name of WRAPPERS) {
     const template = readFileSync(join(TEMPLATES, name));
@@ -1717,11 +1717,24 @@ test("each wrapper writes a project's files as the caller", () => {
     expect(init.status).toBe(0);
     expect(init.stdout).toContain(`kept ${name}, beadc's own
 `);
+
+    // * a service added to the contract: staged under the project's .beadc/, then moved into
+    // place, on the image's mount of it
+    expect(
+      through(['init', 'hello', '--language', 'typescript', '--server', 'websocket']).status
+    ).toBe(0);
     expect(through(['generate']).status).toBe(0);
 
     const files = filesOf(folder);
 
-    expect(files).toContain('typescript/gen/hello/v1/hello_bead.ts');
+    expect(files).toContain('gen/hello/v1/hello_bead.ts');
+    expect(files).toContain('gen/bead_wiring.ts');
+    expect(files).toContain('src/main.ts');
+    expect(
+      files.filter((file) => {
+        return file.startsWith('.beadc/init-');
+      })
+    ).toEqual([]);
 
     // ! Docker Desktop maps every user to the caller on Windows, which holds no owner's id
     if (!WINDOWS) {

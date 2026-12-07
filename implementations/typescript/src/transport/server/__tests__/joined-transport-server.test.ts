@@ -6,6 +6,7 @@ import type { IProcedure, IProcedureAddress } from '../../../router/shared/types
 import { createServer } from '../../../server/server';
 import { createMemoryTransportClient } from '../../client/memory-transport-client';
 import { createWorkerTransportClient } from '../../client/worker-transport-client';
+import { type IClock, PLATFORM_CLOCK } from '../../shared/clock';
 import { createEmitter } from '../../shared/emitter';
 import { ProgrammerError } from '../../shared/errors';
 import { gaugesOf } from '../../shared/gauges';
@@ -39,12 +40,13 @@ const turn = (): Promise<void> => {
 /**
  * A transport server of `type` the test drives: it tells what the test emits, says of each
  * connection what `flags` say, takes the procedures `takes` says when given, and records what it was
- * asked to send, close and stop.
+ * asked to send, close and stop. It runs on the clock it is given, the platform's by default.
  */
 const createFake = (
   type: string,
   {
     anomalies = [],
+    clock = PLATFORM_CLOCK,
     counts = {},
     ceilings = {},
     flags,
@@ -53,6 +55,7 @@ const createFake = (
   }: {
     anomalies?: string[];
     ceilings?: Record<string, number>;
+    clock?: IClock | undefined;
     counts?: Record<string, number>;
     flags: { carriesCredential?: boolean; isSecure?: boolean; isTwoWay?: boolean };
     stopping?: Promise<void>;
@@ -63,6 +66,7 @@ const createFake = (
   const asked: unknown[][] = [];
   const handles = new Set<TransportServerConnectionHandle>();
   const transport: IJoinableTransportServer = {
+    clock,
     type,
 
     ...(flags.carriesCredential === undefined
@@ -162,6 +166,55 @@ const createWorker = (clock?: ReturnType<typeof createTestClock>) => {
 };
 
 // definition
+
+test('reads each type once in order then each clock once and lets a read throw', () => {
+  for (const failure of [undefined, 'type', 'clock']) {
+    const reads: string[] = [];
+    const reason = new Error(`${failure ?? 'no'} read`);
+    const transports = ['first', 'second'].map((name) => {
+      const { transport } = createFake(name, { flags: {} });
+
+      Object.defineProperties(transport, {
+        type: {
+          get: () => {
+            reads.push(`${name} type`);
+            if (name === 'second' && failure === 'type') {
+              throw reason;
+            }
+
+            return name;
+          },
+        },
+        clock: {
+          get: () => {
+            reads.push(`${name} clock`);
+            if (name === 'second' && failure === 'clock') {
+              throw reason;
+            }
+
+            return PLATFORM_CLOCK;
+          },
+        },
+      });
+
+      return transport;
+    });
+    let thrown: unknown;
+
+    try {
+      joinTransports(transports);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBe(failure === undefined ? undefined : reason);
+    expect(reads).toEqual([
+      'first type',
+      'second type',
+      ...(failure === 'type' ? [] : ['first clock', 'second clock']),
+    ]);
+  }
+});
 
 test.describe('joinTransports', () => {
   // spec 9.11, 15.14
@@ -425,10 +478,10 @@ test.describe('joinTransports', () => {
       ]);
     }).toThrow(new ProgrammerError("a join's transports run on one clock"));
 
-    // one clock, or none named beside it, is the join's
+    // one clock is the join's
     const joined = joinTransports([
       createMemoryTransportServer({ clock }),
-      createFake('WS', { flags: {} }).transport,
+      createFake('WS', { clock, flags: {} }).transport,
     ]);
 
     expect(joined.clock).toBe(clock);
@@ -442,6 +495,154 @@ test.describe('joinTransports', () => {
         'a join takes transports that name the type of their handles, never a join'
       )
     );
+  });
+
+  // spec 15.14
+  test('refuses a join for the first of its rules any transport breaks, in the order the rules are stated', () => {
+    const first = createTestClock();
+    const second = createTestClock();
+    const a = createFake('A', { clock: first, flags: {} }).transport;
+    const b = createFake('B', { clock: second, flags: {} }).transport;
+    const join = joinTransports([createFake('C', { clock: first, flags: {} }).transport]);
+    const refusalOf = (transports: readonly IJoinableTransportServer[]): string => {
+      try {
+        joinTransports(transports);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ProgrammerError);
+
+        return (error as Error).message;
+      }
+
+      throw new Error('the join was not refused');
+    };
+
+    // * each rule is judged over every transport before the next: a later rule's refusal means
+    // every earlier one holds
+    expect([
+      refusalOf([a, b, a]),
+      refusalOf([a, a, join as never]),
+      refusalOf([a, b, join as never]),
+      refusalOf([a, createFake('A', { clock: second, flags: {} }).transport]),
+      refusalOf([a, b, b, a]),
+      refusalOf([]),
+    ]).toEqual([
+      'a join takes one transport of each type: two are A, whose handles might be one',
+      'a join takes transports that name the type of their handles, never a join',
+      'a join takes transports that name the type of their handles, never a join',
+      'a join takes one transport of each type: two are A, whose handles might be one',
+      'a join takes one transport of each type: two are B, whose handles might be one',
+      'a join takes one transport at least',
+    ]);
+  });
+
+  // spec 15.14
+  test('refuses a join of what is no transport, in its own words, as only a caller past the types gives it', () => {
+    const memory = createMemoryTransportServer();
+    const join = joinTransports([createFake('C', { flags: {} }).transport]);
+    const given = (elements: readonly unknown[]): IJoinableTransportServer[] => {
+      return elements as IJoinableTransportServer[];
+    };
+
+    // ! a hole is the `undefined` it reads as, never a join of none
+    // oxlint-disable-next-line no-sparse-arrays -- the hole is what this case gives
+    const holed = given([, memory]);
+
+    expect(() => {
+      return joinTransports(holed);
+    }).toThrow(new ProgrammerError('a join takes transports, not undefined'));
+    expect(() => {
+      return joinTransports(given([undefined, memory]));
+    }).toThrow(new ProgrammerError('a join takes transports, not undefined'));
+    expect(() => {
+      return joinTransports(given([memory, null]));
+    }).toThrow(new ProgrammerError('a join takes transports, not null'));
+    expect(() => {
+      return joinTransports(given([memory, 'MEMORY']));
+    }).toThrow(new ProgrammerError('a join takes transports, not MEMORY'));
+
+    // before a join among them, and before two of one type
+    expect(() => {
+      return joinTransports(given([join, memory, memory, 5]));
+    }).toThrow(new ProgrammerError('a join takes transports, not 5'));
+
+    // a list that is no array is none given
+    expect(() => {
+      return joinTransports(undefined as never);
+    }).toThrow(new ProgrammerError('a join takes one transport at least'));
+  });
+
+  // spec 15.14
+  test('refuses a join of a transport that names no clock, as only a caller past the types gives it', () => {
+    const clock = createTestClock();
+    const unclocked = (type: string): IJoinableTransportServer => {
+      return { ...createFake(type, { flags: {} }).transport, clock: undefined as never };
+    };
+
+    // * none is no clock, so two that name none are not one clock
+    expect(() => {
+      return joinTransports([unclocked('A'), unclocked('B')]);
+    }).toThrow(
+      new ProgrammerError('a join runs on the clock of its transport A, which names none')
+    );
+    expect(() => {
+      return joinTransports([createFake('A', { clock, flags: {} }).transport, unclocked('B')]);
+    }).toThrow(
+      new ProgrammerError('a join runs on the clock of its transport B, which names none')
+    );
+
+    // the first transport that breaks the rule is named: another clock before none
+    expect(() => {
+      return joinTransports([
+        createFake('A', { clock, flags: {} }).transport,
+        createFake('B', { clock: createTestClock(), flags: {} }).transport,
+        unclocked('C'),
+      ]);
+    }).toThrow(new ProgrammerError("a join's transports run on one clock"));
+
+    // two of one type before a clock of none
+    expect(() => {
+      return joinTransports([unclocked('A'), unclocked('A')]);
+    }).toThrow(
+      new ProgrammerError(
+        'a join takes one transport of each type: two are A, whose handles might be one'
+      )
+    );
+  });
+
+  test('keeps the clock its first transport named as it was joined', async () => {
+    const clock = createTestClock();
+    const other = createTestClock();
+    let reads = 0;
+    const first: IJoinableTransportServer = {
+      ...createFake('WS', { flags: {} }).transport,
+      get clock() {
+        reads++;
+
+        return reads === 1 ? clock : other;
+      },
+    };
+    const second = createFake('HTTP', { clock, flags: {} }).transport;
+    await using joined = joinTransports([first, second]);
+
+    expect(reads).toBe(1);
+    expect(joined.clock).toBe(clock);
+    expect(joined.clock).toBe(clock);
+    expect(reads).toBe(1);
+    expect(first.clock).toBe(other);
+    expect(reads).toBe(2);
+  });
+
+  // spec 15.14
+  test('joins two transports given no clock, on the platform’s', async () => {
+    using worker = createWorker();
+    await using joined = joinTransports([createMemoryTransportServer(), worker.server]);
+
+    expect(joined.clock).toBe(PLATFORM_CLOCK);
+
+    // * a server built over the join runs on it, refusing nothing
+    await using server = createServer({ transport: joined });
+
+    expect(server.router.clock).toBe(PLATFORM_CLOCK);
   });
 
   // spec 15.14

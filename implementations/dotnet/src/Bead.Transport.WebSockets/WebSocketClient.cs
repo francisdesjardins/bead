@@ -40,8 +40,8 @@ public sealed record WebSocketClientOptions
 /// </summary>
 public sealed class WebSocketClient : IClient
 {
-    // ends with the client: a reconnection it started must not outlive it
-    private readonly CancellationTokenSource _lifetime = new();
+    // * its layers, their lifetime and their dispose: a client over the transport it builds
+    private readonly Client<WebSocketTransportClient> _client;
 
     /// <summary>
     /// A client, not yet connected. A message is an envelope at most — its limits' — unless its
@@ -61,26 +61,44 @@ public sealed class WebSocketClient : IClient
                 nameof(options));
         }
 
-        Transport = new WebSocketTransportClient(transport with { MaximumMessageBytes = maximumMessageBytes });
-        Router = new RouterClient(Transport, new RouterClientOptions
-        {
-            Credential = options?.Credential,
-            Credentials = options?.Credentials,
-            Limits = limits,
-            MetricsRegistry = options?.MetricsRegistry,
-            Intake = options?.Intake,
-        });
-        Services = new ServiceManager(Router);
+        _client = new Client<WebSocketTransportClient>(
+            new WebSocketTransportClient(transport with { MaximumMessageBytes = maximumMessageBytes }),
+            new ClientOptions
+            {
+                Credential = options?.Credential,
+                Credentials = options?.Credentials,
+                Limits = limits,
+                MetricsRegistry = options?.MetricsRegistry,
+                Intake = options?.Intake,
+            });
     }
 
     /// <summary>Its transport.</summary>
-    public WebSocketTransportClient Transport { get; }
+    public WebSocketTransportClient Transport
+    {
+        get
+        {
+            return _client.Transport;
+        }
+    }
 
     /// <summary>Its router.</summary>
-    public RouterClient Router { get; }
+    public RouterClient Router
+    {
+        get
+        {
+            return _client.Router;
+        }
+    }
 
     /// <summary>Its services.</summary>
-    public IServiceManagerClient Services { get; }
+    public IServiceManagerClient Services
+    {
+        get
+        {
+            return _client.Services;
+        }
+    }
 
     /// <summary>Connects its transport, as <see cref="WebSocketTransportClient.Connect"/> does.</summary>
     public Task Connect(WebSocketTransportClientConnectOptions options)
@@ -91,31 +109,25 @@ public sealed class WebSocketClient : IClient
     /// <summary>Closes its transport's connection, as <see cref="WebSocketTransportClient.CloseConnection"/> does.</summary>
     public Task Disconnect(TransportClientDisconnectOptions? options = null)
     {
-        return Transport.CloseConnection(options);
+        return _client.Disconnect(options);
     }
 
     /// <summary>
     /// Reconnects its transport, as <see cref="WebSocketTransportClient.Reconnect"/> does; a dispose
     /// cancels it, as the token given does.
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
-
-        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, reconnect.CancellationToken);
-
-        await Transport.Reconnect(reconnect with { CancellationToken = cancelling.Token });
+        return _client.Reconnect(options);
     }
 
     /// <summary>
-    /// Cancels a reconnection under way, so none reopens a connection nothing owns; then takes its
-    /// layers apart in the reverse of the order they were built in: the router rejects what still
-    /// waits, as disposed, then the transport closes.
+    /// Takes its layers apart as <see cref="Client{TTransport}.DisposeAsync"/> does: a reconnection
+    /// under way cancelled, then its router, then its transport once its router's own dispose ran,
+    /// so a call made before it goes (spec 9.1). A later dispose settles with the first.
     /// </summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await _lifetime.CancelAsync();
-        Router.Dispose();
-        await Transport.DisposeAsync();
+        return _client.DisposeAsync();
     }
 }

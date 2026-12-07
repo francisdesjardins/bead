@@ -1,5 +1,5 @@
 //! A broker's client transport (spec 15.15, 15.18): its connect's ends, refused, timed out or
-//! cancelled, and its reconnection, a new connection through the same name.
+//! cancelled, its reconnection, a new connection through the same name, and its dispose, final.
 
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
@@ -9,8 +9,8 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    AtClient, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard, adapter_of, broker,
-    locked, misuse_in, participant_of, peer_of, publish_to, settle, until,
+    AtClient, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard, PATIENCE, adapter_of,
+    broker, locked, misuse_in, participant_of, peer_of, publish_to, settle, until,
 };
 use crate::broker::adapter::{BrokerAdapter, BrokerPublication};
 use crate::broker::client::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions};
@@ -24,7 +24,7 @@ use crate::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
-    ClientListener, ReadyState, RouterClientTransport, ServerTransport,
+    ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerTransport,
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions,
 };
@@ -45,11 +45,7 @@ fn data(bytes: &[u8]) -> TransportMessage {
 async fn opener_of(heard: &Heard) -> u64 {
     until(|| !heard.parcels().is_empty(), "its OPEN reaches the name").await;
 
-    heard
-        .parcels()
-        .first()
-        .map(|open| open.opener)
-        .unwrap_or_default()
+    heard.parcels().first().map_or_default(|open| open.opener)
 }
 
 // the ACCEPT its server answers the OPEN of `opener` with, its own half `HALF`
@@ -556,12 +552,14 @@ async fn refuses_to_send_a_credential_no_field_carries_or_what_is_no_envelope_ke
     assert_eq!(client.ready_state(), ReadyState::Open, "kept");
 
     // * not clean: a RESET, its server told unclean
-    client
-        .disconnect(&TransportClientDisconnectOptions {
-            is_clean: Some(false),
-            ..TransportClientDisconnectOptions::default()
-        })
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions {
+                is_clean: Some(false),
+                ..TransportClientDisconnectOptions::default()
+            })
+            .expect("closed"),
+    );
     until(
         || locked(&pair.told.closed).len() == 1,
         "the server tells the connection closed",
@@ -587,6 +585,7 @@ async fn refuses_to_send_a_credential_no_field_carries_or_what_is_no_envelope_ke
 
     let unclosed = client
         .disconnect(&TransportClientDisconnectOptions::default())
+        .map(drop)
         .expect_err("closed");
 
     assert!(
@@ -673,9 +672,11 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     told.push(("OPEN", sent_in(client.send(data(&[0xA1])))));
 
     // closed by its own disconnect
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("open");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("open"),
+    );
     told.push(("CLOSED", sent_in(client.send(data(&[0xA1])))));
 
     assert_eq!(
@@ -718,7 +719,7 @@ async fn fails_a_connect_under_way_once_disposed_its_link_up_or_not_yet() {
         .expect("a client");
     let linking = early.connect(&BrokerTransportClientConnectOptions::new("interop"));
 
-    early.dispose();
+    early.drop_all();
     assert_eq!(
         linking.await.expect_err("failed").to_string(),
         disposed,
@@ -734,7 +735,7 @@ async fn fails_a_connect_under_way_once_disposed_its_link_up_or_not_yet() {
 
     opener_of(&heard).await;
     assert_eq!(heard.parcels().len(), 1, "one OPEN went");
-    client.dispose();
+    client.drop_all();
     assert_eq!(
         connecting
             .await
@@ -852,7 +853,7 @@ async fn refuses_a_connect_while_one_is_under_way_or_one_given_up_already() {
         "refused"
     );
     opener_of(&heard).await;
-    client.dispose();
+    client.drop_all();
     assert!(
         matches!(
             connecting.await.expect("joined"),
@@ -1506,4 +1507,219 @@ async fn ends_a_reconnection_called_while_its_participant_stops_and_links_its_pa
     assert!(holding.release_stop(), "released");
     disposing.await.expect("joined");
     server_participant.stop().await;
+}
+
+// ── Its dispose, final (spec 15.15, decision 0059) ────────────────────────────────────────────
+
+// what a connect or a reconnect after a dispose is refused with
+fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
+    matches!(outcome, Err(TransportError::Refused(refusal)) if refusal.message() == "the transport client is disposed")
+}
+
+// a connect to `interop`, waiting 100 ms at most
+fn to_interop() -> BrokerTransportClientConnectOptions {
+    BrokerTransportClientConnectOptions {
+        timeout: Some(Duration::from_millis(100)),
+        ..BrokerTransportClientConnectOptions::new("interop")
+    }
+}
+
+#[tokio::test]
+async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let connected = pair.connect().await;
+    let told = Arc::new(ClientTold::default());
+
+    connected.listen(Arc::new(AtClient(Arc::clone(&told))));
+    connected.dispose().await.expect("disposed");
+    until(|| !locked(&pair.told.closed).is_empty(), "its server told").await;
+
+    assert_eq!(*locked(&told.closes), [(true, false)], "its clean close");
+    assert!(
+        locked(&pair.told.closed)
+            .iter()
+            .all(|(was_clean, _)| *was_clean),
+        "closed cleanly at its server"
+    );
+    assert_eq!(connected.ready_state(), ReadyState::Closed, "closed");
+
+    let fresh = pair
+        .client_participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let fresh_told = Arc::new(ClientTold::default());
+
+    fresh.listen(Arc::new(AtClient(Arc::clone(&fresh_told))));
+    fresh.dispose().await.expect("disposed");
+
+    assert!(locked(&fresh_told.closes).is_empty(), "nothing told");
+    assert_eq!(fresh.ready_state(), ReadyState::Uninitialized, "dropped");
+    pair.stop().await;
+}
+
+#[tokio::test]
+async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told() {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let connected = pair.connect().await;
+    let told = Arc::new(ClientTold::default());
+    let (tapped, options) = tapping();
+
+    connected.listen(Arc::new(AtClient(Arc::clone(&told))));
+    connected.dispose().await.expect("disposed");
+
+    let opened = locked(&pair.told.opened).len();
+
+    // * refused ahead of what else it would refuse: a timeout out of bounds, a name that is no
+    // token, a client closed
+    assert!(
+        is_refused_as_disposed(
+            &connected
+                .connect(&BrokerTransportClientConnectOptions {
+                    timeout: Some(Duration::ZERO),
+                    ..to_interop()
+                })
+                .await
+        ),
+        "a timeout out of bounds"
+    );
+    assert!(
+        is_refused_as_disposed(
+            &connected
+                .connect(&BrokerTransportClientConnectOptions::new("no token"))
+                .await
+        ),
+        "a name that is no token"
+    );
+    assert!(
+        is_refused_as_disposed(&connected.connect(&to_interop()).await),
+        "a connect"
+    );
+    assert!(
+        is_refused_as_disposed(&connected.reconnect(&options).map(drop)),
+        "a reconnect"
+    );
+
+    // past a reconnection's first attempt, made at once, its connect's timeout, and 1 s
+    crate::testing::rest(Duration::from_millis(100 + 1_000 + 1)).await;
+
+    assert_eq!(*locked(&told.reconnects), 0, "no reconnect told");
+    assert!(locked(&tapped).is_empty(), "no wait told");
+    assert_eq!(locked(&pair.told.opened).len(), opened, "no connection");
+    assert_eq!(connected.ready_state(), ReadyState::Closed, "closed still");
+
+    // never connected: refused as disposed, not as never connected, uninitialized still
+    let never = pair
+        .client_participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+
+    never.dispose().await.expect("disposed");
+    assert!(
+        is_refused_as_disposed(&never.reconnect(&options).map(drop)),
+        "a reconnect, never connected"
+    );
+    assert!(
+        is_refused_as_disposed(&never.connect(&to_interop()).await),
+        "a connect, never connected"
+    );
+    assert_eq!(
+        never.ready_state(),
+        ReadyState::Uninitialized,
+        "uninitialized"
+    );
+    pair.stop().await;
+}
+
+#[tokio::test]
+async fn a_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection() {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let client = pair
+        .client_participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let (waited, mut waits) = tokio::sync::mpsc::unbounded_channel();
+
+    client.connect(&to_interop()).await.expect("connected");
+
+    // its first attempt refused: nothing serves the name
+    pair.server.stop().await.expect("stopped");
+    until(
+        || client.ready_state() == ReadyState::Closed,
+        "closed as its server stopped",
+    )
+    .await;
+
+    let reconnection = client
+        .reconnect(&TransportClientReconnectOptions {
+            delay: Some(TransportClientReconnectDelay::Fixed(Duration::from_millis(
+                50,
+            ))),
+            maximum_attempts: Some(3),
+            tap: Some(Arc::new(move |delay, attempt| {
+                waited.send((delay, attempt)).ok();
+            })),
+            ..TransportClientReconnectOptions::default()
+        })
+        .expect("a reconnection");
+
+    assert_eq!(
+        crate::testing::patience(PATIENCE, waits.recv())
+            .await
+            .expect("in time"),
+        Some((Duration::from_millis(50), 1)),
+        "waiting after its first attempt"
+    );
+
+    // * the dispose between two attempts; the name is served again after it
+    client.dispose().await.expect("disposed");
+
+    let opened = locked(&pair.told.opened).len();
+
+    pair.server.start().await.expect("started");
+    // past the attempts left, each its delay and its connect's timeout, and 1 s
+    crate::testing::rest(Duration::from_millis(1_500)).await;
+
+    let refused = crate::testing::patience(PATIENCE, reconnection)
+        .await
+        .expect("in time");
+
+    assert!(
+        matches!(&refused, Err(TransportError::Cancelled { .. })),
+        "cancelled: {refused:?}"
+    );
+    assert_eq!(locked(&pair.told.opened).len(), opened, "no connection");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    pair.stop().await;
+}
+
+// its close hands its CLOSE to its participant and waits on nothing (spec 15.21): the second comes
+// in the same turn
+#[tokio::test]
+async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let connected = pair.connect().await;
+    let told = Arc::new(ClientTold::default());
+
+    connected.listen(Arc::new(AtClient(Arc::clone(&told))));
+
+    let first = connected.dispose();
+    let second = connected.dispose();
+
+    first.await.expect("the first disposed");
+    second.await.expect("the second disposed, alike");
+    // past 1 s
+    crate::testing::rest(Duration::from_millis(1_001)).await;
+
+    assert_eq!(*locked(&told.closes), [(true, false)], "one close told");
+    assert_eq!(
+        locked(&pair.told.closed).len(),
+        1,
+        "one close at its server"
+    );
+
+    // a third, after both, settles with them
+    connected.dispose().await.expect("disposed");
+    settle().await;
+    assert_eq!(locked(&told.closes).len(), 1, "no other close");
+    pair.stop().await;
 }

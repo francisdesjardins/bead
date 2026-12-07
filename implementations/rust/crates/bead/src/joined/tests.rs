@@ -9,6 +9,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
@@ -39,7 +40,7 @@ use crate::payloads::TextCodec;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::server::{HealthStatus, Server, ServerOptions};
 use crate::testing::pair::echo;
-use crate::testing::{SteppingClock, hexadecimal};
+use crate::testing::{SteppingClock, hexadecimal, platform_clock};
 use crate::transport::{
     ClientListener, Listeners, ReadyState, RouterClientTransport, Sent, ServerListener,
     ServerTransport, TransportClientDisconnectOptions, TransportServerRefusal,
@@ -56,12 +57,22 @@ fn january_first() -> SystemTime {
     SystemTime::UNIX_EPOCH
 }
 
+// the words a join of `transports` is refused in
+fn refusal_of(transports: Vec<Arc<dyn ServerTransport>>) -> String {
+    JoinedServerTransport::new(transports)
+        .expect_err("refused")
+        .message()
+        .to_owned()
+}
+
 // a WebSocket-typed transport of the tests' own: its flags as a test sets them, its events told
 // when a test asks, and each of its calls recorded
 struct Paired {
     kind: &'static str,
     handle: ConnectionHandle,
-    clock: Option<SharedClock>,
+    clock: SharedClock,
+    read_clock: Option<Box<dyn Fn() -> SharedClock + Send + Sync>>,
+    read_kind: Option<Box<dyn Fn() -> Option<&'static str> + Send + Sync>>,
     is_secured: bool,
     is_carrying: bool,
     is_both_ways: bool,
@@ -86,7 +97,9 @@ impl Default for Paired {
         Self {
             kind: "WS",
             handle: Arc::from(SOCKET),
-            clock: None,
+            clock: Arc::new(platform_clock().expect("a platform clock")),
+            read_clock: None,
+            read_kind: None,
             is_secured: true,
             is_carrying: false,
             is_both_ways: true,
@@ -179,8 +192,10 @@ impl ServerTransport for Paired {
         locked(&self.calls).push(format!("resume {connection_handle}"));
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        self.clock.clone()
+    fn clock(&self) -> SharedClock {
+        self.read_clock
+            .as_ref()
+            .map_or_else(|| Arc::clone(&self.clock), |read_clock| read_clock())
     }
 
     fn is_two_way(&self, _connection_handle: &ConnectionHandle) -> bool {
@@ -225,7 +240,65 @@ impl ServerTransport for Paired {
     }
 
     fn transport_type(&self) -> Option<&str> {
-        Some(self.kind)
+        self.read_kind
+            .as_ref()
+            .map_or_else(|| Some(self.kind), |read_kind| read_kind())
+    }
+}
+
+#[tokio::test]
+async fn reads_each_type_once_in_order_then_each_clock_once_and_lets_a_read_throw() {
+    for failure in [None, Some("type"), Some("clock")] {
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let reason = Arc::new(String::from("a read"));
+        let transports: Vec<Arc<dyn ServerTransport>> = ["first", "second"]
+            .into_iter()
+            .map(|name| -> Arc<dyn ServerTransport> {
+                let types = Arc::clone(&reads);
+                let clocks = Arc::clone(&reads);
+                let type_reason = Arc::clone(&reason);
+                let clock_reason = Arc::clone(&reason);
+
+                Arc::new(Paired {
+                    read_kind: Some(Box::new(move || {
+                        locked(&types).push(format!("{name} type"));
+                        if name == "second" && failure == Some("type") {
+                            std::panic::panic_any(Arc::clone(&type_reason));
+                        }
+                        Some(name)
+                    })),
+                    read_clock: Some(Box::new(move || {
+                        locked(&clocks).push(format!("{name} clock"));
+                        if name == "second" && failure == Some("clock") {
+                            std::panic::panic_any(Arc::clone(&clock_reason));
+                        }
+                        Arc::new(platform_clock().expect("a platform clock"))
+                    })),
+                    ..Paired::default()
+                })
+            })
+            .collect();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            JoinedServerTransport::new(transports)
+        }));
+
+        if failure.is_some() {
+            let thrown = result.expect_err("a read panics");
+            assert!(Arc::ptr_eq(
+                thrown
+                    .downcast_ref::<Arc<String>>()
+                    .expect("the same panic"),
+                &reason
+            ));
+        } else {
+            result.expect("no panic").expect("a join");
+        }
+        let expected = if failure == Some("type") {
+            vec!["first type", "second type"]
+        } else {
+            vec!["first type", "second type", "first clock", "second clock"]
+        };
+        assert_eq!(*locked(&reads), expected);
     }
 }
 
@@ -239,8 +312,9 @@ impl ClientListener for Hearing {
 }
 
 // a transport that says nothing of a flag: none carried, none secure, two-way
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Silent {
+    clock: SharedClock,
     calls: Mutex<Vec<String>>,
 }
 
@@ -271,6 +345,10 @@ impl ServerTransport for Silent {
 
     fn resume(&self, _connection_handle: &ConnectionHandle) {
         locked(&self.calls).push("resume".to_owned());
+    }
+
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
     }
 
     fn stop(&self) -> BoxFuture<Result<(), RouterError>> {
@@ -389,9 +467,7 @@ impl ServerListener for Telling {
     }
 
     fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
-        let handle = connection_handle
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let handle = connection_handle.map_or_default(ToString::to_string);
 
         locked(&self.told).push(format!("error {error} {handle}"));
     }
@@ -421,7 +497,10 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let memory = memory_on(&shared).await;
     let brokered = brokered(&shared);
-    let paired = Arc::new(Paired::default());
+    let paired = Arc::new(Paired {
+        clock: Arc::clone(&shared),
+        ..Paired::default()
+    });
     let joined = JoinedServerTransport::new(vec![
         Arc::new(memory.clone()),
         Arc::new(brokered.server.clone()),
@@ -476,9 +555,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the broker's, its handle drawn at its third leg
@@ -504,9 +585,11 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         })
         .expect("sent");
     clock.settle().await;
-    broker_client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        broker_client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     clock.settle().await;
 
     // the WebSocket-typed one's, its listen, its refusal and its error among them
@@ -564,10 +647,14 @@ async fn asks_each_connection_s_flags_of_the_transport_that_drew_it_and_sends_an
         is_secured: false,
         is_carrying: true,
         is_both_ways: false,
+        clock: Arc::clone(&shared),
         ..Paired::default()
     });
     // a transport that says nothing of a flag: none carried, none secure, two-way
-    let silent = Arc::new(Silent::default());
+    let silent = Arc::new(Silent {
+        clock: Arc::clone(&shared),
+        calls: Mutex::default(),
+    });
     let joined = JoinedServerTransport::new(vec![
         Arc::new(memory.clone()),
         Arc::new(brokered.server.clone()),
@@ -698,6 +785,59 @@ async fn asks_each_connection_s_flags_of_the_transport_that_drew_it_and_sends_an
     brokered.server_participant.stop().await;
 }
 
+#[tokio::test]
+async fn keeps_the_clock_its_first_transport_named_as_it_was_joined() {
+    let clock: SharedClock = SteppingClock::new(january_first());
+    let other: SharedClock = SteppingClock::new(january_first());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let first = Arc::new(Paired {
+        read_clock: Some(Box::new({
+            let reads = Arc::clone(&reads);
+            let clock = Arc::clone(&clock);
+            let other = Arc::clone(&other);
+
+            move || {
+                let count = reads.fetch_add(1, Ordering::Relaxed);
+
+                Arc::clone(if count == 0 { &clock } else { &other })
+            }
+        })),
+        ..Paired::default()
+    });
+    let second = Arc::new(Paired {
+        kind: "HTTP",
+        clock: Arc::clone(&clock),
+        ..Paired::default()
+    });
+    let joined =
+        JoinedServerTransport::new(vec![Arc::<Paired>::clone(&first), second]).expect("a join");
+
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "read once as it is joined"
+    );
+    assert!(Arc::ptr_eq(&joined.clock(), &clock), "its first clock");
+    assert!(
+        Arc::ptr_eq(&joined.clock(), &clock),
+        "its first clock again"
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "no further read through the join"
+    );
+    assert!(
+        Arc::ptr_eq(&first.clock(), &other),
+        "another clock on a later read"
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        2,
+        "the transport read directly"
+    );
+}
+
 // spec 15.14
 #[tokio::test]
 async fn refuses_to_join_two_transports_of_one_type() {
@@ -707,17 +847,13 @@ async fn refuses_to_join_two_transports_of_one_type() {
         MemoryTransportServer::new(&MemoryTransportServerOptions::default()).expect("a server");
     let paired = Arc::new(Paired::default());
 
-    assert!(
-        JoinedServerTransport::new(vec![
+    assert_eq!(
+        refusal_of(vec![
             Arc::new(first.clone()),
             Arc::<Paired>::clone(&paired),
             Arc::new(second),
-        ])
-        .expect_err("refused")
-        .message()
-        .starts_with(
-            "a join takes one transport of each type: two are MEMORY, whose handles might be one"
-        ),
+        ]),
+        "a join takes one transport of each type: two are MEMORY, whose handles might be one",
         "two of one type"
     );
 
@@ -726,11 +862,16 @@ async fn refuses_to_join_two_transports_of_one_type() {
     let joined = JoinedServerTransport::new(vec![Arc::new(first)]).expect("a join");
 
     assert_eq!(joined.transport_type(), None, "no type of its own");
-    assert!(
-        JoinedServerTransport::new(vec![Arc::new(joined), Arc::<Paired>::clone(&paired)]).is_err(),
+    assert_eq!(
+        refusal_of(vec![Arc::new(joined), Arc::<Paired>::clone(&paired)]),
+        "a join takes transports that name the type of their handles, never a join",
         "a join among them"
     );
-    assert!(JoinedServerTransport::new(Vec::new()).is_err(), "none");
+    assert_eq!(
+        refusal_of(Vec::new()),
+        "a join takes one transport at least",
+        "none"
+    );
 
     let clock = SteppingClock::new(january_first());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
@@ -742,15 +883,15 @@ async fn refuses_to_join_two_transports_of_one_type() {
     .expect("a server");
     let other: SharedClock = SteppingClock::new(january_first());
 
-    assert!(
-        JoinedServerTransport::new(vec![
+    assert_eq!(
+        refusal_of(vec![
             Arc::new(Paired {
-                clock: Some(other),
+                clock: other,
                 ..Paired::default()
             }),
             Arc::new(elsewhere.clone()),
-        ])
-        .is_err(),
+        ]),
+        "a join's transports run on one clock",
         "two clocks"
     );
 
@@ -758,18 +899,103 @@ async fn refuses_to_join_two_transports_of_one_type() {
     let together = JoinedServerTransport::new(vec![
         Arc::new(elsewhere),
         Arc::new(Paired {
-            clock: Some(Arc::clone(&shared)),
+            clock: Arc::clone(&shared),
             ..Paired::default()
         }),
     ])
     .expect("a join");
 
-    assert!(
-        together
-            .clock()
-            .is_some_and(|clock| Arc::ptr_eq(&clock, &shared)),
-        "its one clock"
+    assert!(Arc::ptr_eq(&together.clock(), &shared), "its one clock");
+}
+
+// spec 15.14
+#[tokio::test]
+async fn refuses_a_join_for_the_first_of_its_rules_any_transport_breaks_in_the_order_the_rules_are_stated()
+ {
+    let first: SharedClock = SteppingClock::new(january_first());
+    let second: SharedClock = SteppingClock::new(january_first());
+    let of = |kind: &'static str, clock: &SharedClock| -> Arc<dyn ServerTransport> {
+        Arc::new(Paired {
+            kind,
+            clock: Arc::clone(clock),
+            ..Paired::default()
+        })
+    };
+    let a = of("A", &first);
+    let b = of("B", &second);
+    let join: Arc<dyn ServerTransport> =
+        Arc::new(JoinedServerTransport::new(vec![of("C", &first)]).expect("a join"));
+
+    // * each rule is judged over every transport before the next: a later rule's refusal means
+    // every earlier one holds
+    assert_eq!(
+        [
+            refusal_of(vec![Arc::clone(&a), Arc::clone(&b), Arc::clone(&a)]),
+            refusal_of(vec![Arc::clone(&a), Arc::clone(&a), Arc::clone(&join)]),
+            refusal_of(vec![Arc::clone(&a), Arc::clone(&b), Arc::clone(&join)]),
+            refusal_of(vec![Arc::clone(&a), of("A", &second)]),
+            refusal_of(vec![
+                Arc::clone(&a),
+                Arc::clone(&b),
+                Arc::clone(&b),
+                Arc::clone(&a),
+            ]),
+            refusal_of(Vec::new()),
+        ],
+        [
+            "a join takes one transport of each type: two are A, whose handles might be one",
+            "a join takes transports that name the type of their handles, never a join",
+            "a join takes transports that name the type of their handles, never a join",
+            "a join takes one transport of each type: two are A, whose handles might be one",
+            "a join takes one transport of each type: two are B, whose handles might be one",
+            "a join takes one transport at least",
+        ]
     );
+}
+
+// spec 15.14
+#[tokio::test]
+async fn joins_two_transports_given_no_clock_on_the_platform_s() {
+    let memory =
+        MemoryTransportServer::new(&MemoryTransportServerOptions::default()).expect("a server");
+    let broker = MemoryBroker::new(&MemoryBrokerOptions::default()).expect("a broker");
+    let adapter: Arc<dyn BrokerAdapter> = Arc::new(
+        broker
+            .adapter(&MemoryBrokerAdapterOptions::new("server"))
+            .expect("an adapter"),
+    );
+    // * no heartbeat: its PINGs, on the platform's timer, have nothing to reach
+    let participant = BrokerParticipant::new(
+        adapter,
+        &BrokerParticipantOptions {
+            heartbeat: Some(NEVER),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let brokered = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let clocks = [memory.clock(), brokered.clock()];
+    let joined = JoinedServerTransport::new(vec![Arc::new(memory), Arc::new(brokered)])
+        .expect("one clock, the platform's");
+    let clock = joined.clock();
+
+    assert_eq!(clock.description(), "the platform's", "the platform's");
+
+    for each in &clocks {
+        assert!(crate::clock::is_same(&clock, each), "each transport's");
+    }
+
+    let server =
+        Server::new(Arc::new(joined), &ServerOptions::default()).expect("a server on the join");
+
+    assert!(
+        crate::clock::is_same(&server.router().clock(), &clock),
+        "a server over the join runs on it"
+    );
+    server.dispose().await.expect("disposed");
+    participant.stop().await;
 }
 
 // spec 15.14
@@ -787,12 +1013,14 @@ async fn stops_every_transport_it_joined_and_sums_their_gauges() {
 
     let paired = Arc::new(Paired {
         held: Some(held),
+        clock: Arc::clone(&shared),
         ..Paired::default()
     });
     // what counts nothing: its connections as its events told them
     let uncounted = Arc::new(Paired {
         kind: "HTTP",
         handle: Arc::from("type=HTTP;ip=127.0.0.1;port=50002;ordinal=1"),
+        clock: Arc::clone(&shared),
         ..Paired::default()
     });
     let joined = JoinedServerTransport::new(vec![
@@ -1015,7 +1243,10 @@ async fn a_joined_transport_pauses_the_connection_on_the_transport_that_drew_it(
     let clock = SteppingClock::new(january_first());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let memory = memory_on(&shared).await;
-    let paired = Arc::new(Paired::default());
+    let paired = Arc::new(Paired {
+        clock: Arc::clone(&shared),
+        ..Paired::default()
+    });
     let joined = JoinedServerTransport::new(vec![
         Arc::new(memory.clone()),
         Arc::<Paired>::clone(&paired),
@@ -1107,6 +1338,7 @@ async fn a_joined_transport_answers_whether_a_connection_takes_a_procedure_by_th
     .expect("a server");
     let paired = Arc::new(Paired {
         taking: Some(vec![address_of(1, 2)]),
+        clock: Arc::clone(&shared),
         ..Paired::default()
     });
     let joined = JoinedServerTransport::new(vec![Arc::new(memory), Arc::<Paired>::clone(&paired)])
@@ -1155,9 +1387,14 @@ async fn a_joined_transport_asks_of_procedures_only_when_one_of_its_transports_n
     let clock = SteppingClock::new(january_first());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let memory = memory_on(&shared).await;
-    let unnamed =
-        JoinedServerTransport::new(vec![Arc::new(memory.clone()), Arc::new(Paired::default())])
-            .expect("a join");
+    let unnamed = JoinedServerTransport::new(vec![
+        Arc::new(memory.clone()),
+        Arc::new(Paired {
+            clock: Arc::clone(&shared),
+            ..Paired::default()
+        }),
+    ])
+    .expect("a join");
 
     assert!(
         !unnamed.names_procedures(),
@@ -1168,6 +1405,7 @@ async fn a_joined_transport_asks_of_procedures_only_when_one_of_its_transports_n
         Arc::new(memory),
         Arc::new(Paired {
             taking: Some(Vec::new()),
+            clock: Arc::clone(&shared),
             ..Paired::default()
         }),
     ])
@@ -1228,6 +1466,10 @@ impl ServerTransport for Stopping {
     fn pause(&self, _connection_handle: &ConnectionHandle) {}
 
     fn resume(&self, _connection_handle: &ConnectionHandle) {}
+
+    fn clock(&self) -> SharedClock {
+        Arc::new(platform_clock().expect("a platform clock"))
+    }
 
     fn stop(&self) -> BoxFuture<Result<(), RouterError>> {
         let gate = locked(&self.gate).take();
@@ -1294,4 +1536,15 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         "a stop that fails",
         "what it failed with"
     );
+}
+
+#[tokio::test]
+async fn joined_transport_diagnostics_name_their_transport_parts() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("a memory transport");
+    let expected = format!("JoinedServerTransport {{ transports: [{memory:?}], .. }}");
+    let transport: Arc<dyn ServerTransport> = Arc::new(memory);
+    let joined = JoinedServerTransport::new(vec![transport]).expect("joined");
+    assert_eq!(format!("{joined:?}"), expected);
+    joined.stop().await.expect("stopped");
 }

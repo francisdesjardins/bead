@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,7 +41,7 @@ public sealed record WebSocketTransportClientOptions
     /// to 2³¹ − 1 milliseconds, rounded to the nearest whole one, or
     /// <see cref="Timeout.InfiniteTimeSpan"/> to wait without end; the transport refuses any other,
     /// zero among them, with an <see cref="ArgumentOutOfRangeException"/> as it is built. It bounds
-    /// the platform's close, on the real clock.
+    /// the platform's close, on its platform's clock.
     /// </summary>
     public TimeSpan CloseTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -49,6 +50,9 @@ public sealed record WebSocketTransportClientOptions
     /// them; the system's clock when none.
     /// </summary>
     public TimeProvider? Clock { get; init; }
+
+    /// <summary>The platform's clock its own bounds of a platform run on: <c>TimeProvider.System</c> unless a test replaces it.</summary>
+    internal TimeProvider? Platform { get; init; }
 
     /// <summary>
     /// What sends its opening handshakes, one of its own when none, which races the address families
@@ -159,17 +163,18 @@ public sealed record WebSocketTransportClientConnectOptions
 /// <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and Closed, and
 /// connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
-public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDisposable
+public sealed class WebSocketTransportClient : IClientTransport
 {
     // constants
 
-    // what sends the opening handshake of every client given neither a handler nor a TLS: a
-    // handler with no cookie, credential or certificate of its own, as a ClientWebSocket builds it,
-    // which follows the platform's proxy for a host off the machine and none for one on the
-    // loopback, and races a name's families, as RFC 8305 asks, where the platform's tries each
-    // address in turn and waits out a family's refusal, two seconds on Windows, connecting a
-    // localhost name to the loopback itself (spec 13.4). A client under its own TLS sends its
-    // handshakes through a handler of these settings, and of its TLS.
+    // what sends the opening handshake of every client given neither a handler, a TLS nor a test's
+    // platform clock: a handler with no cookie, credential or certificate of its own, as a
+    // ClientWebSocket builds it, which follows the platform's proxy for a host off the machine and
+    // none for one on the loopback, and races a name's families, as RFC 8305 asks, where the
+    // platform's tries each address in turn and waits out a family's refusal, two seconds on
+    // Windows, connecting a localhost name to the loopback itself (spec 13.4). A client under its
+    // own TLS, or on a test's platform clock, sends its handshakes through a handler of these
+    // settings, and of its TLS and its clock.
     // ! It follows no redirect (spec 15.6): a 3xx answered to the upgrade fails the connect, its
     // status named, as a page's WebSocket fails; followed, it would carry the upgrade where its
     // credential and its security were never judged
@@ -183,11 +188,13 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
     });
 
     private readonly WebSocketTransportClientOptions _options;
+    // * the platform's clock its own bounds of a platform run on, its close timeout and its race
+    private readonly TimeProvider _platform;
     private readonly TimeProvider _clock;
     // what sends its handshakes through the handler it was given, which it never disposes
     private readonly HttpMessageInvoker? _handed;
-    // what sends them under its own TLS, built as a connect needs it and let go of at its dispose,
-    // with what that TLS holds, its key among it
+    // what sends them under its own TLS or a test's platform clock, built as a connect needs it and
+    // let go of at its dispose, with what that TLS holds, its key among it
     private HttpMessageInvoker? _own;
     private TlsCredentials? _ownTls;
     // what every move from one state to another decides by
@@ -213,6 +220,8 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
     private bool _isPaused;
     // how its events are told: what a listener throws is reported through Error
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
 
     /// <summary>
     /// A transport client, not yet connected, its heartbeat and close timeout held: one no timer
@@ -239,7 +248,10 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
             Heartbeat = WebSocketConnection.AssertHeartbeat(given.Heartbeat, nameof(WebSocketTransportClientOptions.Heartbeat)),
             CloseTimeout = WebSocketConnection.AssertCloseTimeout(given.CloseTimeout, nameof(WebSocketTransportClientOptions.CloseTimeout)),
         };
-        _clock = _options.Clock ?? TimeProvider.System;
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
+        _clock = _options.Clock ?? _platform;
         _handed = _options.Handler is { } handler ? new HttpMessageInvoker(handler, disposeHandler: false) : null;
         _listeners = new ListenerGuard((reason, _) =>
         {
@@ -349,7 +361,8 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
 
     /// <summary>
     /// Connects to the server; settles once the connection is open. Refused with an
-    /// <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
+    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with an
     /// <see cref="ArgumentException"/> for a credential <see cref="WebSocketTransportClientConnectOptions.Credential"/>
     /// does not take, and with a <see cref="ConnectException"/> for a host the URL Standard's host
@@ -556,11 +569,31 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
     /// <see cref="InvalidOperationException"/>, and so is a delay that throws, ending Closed; a fixed
     /// delay out of bounds is an <see cref="ArgumentOutOfRangeException"/> as it is called, after
     /// those and before the token; a misuse, such a delay or a token cancelled already leaves the
-    /// state as it was. What its tap throws passes through.
+    /// state as it was. What its tap throws passes through. Refused with an
+    /// <see cref="ObjectDisposedException"/> once disposed, before anything else, no reconnect
+    /// raised; its dispose cancels it, as its token does (spec 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    /// <summary>
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise drops the socket — a connect under way fails, a close under way settles without
+    /// its close — and lets go of its own TLS. It is final (spec 15.15): a reconnection under way
+    /// is cancelled first, as its token does, ending Closed with an
+    /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
+    /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         WebSocketTransportClientConnectOptions target;
         WebSocketConnection? replaced;
@@ -650,13 +683,9 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
         }
     }
 
-    /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// drops the socket — a connect under way fails, a close under way settles without its close.
-    /// A reconnection under way is not stopped by it, only the attempt it is making: cancel its
-    /// token.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
+    // the socket dropped and its own TLS let go of
+    private async Task Disposing()
     {
         var wasOpen = _readyState == ReadyState.Open;
 
@@ -684,19 +713,19 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
                 _readyState = ReadyState.Closed;
             }
 
-            // * its own TLS let go of, which a next connect builds anew, but under a reconnection
-            // that goes on, as the HTTP client keeps its own
-            own = _readyState == ReadyState.Reconnecting ? null : _own;
-            tls = own is null ? null : _ownTls;
-            _own = own is null ? _own : null;
-            _ownTls = own is null ? _ownTls : null;
+            // * its own TLS let go of, for good: no connect builds it anew
+            own = _own;
+            tls = _ownTls;
+            _own = null;
+            _ownTls = null;
         }
 
         own?.Dispose();
         tls?.Dispose();
     }
 
-    // what sends a handshake: the handler given, its own under its TLS, or what every client shares
+    // what sends a handshake: the handler given, its own under its TLS or a test's platform clock,
+    // or what every client shares
     // ! ClientWebSocket's ClientCertificates and RemoteCertificateValidationCallback are never set:
     // each throws beside an invoker
     private HttpMessageInvoker InvokerOf()
@@ -706,7 +735,8 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
             return _handed;
         }
 
-        if (_options.Tls is not { } given)
+        // * what every client shares races on the platform's clock, never on a test's
+        if (_options.Tls is null && _options.Platform is null)
         {
             return Racing;
         }
@@ -715,14 +745,20 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
         {
             if (_own is null)
             {
-                _ownTls = Bead.Tls.CredentialsOf(given);
+                // ! none built anew once disposed: nothing would let go of it
+                if (_life.IsDisposed)
+                {
+                    throw TransportClientLife.Disposed();
+                }
+
+                _ownTls = _options.Tls is { } given ? Bead.Tls.CredentialsOf(given) : null;
                 _own = new HttpMessageInvoker(new SocketsHttpHandler
                 {
                     AllowAutoRedirect = false,
-                    ConnectCallback = HappyEyeballs.ConnectCallback,
+                    ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform),
                     PooledConnectionLifetime = TimeSpan.Zero,
                     Proxy = LoopbackBypassProxy.Instance,
-                    SslOptions = _ownTls.SslOptions(),
+                    SslOptions = _ownTls?.SslOptions() ?? new SslClientAuthenticationOptions(),
                     UseCookies = false,
                 });
             }
@@ -903,6 +939,9 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
                 {
                     try
                     {
+                        // * asked outside its application's call that starts the connect, never within
+                        // it (spec 15.2)
+                        await Task.Yield();
                         answer.TrySetResult(await provider(tokens.Provider).ConfigureAwait(false));
                     }
                     catch (Exception reason)
@@ -946,6 +985,12 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
     // only while the client reconnects, and leaves the state to its reconnection when it fails
     private async Task Connecting(WebSocketTransportClientConnectOptions given, (CancellationToken Token, bool IsAttempt) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses (spec 15.15)
+        if (!call.IsAttempt)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
         AssertCredential(given);
         _ = DialedHostOf(given);
@@ -965,6 +1010,12 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
@@ -1094,6 +1145,7 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
                 {
                     MaximumMessageBytes = MaximumMessageBytes,
                     CloseTimeout = CloseTimeout,
+                    Platform = _platform,
                     Gate = gate,
                 });
 
@@ -1142,7 +1194,7 @@ public sealed class WebSocketTransportClient : IRouterClientTransport, IAsyncDis
 
     // drops the socket without waiting on a handshake, and tells nothing of it: a connect under way
     // fails, a close under way settles; an open client ends Closed
-    private void Drop()
+    internal void Drop()
     {
         ClientWebSocket? connecting;
         WebSocketConnection? connection;

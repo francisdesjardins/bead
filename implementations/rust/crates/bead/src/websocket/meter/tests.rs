@@ -9,20 +9,41 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tungstenite::protocol::{Message as Received, Role, WebSocket};
 
 use super::*;
-use crate::clock::SystemClock;
-use crate::testing::patience;
+use crate::testing::{patience, platform_clock};
 use crate::websocket::budget::{MessageBounds, MessageBudget};
 
 const PATIENCE: core::time::Duration = core::time::Duration::from_secs(10);
 
-const KEY: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+const MASKING_KEY: [u8; 4] = [0x37, 0xfa, 0x21, 0x3d];
+
+#[cfg(feature = "testing")]
+#[test]
+fn stands_between_frames_only_after_the_whole_head_and_payload_including_between_fragments() {
+    let mut meter = server_meter();
+    let frames = [
+        masked(BINARY, (&[1, 2], false)),
+        masked(PING, (&[], true)),
+        masked(CONTINUATION, (&[3], true)),
+    ];
+
+    assert!(meter.is_between_frames());
+    for frame in frames {
+        for (index, byte) in frame.iter().enumerate() {
+            let (_, verdict) = handed_of(&mut meter, &[&[*byte]]);
+
+            assert!(verdict.is_none());
+            assert_eq!(meter.is_between_frames(), index == frame.len() - 1);
+        }
+    }
+    assert!(meter.message.is_none());
+}
 
 // a frame as a client writes it: `fin` and `opcode`, its length in 7, 16 or 64 bits as it needs,
-// masked by KEY
+// masked by MASKING_KEY
 fn masked(opcode: u8, (payload, fin): (&[u8], bool)) -> Vec<u8> {
     let mut frame = head_of(
         (fin, opcode),
-        (u64::try_from(payload.len()).unwrap(), Some(KEY)),
+        (u64::try_from(payload.len()).unwrap(), Some(MASKING_KEY)),
     )
     .as_bytes()
     .to_vec();
@@ -31,7 +52,7 @@ fn masked(opcode: u8, (payload, fin): (&[u8], bool)) -> Vec<u8> {
         payload
             .iter()
             .enumerate()
-            .map(|(index, byte)| byte ^ KEY[index % 4]),
+            .map(|(index, byte)| byte ^ MASKING_KEY[index % 4]),
     );
     frame
 }
@@ -217,7 +238,7 @@ fn splits_a_data_frame_past_64_kib_into_frames_of_64_kib_at_most_each_masked_by_
         "frames of 64 KiB at most, the first its opcode, the last alone final"
     );
     assert!(
-        pieces.iter().all(|(_, _, key, _)| *key == KEY),
+        pieces.iter().all(|(_, _, key, _)| *key == MASKING_KEY),
         "each masked by its key turned by an offset of 64 KiB, which turns it by none"
     );
     assert_eq!(
@@ -236,12 +257,12 @@ fn splits_a_data_frame_past_64_kib_into_frames_of_64_kib_at_most_each_masked_by_
 
     // * a key turned by an offset that is no multiple of 4 unmasks there as the frame's key does
     for offset in 0..8 {
-        let turned = turned(KEY, offset);
+        let turned = turned(MASKING_KEY, offset);
 
         for index in 0..8 {
             assert_eq!(
                 turned[index % 4],
-                KEY[(usize::try_from(offset).unwrap() + index) % 4],
+                MASKING_KEY[(usize::try_from(offset).unwrap() + index) % 4],
                 "turned by {offset}"
             );
         }
@@ -275,7 +296,7 @@ fn fails_with_1009_at_its_head_a_frame_that_takes_its_message_past_its_bound_a_c
 
     // a head alone, its payload never sent
     let mut meter = FrameMeter::new(&options);
-    let head = head_of((true, BINARY), (100, Some(KEY)));
+    let head = head_of((true, BINARY), (100, Some(MASKING_KEY)));
 
     assert_eq!(
         handed_of(&mut meter, &[head.as_bytes()]),
@@ -287,7 +308,7 @@ fn fails_with_1009_at_its_head_a_frame_that_takes_its_message_past_its_bound_a_c
     let mut meter = FrameMeter::new(&options);
     let mut bytes = masked(BINARY, (&[0; 40], false));
 
-    bytes.extend_from_slice(head_of((true, CONTINUATION), (25, Some(KEY))).as_bytes());
+    bytes.extend_from_slice(head_of((true, CONTINUATION), (25, Some(MASKING_KEY))).as_bytes());
 
     let (handed, verdict) = handed_of(&mut meter, &[&bytes]);
 
@@ -388,8 +409,13 @@ fn fails_with_1002_each_head_rfc_6455_forbids_at_the_byte_that_draws_it() {
 fn takes_a_length_not_in_its_minimal_form_as_tungstenite_takes_it() {
     let mut frame = vec![0x82, 0xFF, 0, 0, 0, 0, 0, 0, 0, 3];
 
-    frame.extend_from_slice(&KEY);
-    frame.extend([1_u8, 2, 3].iter().zip(KEY).map(|(byte, key)| byte ^ key));
+    frame.extend_from_slice(&MASKING_KEY);
+    frame.extend(
+        [1_u8, 2, 3]
+            .iter()
+            .zip(MASKING_KEY)
+            .map(|(byte, key)| byte ^ key),
+    );
 
     let mut meter = server_meter();
     let (handed, verdict) = handed_of(&mut meter, &[&frame]);
@@ -440,7 +466,7 @@ fn charges_each_byte_of_a_message_partway_and_128_a_head_a_pong_between_its_fram
 fn metering(is_upgrading: bool) -> Metering {
     Metering {
         read: Vec::new(),
-        reads: Reads::new(Arc::new(SystemClock::current().unwrap())),
+        reads: Reads::new(Arc::new(platform_clock().unwrap())),
         frames: FrameMeterOptions::new(!is_upgrading),
         holding: None,
         is_upgrading,
@@ -535,7 +561,7 @@ async fn hands_what_precedes_a_verdict_in_one_read_then_tells_its_reader_and_dro
 
 // a server's metering, its holding the one connection of a budget of `budget` bytes
 fn holding_metering(budget: u64) -> (Metering, Arc<MessageBudget>) {
-    let clock: crate::clock::SharedClock = Arc::new(SystemClock::current().unwrap());
+    let clock: crate::clock::SharedClock = Arc::new(platform_clock().unwrap());
     let budget = MessageBudget::new(MessageBounds {
         message_bytes_budget: budget,
         minimum_body_bytes_per_second: 240,

@@ -19,8 +19,9 @@ name = "bead_goldens"
 
 [dependencies]
 # an output with a gateway, `subsets` and `transcoding`, mounts `bead_http.rs`, which names the
-# core's gateway and bead-protobuf's JSON form
-bead = { workspace = true, features = ["gateway"] }
+# core's gateway and bead-protobuf's JSON form; the wired output, `wiring`, mounts `bead_wiring.rs`,
+# which names the WebSocket, HTTP and MQTT 5 transports and the gateway
+bead = { workspace = true, features = ["gateway", "http", "mqtt", "websocket"] }
 bead-protobuf = { workspace = true, features = ["transcoding"] }
 buffa = { workspace = true }
 buffa-descriptor = { workspace = true }
@@ -35,6 +36,8 @@ bead = { workspace = true, features = ["testing"] }
 bead-protobuf-build = { workspace = true }
 buffa-descriptor = { workspace = true }
 serde_json = { workspace = true }
+# the wired output run, its listeners and its links on tokio's runtime
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 # a consumer of the goldens, compiled against the libraries this crate builds with: what the
 # compiler refuses of it, and what it reports
@@ -44,6 +47,11 @@ name = "consumer"
 # the goldens' messages against Buffa's generator, set as bead_protobuf_build sets it
 [[test]]
 name = "parity"
+
+# the wired outputs run: a stop after a failed start, a shaping function overridden, and the
+# server's options reaching its server
+[[test]]
+name = "wiring"
 
 [lints]
 workspace = true

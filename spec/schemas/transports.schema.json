@@ -124,9 +124,9 @@
       }
     },
     "mqttBroker": {
-      "description": "The Mosquitto the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run (spec 15.31): its Maximum Packet Size, whether it takes retained messages, and the users every case names, each authenticated by the run's password, its Client Identifier tied to its user.",
+      "description": "The Mosquitto the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run (spec 15.31): its Maximum Packet Size, whether it takes retained messages, and the users every case names, each authenticated by the run's password, its Client Identifier tied to its user, and the strangers among them.",
       "type": "object",
-      "required": ["$comment", "maximumPacketSize", "retainAvailable", "users"],
+      "required": ["$comment", "maximumPacketSize", "retainAvailable", "users", "strangers"],
       "additionalProperties": false,
       "properties": {
         "$comment": { "$ref": "common.schema.json#/$defs/comment" },
@@ -135,6 +135,12 @@
         "users": {
           "type": "array",
           "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/participant" }
+        },
+        "strangers": {
+          "description": "The users of users its access control lets write every name and read none, each refused a name's subscription as it asks it (spec 15.31).",
+          "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/participant" }
         }
@@ -168,7 +174,7 @@
       }
     },
     "options": {
-      "description": "The server's bounds a case sets, and what it takes besides: hosts, origins, the proxies it trusts, and how many it counts that trustedProxies does not name; over a broker, the names its server serves, whether in a group, a twin that serves them beside it, whether each peer leaves a will, a client's connect's time, and the in-memory broker's queue for each subscriber.",
+      "description": "The server's bounds a case sets, and what it takes besides: hosts, origins, the proxies it trusts, and how many it counts that trustedProxies does not name; over a broker, the names its server serves, whether in a group, a twin that serves them beside it, a stranger refused its names, whether each peer leaves a will, a client's connect's time, and the in-memory broker's queue for each subscriber.",
       "type": "object",
       "minProperties": 1,
       "$ref": "#/$defs/bounds",
@@ -201,6 +207,10 @@
         },
         "twin": {
           "description": "A participant beside the peers that serves the server's names in their group, reading every OPEN its broker hands it and answering none (spec 15.18).",
+          "$ref": "#/$defs/participant"
+        },
+        "stranger": {
+          "description": "A user its broker lets write the server's names and read none. Before the steps it asks each name by its topic and by its shared subscription and is refused each; it stays linked through the steps (spec 15.27, 15.31).",
           "$ref": "#/$defs/participant"
         },
         "wills": {
@@ -327,7 +337,7 @@
       "pattern": "^[a-z][a-z0-9]*$"
     },
     "step": {
-      "description": "What the test does — send, behind, close, until, stop, wait — or what the server under test does next — expect, report: one of them, on the exchange it names, where it has one.",
+      "description": "What the test does — send, behind, close, until, stop, wait — or what the server under test does next — expect, report, reported: one of them, on the exchange it names, where it has one.",
       "type": "object",
       "additionalProperties": false,
       "oneOf": [
@@ -337,6 +347,7 @@
         { "required": ["close", "on"] },
         { "required": ["until"] },
         { "required": ["report"] },
+        { "required": ["reported"] },
         { "required": ["stop"] },
         { "required": ["advance"] },
         { "required": ["wall"] },
@@ -399,6 +410,11 @@
           "if": { "type": "integer" },
           "then": { "$ref": "common.schema.json#/$defs/code" },
           "else": { "const": "exception" }
+        },
+        "reported": {
+          "description": "The next error the transport under test reported of the connection on names, or of any with no on, its message holding each word.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         },
         "stop": { "const": true }
       }

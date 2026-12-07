@@ -20,8 +20,10 @@ repeating it. Commands run from the repository's root unless a step names a fold
 
 ## The gates
 
-Each gate is a command that fails. CI runs every job on every push and pull request, and `ci-ok`
-stands for all of them ([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)).
+Each gate is a command that fails. CI runs the jobs a change reaches: on a feature branch and a pull
+request into `develop`, those `tools/ci-scope.mjs` maps its changed paths to; on `develop`, `main`,
+a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of them
+([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)).
 
 | Gate                     | Command                                                                                                            | What it refuses                                                                                                                               | CI job                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
@@ -36,7 +38,7 @@ stands for all of them ([CI](../README.md#ci), [`ci.yml`](../.github/workflows/c
 | Versions                 | `node tools/check-versions.mjs`                                                                                    | versions that disagree; a released CHANGELOG section changed; on a release branch, a version its changes owe and did not get                  | `commits`                      |
 | The root's tools         | `node --test "tools/__tests__/*.test.mjs"`                                                                         | a root tool that fails its own tests                                                                                                          | `commits`                      |
 | Supply chain             | the last three steps of the `commits` job in `ci.yml`, a `grep` then two scanners by Docker                        | an action not pinned by its commit's full sha; a known advisory in a lockfile (OSV-Scanner); a Semgrep finding                                | `commits`                      |
-| Format                   | `node tools/check-format.mjs`                                                                                      | a root file off the TypeScript side's formatter; it needs `yarn install` in `implementations/typescript`                                      | `typescript`                   |
+| Format                   | `node tools/check-format.mjs`                                                                                      | a root file off the TypeScript side's formatter; it needs `yarn install` in `implementations/typescript`                                      | `commits`                      |
 | Conformance files        | the eleven generators, `git diff --exit-code -- spec`, then `python spec/check.py`                                 | a conformance file its generator does not write byte for byte; a unit whose text moved unacknowledged; a count or a schema that does not hold | `spec`                         |
 | Generated code           | `node builder/src/cli.ts generate --check`, `node tools/check-validations.mjs`, `node tools/check-transcoding.mjs` | an interop, a validator or a route table that is not what beadc writes; they need `builder/` installed                                        | `builder`                      |
 | Rust descriptor set      | `node tools/check-protobuf.mjs`, from `implementations/rust`; `--write` writes it                                  | a `tests.binpb` of `bead-protobuf` that is not what protoc writes at its pin                                                                  | `rust`                         |
@@ -54,18 +56,16 @@ Each side's own gates and suites are its section of the README: [TypeScript](../
 
 ### The order before a push
 
-1. The `commits` job's checks, which need Node alone: commits, links, cited tests, details, the
-   page and its deploy's tests, names, durations, twins, versions, the root's tools' tests.
-   `check-citations.mjs` and `check-details.mjs` read the files git lists, so a new file counts once
-   it is tracked (`git add -N <file>`).
-2. `node tools/check-format.mjs`.
-3. When `spec/` moved, or a side's harness that plays it: the generators, the diff and
-   `python spec/check.py`.
-4. Each side that changed, from its own folder, as its README section says: its checks, then its
-   whole suite. When a transport or the interop moved, the interop both ways; when a broker's
-   adapter moved, its suites under `tools/mqtt-broker.mjs run --` or `tools/amqp-broker.mjs run --`.
-5. The builder's and the examples' gates when `builder/`, `beadc.yaml` or `examples/` moved.
-6. Push, then follow the run (below).
+1. `node tools/ci-scope.mjs --local`, which prints the commands of the jobs the branch's changes
+   reach, against its merge base with `origin/develop`, the working tree included: the `commits`
+   job's checks first, then each job's, each from its folder. `check-citations.mjs` and
+   `check-details.mjs` read the files git lists, so a new file counts once it is tracked
+   (`git add -N <file>`).
+2. Run them in their order; `--gates` leaves out the whole suites, for a branch that leaves them to
+   CI.
+3. Push, then follow the run (below).
+
+A merge into `develop` and a release run everything: `node tools/ci-scope.mjs --local --all`.
 
 ## The workflows, by hand
 
@@ -92,11 +92,14 @@ that reaches across the languages, and for every change to what every language's
 the spec, its conformance files, their tooling and the shared gates. When the others agree, one
 reviewer is bound to disagree.
 
-The workflow drafts the change, has one dissenter argue against it, and revises it with each
-objection answered. It writes a design, a shared part then one section per stage (`spec`,
-`typescript`, `csharp`, `rust`), and its reasons with the table of objections. A small round,
-one behaviour with a few files on each side and no new record, has no separate draft: the proposal
-is written whole once.
+The workflow drafts the change and has one dissenter argue against it. A verifier then reads each
+objection's proof and runs its probe again, and the revision answers each objection: accepted,
+accepted in part, refused with the passage its reason rests on, or not checked. It writes a design,
+a shared part then one section per stage (`spec`, `typescript`, `csharp`, `rust`), and its reasons
+with the table of objections. A small round, one behaviour with a few files on each side and no new
+record, has no separate draft: the proposal is written whole once. `split` gives a dimension a
+dissenter of its own, and `earlier` makes a repeat round, which checks the earlier answers first. A
+dissenter that returns nothing is launched once more.
 
 By hand:
 
@@ -132,9 +135,9 @@ By hand, on the design's feature branch:
 2. Each side, in its own folder, with its tests. A test on one side has its twin on the others,
    named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. Run
    the tests of what changes while working, then the side's checks and its whole suite.
-3. The integration: the generators again, with nothing more moving; every gate, in the order
-   above; the interop both ways; each side's coverage held to its floor; the brokers' suites where
-   an adapter moved.
+3. The integration: the generators again, with nothing more moving; every command
+   `node tools/ci-scope.mjs --local` prints, in the order above, each side's coverage held to its
+   floor and the brokers' suites among them; the interop both ways.
 4. The commits, each a slice with a Conventional Commit subject, each one building and passing the
    fast gates. A feature branch may also leave the whole suites to CI: push it and follow its run.
 
@@ -328,6 +331,73 @@ alias of an example's TypeScript half, Google.Protobuf and protobuf's Python lib
 conformance runner and protoc's pin, the Rust toolchain and a .NET major. An update lands as any change does: on a `feature/deps-…` branch, a `build(deps): …` commit
 each, judged by CI on the pushed branch, then finished by `tools/flow.mjs`.
 
+### Platform drift
+
+[`drift.yml`](../.github/workflows/drift.yml) runs every Thursday at 09:43 UTC and by hand. It
+runs the suites on the latest .NET 10 SDK and runtime patch, Node 26.x and 24.x, and Rust stable.
+Read its results under **Actions → Platform drift**. Each job names its platform; its log and the
+run's summary give the versions used. A red job means a suite or a check fails on that platform,
+or its setup fails; read the failed step before attributing it to the patch. The workflow's failure
+notice is the alert. The run gates no merge and stays outside `CI ok`.
+
+A team runs the suites in an environment with the runtime it ships. Use a disposable checkout.
+For C#, give that environment the intended .NET 10 runtime patch and an SDK that builds the side.
+Set the checkout's `global.json` SDK entry to that SDK, keeping `test.runner` as
+`Microsoft.Testing.Platform`. Install the TypeScript dependencies below first: the C# suite starts
+its interop server. From `implementations/dotnet`:
+
+```sh
+dotnet --info
+dotnet build Bead.slnx
+dotnet test --solution Bead.slnx --filter-not-trait "server=Rust"
+```
+
+For TypeScript, select the Node version the application runs. From `implementations/typescript`:
+
+```sh
+node --version
+node .yarn/releases/yarn-4.18.1.cjs install --immutable
+(cd ../../builder && node .yarn/releases/yarn-4.18.1.cjs install --immutable)
+node .yarn/releases/yarn-4.18.1.cjs check
+node .yarn/releases/yarn-4.18.1.cjs test --grep-invert "the (C#|Rust) server of the interop service"
+```
+
+For Rust, replace `stable` with the toolchain used to build the shipped binary. From
+`implementations/rust`:
+
+```sh
+export RUSTUP_TOOLCHAIN=stable
+rustc --version
+cargo test --workspace --all-features --locked
+cargo clippy --workspace --all-targets --all-features --locked
+```
+
+These commands keep the dependency locks fixed. Rust's denied warnings and lints make a lint
+introduced by stable fail the clippy step. Broker cases skip without a broker; the
+[README's interop instructions](../README.md#interop-both-ways) give the fuller run.
+
+Bead's Kestrel limits live in
+[`HttpTransportServer.cs`](../implementations/dotnet/src/Bead.Transport.Http/HttpTransportServer.cs)
+and
+[`WebSocketTransportServer.cs`](../implementations/dotnet/src/Bead.Transport.WebSockets/WebSocketTransportServer.cs),
+in their `ConfigureKestrel` blocks. The TypeScript counterparts are
+[`http-transport-server.ts`](../implementations/typescript/src/transport/server/http-transport-server.ts)
+and
+[`websocket-transport-server.ts`](../implementations/typescript/src/transport/server/websocket-transport-server.ts),
+with Node's head and socket bounds in
+[`server-bounds.ts`](../implementations/typescript/src/transport/server/server-bounds.ts). Rust's
+server settings live in
+[`http/server.rs`](../implementations/rust/crates/bead/src/http/server.rs) and
+[`websocket/server.rs`](../implementations/rust/crates/bead/src/websocket/server.rs), with hyper's
+HTTP/1.1 and HTTP/2 builders in
+[`http/wire.rs`](../implementations/rust/crates/bead/src/http/wire.rs).
+
+Take a security patch even when it breaks a test. Read the failing test and its row of
+[`docs/support.md`](support.md#differences); rows of kind `platform` say which behaviour belongs
+to the platform. Patch Bead's settings where needed. A platform's own compatibility mechanism,
+such as .NET's `AppContext` switches, belongs to that platform's documentation. It is no Bead
+setting, and any use follows the platform's documented scope and security consequences.
+
 ### The page, rebuilt and deployed
 
 After a change to the wire or to what the page states, change both languages alike, then, from
@@ -367,7 +437,8 @@ file, a key or a property was added
    ([bead-adversarial-review](#bead-adversarial-review)): a blocker stops the version.
 2. **Start.** From `develop`: `git flow release start X.Y.Z`.
 3. **The digests.** Move by hand, each to its tag's current digest, the Dockerfile frontend's and
-   the Node base's (`NODE_DIGEST`) in `builder/Dockerfile`, and shellcheck's image in `ci.yml`.
+   the distroless base's (`BASE_DIGEST` and `DEBUG_DIGEST`) in `builder/Dockerfile`, with
+   `NODE_VERSION` to the Node the base's digest then holds, and shellcheck's image in `ci.yml`.
 4. **Prepare.**
 
    ```sh
@@ -418,6 +489,19 @@ file, a key or a property was added
     pushed at once; then dispatch it on the tag, `gh workflow run image.yml --ref vX.Y.Z`. A run
     that failed once its index was pushed, at the attestation, the signature or the verification,
     takes `gh run rerun <run> --failed`: a new dispatch refuses the version the registry holds.
+12. **The libraries.** The tag also starts [`packages.yml`](../.github/workflows/packages.yml),
+    separately from the image. It packs the TypeScript tarball and all eight packable C# projects
+    at the tag's version, checks the archives' versions, writes `SHA256SUMS`, attests each archive
+    and the manifest, and attaches them to the tag's GitHub Release, creating it with generated
+    notes when needed. Rust uses a Cargo Git dependency at the tag and uploads nothing. Follow
+    `gh run list --workflow packages.yml --branch vX.Y.Z --limit 1`. If no run starts, dispatch
+    `gh workflow run packages.yml --ref vX.Y.Z -f tag=vX.Y.Z`: both the run's ref and its input must
+    name that tag. A rerun replaces the attachments and their sums. Check the release's nine
+    archives, the manifest and their proofs by the root's [Install](../README.md#install) before
+    handing it to a team. `prepare` and `tag` both print this obligation. A local packing trial
+    uses `yarn pack --out <path>.tgz` in `implementations/typescript` and
+    `dotnet pack Bead.slnx -c Release --output <folder> -p:RestoreLockedMode=true` in
+    `implementations/dotnet`, with the checkout's version and no upload.
 
 A hotfix starts from `main` with `git flow hotfix start X.Y.Z` and follows the same steps;
 `prepare` also takes every `beadc breaking` waiver out of `ci.yml`, each moot since the release

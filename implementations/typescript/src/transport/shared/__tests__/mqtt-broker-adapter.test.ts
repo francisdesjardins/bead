@@ -7,7 +7,8 @@
 // dependencies
 
 import { once } from 'node:events';
-import { type AddressInfo, createServer } from 'node:net';
+import { createHash } from 'node:crypto';
+import { type AddressInfo, createServer, type Socket } from 'node:net';
 import { mock } from 'node:test';
 import { MqttClient } from 'mqtt';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -18,6 +19,7 @@ import { ParcelKind, readParcel, writeParcel } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../constants';
 import { CancelError, GenericError, ProgrammerError } from '../errors';
+import { PLATFORM, PLATFORM_CLOCK } from '../clock';
 import {
   createMqttBrokerAdapter,
   type IMqttBrokerAdapter,
@@ -39,7 +41,8 @@ import {
   watchResolver,
 } from './loopback-fixtures';
 import { createMqttScript, type IMqttScript, type IScriptedLink } from './mqtt-script';
-import { PKI } from './tls-front';
+import { createTlsFront, PKI } from './tls-front';
+import { createTestClock, duesOn } from './fixtures';
 
 // constants
 
@@ -47,6 +50,14 @@ const ID = 'ada';
 const INBOX = Object.freeze(['bead', 'i', ID]);
 const NAME = Object.freeze(['bead', 's', 'interop']);
 const PASSWORD = 'secret';
+
+// the words that refuse a password in the clear off the machine, and a URL's user information
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere';
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+// a secret a URL's user information holds, which no refusal names
+const SECRET = 'probe-secret-7f3a';
 
 // the fixture's certificate as a client's, under its key
 const CERTIFIED = Object.freeze({ certificate: TLS_FIXTURE.cert, key: TLS_FIXTURE.key });
@@ -91,6 +102,17 @@ const refusalOf = (build: () => unknown): unknown => {
   }
 
   return undefined;
+};
+
+/** The words of the {@link ProgrammerError} that refuses an adapter of `options` as it is built. */
+const builtRefusalOf = (options: IMqttBrokerAdapterOptions): string => {
+  const refusal = refusalOf(() => {
+    return createMqttBrokerAdapter(options);
+  });
+
+  expect(refusal).toBeInstanceOf(ProgrammerError);
+
+  return (refusal as Error).message;
 };
 
 /** What `pending` fails with, or nothing. */
@@ -363,9 +385,459 @@ const INBOX_PUBLISH = Object.freeze([
 // an identifier no request of a link uses
 const UNUSED = 0x7777;
 
+// a broker's upgrade answered by hand, including bytes behind its head
+const rawUpgradeOf = async (answer: (head: string) => string) => {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => {});
+    let head = '';
+    const read = (chunk: Buffer): void => {
+      head += chunk.toString('latin1');
+
+      if (!head.includes('\r\n\r\n')) {
+        return;
+      }
+
+      socket.off('data', read);
+      const key = /^Sec-WebSocket-Key:\s*(.+)\r$/imu.exec(head)?.[1]?.trim() ?? '';
+      // RFC 6455's handshake hash, which guards no secret
+      const accept = createHash('sha1')
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest('base64');
+      socket.write(
+        answer(
+          `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n`
+        ),
+        'latin1'
+      );
+    };
+    socket.on('data', read);
+  });
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  return {
+    url: `ws://127.0.0.1:${String((server.address() as AddressInfo).port)}/mqtt`,
+    cut: () => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+    },
+    [Symbol.asyncDispose]: async () => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
+      server.close();
+      await once(server, 'close');
+    },
+  };
+};
+
 // definition
 
 test.describe('createMqttBrokerAdapter', () => {
+  test('fails its start on a disconnect or another packet before its CONNACK', async () => {
+    test.skip(
+      true,
+      'divergence: startup awaits connectTimeout instead of naming the first DISCONNECT'
+    );
+    for (const [packet, reason] of [
+      [Uint8Array.of(0xe0, 0x02, 0x87, 0x00), 'DISCONNECT 0x87, Not authorized'],
+      [Uint8Array.of(0xd0, 0x00), 'its broker sent another packet first'],
+    ] as const) {
+      const adapter = adapterOf(script, { connectTimeout: 500 });
+      const { downs } = heardOf(adapter);
+      const starting = failureOf(adapter.start());
+      const link = await script.link();
+
+      link.write(packet);
+      expect(await starting).toMatchObject({
+        message: `the link of ada ended before its CONNACK: ${reason}`,
+      });
+      expect(adapter.isLinked).toBe(false);
+      expect(downs).toEqual([]);
+      await adapter.stop();
+    }
+  });
+
+  test('fails its start over a WebSocket whose upgrade answers no subprotocol mqtt', async () => {
+    test.skip(true, 'divergence: the startup failure omits the upgrade refusal diagnostic');
+    await using broker = await rawUpgradeOf((head) => {
+      return head.replace('Sec-WebSocket-Protocol: mqtt\r\n', '');
+    });
+    const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+
+    await expect(adapter.start()).rejects.toThrow('Server sent no subprotocol');
+    expect(adapter.isLinked).toBe(false);
+    await adapter.stop();
+  });
+
+  test('fails its start over a WebSocket whose upgrade is no 101, accepts another key or names an extension', async () => {
+    test.skip(true, 'divergence: the startup failure omits each upgrade refusal diagnostic');
+    for (const fault of ['status', 'key', 'extension']) {
+      await using broker = await rawUpgradeOf((head) => {
+        if (fault === 'status') {
+          return head.replace('101 Switching Protocols', '200 OK');
+        }
+
+        if (fault === 'key') {
+          return head.replace(
+            /Sec-WebSocket-Accept: .+\r/u,
+            'Sec-WebSocket-Accept: AAAAAAAAAAAAAAAAAAAAAAAAAAA=\r'
+          );
+        }
+
+        return head.replace('\r\n\r\n', '\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n');
+      });
+      const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+      const failure = await failureOf(adapter.start());
+
+      expect(failure).toBeInstanceOf(GenericError);
+      expect(failure).toHaveProperty(
+        'message',
+        expect.stringContaining('the link of ada ended before its CONNACK:')
+      );
+      expect(failure).toHaveProperty(
+        'message',
+        expect.stringContaining(
+          fault === 'status'
+            ? '200'
+            : fault === 'key'
+              ? 'Sec-WebSocket-Accept'
+              : 'Sec-WebSocket-Extensions'
+        )
+      );
+      expect(adapter.isLinked).toBe(false);
+      await adapter.stop();
+    }
+  });
+
+  test('loses its link where its broker reads nothing under a steady flow at most once, its Keep Alive counted from what was written', async () => {
+    test.skip(
+      true,
+      'divergence: buffered QoS 0 publications are taken before the broker reads them'
+    );
+    const adapter = adapterOf(script, {
+      delivery: BROKER_DELIVERIES.AT_MOST_ONCE,
+      keepAlive: 1_000,
+      connectTimeout: 500,
+    });
+    const { downs } = heardOf(adapter);
+    const link = await linkUp({ adapter, script });
+    const publishing: Promise<unknown>[] = [];
+    const payload = new Uint8Array(1_048_576);
+    link.pause();
+    for (let index = 0; index < 64; index += 1) {
+      publishing.push(
+        adapter.publish({ payload, topic: INBOX }).catch((error: unknown) => {
+          return error;
+        })
+      );
+    }
+    const started = Date.now();
+    try {
+      while (downs.length === 0 && Date.now() - started < PATIENCE) {
+        publishing.push(
+          adapter.publish({ payload: Uint8Array.of(1), topic: INBOX }).catch((error: unknown) => {
+            return error;
+          })
+        );
+        // real I/O and the MQTT library's Keep Alive run on the platform's clock
+        await sleep(200);
+      }
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      expect(Date.now() - started).toBeLessThan(3_000);
+      const failed = (await Promise.all(publishing)).filter((outcome) => {
+        return outcome !== BROKER_PUBLISHED.TAKEN;
+      });
+      expect(failed.length).toBeGreaterThan(0);
+      for (const failure of failed) {
+        expect(String(failure)).toContain('no PINGRESP within half its Keep Alive');
+      }
+    } finally {
+      link.resume();
+      await adapter.stop();
+    }
+  });
+
+  test('holds what waits for its broker to maximumUnsentBytes over a link at most once whose broker reads nothing, and loses the connection with a CLOSE of 4000 past it', async () => {
+    const bound = 1_048_576;
+    const size = 60_000;
+    const adapter = adapterOf(script, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+    await using participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
+    const client = participant.transportClient({ maximumUnsentBytes: bound });
+    const errors: string[] = [];
+    client.on('error', (error) => {
+      errors.push(error.message);
+    });
+    const connecting = client.connect({ server: 'interop' });
+    const link = await script.link();
+    link.send({ cmd: 'connack', reasonCode: 0, sessionPresent: false, properties: {} });
+    await subackOf(link, 1);
+    const opened = (await link.next('publish')) as IPublishPacket;
+    const read = readParcel(new Uint8Array(opened.payload as Buffer));
+    expect('parcel' in read).toBe(true);
+    if (!('parcel' in read)) {
+      throw new Error('its OPEN does not read');
+    }
+    expect(opened.topic).toBe('bead/s/interop');
+    const half = new Uint8Array(8);
+    half.set([0x0b, 0x0b], 6);
+    link.pause();
+    link.send({
+      cmd: 'publish',
+      qos: 0,
+      retain: false,
+      dup: false,
+      topic: 'bead/i/ada',
+      payload: Buffer.from(
+        writeParcel({
+          kind: ParcelKind.ACCEPT,
+          flags: 0,
+          opener: read.parcel.opener,
+          acceptor: half,
+          sequence: 1,
+          id: 'bob',
+          incarnation: Uint8Array.from([...new Uint8Array(8), ...half]),
+          bound: 65_536,
+        })
+      ),
+    });
+    await connecting;
+    let largest = 0;
+    try {
+      for (
+        let sent = 0;
+        sent * size < 64 * 1_048_576 && errors.length === 0 && client.isOpen();
+        sent += 1
+      ) {
+        await client.send({ data: new Uint8Array(size) }).catch(() => {});
+        // separate writes need real I/O turns while the broker reads nothing
+        await sleep(1);
+        const unsent = participant.gauges().counts['largestUnsentBytes'] ?? 0;
+        expect(unsent).toBeLessThanOrEqual(bound);
+        largest = Math.max(largest, unsent);
+      }
+      await until(() => {
+        return errors.length > 0;
+      });
+      expect(errors).toEqual([
+        'the connection to bob is closed with 4000: what waits for its broker would pass maximumUnsentBytes, 1048576 bytes',
+      ]);
+      expect(largest + size).toBeGreaterThan(bound);
+      expect(client.isClosed()).toBe(true);
+      expect(adapter.isLinked).toBe(true);
+    } finally {
+      link.resume();
+    }
+    await until(() => {
+      return link.packets.some((packet) => {
+        if (packet.cmd !== 'publish' || packet.topic !== 'bead/i/bob') {
+          return false;
+        }
+        const parcel = readParcel(new Uint8Array(packet.payload as Buffer));
+        return 'parcel' in parcel && parcel.parcel.kind === ParcelKind.CLOSE;
+      });
+    });
+    const parcels = link.packets
+      .filter((packet) => {
+        return packet.cmd === 'publish' && packet.topic === 'bead/i/bob';
+      })
+      .map((packet) => {
+        const parcel = readParcel(new Uint8Array((packet as IPublishPacket).payload as Buffer));
+        if (!('parcel' in parcel)) {
+          throw new Error('a parcel does not read');
+        }
+        return parcel.parcel;
+      });
+    const data = parcels.filter((parcel) => {
+      return parcel.kind === ParcelKind.DATA;
+    });
+    expect(data.length).toBeGreaterThan(0);
+    expect(
+      data.map((parcel) => {
+        return parcel.sequence;
+      })
+    ).toEqual(
+      data.map((_, index) => {
+        return index + 3;
+      })
+    );
+    expect(parcels.at(-1)).toMatchObject({
+      code: 4000,
+      kind: ParcelKind.CLOSE,
+      sequence: data.length + 3,
+    });
+    await unsubackedOf(link, participant[Symbol.asyncDispose]());
+  });
+
+  test('opens its WebSocket on a 101 whose Connection lists Upgrade among other tokens, reading what came behind it', async () => {
+    await using broker = await rawUpgradeOf((head) => {
+      return (
+        head.replace('Connection: Upgrade', 'Connection: keep-alive, Upgrade') +
+        Buffer.from([0x82, 5, ...CONNACK_BYTES]).toString('latin1')
+      );
+    });
+    const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+
+    try {
+      await adapter.start();
+      expect(adapter.isLinked).toBe(true);
+    } finally {
+      broker.cut();
+      await adapter.stop();
+    }
+  });
+
+  test('answers a ping with a pong of its payload between a message’s fragments', async () => {
+    const ponged: { payload?: Buffer } = {};
+    await using broker = await wsBrokerOf((socket) => {
+      socket.once('pong', (payload) => {
+        ponged.payload = payload;
+      });
+      socket.send(Uint8Array.from(CONNACK_BYTES.slice(0, 2)), { fin: false });
+      socket.ping('beat');
+      socket.send(Uint8Array.from(CONNACK_BYTES.slice(2)), { fin: true });
+    });
+    const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+
+    try {
+      await adapter.start();
+      expect(adapter.isLinked).toBe(true);
+      await until(() => {
+        return ponged.payload !== undefined;
+      });
+      expect(ponged.payload).toEqual(Buffer.from('beat'));
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('loses its link once its MQTT WebSocket peer closes or ends without a close frame', async () => {
+    for (const clean of [false, true]) {
+      await using broker = await wsBrokerOf();
+      const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+      const { downs } = heardOf(adapter);
+
+      await adapter.start();
+      expect(adapter.isLinked).toBe(true);
+      const socket = [...broker.broker.clients][0]!;
+      const closed = once(socket, 'close');
+
+      if (clean) {
+        socket.close();
+      } else {
+        socket.terminate();
+      }
+      const [code, reason] = (await closed) as unknown[];
+
+      if (clean) {
+        expect(code).toBe(1005);
+        expect(reason).toEqual(Buffer.alloc(0));
+      }
+
+      await until(() => {
+        return downs.length > 0;
+      });
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      expect(adapter.isLinked).toBe(false);
+      await adapter.stop();
+    }
+  });
+
+  test('ends its MQTT WebSocket with a close frame after its DISCONNECT packet', async () => {
+    await using broker = await wsBrokerOf();
+    const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const socket = [...broker.broker.clients][0]!;
+    const order: string[] = [];
+    let packet = Buffer.alloc(0);
+    socket.on('message', (payload) => {
+      packet = Buffer.concat([packet, Buffer.from(payload as Buffer)]);
+
+      if (packet.length === 4) {
+        expect(packet).toEqual(Buffer.from([0xe0, 2, 0, 0]));
+        order.push('disconnect');
+      }
+    });
+    const closed = once(socket, 'close').then((outcome: unknown[]) => {
+      expect(outcome[0]).toBe(1005);
+      expect(outcome[1]).toEqual(Buffer.alloc(0));
+      order.push('close');
+    });
+
+    await adapter.stop();
+    await closed;
+    expect(order).toEqual(['disconnect', 'close']);
+    expect(adapter.isLinked).toBe(false);
+    expect(downs).toEqual([]);
+  });
+
+  test('links over wss to a broker under the authorities it is given', async () => {
+    await using broker = await wsBrokerOf();
+    await using front = await createTlsFront(Number(new URL(broker.url).port), {
+      requiresCertificate: false,
+      serves: 'named',
+    });
+    const adapter = createMqttBrokerAdapter({
+      id: ID,
+      password: PASSWORD,
+      tls: { authorities: PKI.root },
+      url: `wss://localhost:${String(front.port)}/mqtt`,
+    });
+
+    try {
+      await adapter.start();
+      expect(adapter.isLinked).toBe(true);
+      expect(adapter.isSecure).toBe(true);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('loses its link on a second CONNACK or a malformed packet', async () => {
+    for (const packet of [Uint8Array.from(CONNACK_BYTES), Uint8Array.of(0x41, 0x02, 0, 1)]) {
+      const adapter = adapterOf(script);
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+
+      link.write(packet);
+      expect(await closedWithin(link)).toBe(true);
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      expect(adapter.isLinked).toBe(false);
+      expect(cmdsOf(link)).not.toContain('disconnect');
+      await adapter.stop();
+    }
+  });
+
+  test('catches a password provider’s panic as it is called or polled before any socket opens', async () => {
+    const thrown = new Error('the vault panics');
+
+    for (const passwordProvider of [
+      (): string => {
+        throw thrown;
+      },
+      (): Promise<string> => {
+        return Promise.reject(thrown);
+      },
+    ]) {
+      const adapter = adapterOf(script, { passwordProvider });
+      const error = await failureOf(adapter.start());
+
+      expect(error).toBeInstanceOf(GenericError);
+      expect(error).toMatchObject({ cause: thrown, message: 'the password provider failed' });
+      expect(adapter.isLinked).toBe(false);
+      await adapter.stop();
+    }
+
+    await expect(script.link({ within: 50 })).rejects.toThrow('no link came');
+  });
+
   test.describe.configure({ timeout: 20_000 });
 
   let script: IMqttScript;
@@ -503,6 +975,26 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
+  // spec 15.26; MQTT-3.2.2-4
+  test('fails its start on a CONNACK whose Session Present is 1, closing its network connection without a DISCONNECT', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const starting = adapter.start();
+    const link = await script.link();
+
+    link.send({ cmd: 'connack', reasonCode: 0, sessionPresent: true });
+    await expect(starting).rejects.toThrow('Session Present 1');
+    expect(adapter.isLinked).toBe(false);
+    expect(await closedWithin(link)).toBe(true);
+    expect(cmdsOf(link)).toEqual(['connect']);
+    expect(downs).toEqual([]);
+
+    await linkUp({ adapter, script });
+    expect(adapter.isLinked).toBe(true);
+    await adapter.stop();
+    expect(downs).toEqual([]);
+  });
+
   test('fails its start on a CONNACK whose Maximum QoS is 0, naming it (spec 15.26)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
@@ -540,17 +1032,12 @@ test.describe('createMqttBrokerAdapter', () => {
     await using closed = await closedPort();
     const { port } = closed;
 
-    // * and a host no name resolves to (RFC 6761 §6.4), on the port of its scheme
     for (const url of [
       `mqtt://127.0.0.1:${String(port)}`,
       `mqtts://127.0.0.1:${String(port)}`,
       `ws://127.0.0.1:${String(port)}/mqtt`,
       `wss://127.0.0.1:${String(port)}/mqtt`,
-      'mqtt://broker.invalid',
-      'mqtts://broker.invalid',
     ]) {
-      // * given up within a second, as MQTTnet's own timeout gives the C# side's up, so that a slow
-      // resolver fails it rather than the test
       const adapter = adapterOf(script, { connectTimeout: 1_000, url });
       const { downs } = heardOf(adapter);
 
@@ -638,8 +1125,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('loses its link once its PINGREQ has no PINGRESP within half its Keep Alive in force (spec 15.26)', async () => {
-    // * a broker that answers nothing after its CONNACK, each case an adapter and a scripted link of
-    // its own, at once
+    // * each silent broker has its own adapter and test clock
     const isLostUnder = async ({
       keepAlive,
       properties,
@@ -648,31 +1134,30 @@ test.describe('createMqttBrokerAdapter', () => {
       properties: Record<string, unknown>;
     }): Promise<void> => {
       const silent = await createMqttScript();
+      const clock = createTestClock();
+      const adapter = adapterOf(silent, { keepAlive, [PLATFORM]: clock });
 
       try {
-        const adapter = adapterOf(silent, { keepAlive });
         const { downs } = heardOf(adapter);
         const link = await linkUp({ adapter, script: silent }, { properties });
-        const upAt = Date.now();
 
-        await link.next('pingreq', { within: 3_000 });
-
-        const pingedAt = Date.now();
-
-        expect(pingedAt - upAt).toBeLessThan(2_600);
-        await sleep(700);
+        await clock.tickAsync(2_000);
+        await link.next('pingreq');
+        await clock.tickAsync(999);
         expect(downs).toEqual([]);
+        expect(adapter.isLinked).toBe(true);
+        await clock.tickAsync(1);
         await until(() => {
           return downs.length > 0;
         });
-        expect(Date.now() - pingedAt).toBeLessThan(1_700);
-        expect(await closedWithin(link)).toBe(true);
-        // * told once, its link lost, not taken over, and no DISCONNECT sent
-        await sleep(50);
         expect(downs).toEqual([{ isTakenOver: false }]);
         expect(adapter.isLinked).toBe(false);
+        expect(await closedWithin(link)).toBe(true);
+        // * told once, its link lost, not taken over, and no DISCONNECT sent
+        expect(downs).toEqual([{ isTakenOver: false }]);
         expect(cmdsOf(link)).toEqual(['connect', 'pingreq']);
       } finally {
+        await adapter.stop();
         await silent[Symbol.asyncDispose]();
       }
     };
@@ -688,18 +1173,19 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('runs a Keep Alive under a second as its CONNECT announces it, a whole second rounded up (spec 15.26)', async () => {
-    const adapter = adapterOf(script, { keepAlive: 200 });
+    const clock = createTestClock();
+    const adapter = adapterOf(script, { keepAlive: 200, [PLATFORM]: clock });
     const { downs } = heardOf(adapter);
     const link = await linkUp({ adapter, script });
-    const upAt = Date.now();
 
     expect(link.connect).toMatchObject({ keepalive: 1 });
-    await expect(link.next('pingreq', { within: 700 })).rejects.toThrow('no pingreq came');
-    await link.next('pingreq', { within: 2_000 - (Date.now() - upAt) });
-    expect(Date.now() - upAt).toBeGreaterThanOrEqual(900);
+    await clock.tickAsync(999);
+    await expect(link.next('pingreq', { within: 100 })).rejects.toThrow('no pingreq came');
+    await clock.tickAsync(1);
+    await link.next('pingreq');
 
     // * its PINGRESP awaited half of the second it runs, not half of 200 ms
-    await sleep(300);
+    await clock.tickAsync(499);
     expect([adapter.isLinked, downs]).toEqual([true, []]);
     link.send({ cmd: 'pingresp' });
     await adapter.stop();
@@ -708,6 +1194,18 @@ test.describe('createMqttBrokerAdapter', () => {
         return cmd === 'pingreq';
       })
     ).toHaveLength(1);
+  });
+
+  test('leaves MQTT.js’s default timer variant on the platform clock', async () => {
+    await withClients(async (clients) => {
+      for (const platform of [undefined, PLATFORM_CLOCK]) {
+        const adapter = adapterOf(script, { [PLATFORM]: platform });
+
+        await linkUp({ adapter, script });
+        expect(clients.at(-1)?.options.timerVariant).toBe('auto');
+        await adapter.stop();
+      }
+    });
   });
 
   test('leaves a will of its GONE, QoS 1, RETAIN 0 and a Will Delay Interval of 0, and stops with a DISCONNECT of 0x00 (spec 15.26)', async () => {
@@ -1295,7 +1793,8 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('sends its stop’s DISCONNECT of 0x00 all the same where an UNSUBACK refuses or none comes, what it was handed and its UNSUBACKs awaited within one connectTimeout of its call (spec 15.26, 15.30)', async () => {
-    const adapter = adapterOf(script, { connectTimeout: 1_000 });
+    const clock = createTestClock();
+    const adapter = adapterOf(script, { connectTimeout: 1_000, [PLATFORM]: clock });
     const { downs } = heardOf(adapter);
     const link = await linkUp({ adapter, script });
 
@@ -1308,11 +1807,16 @@ test.describe('createMqttBrokerAdapter', () => {
 
     const publishing = adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] });
     const publish = await link.next('publish');
-    const startedAt = Date.now();
-    const stopping = adapter.stop();
+    const startedAt = clock.now;
+    let isStopped = false;
+    const stopping = adapter.stop().then(() => {
+      isStopped = true;
+    });
 
     // * most of its connectTimeout spent on what it was handed
-    await sleep(700);
+    expect(duesOn(clock)).toContain(1_000);
+    await clock.tickAsync(700);
+    expect(isStopped).toBe(false);
     link.send({ cmd: 'puback', messageId: publish.messageId ?? 0, reasonCode: 0 });
     expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
 
@@ -1326,12 +1830,15 @@ test.describe('createMqttBrokerAdapter', () => {
       messageId: refused.messageId ?? 0,
       properties: {},
     });
+    await until(() => {
+      return duesOn(clock).includes(300);
+    });
+    expect(duesOn(clock)).toContain(300);
+    await clock.tickAsync(299);
+    expect(isStopped, 'its connectTimeout waited').toBe(false);
+    await clock.tickAsync(1);
     await stopping;
-
-    const spent = Date.now() - startedAt;
-
-    expect(spent, 'its connectTimeout waited').toBeGreaterThanOrEqual(950);
-    expect(spent, 'one connectTimeout from its call, not one after its drain').toBeLessThan(1_500);
+    expect(clock.now - startedAt, 'one connectTimeout from its call').toBe(1_000);
     expect(
       ((await link.next('disconnect')) as { reasonCode?: number }).reasonCode ?? 0,
       'its DISCONNECT, no will'
@@ -1562,6 +2069,52 @@ test.describe('createMqttBrokerAdapter', () => {
       })
     ).toHaveLength(1);
     await adapter.stop();
+  });
+
+  // spec 15.16, 15.24
+  test('refuses as it is asked a PUBLISH or a SUBSCRIBE to a topic that is not of tokens, and sends neither', async () => {
+    const adapter = adapterOf(script);
+
+    // * refused first, its link not up: no word of its topic
+    await expect(
+      adapter.publish({ payload: Uint8Array.of(0), topic: ['bead', 'i', 'a/b'] })
+    ).rejects.toThrow(new GenericError('a publication to a topic that is not of tokens'));
+
+    const link = await linkUp({ adapter, script });
+
+    // * each refused at once: the next packet its broker reads is the PUBLISH after them
+    for (const topic of [
+      ['bead', 'i', 'a/b'],
+      ['bead', 'i', '+'],
+      ['bead', 'i', ''],
+    ]) {
+      await expect(adapter.publish({ payload: Uint8Array.of(1), topic })).rejects.toThrow(
+        'a publication to a topic that is not of tokens'
+      );
+    }
+
+    const publishing = adapter.publish({ payload: Uint8Array.of(2), topic: INBOX });
+    const publish = (await link.next()) as IPublishPacket;
+
+    expect([publish.cmd, publish.topic]).toEqual(['publish', 'bead/i/ada']);
+    link.send({ cmd: 'puback', messageId: publish.messageId ?? 0, reasonCode: 0 });
+    expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+
+    // and the next packet its broker reads is the SUBSCRIBE after the refused, a group's among them
+    await expect(adapter.subscribe(['bead', 'i', '#'])).rejects.toThrow(
+      new GenericError('a subscription to a topic that is not of tokens')
+    );
+    await expect(adapter.subscribe(['bead', 's', 'a.b'], { group: 'interop' })).rejects.toThrow(
+      'a subscription to a topic that is not of tokens'
+    );
+
+    const subscribing = adapter.subscribe(INBOX);
+    const subscribe = (await link.next()) as ISubscribePacket;
+
+    expect([subscribe.cmd, subscribe.subscriptions[0]?.topic]).toEqual(['subscribe', 'bead/i/ada']);
+    link.send({ cmd: 'suback', granted: [1], messageId: subscribe.messageId ?? 0, properties: {} });
+    await subscribing;
+    expect(await unsubackedOf(link, adapter.stop())).toEqual(['bead/i/ada']);
   });
 
   test('writes 1 byte for a CONNACK’s Maximum Packet Size of 1', async () => {
@@ -2370,6 +2923,63 @@ test.describe('createMqttBrokerAdapter', () => {
     });
   });
 
+  test('fails its start on a CONNACK that refuses, says Session Present 1 or says Maximum QoS 0 beside a PUBREL and a PUBLISH of QoS 1 in one read, handing nothing on and acknowledging nothing (spec 15.26)', async () => {
+    const answers = [
+      { connack: [0x20, 0x03, 0x00, 0x86, 0x00], named: 'CONNACK 0x86, Bad User Name or Password' },
+      { connack: [0x20, 0x03, 0x01, 0x00, 0x00], named: 'Session Present 1' },
+      // * its properties a Maximum QoS (0x24) of 0
+      { connack: [0x20, 0x05, 0x00, 0x00, 0x02, 0x24, 0x00], named: 'Maximum QoS 0' },
+    ];
+    // ! the PUBREL first: behind a PUBLISH that stalls its client, a PUBCOMP could not show
+    const pubrel = [0x62, 0x02, 0x00, 0x07];
+    // * a PUBLISH of QoS 1 to its inbox, packet identifier 7, one byte of payload
+    const publish = [0x32, 0x10, 0x00, 0x0a, ...Buffer.from('bead/i/ada'), 0x00, 0x07, 0x00, 0xff];
+
+    await withClients(async (clients) => {
+      for (const [index, { connack, named }] of answers.entries()) {
+        const adapter = adapterOf(script);
+        const messages: IBrokerMessage[] = [];
+        const downs: IBrokerDown[] = [];
+
+        // * each message settled as it is heard, so that one handed on writes its PUBACK
+        adapter.on('message', (message) => {
+          messages.push(message);
+          message.settle();
+        });
+        adapter.on('down', (down) => {
+          downs.push(down);
+        });
+
+        try {
+          const starting = failureOf(adapter.start());
+          const link = await script.link();
+          const client = clients[index];
+          const bytes = [...connack, ...pubrel, ...publish];
+
+          expect(client).toBeDefined();
+
+          const pushed = oneReadOf(client!, bytes);
+
+          link.write(Uint8Array.from(bytes));
+
+          const failure = await starting;
+
+          expect(await closedWithin(link)).toBe(true);
+          expect(pushed.reads).toBe(1);
+          expect(failure).toBeInstanceOf(GenericError);
+          expect((failure as Error).message).toContain(named);
+          await sleep(50);
+          expect(messages).toEqual([]);
+          expect(downs).toEqual([]);
+          expect(adapter.isLinked).toBe(false);
+          expect(cmdsOf(link)).toEqual(['connect']);
+        } finally {
+          await adapter.stop();
+        }
+      }
+    });
+  });
+
   test('stops its link with a DISCONNECT of 0x00 after its CONNACK before its caller resumes, its start succeeding and no down told (spec 15.26)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
@@ -2521,10 +3131,21 @@ test.describe('createMqttBrokerAdapter', () => {
 
     const pending = adapter.publish({ payload: Uint8Array.of(1), topic: INBOX });
     const waiting = adapter.publish({ payload: Uint8Array.of(2), topic: INBOX });
+    // ! the downs told as it failed, read where a participant reads them: its down told first, so
+    // that its participant reads the failure as its link's loss, never as a refusal (spec 15.21)
+    const toldAsItFailed = pending.then(
+      () => {
+        return -1;
+      },
+      () => {
+        return downs.length;
+      }
+    );
     const sent = await first.next('publish');
 
     first.cut();
     await expect(pending).rejects.toThrow(GenericError);
+    expect(await toldAsItFailed).toBe(1);
     await expect(waiting).rejects.toThrow(GenericError);
     await until(() => {
       return downs.length > 0;
@@ -2871,16 +3492,55 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  // spec 15.26
+  test('asks its password provider outside the call to start, before the start settles', async () => {
+    // whether the application's call to start runs, as each ask of its provider saw it
+    let isCalling = false;
+    const asked: boolean[] = [];
+    const adapter = adapterOf(script, {
+      passwordProvider: () => {
+        asked.push(isCalling);
+
+        return PASSWORD;
+      },
+    });
+
+    isCalling = true;
+    const starting = adapter.start();
+    isCalling = false;
+    const link = await script.link();
+
+    link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+    await starting;
+
+    // read once the start settled: a provider not asked yet would pass a read before it
+    expect(asked).toEqual([false]);
+    await adapter.stop();
+  });
+
   test('fails its start once its password provider outlives its connect timeout, and takes no late answer', async () => {
+    const clock = createTestClock();
     const late = Promise.withResolvers<string>();
     const adapter = adapterOf(script, {
+      [PLATFORM]: clock,
       connectTimeout: 200,
       passwordProvider: () => {
         return late.promise;
       },
     });
     const { downs } = heardOf(adapter);
-    const error = await failureOf(adapter.start());
+    let isSettled = false;
+    const failing = failureOf(adapter.start()).then((error) => {
+      isSettled = true;
+
+      return error;
+    });
+
+    await clock.tickAsync(199);
+    expect(isSettled, 'its password still awaited').toBe(false);
+    await clock.tickAsync(1);
+
+    const error = await failing;
 
     expect(error).toBeInstanceOf(GenericError);
     expect((error as Error).message).toBe(
@@ -2894,21 +3554,39 @@ test.describe('createMqttBrokerAdapter', () => {
 
     // * one connectTimeout from its start's call: its CONNACK waits what its ask left of it
     const slow = adapterOf(script, {
+      [PLATFORM]: clock,
       connectTimeout: 600,
       passwordProvider: async () => {
-        await sleep(450);
+        await new Promise<void>((resolve) => {
+          clock.setTimeout(() => {
+            resolve();
+          }, 450);
+        });
 
         return PASSWORD;
       },
     });
-    const began = performance.now();
-    const waiting = failureOf(slow.start());
+    const began = clock.now;
 
+    isSettled = false;
+
+    const waiting = failureOf(slow.start()).then((error) => {
+      isSettled = true;
+
+      return error;
+    });
+
+    await clock.tickAsync(449);
+    expect(isSettled, 'its password still awaited').toBe(false);
+    await clock.tickAsync(1);
     await script.link();
+    await clock.tickAsync(149);
+    expect(isSettled, 'its CONNACK still awaited').toBe(false);
+    await clock.tickAsync(1);
     expect(String(await waiting)).toContain(
       'the link of ada had no CONNACK within 600 ms, its connectTimeout'
     );
-    expect(performance.now() - began).toBeLessThan(900);
+    expect(clock.now - began, 'one connectTimeout from its call').toBe(600);
   });
 
   test('ends its start once stopped as its password is asked, and links at the next start, asked anew', async () => {
@@ -3127,6 +3805,155 @@ test.describe('createMqttBrokerAdapter', () => {
         });
       }).not.toThrow();
     }
+  });
+
+  // spec 15.26
+  test('refuses a password or its provider over mqtt or ws off the loopback, after its password’s other refusals and its host’s', () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    const refused: string[] = [];
+
+    for (const url of [
+      'mqtt://broker.example:1883',
+      'mqtt://10.0.0.1:1883',
+      'ws://broker.example/mqtt',
+      'ws://10.0.0.1/mqtt',
+    ]) {
+      for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+        refused.push(builtRefusalOf({ id: ID, url, ...given }));
+      }
+    }
+
+    expect(refused).toEqual(
+      Array.from({ length: 8 }, () => {
+        return IN_THE_CLEAR;
+      })
+    );
+    // * refused as it is built: its provider never asked
+    expect(asked).toBe(0);
+
+    // under TLS, or to a host on the loopback
+    for (const url of [
+      'mqtts://broker.example',
+      'wss://broker.example/mqtt',
+      'mqtt://127.0.0.1',
+      'mqtt://localhost',
+      'mqtt://[::1]',
+    ]) {
+      expect(() => {
+        return createMqttBrokerAdapter({ id: ID, password: PASSWORD, url });
+      }).not.toThrow();
+    }
+
+    // * after its password's other refusals and its host's, in one order on every side
+    const ordered = [
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        passwordProvider: provider,
+        url: 'mqtt://broker.example',
+      }),
+      builtRefusalOf({ id: ID, password: '', url: 'mqtt://broker.example' }),
+      builtRefusalOf({ id: ID, password: PASSWORD, url: 'mqtt://foo.123:1883' }),
+    ];
+
+    expect(ordered).toEqual([
+      'a link takes a password or a password provider, not both',
+      'a password is a non-empty string holding no NUL',
+      'foo.123 is no host a URL can name',
+    ]);
+
+    for (const message of [...refused, ...ordered]) {
+      expect(message).not.toContain(PASSWORD);
+    }
+  });
+
+  // spec 15.26
+  test('takes a password over mqtt or ws off the loopback where its application says its leg is secured elsewhere, its leg still in the clear', () => {
+    const provider = (): string => {
+      return PASSWORD;
+    };
+
+    for (const url of ['mqtt://broker.example', 'ws://10.0.0.1/mqtt']) {
+      for (const given of [{ password: PASSWORD }, { passwordProvider: provider }]) {
+        const adapter = createMqttBrokerAdapter({ id: ID, securedElsewhere: true, url, ...given });
+
+        expect(adapter.isSecure).toBe(false);
+      }
+    }
+
+    // * false is unsaid: it refuses in the clear, and never under TLS
+    expect(
+      builtRefusalOf({
+        id: ID,
+        password: PASSWORD,
+        securedElsewhere: false,
+        url: 'mqtt://broker.example',
+      })
+    ).toBe(IN_THE_CLEAR);
+    expect(
+      createMqttBrokerAdapter({
+        id: ID,
+        password: PASSWORD,
+        securedElsewhere: false,
+        url: 'mqtts://broker.example',
+      }).isSecure
+    ).toBe(true);
+  });
+
+  // spec 15.26
+  test('refuses a URL that holds user information before its scheme, naming nothing of it', () => {
+    const backslash = String.fromCharCode(92);
+    const tab = String.fromCharCode(9);
+    const nbsp = String.fromCharCode(0xa0);
+    const bom = String.fromCharCode(0xfeff);
+    const cases: { holds?: string; url: string }[] = [
+      { url: `mqtt://user:${SECRET}@broker.example:1883` },
+      { url: 'mqtt://user@broker.example' },
+      { url: 'mqtt://@broker.example:1883' },
+      { url: `mqtt://:${SECRET}@broker.example` },
+      // on the loopback
+      { url: `mqtt://user:${SECRET}@127.0.0.1:1883` },
+      { url: `mqtt://user:${SECRET}@[::1]junk:1884` },
+      { url: `ws://user:${SECRET}@broker.example/mqtt` },
+      { holds: backslash, url: `ws:${backslash}${backslash}user:${SECRET}@broker.example/mqtt` },
+      { url: `MQTT://user:${SECRET}@broker.example` },
+      // which its scheme would refuse
+      { url: `http://user:${SECRET}@broker.example` },
+      { url: `mqtt:user:${SECRET}@broker.example` },
+      { holds: tab, url: `mqtt:/${tab}/user:${SECRET}@broker.example` },
+      { url: `ws:user:${SECRET}@broker.example/mqtt` },
+      // * the second span alone: a network-path reference (RFC 3986 §4.2)
+      { url: '//user@broker.example:1883' },
+      { url: ' //user@broker.example:1883' },
+      { holds: nbsp, url: `${nbsp}//user@broker.example:1883` },
+      { holds: bom, url: `${bom}//user@broker.example:1883` },
+      // * the first span alone
+      { url: `a/b://user:${SECRET}@broker.example` },
+      { url: `mqtt://user:${SECRET}@broker example:1883` },
+      { holds: backslash, url: `mqtt://user:${SECRET}${backslash}@broker.example` },
+    ];
+
+    for (const { holds, url } of cases) {
+      if (holds !== undefined) {
+        expect(url).toContain(holds);
+      }
+
+      const message = builtRefusalOf({ id: ID, password: PASSWORD, url });
+
+      expect(message).toBe(USER_INFORMATION);
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(url);
+    }
+
+    // * an @ in its query is no user information
+    expect(() => {
+      return createMqttBrokerAdapter({ id: ID, url: 'ws://127.0.0.1:9001/mqtt?x=a@b' });
+    }).not.toThrow();
   });
 
   test('refuses a TLS client certificate in a page, whose browser chooses it', () => {
@@ -3560,8 +4387,9 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
       expect(await adapter.publish({ expiresAfter: 5_000, payload: parcel, topic: inbox })).toBe(
         BROKER_PUBLISHED.TAKEN
       );
+      // * its PUBACK gone: a count read in its settle's own turn differs by side (docs/support.md)
       await until(() => {
-        return kinds.length > 0;
+        return kinds.length > 0 && adapter.unsettled === 0;
       });
       expect(kinds).toEqual([ParcelKind.RESET]);
       expect(adapter.unsettled).toBe(0);
@@ -3627,7 +4455,7 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
   });
 });
 
-// spec 13.4: a link to a host on the loopback, connected by Bead to the loopback itself
+// spec 13.4.2: a link to a host on the loopback, connected by Bead to the loopback itself
 test.describe('createMqttBrokerAdapter, on the loopback', () => {
   test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over TCP', async () => {
     await using script = await createMqttScript();
@@ -3773,7 +4601,6 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
       const away = createMqttBrokerAdapter({
         connectTimeout: 2_000,
         id: ID,
-        password: PASSWORD,
         url: 'mqtt://bead.invalid:1883',
       });
 

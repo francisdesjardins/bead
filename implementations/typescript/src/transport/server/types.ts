@@ -2,7 +2,7 @@
 
 import type { Server } from 'node:http';
 import type { IProcedureAddress } from '../../router/shared/types';
-import type { IClock } from '../shared/clock';
+import type { IClock, PLATFORM } from '../shared/clock';
 import type {
   CLOSE_EVENT,
   CONNECTION_EVENT,
@@ -27,6 +27,7 @@ import type {
 } from '../shared/types';
 import type { IHTTPPolicyOption } from './http-policy';
 import type {
+  IBoundStreamLike,
   IClientErrorSocketLike,
   IHeadBoundServerLike,
   ILingeringSocketLike,
@@ -536,6 +537,14 @@ export interface IWebSocketServerConstructor {
 }
 
 export interface IWebSocketTransportServerOptions extends ITransportServerOptions {
+  /**
+   * The clock its own bounds of its platform run on, its heartbeat, its close handshake's bound,
+   * its pace and its linger, and its `clock` when none is given: the platform's, which only a test
+   * replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
   /** Defaults to {@link TRANSPORT_WEBSOCKET_BINARYTYPE}, for every connection. */
   binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined;
   /**
@@ -547,7 +556,7 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
   bodyGracePeriod?: number | undefined;
   /**
    * Milliseconds a connection gets to answer a close before it is dropped, which bounds `close`,
-   * `stop` and each close a failure sends, its 1009 among them, on the real clock whatever
+   * `stop` and each close a failure sends, its 1009 among them, on its platform's clock whatever
    * `clock` is: it bounds the platform's own close handshake, and is given to `ws` as its own. From
    * 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end, which the
    * timer `ws` arms on every close holds to 2³¹ − 1; any other, 0 among them, is a
@@ -557,8 +566,8 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
   /**
    * Milliseconds a request's head may take to come whole, judged each second by Node's own parser,
    * which answers it 408 past them, unmarked, its connection closed (spec 15.12): from 1 to
-   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. Defaults to
-   * {@link HEADERS_TIMEOUT}.
+   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. A socket before its
+   * upgrade with no answer under way is closed past them too. Defaults to {@link HEADERS_TIMEOUT}.
    */
   headersTimeout?: number | undefined;
   /**
@@ -653,9 +662,9 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * The slowest, in bytes a second, a connection's socket may take what waits for it, once
    * `sendGracePeriod` passed, as Kestrel holds a response to its `MinResponseDataRate`: each
    * envelope handed moves the connection's deadline by the time its bytes take at it, and one whose
-   * socket holds something past its deadline, judged each second on the real clock, is dropped,
-   * reported on `error` naming it, its close unclean (spec 15.12). A whole number; 0 holds none.
-   * Defaults to {@link MINIMUM_SEND_BYTES_PER_SECOND}.
+   * socket holds something past its deadline, judged each second on its platform's clock, is
+   * dropped, reported on `error` naming it, its close unclean (spec 15.12). A whole number; 0 holds
+   * none. Defaults to {@link MINIMUM_SEND_BYTES_PER_SECOND}.
    */
   minimumSendBytesPerSecond?: number | undefined;
   /**
@@ -818,9 +827,14 @@ export interface IHTTPResponseLike {
   writeHead(statusCode: number, headers?: Record<string, string>): unknown;
 }
 
-/** The part of an HTTP/2 session this transport touches: its close, and the end of it. */
+/**
+ * The part of an HTTP/2 session this transport touches: its streams, which its idle bound counts,
+ * its close, and the end of it.
+ */
 export interface IHTTPSessionLike {
   close(): unknown;
+  destroy(): unknown;
+  on(event: 'stream', listener: (stream: IBoundStreamLike) => void): unknown;
   once(event: 'close', listener: () => void): unknown;
 }
 
@@ -851,6 +865,13 @@ export interface IHTTPServerLike extends IHeadBoundServerLike {
  */
 export interface IHTTPTransportServerOptions extends ITransportServerOptions, IHTTPPolicyOption {
   /**
+   * The clock its own bounds of its platform run on, its pace and its linger, and its `clock` when
+   * none is given: the platform's, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
+  /**
    * The bytes of body the exchanges under way may hold together, counted as they come; past them,
    * an exchange is refused 503. Defaults to {@link BODY_BYTES_BUDGET}.
    */
@@ -865,9 +886,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * Builds a server on the transport's listener: `(listener) => createServer(listener)` from
    * `node:http`, `(listener) => createServer({ key, cert }, listener)` from `node:https`, or
    * `createSecureServer({ allowHTTP1: true, … }, listener)` from `node:http2`. The transport sets
-   * its `headersTimeout` to its own, its `requestTimeout` to 0 and its `connectionsCheckingInterval`
-   * to a second before it listens, where the server has them, as `node:http`'s and `node:https`'s
-   * do; its `keepAliveTimeout` is the application's to set. It is
+   * its `headersTimeout` and its `keepAliveTimeout` to its own `headersTimeout`, its
+   * `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second before it listens,
+   * where the server has them, as `node:http`'s, `node:https`'s and the secure one of `node:http2`
+   * do; it times each HTTP/2 session and each TLS handshake to its `headersTimeout` itself. It is
    * called once per address the transport binds, told it as `address`: on `localhost`, twice,
    * `127.0.0.1` then `::1`, so every server it builds is to be configured alike — a certificate
    * rotated by `setSecureContext`, an SNI context added, a timeout, a `tlsClientError` listener —
@@ -900,8 +922,9 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
   /**
    * Milliseconds a request's head may take to come whole, judged each second by the server's own
    * parser, which answers it 408 past them, unmarked, its connection closed (spec 15.12): from 1 to
-   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. Defaults to
-   * {@link HEADERS_TIMEOUT}.
+   * 2³¹ − 1, rounded to the nearest whole one; 0 and `Infinity` are refused. A socket or an HTTP/2
+   * session with no head and no answer under way, and a TLS handshake, are closed past them too.
+   * Defaults to {@link HEADERS_TIMEOUT}.
    */
   headersTimeout?: number | undefined;
   /**
@@ -953,9 +976,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
   /**
    * The slowest, in bytes a second, a socket may take an answer, or a listen's batch, once
    * `sendGracePeriod` passed, as Kestrel holds a response to its `MinResponseDataRate`, judged each
-   * second on the real clock: an answer or a batch past its deadline is lost, its connection dropped
-   * at both ends and reported on `error` naming it and `sendGracePeriod` with their values (spec
-   * 15.7, 15.12). A whole number; 0 holds none. Defaults to {@link MINIMUM_SEND_BYTES_PER_SECOND}.
+   * second on its platform's clock: an answer or a batch past its deadline is lost, its connection
+   * dropped at both ends and reported on `error` naming it and `sendGracePeriod` with their values
+   * (spec 15.7, 15.12). A whole number; 0 holds none. Defaults to
+   * {@link MINIMUM_SEND_BYTES_PER_SECOND}.
    */
   minimumSendBytesPerSecond?: number | undefined;
   /**
@@ -1046,17 +1070,20 @@ export interface IBrokerTransportServerOptions {
   /**
    * Whether it serves each name in a group, its broker handing each OPEN to one member, which a name
    * served by several participants needs (spec 15.18): it lets its names go while it holds
-   * `maximumConnections`, and takes them again once it holds fewer. Its adapter must offer groups.
+   * `maximumConnections` open connections, never counting a half-open one, and takes them again
+   * once it holds fewer. Its adapter must offer groups.
    */
   group?: boolean | undefined;
   /**
-   * The connections it holds at once, half-open ones among them; past them, an OPEN is refused 503
-   * `busy`. A whole number above 0. Defaults to {@link MAXIMUM_CONNECTIONS}.
+   * The connections it holds at once, half-open ones among them; past them, an OPEN takes the place
+   * of the oldest half-open connection, or is refused 503 `busy` where none is half-open (spec
+   * 15.18). A whole number above 0. Defaults to {@link MAXIMUM_CONNECTIONS}.
    */
   maximumConnections?: number | undefined;
   /**
-   * The connections one participant's id holds at once, proven by its third leg; past them, its
-   * OPEN is refused 503 `busy`. A whole number above 0. Defaults to
+   * The connections of one participant's id it holds at once, half-open ones among them; past
+   * them, its OPEN takes the place of that id's oldest half-open connection, or is refused 503
+   * `busy` where that id holds none (spec 15.18). A whole number above 0. Defaults to
    * {@link MAXIMUM_CONNECTIONS_PER_ADDRESS}.
    */
   maximumConnectionsPerAddress?: number | undefined;
@@ -1066,7 +1093,10 @@ export interface IBrokerTransportServerOptions {
    * Defaults to {@link MAXIMUM_UNSENT_BYTES}.
    */
   maximumUnsentBytes?: number | undefined;
-  /** The names it serves, each a token, as a host name stands for the servers behind it. */
+  /**
+   * The names it serves, each a token given once, as a host name stands for the servers behind it
+   * (spec 15.16).
+   */
   names: readonly string[];
   /**
    * The procedures each of its connections takes (spec 9.11), as a server transport's `procedures`
@@ -1104,8 +1134,8 @@ export type BrokerTransportServer = ITransportServer<IBrokerPeer, undefined>;
  * handles open with, its connections' flags, sends and closes, its events, its gauges and its stop.
  */
 export interface IJoinableTransportServer {
-  /** The clock it runs on, which every transport joined shares; none, and it names none. */
-  readonly clock?: IClock | undefined;
+  /** The clock it runs on, which every transport joined shares. */
+  readonly clock: IClock;
   /** What each handle it draws opens with, `type=…;`, which no other transport joined shares. */
   readonly type: string;
   carriesCredential?(connectionHandle: TransportServerConnectionHandle): boolean;
@@ -1142,8 +1172,8 @@ export interface IJoinableTransportServer {
 export interface IJoinedTransportServer<
   Transports extends readonly IJoinableTransportServer[] = readonly IJoinableTransportServer[],
 > extends IEventMethods<TransportServerEventMap, IJoinedTransportServer<Transports>> {
-  /** The clock every transport joined runs on; none when none names one. */
-  readonly clock: IClock | undefined;
+  /** The clock every transport joined runs on: its first's. */
+  readonly clock: IClock;
   /** The transports it joins, in the order it was given them: what an application starts. */
   readonly transports: Transports;
 

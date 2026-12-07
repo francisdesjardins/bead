@@ -142,7 +142,7 @@ async fn bounds_an_unresponsive_http_connect_by_cancellation_timeout_and_disposa
         match ending {
             "cancel" => cancelling.cancel(),
             "timeout" => clock.advance(Duration::from_millis(100)).await,
-            _ => client.dispose(),
+            _ => client.inner.drop_all(),
         }
 
         let failure = settled(connecting).await;
@@ -185,7 +185,7 @@ async fn refuses_a_connection_disposed_between_its_answer_and_the_end_of_connect
 
     *locked(&hook) = Some(Box::new(move || {
         counting.fetch_add(1, Ordering::SeqCst);
-        disposing.dispose();
+        disposing.inner.drop_all();
     }));
 
     let connecting = client.connect(&to(fake.port));
@@ -237,8 +237,9 @@ async fn refuses_a_connection_disposed_between_its_answer_and_the_end_of_connect
     );
 }
 
+// spec 15.15
 #[tokio::test]
-async fn releases_a_replacement_opened_by_its_close_listener_before_dispose_completes() {
+async fn refuses_a_replacement_its_close_listener_asks_for_before_dispose_completes() {
     // a listener that connects again as the client closes
     struct Replacing {
         client: HttpTransportClient,
@@ -271,27 +272,23 @@ async fn releases_a_replacement_opened_by_its_close_listener_before_dispose_comp
     });
 
     faked.client.listen(Arc::<Replacing>::clone(&replacing));
-    within(faked.client.close()).await;
+    within(faked.client.dispose()).await.expect("disposed");
 
     assert_eq!(faked.client.ready_state(), ReadyState::Closed, "closed");
 
     let replacement = locked(&replacing.replacement).take();
     let outcome = settled(replacement.expect("a replacement")).await;
 
+    // * refused as it was asked, before anything moved: no POST could follow it
     assert!(
-        matches!(&outcome, Ok(()) | Err(TransportError::Connect(_))),
+        matches!(&outcome, Err(TransportError::Refused(refusal)) if refusal.message() == "the transport client is disposed"),
         "{outcome:?}"
     );
-    faked.fake.call_of(3).await;
     assert_eq!(
         (faked.client.ready_state(), faked.told.events()),
         (ReadyState::Closed, vec!["close true false".to_owned()]),
         "closed once, nothing reported"
     );
     assert!(faked.told.messages().is_empty(), "nothing heard");
-    assert_eq!(
-        faked.fake.methods(),
-        ["POST", "DELETE", "POST", "DELETE"],
-        "the replacement let go of"
-    );
+    assert_eq!(faked.fake.methods(), ["POST", "DELETE"], "no replacement");
 }

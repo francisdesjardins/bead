@@ -19,13 +19,13 @@
     <h2 id="methode-h">Où en est Bead</h2>
     <p>
       Bead est le projet d’une personne, mené au rythme de son auteur. Il n’a pas atteint 1.0.0, et
-      il n’a pas tourné en production. Il n’est pas offert comme un produit dont dépendre : c’est
-      une vision du protocole propre à une entreprise. Une équipe le reprend en entier et le fait sien, protocole compris : elle change la
-      spécification selon ses besoins, et les fichiers de conformance et
-      <a href="{{blob path="docs/maintaining.md"}}">la méthode</a> tiennent ses implantations à un même
-      comportement pendant qu’elle le fait. Cette méthode est dans le dépôt, avec ses portes,
-      <a href="{{tree path=".claude/workflows"}}">ses workflows</a> et les consignes de ses agents,
-      si bien qu’une équipe peut poursuivre Bead avec un agent.
+      il n’a pas tourné en production. Il n’est pas offert comme un produit dont dépendre. C’est une
+      vision du protocole propre à une entreprise. Une équipe reprend Bead en entier et le fait sien,
+      protocole compris. L’équipe change la spécification selon ses besoins, et les fichiers de
+      conformance et <a href="{{blob path="docs/maintaining.md"}}">la méthode</a> tiennent les
+      implantations de Bead à un même comportement. Cette méthode est dans le dépôt, avec ses
+      portes, <a href="{{tree path=".claude/workflows"}}">ses workflows</a> et les consignes de ses
+      agents, si bien qu’une équipe peut poursuivre Bead avec un agent.
     </p>
     <p id="methode-agents">
       Les idées, les valeurs du projet, la conception du protocole et les décisions sont de son
@@ -56,7 +56,7 @@
   </div>
 </div>
 
-<section id="essentiel" data-toc="Bead en un exemple">
+<section id="essentiel" data-toc="Bead en un exemple" data-bead-face="happy">
   <h2>Bead en un exemple</h2>
   <p class="gist">
     Bead est un protocole binaire pour les appels entre un client et un serveur. Une requête
@@ -140,7 +140,9 @@
     Le guide d’architecture place Bead
     <a href="{{blob path="docs/guides/architecture-overview.md"}}#bead-beside-grpc-web-connect-and-signalr">à côté de gRPC-Web, Connect et SignalR</a>.
     Son tableau cite ou résume les pages propres aux trois autres projets. Ce qui manque à Bead à côté
-    d’eux : ses paquets ne sont pas publiés, et il parle trois langages.
+    d’eux : aucun registre de paquets ne porte ses bibliothèques, et il parle moins de langages que
+    Connect. Chaque version joint les bibliothèques TypeScript et C# à sa GitHub Release, et le côté
+    Rust se prend par son tag Git.
   </p>
 </section>
 
@@ -154,9 +156,11 @@
   </p>
   <p>
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
-    les résolveurs et les appels. <code>beadc</code> écrit le reste, dans chaque langage : le
-    serveur et le client typés, les validateurs, la table des routes, le document OpenAPI et le
-    client HTTP.
+    les résolveurs et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
+    compile, démarre et répond, chaque résolveur échouant tant que l’équipe ne l’a pas écrit.
+    <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
+    typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
+    écrit aussi la table des routes, le document OpenAPI et le client HTTP.
   </p>
   <p>
     Les règles d’une charge font aussi partie du contrat, écrites avec les options de protovalidate
@@ -199,9 +203,9 @@
   <p>
     La passerelle est un client de plus du serveur de son application, par le
     <a href="#memoire">transport en mémoire</a>. Chaque échange HTTP tire sa propre connexion Bead,
-    fermée quand sa réponse finit. Ce que Bead lie à une connexion, sa session ou ses abonnements,
-    reste ainsi à un seul appelant : une connexion partagée prêterait au suivant la session du
-    premier (CWE-441). Ses appels passent par le routeur, l’admission, les sessions et les règles
+    fermée quand sa réponse finit. Une session ou un abonnement, que Bead lie à une connexion, reste
+    ainsi à un seul appelant. Une connexion partagée prêterait au suivant la session du premier
+    (CWE-441). Ses appels passent par le routeur, l’admission, les sessions et les règles
     du serveur, comme ceux de tout client.
   </p>
   <p>
@@ -210,11 +214,13 @@
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l’application.
   </p>
   <p>
-    La session d’une connexion, une commande et la fenêtre d’un flux sont portées par le fil et non
-    par une passerelle. Chacune est une ligne du registre
-    <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la matrice (§2.5,
-    §2.6 et §8.8 du compagnon). La reprise d’un flux y a aussi sa ligne (§8.3) : les Server-Sent
-    Events l’offrent, et un abonnement Bead ne garde aucune notification après sa fin.
+    Par une passerelle, la session d’une connexion finit avec son échange, et aucune commande
+    n’atteint l’appelant. L’appelant ne nomme pas non plus de fenêtre : la passerelle crédite un
+    flux dans une fenêtre à elle, 16 par défaut. Chacun de ces trois points est une ligne du
+    registre <a href="{{blob path="docs/support.md"}}#leveled-down">« Leveled down »</a> de la
+    matrice de support (§2.5, §2.6 et §8.8 du compagnon). La reprise d’un flux y a aussi sa ligne
+    (§8.3) : les Server-Sent Events l’offrent, et un abonnement Bead ne garde aucune notification
+    après sa fin.
   </p>
   <figure class="figure">
     <figcaption>Une connexion par échange : ce qu’elle tient finit avec lui</figcaption>
@@ -222,8 +228,8 @@
   </figure>
   <p class="space">
     Le justificatif d’un appel est le champ <code>authorization</code> de sa requête. Par défaut,
-    la passerelle le présente ELSEWHERE, et le vérificateur du serveur en fait ce que l’application
-    décide. Avec son option <code>authorization</code> à <code>bearer-jwt</code>, elle présente le
+    la passerelle le présente sous le schéma <code>ELSEWHERE</code>, et le vérificateur du serveur
+    en fait ce que l’application décide. Avec son option <code>authorization</code> à <code>bearer-jwt</code>, elle présente le
     jeton d’un champ
     <code>Bearer</code> comme un JWT, que le serveur vérifie. Elle ne lit aucun justificatif d’un
     cookie ni d’une chaîne de requête.
@@ -384,7 +390,7 @@
   </p>
 </section>
 
-<section id="transports" data-toc="Les transports">
+<section id="transports" data-toc="Les transports" data-bead-face="listening">
   <h2 id="transports-h">Les transports</h2>
   <p class="gist">
     Les deux bouts gardent la même API, quel que soit ce qui porte les enveloppes, si bien qu’une
@@ -398,7 +404,7 @@
   </p>
 </section>
 
-<section id="implantations" data-toc="Le même comportement de chaque côté">
+<section id="implantations" data-toc="Le même comportement de chaque côté" data-bead-face="focused">
   <h2 id="implantations-h">Le même comportement de chaque côté</h2>
   <p class="gist">
     Les trois côtés répondent à une même spécification, et aux fichiers de conformance qui en sont
@@ -409,9 +415,9 @@
     matrice de support, avec le test qui le montre.
   </p>
   <p>
-    TypeScript et C# sont à parité de comportement, sauf le cœur du côté C# dans une page et dans un
-    worker, à venir avec son transport Web Worker. Le côté Rust a les parties ci-dessous, et ce qui
-    lui manque est à venir.
+    TypeScript et C# sont à parité de comportement. Chaque écart entre eux est une ligne de la
+    matrice. Le cœur du côté C# dans une page et dans un worker est à venir, avec son transport
+    Web Worker. Le côté Rust a les parties ci-dessous, et ce qui lui manque est à venir.
   </p>
   {{implementations}}
   <p class="space">
@@ -497,10 +503,10 @@
     {{excerpt path="implementations/typescript/src/transport/shared/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l’horloge seule. Le <code>disallowed-methods</code> et le
-      <code>disallowed-types</code> de Clippy refusent tout autre chemin, si bien que le cœur se
-      compile aussi pour le WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, ce que
-      la CI vérifie :
+      <code>crate::platform</code>, et par l’horloge seule. Le cœur se compile donc aussi pour le
+      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, et la CI le vérifie. Le
+      <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
+      autre chemin :
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
   </details>
@@ -559,9 +565,10 @@
     serveur revenu à zéro.
   </p>
   <p>
-    Le débogage reste à côté du fil, dans un compagnon, <code>spec/debugging.md</code>, sous sa
-    propre version, {{fact of="debugging"}}. Un côté contraint peut le laisser hors de sa compilation et rester
-    conforme au fil.
+    Le débogage reste à côté du fil. Il a son propre document, <code>spec/debugging.md</code>, et
+    sa propre version, {{fact of="debugging"}}. Les trois côtés le compilent en entier. La
+    spécification permet à un côté contraint de le laisser hors de sa compilation par ses
+    interrupteurs et de rester conforme au fil. Un côté C contraint qui le fait est à venir.
   </p>
   <p>
     La trace de Bead est propre à chaque côté. Elle ne porte aucun contexte de trace d’un pair à
@@ -667,7 +674,7 @@
   </details>
 </section>
 
-<section id="securite" data-toc="La sécurité">
+<section id="securite" data-toc="La sécurité" data-bead-face="surprised">
   <h2 id="securite-h">La sécurité, simplement</h2>
   <p class="gist">
     Un serveur Bead se garde par six portes, de la plus extérieure à la plus intérieure. Chaque
@@ -930,7 +937,7 @@
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>Le temps qu’a la tête d’une requête pour venir</td>
+            <td>Le temps qu’a la tête d’une requête pour venir, et que reste un socket inactif</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -966,7 +973,7 @@
   </p>
 </section>
 
-<section id="protocole" data-toc="Les choix de Bead" data-part="Le protocole en détail">
+<section id="protocole" data-toc="Les choix de Bead" data-part="Le protocole en détail" data-bead-face="focused">
   <h2 id="protocole-h">Le protocole en détail</h2>
   <p class="gist">
     Pour qui implante un côté, en audite un, ou veut les octets. Chaque section suit la
@@ -1036,7 +1043,7 @@
   </p>
 </section>
 
-<section id="enveloppe" data-toc="L’enveloppe">
+<section id="enveloppe" data-toc="L’enveloppe" data-bead-face="focused">
   <h2 id="enveloppe-h">L’enveloppe</h2>
   <p class="gist">
     Chaque enveloppe commence par le même préfixe de 8 octets. Le genre et les drapeaux y ajoutent
@@ -1176,7 +1183,7 @@
   </figure>
 </section>
 
-<section id="echecs" data-toc="Les échecs">
+<section id="echecs" data-toc="Les échecs" data-bead-face="surprised">
   <h2 id="echecs-h">Un échec voyage une fois</h2>
   <p class="gist">
     Un échec est la charge d’une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
@@ -1218,7 +1225,7 @@
   {{code of="failure"}}
 </section>
 
-<section id="porte" data-toc="Ce qui ne se lit pas">
+<section id="porte" data-toc="Ce qui ne se lit pas" data-bead-face="surprised">
   <h2 id="porte-h">Ce qui ne se lit pas</h2>
   <p class="gist">
     Une enveloppe illisible n’a pas de callId sûr. Y répondre au hasard pourrait régler l’appel de
@@ -1238,7 +1245,7 @@
   </figure>
 </section>
 
-<section id="regles" data-toc="Les règles d’une charge">
+<section id="regles" data-toc="Les règles d’une charge" data-bead-face="focused">
   <h2 id="regles-h">Les règles d’une charge</h2>
   <p class="gist">
     Une requête doit souvent tenir plus que son encodage : un compte de 10 au plus, un nom de 1 à
@@ -1307,8 +1314,8 @@
   <p class="space">
     Il l’envoie quand son délai expire, quand son signal l’interrompt ou quand il lâche un
     abonnement. L’autre bout oublie l’appel, défait l’abonnement et interrompt le signal de son
-    résolveur. Le demandeur réserve ensuite le callId le temps du délai de l’appel, 5 s s’il n’en
-    avait pas, et ignore ce qui arrive en retard dessus. C’est le <code>RST_STREAM</code> de
+    résolveur. Le demandeur réserve le callId en même temps qu’il envoie le CANCEL, le
+    temps du délai de l’appel, 5 s s’il n’en avait pas, et ignore ce qui arrive en retard dessus. C’est le <code>RST_STREAM</code> de
     HTTP/2, restreint au demandeur. Celui qui répond termine
     un appel par une FAILURE, qui porte un code, et n’a donc pas besoin de CANCEL.
   </p>
@@ -1339,7 +1346,8 @@
     accordées. Le client accorde à mesure que ses rappels finissent. Un rappel asynchrone finit une
     fois son travail fait. Avec une fenêtre d’une notification, le client accorde la suivante quand
     ses rappels ont fini avec la précédente. Avec une fenêtre plus large, il accorde aussi loin que la fenêtre
-    porte au-delà de ce qu’ils ont fini, et accorde de nouveau à la moitié de la fenêtre. Il
+    porte au-delà de ce qu’ils ont fini, et accorde de nouveau
+    chaque fois qu’ils ont fini une demi-fenêtre de plus. Il
     accorde par un CREDIT qui porte PACED. Ce crédit compte des notifications, comme le
     <code>REQUEST_N</code> de RSocket. Mais il est absolu, comme le crédit d’un transfert.
   </p>
@@ -1347,8 +1355,8 @@
     Au-delà de son crédit, une notification attend dans une file. Le serveur peut lui donner une
     clé. Une notification de même clé remplace celle qui attend, et l’état d’une entité ne garde
     ainsi que sa dernière valeur. Si un article change quarante-cinq fois pendant qu’un rappel va
-    chercher ses données, le client reçoit deux notifications : le premier changement, puis le
-    dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
+    chercher ses données, un client à fenêtre d’une notification en reçoit deux : le premier
+    changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
     ou 1 Mio par défaut, termine l’abonnement par <code>CAPACITY_EXCEEDED</code>. Rien ne se perd en
     silence : l’application du client se réabonne et relit l’état.
   </p>
@@ -1530,14 +1538,15 @@
   </p>
   <p>
     Un justificatif porteur ne quitte la machine que sous TLS (RFC 6750 §5.3) : <code>wss</code>,
-    <code>https</code>, ou un courtier que chaque pair joint sous TLS. Sur la machine, la boucle locale, un Web Worker ou un routeur du même
-    processus suffisent. La boucle locale se juge à l’hôte que le client nomme, jamais à l’adresse
-    vers laquelle ce nom se résout. Un client connecte un nom <code>localhost</code> à la boucle
-    locale elle-même, sans rien demander à un résolveur, et un hôte de la boucle locale sans passer
-    par un mandataire. Une page laisse cette connexion à son navigateur, et Node sans undici à sa
-    plateforme. Ailleurs, l’appel échoue avant de partir avec
-    <code>DESTINATION_UNREACHABLE</code>, et le justificatif reste. Un serveur derrière un
-    mandataire TLS se déclare sûr par l’option <code>secure</code>.
+    <code>https</code>, ou un courtier que chaque pair joint sous TLS. Sur la machine, la boucle
+    locale, un Web Worker ou un routeur du même processus suffisent. Le client juge la boucle locale à
+    l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom se résout. Il connecte un nom
+    <code>localhost</code> à la boucle locale elle-même, sans rien demander à un résolveur, et joint un
+    hôte de la boucle locale sans passer par un mandataire. Dans une page, c’est le navigateur qui
+    établit cette connexion. Dans Node sans undici, les clients WebSocket et HTTP du côté TypeScript la
+    laissent à la plateforme. Ailleurs, l’appel échoue avant de partir avec
+    <code>DESTINATION_UNREACHABLE</code>, et le justificatif reste. Un serveur derrière un mandataire
+    TLS se déclare sûr par l’option <code>secure</code>.
   </p>
 </section>
 
@@ -1755,8 +1764,12 @@
     </p>
     <p>
       Tous les demandeurs d’un relais partagent sa jambe B : un seul espace de callId, les mêmes 64
-      appels à la fois, la même capacité de transferts. C’est donc l’admission du relais, qui voit
-      la procédure et la destination, qui vérifie les droits. Par défaut, le relais ne vérifie pas un JWT
+      appels à la fois, la même capacité de transferts. Un demandeur qui présente un JWT ou un ELSEWHERE tourne à la
+      destination dans sa propre session, que la destination vérifie. Un demandeur qui ne présente
+      rien ou OPAQUE n’y partage la session de la jambe B que si l’application le lui permet. Ses
+      droits ne sont alors vérifiés qu’au relais, et seulement par un <code>beforeRoute</code> propre
+      à l’application, qui voit la procédure et la destination. <code>shareLegBSession</code> n’en
+      vérifie aucun. Par défaut, le relais ne vérifie pas un JWT
       qu’il fait suivre, et un jeton forgé apprend ainsi quelles destinations existent avant que la
       destination le refuse. Avec l’option <code>verifies</code>, le relais vérifie le jeton
       lui-même, dès sa première étape.
@@ -1769,7 +1782,7 @@
   </details>
 </section>
 
-<section id="http" data-toc="Sur HTTP">
+<section id="http" data-toc="Sur HTTP" data-bead-face="listening">
   <h2 id="http-h">Sur HTTP</h2>
   <p class="gist">
     Sur WebSocket, chaque enveloppe est un message binaire, dans les deux sens. HTTP sert là où
@@ -1832,7 +1845,8 @@
     <summary>Les délais d’une requête, et la poignée de main de WebSocket</summary>
     <p>
       La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>, sinon le
-      serveur HTTP répond 408 avant que le transport en lise quoi que ce soit, non marqué. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
+      serveur HTTP répond 408 avant que le transport en lise quoi que ce soit, non marqué. Un socket ou une session HTTP/2
+      sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
       contrôle autre qu’une tabulation, ou un octet au-delà de l’ASCII, est refusé avant tout le
       reste, 400 non marqué sur HTTP/1.1 (§15.12).
@@ -1849,7 +1863,7 @@
   </details>
 </section>
 
-<section id="memoire" data-toc="En mémoire">
+<section id="memoire" data-toc="En mémoire" data-bead-face="listening">
   <h2 id="memoire-h">En mémoire, et plusieurs transports</h2>
   <p class="gist">
     Le transport en mémoire joint le routeur d’un client et celui d’un serveur dans un même
@@ -1859,7 +1873,7 @@
   <p>
     En mémoire, chaque enveloppe est copiée au départ, puis remise entière, une fois, dans l’ordre,
     à un tour suivant. Le transport porte un justificatif à côté d’une requête, comme
-    <code>Authorization</code> sur HTTP. Il ne quitte jamais le processus, et ses deux bouts sont
+    <code>Authorization</code> sur HTTP. Le transport ne quitte jamais le processus, et ses deux bouts sont
     donc sûrs. Chaque côté joue ses conversations de conformance à travers une paire de ce
     transport.
   </p>
@@ -1880,7 +1894,7 @@
   {{code of="joined"}}
 </section>
 
-<section id="courtier" data-toc="Sur un courtier">
+<section id="courtier" data-toc="Sur un courtier" data-bead-face="listening">
   <h2 id="courtier-h">Sur un courtier</h2>
   <p class="gist">
     Un courtier de publication-abonnement à sujets est un transport de plus, et Bead n’y devient
@@ -1950,7 +1964,7 @@
   </details>
 </section>
 
-<section id="suite" data-toc="Ce qui vient" data-part="">
+<section id="suite" data-toc="Ce qui vient" data-part="" data-bead-face="serene">
   <h2 id="suite-h">Ce qui vient</h2>
   <p class="gist">
     Les quatre premiers viennent dans cet ordre, les autres sans ordre fixé.

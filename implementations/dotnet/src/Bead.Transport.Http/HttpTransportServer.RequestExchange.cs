@@ -25,8 +25,8 @@ public sealed partial class HttpTransportServer
             _maximumBodyBytes = bounds.MaximumBodyBytes;
         }
 
-        // what bounds an exchange's body as it comes, and its answer as it goes (spec 15.12), and the
-        // server's clock its body's rate is held on
+        // what bounds an exchange's body as it comes, and its answer as it goes (spec 15.12), the
+        // server's clock its body's rate is held on, and the platform's its answer's pace is
         internal sealed record Bounds
         {
             internal required int MaximumBodyBytes { get; init; }
@@ -40,6 +40,8 @@ public sealed partial class HttpTransportServer
             internal required TimeSpan SendGracePeriod { get; init; }
 
             internal required TimeProvider Clock { get; init; }
+
+            internal required TimeProvider Platform { get; init; }
         }
 
         // what the first 8 bytes say: a request waits under its call id from now on; or how the
@@ -380,7 +382,20 @@ public sealed partial class HttpTransportServer
 
             try
             {
-                handOff = await _port.HandOn((connection, waiting, handed));
+                var handing = _port.HandOn((connection, waiting, handed));
+
+                // ! a request held at its gate whose answer comes as it waits: answered now, and
+                // never handed on, the resume finding it answered (spec 15.12)
+                if (kind == EnvelopeKind.Request && !handing.IsCompleted)
+                {
+                    var first = await Task.WhenAny(handing, waiting.Ended.Task);
+
+                    handOff = first == handing ? await handing : HandOff.Answered;
+                }
+                else
+                {
+                    handOff = await handing;
+                }
             }
             finally
             {
@@ -441,7 +456,10 @@ public sealed partial class HttpTransportServer
             // 40 ms unanswered; an answer within them goes whole, its length with its head (spec 15.7)
             await Task.WhenAny(ended, waiting.HeadDue.Task).WaitAsync(context.RequestAborted);
 
-            if (!ended.IsCompleted)
+            // ! its head's due, not this flow's turn, decides: an answer that comes after its 40 ms, before
+            // this flow runs again, still goes chunked behind its head; due and ended are set under one
+            // lock, so a due head is one its answer came after
+            if (waiting.HeadDue.Task.IsCompleted)
             {
                 await HttpServerFields.SendHead(context);
             }
@@ -486,7 +504,7 @@ public sealed partial class HttpTransportServer
                 }
 
                 // * at its pace: past it, its exchange is lost, its connection dropped, reported
-                if (await WritePaced(context, (ending.Bytes, (_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))))
+                if (await WritePaced(context, (ending.Bytes, (_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod, _bounds.Platform))))
                 {
                     waiting.Written.TrySetException(new IOException("the exchange's socket held its answer past its deadline"));
                     _port.Drop((connection, ServerBounds.LateOf((_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))));

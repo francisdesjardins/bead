@@ -51,6 +51,7 @@ mod transport;
 mod violations;
 #[cfg(feature = "websocket")]
 mod websocket;
+mod websocket_frame;
 
 #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
 pub use net::tls::TlsOptions;
@@ -101,7 +102,7 @@ pub use debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDe
 pub use debug::{
     CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
     FilterGiven, FilterKeeper, FilterRefusal, GivenFilter, TracedEnvelope, filter_debug,
-    parse_debug_filter,
+    filter_envelope_debug, parse_debug_filter,
 };
 pub use duration::{DurationRefusal, LONGEST_TIMER, NEVER};
 pub use envelope::{
@@ -112,7 +113,7 @@ pub use errors::{
     CallError, CapacityError, ConnectError, Disposed, ProgrammerError, ReadyStateError,
     ReconnectError, Refusal, ResolverError, TransportError,
 };
-pub use failure::{Failure, FailureOrigin, ProcedureAddress};
+pub use failure::{Failure, FailureOrigin, ProcedureAddress, escaped_of};
 #[cfg(feature = "gateway")]
 pub use gateway::body::HttpGatewayBody;
 #[cfg(feature = "gateway")]
@@ -128,7 +129,10 @@ pub use gateway::host::{
 };
 #[cfg(feature = "gateway")]
 pub use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
-pub use generated_code::{GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8};
+pub use generated_code::{
+    GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8,
+    GENERATED_CODE_SUPPORTS_VERSION_9, GENERATED_CODE_SUPPORTS_VERSION_10,
+};
 #[cfg(feature = "http")]
 pub use http::client::{
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions,
@@ -237,11 +241,11 @@ pub use transcoding::routes::{
     HttpMethod, HttpPayload, HttpRoute, HttpRouteInit, HttpRouteTemplate, route_of,
 };
 pub use transport::{
-    CONNECT_TIMEOUT, ClientListener, Connect, ListenerId, RECONNECT_DEFAULTS, ReadyState,
-    RouterClientTransport, Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
-    TransportClientReconnectDelay, TransportClientReconnectDelayResolver,
-    TransportClientReconnectOptions, TransportServerAddress, TransportServerClient,
-    TransportServerRefusal, TransportServerStartOptions, is_field_value,
+    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, ListenerId, RECONNECT_DEFAULTS,
+    ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
+    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    TransportClientReconnectDelayResolver, TransportClientReconnectOptions, TransportServerAddress,
+    TransportServerClient, TransportServerRefusal, TransportServerStartOptions, is_field_value,
 };
 pub use violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,

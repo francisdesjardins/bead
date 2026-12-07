@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { GenericError, ProgrammerError } from '../../shared/errors';
-import { spyIntervals } from '../../shared/__tests__/fixtures';
+import { createTestClock, delaysOn, hasRef } from '../../shared/__tests__/fixtures';
 import {
   answerBeforeClose,
   assertCount,
+  boundHandshakeOf,
   boundHeadOf,
+  boundSessionOf,
   createSendPace,
   droppedOf,
   HEADERS_TIMEOUT,
@@ -36,15 +37,53 @@ const createLingeringSocket = () => {
   return socket;
 };
 
+/** An HTTP/2 session as an idle bound holds it: its closes and its destroys counted. */
+const createBoundSession = () => {
+  const session = Object.assign(new EventEmitter(), {
+    close: () => {
+      session.closes += 1;
+    },
+    closes: 0,
+    destroy: () => {
+      session.destroys += 1;
+    },
+    destroys: 0,
+  });
+
+  return session;
+};
+
+/** A raw socket a TLS server hands its `connection`, from `127.0.0.1` and `remotePort`. */
+const createPeerSocket = (remotePort: number) => {
+  const socket = Object.assign(new EventEmitter(), {
+    destroy: () => {
+      socket.destroys += 1;
+    },
+    destroys: 0,
+    remoteAddress: '127.0.0.1',
+    remotePort,
+    write: (data: unknown) => {
+      socket.written.push(data);
+    },
+    written: [] as unknown[],
+  });
+
+  return socket;
+};
+
+type PeerSocket = ReturnType<typeof createPeerSocket>;
+
 // definition
 
 test.describe('createSendPace', () => {
   test('holds what waits to its pace: a deadline the longer of its grace and its bytes at its rate, judged each second, late once past it', async () => {
-    using intervals = spyIntervals();
+    // * its timer is its stack's platform clock's, here a test's, stepped from check to check
+    const platform = createTestClock();
     let unsent = 0;
     const lates: number[] = [];
     const pace = createSendPace(
       {
+        clock: platform,
         late: () => {
           lates.push(unsent);
         },
@@ -52,34 +91,40 @@ test.describe('createSendPace', () => {
           return unsent;
         },
       },
-      { minimumSendBytesPerSecond: 1_000, sendGracePeriod: 40 }
+      { minimumSendBytesPerSecond: 1_000, sendGracePeriod: 1_500 }
     );
 
     // 10 bytes take 10 ms at its rate: its grace stands
     unsent = 10;
     pace.hand(10);
 
-    const [check] = intervals.armed;
+    const [check] = platform.armed;
 
-    expect([intervals.armed.length, check?.delay, check?.unrefs]).toEqual([1, 1_000, 1]);
+    // judged each second, keeping no process alive
+    expect([platform.armed.length, check?.delay, check && hasRef(check.handle)]).toEqual([
+      1,
+      1_000,
+      false,
+    ]);
 
-    check?.beat();
+    await platform.tickAsync(1_000);
 
     expect(lates).toEqual([]);
 
-    await sleep(60);
-    check?.beat();
+    await platform.tickAsync(1_000);
 
     // late once, and judged no more
-    expect([lates, intervals.cleared]).toEqual([[10], [check]]);
+    expect([lates, platform.cleared]).toEqual([[10], [check?.handle]]);
+    expect(platform.countTimers()).toBe(0);
   });
 
   test('moves its deadline by the time each envelope takes, the later of now and the deadline before, and runs none while nothing waits', async () => {
-    using intervals = spyIntervals();
+    const platform = createTestClock();
     let unsent = 0;
     let isLate = false;
     const pace = createSendPace(
       {
+        clock: platform,
         late: () => {
           isLate = true;
         },
@@ -87,26 +132,25 @@ test.describe('createSendPace', () => {
           return unsent;
         },
       },
-      { minimumSendBytesPerSecond: 1_000, sendGracePeriod: 20 }
+      { minimumSendBytesPerSecond: 80, sendGracePeriod: 20 }
     );
 
-    // two envelopes of 50 bytes: 50 ms each, the second after the first
+    // two envelopes of 50 bytes: 625 ms each, the second after the first, due at 1,250 ms
     unsent = 100;
     pace.hand(50);
     pace.hand(50);
-    await sleep(60);
-    intervals.armed[0]?.beat();
+    await platform.tickAsync(1_000);
 
     expect(isLate).toBe(false);
 
-    await sleep(60);
-    intervals.armed[0]?.beat();
+    await platform.tickAsync(1_000);
 
     expect(isLate).toBe(true);
 
     // nothing waiting, its check stops, and the next envelope starts from now
     const next = createSendPace(
       {
+        clock: platform,
         late: () => {
           throw new Error('nothing waited');
         },
@@ -119,15 +163,17 @@ test.describe('createSendPace', () => {
 
     unsent = 0;
     next.hand(10);
-    intervals.armed[1]?.beat();
+    await platform.tickAsync(1_000);
 
-    expect(intervals.cleared).toContain(intervals.armed[1]);
+    expect(platform.cleared).toContain(platform.armed[1]?.handle);
+    expect(platform.countTimers()).toBe(0);
   });
 
   test('holds none at a rate of 0, and its defaults are Kestrel’s, 240 bytes a second past 5 s', () => {
-    using intervals = spyIntervals();
+    const platform = createTestClock();
     const pace = createSendPace(
       {
+        clock: platform,
         late: () => {
           throw new Error('no pace held');
         },
@@ -140,7 +186,7 @@ test.describe('createSendPace', () => {
 
     pace.hand(1_000_000);
 
-    expect(intervals.armed).toEqual([]);
+    expect(platform.armed).toEqual([]);
     expect([MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, HEADERS_TIMEOUT]).toEqual([
       240, 5_000, 30_000,
     ]);
@@ -185,20 +231,161 @@ test.describe('assertCount', () => {
 });
 
 test.describe('boundHeadOf', () => {
-  test('sets a server’s headersTimeout, no requestTimeout and a check each second, and leaves one without them as it is', () => {
+  test('sets a server’s headersTimeout and keepAliveTimeout, no requestTimeout and a check each second, and leaves one without them as it is', () => {
     const http1 = {
       connectionsCheckingInterval: 30_000,
       headersTimeout: 60_000,
+      keepAliveTimeout: 5_000,
       requestTimeout: 300_000,
     };
+    // * `node:http2`'s secure server with `allowHTTP1` on Node 24, which has no keepAliveTimeout
+    const secure = { connectionsCheckingInterval: 30_000, headersTimeout: 60_000 };
     const http2 = {};
 
     boundHeadOf(http1, 1_234);
+    boundHeadOf(secure, 1_234);
     boundHeadOf(http2, 1_234);
 
-    expect([http1, http2]).toEqual([
-      { connectionsCheckingInterval: 1_000, headersTimeout: 1_234, requestTimeout: 0 },
+    expect([http1, secure, http2]).toEqual([
+      {
+        connectionsCheckingInterval: 1_000,
+        headersTimeout: 1_234,
+        keepAliveTimeout: 1_234,
+        requestTimeout: 0,
+      },
+      {
+        connectionsCheckingInterval: 1_000,
+        headersTimeout: 1_234,
+        keepAliveTimeout: 1_234,
+        requestTimeout: 0,
+      },
       {},
+    ]);
+  });
+});
+
+test.describe('boundSessionOf', () => {
+  test('holds an HTTP/2 session to headers timeout from its call, stopped by a stream, run again in full once its last stream closes, a reset one among them, a PING moving nothing', async () => {
+    const platform = createTestClock();
+    const session = createBoundSession();
+    const [first, second] = [new EventEmitter(), new EventEmitter()];
+
+    boundSessionOf(session, { headersTimeout: 1_000, platform });
+
+    // armed at the call, keeping no process alive
+    expect(
+      platform.armed.map(({ delay, handle }) => {
+        return [delay, hasRef(handle)];
+      })
+    ).toEqual([[1_000, false]]);
+
+    await platform.tickAsync(999);
+    session.emit('stream', first);
+
+    expect(delaysOn(platform)).toEqual([]);
+
+    await platform.tickAsync(5_000);
+    session.emit('stream', second);
+    first.emit('close');
+    await platform.tickAsync(5_000);
+
+    expect([session.closes, delaysOn(platform)]).toEqual([0, []]);
+
+    // the last stream reset: its close is its end, and the time runs again in full
+    second.emit('close');
+    await platform.tickAsync(999);
+    session.emit('ping');
+    session.emit('remoteSettings');
+
+    expect([session.closes, delaysOn(platform)]).toEqual([0, [1_000]]);
+
+    await platform.tickAsync(1);
+
+    expect([session.closes, session.destroys]).toEqual([1, 0]);
+  });
+
+  test('destroys a session that has not closed 2 s past its close, and arms nothing more once it closed', async () => {
+    const platform = createTestClock();
+    const lingering = createBoundSession();
+    const closing = createBoundSession();
+    const closed = createBoundSession();
+
+    for (const session of [lingering, closing, closed]) {
+      boundSessionOf(session, { headersTimeout: 1_000, platform });
+    }
+
+    // one ended before its time: nothing of it fires
+    closed.emit('close');
+    await platform.tickAsync(1_000);
+
+    expect([lingering.closes, closing.closes, closed.closes]).toEqual([1, 1, 0]);
+
+    closing.emit('close');
+    await platform.tickAsync(1_999);
+
+    expect([lingering.destroys, closing.destroys]).toEqual([0, 0]);
+
+    await platform.tickAsync(1);
+
+    expect([lingering.destroys, closing.destroys]).toEqual([1, 0]);
+
+    // a stream that ends once the session closed runs nothing again
+    const stream = new EventEmitter();
+
+    closed.emit('stream', stream);
+    stream.emit('close');
+
+    expect(delaysOn(platform)).toEqual([]);
+  });
+});
+
+test.describe('boundHandshakeOf', () => {
+  test('destroys a socket whose TLS handshake has not ended within headers timeout, nothing written, keeps one whose handshake ended or that closed, and leaves a server not under TLS as it is', async () => {
+    const platform = createTestClock();
+    const secure = Object.assign(new EventEmitter(), { setSecureContext: () => {} });
+    const clear = new EventEmitter();
+    const [silent, shaken, gone] = [1, 2, 3].map((remotePort) => {
+      return createPeerSocket(remotePort);
+    }) as [PeerSocket, PeerSocket, PeerSocket];
+
+    boundHandshakeOf(secure, { headersTimeout: 1_000, platform });
+    boundHandshakeOf(clear, { headersTimeout: 1_000, platform });
+
+    expect(clear.eventNames()).toEqual([]);
+
+    for (const socket of [silent, shaken, gone]) {
+      secure.emit('connection', socket);
+    }
+
+    // the TLS socket its handshake gives is another object, of the same peer
+    secure.emit('secureConnection', { remoteAddress: '127.0.0.1', remotePort: 2 });
+    gone.emit('close');
+
+    expect(
+      platform.armed.map(({ delay, handle }) => {
+        return [delay, hasRef(handle)];
+      })
+    ).toEqual([
+      [1_000, false],
+      [1_000, false],
+      [1_000, false],
+    ]);
+
+    await platform.tickAsync(999);
+
+    // the silent socket's alone
+    expect([silent.destroys, delaysOn(platform)]).toEqual([0, [1_000]]);
+
+    await platform.tickAsync(1);
+
+    expect(
+      [silent, shaken, gone].map(({ destroys, written }) => {
+        return [destroys, written];
+      })
+    ).toEqual([
+      [1, []],
+      [0, []],
+      [0, []],
     ]);
   });
 });
@@ -264,11 +451,11 @@ test.describe('answerBeforeClose', () => {
 });
 
 test.describe('lingerOn', () => {
-  test('reads on once its answer is written, the destroy Node armed taken off, and destroys the socket once its client ends it', () => {
+  test('reads on once its answer is written and destroys the socket once its client ends it', () => {
     const socket = createLingeringSocket();
     const response = new EventEmitter();
 
-    lingerOn(socket, response);
+    lingerOn(socket, response, { clock: createTestClock() });
     response.emit('finish');
     // its write side flushed: Node would destroy it now
     socket.emit('finish');
@@ -282,27 +469,27 @@ test.describe('lingerOn', () => {
   });
 
   test('destroys a socket whose client never ends it after 2 s, on the platform’s clock', async () => {
-    const realSetTimeout = globalThis.setTimeout;
-    const delays: number[] = [];
+    // * its timer is its stack's platform clock's, here a test's, stepped to its due
+    const platform = createTestClock();
+    const socket = createLingeringSocket();
+    const response = new EventEmitter();
 
-    // the platform's own timer, read for its delay and fired at once
-    globalThis.setTimeout = ((callback: () => void, delay?: number) => {
-      delays.push(delay ?? 0);
+    lingerOn(socket, response, { clock: platform });
+    response.emit('finish');
 
-      return realSetTimeout(callback, 0);
-    }) as typeof globalThis.setTimeout;
+    // armed for 2 s, keeping no process alive
+    expect(
+      platform.armed.map(({ delay, handle }) => {
+        return [delay, hasRef(handle)];
+      })
+    ).toEqual([[2_000, false]]);
 
-    try {
-      const socket = createLingeringSocket();
-      const response = new EventEmitter();
+    await platform.tickAsync(1_999);
 
-      lingerOn(socket, response);
-      response.emit('finish');
-      await sleep(10);
+    expect(socket.destroyed).toBe(0);
 
-      expect([delays, socket.destroyed]).toEqual([[2_000], 1]);
-    } finally {
-      globalThis.setTimeout = realSetTimeout;
-    }
+    await platform.tickAsync(1);
+
+    expect(socket.destroyed).toBe(1);
   });
 });

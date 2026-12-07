@@ -18,7 +18,8 @@ public sealed record AmqpBrokerAdapterOptions
     /// it is not, beside a <see cref="PasswordProvider"/>, and beside a TLS client certificate, but
     /// taken beside a <see cref="Tls"/> that names its authorities alone; and so is its adapter given
     /// neither it, its provider nor a certificate, whatever its authorities, since its link never
-    /// authenticates as ANONYMOUS. None when none.
+    /// authenticates as ANONYMOUS. Refused too over <c>amqp</c> to a host off the loopback, unless
+    /// <see cref="SecuredElsewhere"/> says its leg is secured elsewhere. None when none.
     /// </summary>
     public string? Password { get; init; }
 
@@ -34,6 +35,19 @@ public sealed record AmqpBrokerAdapterOptions
     /// None when none.
     /// </summary>
     public Func<CancellationToken, ValueTask<string>>? PasswordProvider { get; init; }
+
+    /// <summary>
+    /// Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+    /// its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+    /// §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26,
+    /// 15.33). Its leg's security, <see cref="AmqpBrokerAdapter.IsSecure"/>, stays as its URL says,
+    /// so a bearer credential still crosses it only where a server's application says so with its
+    /// transport's <see cref="BrokerTransportServerOptions.Secure"/>. A broker reached by a
+    /// container's or a service's name is off the loopback (spec 13.4): its application says its leg
+    /// is secured elsewhere only where it knows that the network between them keeps what crosses it
+    /// confidential. False unless told.
+    /// </summary>
+    public bool SecuredElsewhere { get; init; }
 
     /// <summary>
     /// Its leg's TLS, over <c>amqps</c> alone (spec 15.33, 15.39): its client certificate with its
@@ -79,11 +93,14 @@ public sealed record AmqpBrokerAdapterOptions
     /// <summary>Its broker's virtual host, its OPEN's hostname <c>vhost:</c> and it; its broker's default when none.</summary>
     public string? VirtualHost { get; init; }
 
+    /// <summary>The platform's clock its own bounds of a platform run on: <c>TimeProvider.System</c> unless a test replaces it.</summary>
+    internal TimeProvider? Platform { get; init; }
+
     // every member as the compiler writes it, but its password and its provider, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
     {
         // ! a password reaches no log, no exception's message and no debugger (spec 15.1)
-        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, Tls = {Tls}, MaximumMessageSize = {MaximumMessageSize}, LinkCredit = {LinkCredit}, IdleTimeout = {IdleTimeout}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, VirtualHost = {VirtualHost}");
+        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumMessageSize = {MaximumMessageSize}, LinkCredit = {LinkCredit}, IdleTimeout = {IdleTimeout}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, VirtualHost = {VirtualHost}");
 
         return true;
     }

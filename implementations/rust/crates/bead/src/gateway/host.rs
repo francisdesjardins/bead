@@ -38,9 +38,9 @@ use crate::http::wire::{AnswerBody, Answered, Cut, Flow, Malformed, WireOptions,
 use crate::http_policy::HttpPolicy;
 use crate::identity::Procedure;
 use crate::judgement::hosts::{
-    TakenOrigins, assert_hosts, assert_origins, credential_of, has_visible_fields,
-    is_listed_origin, is_taken_host, is_taken_origin, is_visible_target, own_authority_of,
-    request_target_of,
+    TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
+    has_visible_fields, is_listed_origin, is_taken_host, is_taken_origin, is_visible_target,
+    own_authority_of, request_target_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -53,6 +53,7 @@ use crate::net::bounds::{
     HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPaceOptions, hold_count,
 };
 use crate::net::listening::{Acceptance, Bound, Listening, accepting, bind, io_error};
+use crate::net::loopbacks::LOCALHOST;
 use crate::net::tls::serving_config_of;
 use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::platform::{self, Handle};
@@ -474,6 +475,10 @@ struct Inner {
     clock: SharedClock,
     settings: Settings,
     state: Mutex<GatewayState>,
+    // ! held by a start from its judgement to its listeners' entry, and taken first by a stop: a
+    // stop on another thread comes wholly before a start or wholly after it, and the state's lock
+    // is never held across a bind
+    starting: Mutex<()>,
     listeners: Listened<GatewayErrorListener>,
     // the bytes of body the exchanges under way hold
     budget: Arc<AtomicU64>,
@@ -522,8 +527,8 @@ fn etag_of(bytes: &[u8]) -> String {
     tag
 }
 
-// the table: each template parsed, a template off http.proto's grammar and two of one method that
-// tie refused, naming their routes (3.5)
+// the table: each template parsed, a template off http.proto's grammar refused, then two of one
+// method that tie refused, naming their routes (3.5, 3.9)
 fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
     let mut served: Vec<Served> = Vec::new();
 
@@ -538,20 +543,6 @@ fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
                 ))
             })?;
 
-            if let Some(tied) = served
-                .iter()
-                .find(|other| other.method == given.method && is_tie(&other.template, &template))
-            {
-                return Err(ProgrammerError::new(format!(
-                    "{name}'s route {} {} ties {}'s route {} {}",
-                    given.method,
-                    given.template,
-                    tied.route.procedure().procedure().procedure_name,
-                    tied.method,
-                    tied.template().template
-                )));
-            }
-
             served.push(Served {
                 route: route.clone(),
                 at,
@@ -559,6 +550,27 @@ fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
                 template,
                 is_navigable: given.method == HttpMethod::Get && route.no_side_effects(),
             });
+        }
+    }
+
+    // * the tie between two routes is judged once every route's own rules hold, the first that
+    // ties one before it named (3.9): a table is a list, which two tables built apart may join
+    // with a tie no builder saw
+    for (index, one) in served.iter().enumerate() {
+        if let Some(tied) = served
+            .iter()
+            .take(index)
+            .find(|other| other.method == one.method && is_tie(&other.template, &one.template))
+        {
+            return Err(ProgrammerError::new(format!(
+                "{}'s route {} {} ties {}'s route {} {}",
+                one.route.procedure().procedure().procedure_name,
+                one.method,
+                one.template().template,
+                tied.route.procedure().procedure().procedure_name,
+                tied.method,
+                tied.template().template
+            )));
         }
     }
 
@@ -1002,10 +1014,9 @@ impl Admitted {
     }
 }
 
-// an exchange's connection: its client and its transport, closed once
+// an exchange's connection: its client, which owns its transport, closed once
 struct Connection {
     client: Client,
-    transport: MemoryTransportClient,
     ended: CancellationToken,
     is_closed: AtomicBool,
     runtime: Handle,
@@ -1018,8 +1029,8 @@ impl Connection {
         }
 
         self.ended.cancel();
+        // * its transport closed once its router's own dispose ran, as the client's dispose does
         drop(self.client.dispose());
-        self.transport.close();
     }
 
     // closed from a turn of its own: what a stream's response tells runs under its stream's lock
@@ -2009,7 +2020,6 @@ impl Inner {
             .map_err(|error| failed(&error))?;
         let connection = Arc::new(Connection {
             client,
-            transport: transport.clone(),
             ended: exchange.ended.child_token(),
             is_closed: AtomicBool::new(false),
             runtime: self.runtime.clone(),
@@ -2246,7 +2256,7 @@ impl Inner {
         Box::pin(async move {
             match answered.await {
                 Answer::Head { head, body } => {
-                    let given = AnswerBody::given(Box::pin(OwnBody(body))).settling(&flow);
+                    let given = AnswerBody::given(Box::pin(OwnBody(body)));
                     let mut response = Response::new(given);
 
                     *response.status_mut() = ::http::StatusCode::from_u16(head.status)
@@ -2257,7 +2267,7 @@ impl Inner {
                     Ok(response)
                 }
                 Answer::Malformed => {
-                    let mut response = Response::new(AnswerBody::whole(None).settling(&flow));
+                    let mut response = Response::new(AnswerBody::whole(None));
 
                     *response.status_mut() = ::http::StatusCode::BAD_REQUEST;
                     fields_into(&mut response, &malformed_fields());
@@ -2361,6 +2371,7 @@ impl Inner {
     // its stop's body: no listener from now, every exchange under way ended, each socket ended
     // once what it answers went
     fn stopping(&self) -> BoxFuture<Result<(), RouterError>> {
+        let starting = locked(&self.starting);
         let mut state = locked(&self.state);
 
         state.is_listening = false;
@@ -2370,6 +2381,7 @@ impl Inner {
         let flows: Vec<Arc<Flow>> = state.flows.values().cloned().collect();
 
         drop(state);
+        drop(starting);
 
         for listener in &listening {
             listener.let_go();
@@ -2875,6 +2887,10 @@ impl HttpGateway {
     /// and two routes of one method that tie, each naming its route.
     pub fn new(options: &HttpGatewayOptions) -> Result<Self, ProgrammerError> {
         let runtime = platform::socket_runtime_of(options.runtime.as_ref(), "an HTTP gateway")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
         let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
         let settings = settings_of(options)?;
         let clock = options
@@ -2890,6 +2906,7 @@ impl HttpGateway {
                 clock,
                 settings,
                 state: Mutex::new(GatewayState::default()),
+                starting: Mutex::new(()),
                 listeners: Listened::default(),
                 budget: Arc::new(AtomicU64::new(0)),
             }),
@@ -2901,9 +2918,10 @@ impl HttpGateway {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] once it is disposed; a second start while it listens; an address that
-    /// is no bare IP address nor `localhost`; a start its signal gave up; what the platform refuses
-    /// the bind with. Each but the first two leaves it ready to start again.
+    /// A [`ProgrammerError`] once it is disposed, then for an address that is no bare IP address nor
+    /// `localhost`, then for a second start while it listens, judged in that order; a start its
+    /// signal gave up; what the platform refuses the bind with. Each but the first and the third
+    /// leaves it ready to start again.
     pub fn start(
         &self,
         options: &HttpGatewayStartOptions,
@@ -2914,11 +2932,20 @@ impl HttpGateway {
             Box::pin(async move { Err(error) })
         };
 
+        let starting = locked(&self.inner.starting);
+
+        // * its disposal judged first, then its address, then whether it listens
         {
             let mut state = locked(&self.inner.state);
 
             if state.is_disposed {
                 return refused("the gateway is disposed");
+            }
+
+            if let Err(error) =
+                assert_listening_address(options.address.as_deref().unwrap_or(LOCALHOST))
+            {
+                return Box::pin(async move { Err(RouterError::Other(Arc::new(error))) });
             }
 
             if state.is_listening {
@@ -2941,6 +2968,8 @@ impl HttpGateway {
         if listened.is_err() {
             locked(&self.inner.state).is_listening = false;
         }
+
+        drop(starting);
 
         Box::pin(async move { listened })
     }

@@ -9,8 +9,9 @@ use crate::errors::TransportError;
 use crate::memory::MemoryTransportClientConnectOptions;
 use crate::router::types::{ConnectionHandle, TransportMessage};
 use crate::transport::{
-    ReadyState, RouterClientTransport, ServerTransport, TransportClientDisconnectOptions,
-    TransportClientReconnectDelay, TransportClientReconnectOptions,
+    ClientTransport, ReadyState, RouterClientTransport, ServerTransport,
+    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    TransportClientReconnectOptions,
 };
 
 fn attempts(client: &crate::memory::MemoryTransportClient) -> u64 {
@@ -51,18 +52,15 @@ async fn waits_its_delay_after_each_failed_attempt_on_the_clock_its_transport_ru
     reconnecting.await.expect("settled").expect("connected");
     assert_eq!(attempts(&client), 3);
     assert!(Arc::ptr_eq(&client.inner.clock, &ends.shared));
-    assert!(Arc::ptr_eq(
-        &client.clock().expect("the supplied clock"),
-        &ends.shared
-    ));
+    assert!(Arc::ptr_eq(&client.clock(), &ends.shared));
     let defaulted =
         super::MemoryTransportClient::new(&super::MemoryTransportClientOptions::default())
             .expect("a client on the platform's clock");
     assert_eq!(defaulted.inner.clock.description(), "the platform's");
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(ends.clock.dues(), []);
-    defaulted.dispose();
-    client.dispose();
+    defaulted.drop_all();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -102,7 +100,7 @@ async fn arms_its_wait_before_tap_hears_it_so_a_tap_that_moves_the_clock_by_the_
     assert_eq!(attempts(&client), 3);
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(ends.clock.dues(), []);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -112,7 +110,7 @@ async fn the_drop_leaves_an_open_client_closed() {
     let (client, _) = ends.connected((None, None)).await;
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(attempts(&client), 1);
-    client.dispose();
+    client.drop_all();
     assert_eq!(client.ready_state(), ReadyState::Closed);
     ends.clock.settle().await;
     assert_eq!(
@@ -172,7 +170,7 @@ async fn rejects_with_a_programmer_error_when_already_reconnecting_and_leaves_th
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(attempts(&client), 3);
     assert_eq!(ends.clock.dues(), []);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -195,7 +193,7 @@ async fn never_attempts_with_a_signal_already_aborted_and_stops_at_the_wait_when
     assert_eq!(client.ready_state(), ReadyState::Open);
     assert_eq!(attempts(&client), 1);
     assert_eq!(ends.server_told(), [format!("connection {}", super::FIRST)]);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 
     let (clock, failing) = never_started().await;
@@ -246,7 +244,7 @@ async fn makes_its_first_attempt_at_once() {
             format!("connection {}", super::SECOND),
         ]
     );
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -333,7 +331,7 @@ async fn tells_tap_the_wait_and_the_attempt_that_failed_and_nothing_when_the_fir
         .await
         .expect("its first attempt succeeds");
     assert!(locked(&taps).is_empty());
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 
     let failing = Ends::unstarted();
@@ -360,7 +358,7 @@ async fn tells_tap_the_wait_and_the_attempt_that_failed_and_nothing_when_the_fir
     assert_eq!(*locked(&taps), [(Duration::from_millis(10), 1)]);
     assert_eq!(attempts(&client), 3);
     assert_eq!(client.ready_state(), ReadyState::Open);
-    client.dispose();
+    client.drop_all();
     failing.server.stop().await.expect("stopped");
 }
 
@@ -436,7 +434,7 @@ async fn does_not_keep_the_signal_of_a_connect_for_its_reconnections() {
 
     assert_eq!(attempts(&client), 2);
     assert_eq!(client.ready_state(), ReadyState::Open);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -484,7 +482,7 @@ async fn connect_on_an_open_client_rejects_without_reaching_the_transport() {
     );
     assert_eq!(ends.server.clients().len(), 1);
     assert_eq!(ends.server.clients()[0].port, Some(1));
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -506,7 +504,7 @@ async fn connect_while_closing_rejects_without_reaching_the_transport() {
     assert_eq!(client.ready_state(), ReadyState::Closing);
     assert_eq!(ends.server_told(), [format!("connection {}", super::FIRST)]);
     assert_eq!(ends.server.clients().len(), 1);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -528,7 +526,7 @@ async fn rejects_with_a_programmer_error_while_connecting() {
     assert_eq!(attempts(&client), 1);
     assert_eq!(client.ready_state(), ReadyState::Connecting);
     assert_eq!(ends.server_told(), [format!("connection {}", super::FIRST)]);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -550,7 +548,7 @@ async fn rejects_with_a_programmer_error_while_closing() {
     assert_eq!(attempts(&client), 1);
     assert_eq!(client.ready_state(), ReadyState::Closing);
     assert_eq!(ends.server_told(), [format!("connection {}", super::FIRST)]);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -589,7 +587,7 @@ async fn reuses_the_options_of_the_last_accepted_connect_disposing_an_open_proto
     );
     assert_eq!(ends.server.clients().len(), 1);
     assert_eq!(ends.server.clients()[0].port, Some(7));
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -597,9 +595,11 @@ async fn reuses_the_options_of_the_last_accepted_connect_disposing_an_open_proto
 async fn a_connect_refused_after_a_close_keeps_the_target_before_it_which_a_reconnection_replays() {
     let ends = Ends::started().await;
     let (client, _) = ends.connected((Some("h"), Some(7))).await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("disconnected");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("disconnected"),
+    );
     let error = client
         .connect(&MemoryTransportClientConnectOptions {
             address: Some("h".to_owned()),
@@ -638,7 +638,7 @@ async fn a_connect_refused_after_a_close_keeps_the_target_before_it_which_a_reco
     );
     assert_eq!(ends.server.clients().len(), 1);
     assert_eq!(ends.server.clients()[0].port, Some(7));
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -704,16 +704,18 @@ async fn emits_reconnect_once_as_it_starts_open_or_closed_and_not_on_a_misuse() 
         .expect("a reconnection from open")
         .await
         .expect("connected anew");
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("disconnected");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("disconnected"),
+    );
     client
         .reconnect(&TransportClientReconnectOptions::default())
         .expect("a reconnection from closed")
         .await
         .expect("connected anew");
     assert_eq!(reconnects.load(Ordering::SeqCst), 2);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 

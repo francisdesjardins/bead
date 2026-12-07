@@ -66,14 +66,28 @@ public sealed class BrokerParcelFuzzTests
 
     // definition
 
+    /// <summary>Seed 1 holds every parcel mutation to the shared properties.</summary>
+    [Fact]
+    public void Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel_seed_1()
+    {
+        Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel(1);
+    }
+
+    /// <summary>Seed 2 holds every parcel mutation to the shared properties.</summary>
+    [Fact]
+    public void Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel_seed_2()
+    {
+        Reads_writes_back_or_refuses_as_designed_every_mutation_of_a_parcel(2);
+    }
+
     /// <summary>The vectors hold the parcels' bytes, in the order every side holds them.</summary>
     [Fact]
     public void Finds_the_parcels_bytes()
     {
-        Assert.Equal(72, Seeds.Count);
+        Assert.Equal(76, Seeds.Count);
 
         // * the seeds in their order, as every side holds them
-        Assert.Equal("654a2c65cf1911a21e201cd09d3f1cb59af1688e318e7ddf1f2f0d3c73984d45", Mutations.DigestOf(Seeds));
+        Assert.Equal("94237f6a5d105873d3590f7db7918f3ebbe35baab8dc46132210500593ed8563", Mutations.DigestOf(Seeds));
     }
 
     /// <summary>A seed draws what it draws on the other sides.</summary>
@@ -81,7 +95,7 @@ public sealed class BrokerParcelFuzzTests
     public void Draws_what_the_other_sides_draw_for_a_seed()
     {
         // * the first eight inputs of a seed of 1, as every side draws them
-        Assert.Equal("3c513c8adf6e27cc4fbb1042b4f0dcaf9d6279e50b20ef52831433284c2c1e88", Mutations.DigestOf(Mutations.FirstInputs(Seeds, (8, 1))));
+        Assert.Equal("1f7929a89c0f9db3bf83af63cb99d8acff4b9709d45b62fb7446d3a8880dfcb1", Mutations.DigestOf(Mutations.FirstInputs(Seeds, (8, 1))));
     }
 
     /// <summary>Every mutation of a parcel reads, is written back, or is refused as designed.</summary>

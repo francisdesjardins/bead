@@ -15,6 +15,10 @@ public sealed class JoinedServerTransportTests
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    private static readonly string[] ReadNames = ["first", "second"];
+    private static readonly string[] TypeReads = ["first type", "second type"];
+    private static readonly string[] AllReads = ["first type", "second type", "first clock", "second clock"];
+
     // the one connection of the WebSocket-typed transport
     private const string Socket = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
 
@@ -35,6 +39,56 @@ public sealed class JoinedServerTransportTests
     }
 
     // definition
+
+    [Fact]
+    public void Reads_each_type_once_in_order_then_each_clock_once_and_lets_a_read_throw()
+    {
+        foreach (var failure in new string?[] { null, "type", "clock" })
+        {
+            var reads = new List<string>();
+            var reason = new InvalidOperationException($"{failure ?? "no"} read");
+            var transports = ReadNames.Select((name) =>
+            {
+                return new PairedTransport(new SerialScheduler())
+                {
+                    ReadType = () =>
+                    {
+                        reads.Add($"{name} type");
+                        if (name == "second" && failure == "type")
+                        {
+                            throw reason;
+                        }
+
+                        return name;
+                    },
+                    ReadClock = () =>
+                    {
+                        reads.Add($"{name} clock");
+                        if (name == "second" && failure == "clock")
+                        {
+                            throw reason;
+                        }
+
+                        return TimeProvider.System;
+                    },
+                };
+            }).ToArray();
+
+            if (failure is null)
+            {
+                _ = new JoinedServerTransport(transports);
+            }
+            else
+            {
+                Assert.Same(reason, Assert.Throws<InvalidOperationException>(() =>
+                {
+                    return new JoinedServerTransport(transports);
+                }));
+            }
+
+            Assert.Equal(failure == "type" ? TypeReads : AllReads, reads);
+        }
+    }
 
     [Fact]
     public async Task Hands_on_each_transport_s_events_with_the_handle_it_drew()
@@ -255,26 +309,123 @@ public sealed class JoinedServerTransportTests
         await using var joined = new JoinedServerTransport([first]);
 
         Assert.Null(joined.Type);
-        Assert.Throws<ArgumentException>(() =>
-        {
-            return new JoinedServerTransport([joined, paired]);
-        });
-        Assert.Throws<ArgumentException>(() =>
-        {
-            return new JoinedServerTransport([]);
-        });
+        Assert.StartsWith(
+            "a join takes transports that name the type of their handles, never a join",
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new JoinedServerTransport([joined, paired]);
+            }).Message,
+            StringComparison.Ordinal);
+        Assert.StartsWith(
+            "a join takes one transport at least",
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new JoinedServerTransport([]);
+            }).Message,
+            StringComparison.Ordinal);
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         await using var elsewhere = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = clock });
 
-        Assert.Throws<ArgumentException>(() =>
-        {
-            return new JoinedServerTransport([paired, elsewhere]);
-        });
+        Assert.StartsWith(
+            "a join's transports run on one clock",
+            Assert.Throws<ArgumentException>(() =>
+            {
+                return new JoinedServerTransport([paired, elsewhere]);
+            }).Message,
+            StringComparison.Ordinal);
 
         // * one clock is the join's
         await using var together = new JoinedServerTransport([elsewhere, new PairedTransport(new SerialScheduler()) { Clock = clock }]);
 
         Assert.Same(clock, together.Clock);
+    }
+
+    // spec 15.14
+    [Fact]
+    public async Task Refuses_a_join_for_the_first_of_its_rules_any_transport_breaks_in_the_order_the_rules_are_stated()
+    {
+        var one = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var other = new SteppingClock(DateTimeOffset.UnixEpoch);
+
+        // a transport of a type and a clock, A the in-memory type and B the WebSocket one
+        PairedTransport Of(string kind, TimeProvider clock)
+        {
+            return new PairedTransport(new SerialScheduler()) { Kind = kind, Clock = clock };
+        }
+
+        string RefusalOf(IReadOnlyList<IServerTransport> transports)
+        {
+            return Assert.Throws<ArgumentException>(() =>
+            {
+                return new JoinedServerTransport(transports);
+            }).Message;
+        }
+
+        var memory = TransportTypes.Memory;
+        var webSocket = TransportTypes.WebSocket;
+        await using var join = new JoinedServerTransport([Of(memory, one)]);
+        var twoMemory = "a join takes one transport of each type: two are MEMORY, whose handles might be one";
+        var never = "a join takes transports that name the type of their handles, never a join";
+
+        // * the type given again is refused before the clock that differs, wherever each comes
+        Assert.StartsWith(twoMemory, RefusalOf([Of(memory, one), Of(webSocket, other), Of(memory, one)]), StringComparison.Ordinal);
+
+        // a join among them before a type given again, and before a clock that differs
+        Assert.StartsWith(never, RefusalOf([Of(memory, one), Of(memory, one), join]), StringComparison.Ordinal);
+        Assert.StartsWith(never, RefusalOf([Of(memory, one), Of(webSocket, other), join]), StringComparison.Ordinal);
+
+        // a type given again on a clock of its own: the type
+        Assert.StartsWith(twoMemory, RefusalOf([Of(memory, one), Of(memory, other)]), StringComparison.Ordinal);
+
+        // the first type given again is the one named
+        Assert.StartsWith(
+            "a join takes one transport of each type: two are WS, whose handles might be one",
+            RefusalOf([Of(memory, one), Of(webSocket, one), Of(webSocket, one), Of(memory, one)]),
+            StringComparison.Ordinal);
+        Assert.StartsWith("a join takes one transport at least", RefusalOf([]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Keeps_the_clock_its_first_transport_named_as_it_was_joined()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var other = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var reads = 0;
+        var first = new PairedTransport(new SerialScheduler())
+        {
+            ReadClock = () =>
+            {
+                reads++;
+
+                return reads == 1 ? clock : other;
+            },
+        };
+        var second = new PairedTransport(new SerialScheduler()) { Kind = TransportTypes.Http, Clock = clock };
+        await using var joined = new JoinedServerTransport([first, second]);
+
+        Assert.Equal(1, reads);
+        Assert.Same(clock, joined.Clock);
+        Assert.Same(clock, joined.Clock);
+        Assert.Equal(1, reads);
+        Assert.Same(other, first.Clock);
+        Assert.Equal(2, reads);
+    }
+
+    // spec 15.14
+    [Fact]
+    public async Task Joins_two_transports_given_no_clock_on_the_platform_s()
+    {
+        await using var participant = new BrokerParticipant(
+            new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }),
+            new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+        await using var joined = new JoinedServerTransport([new MemoryTransportServer(), participant.Server(new BrokerTransportServerOptions { Names = ["interop"] })]);
+
+        Assert.Same(TimeProvider.System, joined.Clock);
+
+        // * a server built over the join runs on it, refusing nothing
+        await using var server = new Server<string>(joined);
+
+        Assert.Same(TimeProvider.System, server.Router.Clock);
     }
 
     [Fact]
@@ -465,6 +616,7 @@ public sealed class JoinedServerTransportTests
     private sealed class PairedTransport : IServerTransport
     {
         private readonly SerialScheduler _scheduler;
+        private readonly TimeProvider _clock = TimeProvider.System;
 
         public PairedTransport(SerialScheduler scheduler)
         {
@@ -488,7 +640,7 @@ public sealed class JoinedServerTransportTests
         {
             get
             {
-                return Kind;
+                return ReadType?.Invoke() ?? Kind;
             }
         }
 
@@ -498,7 +650,21 @@ public sealed class JoinedServerTransportTests
 
         public Func<Task>? Stopping { get; init; }
 
-        public TimeProvider Clock { get; init; } = TimeProvider.System;
+        public Func<TimeProvider>? ReadClock { get; init; }
+
+        public Func<string>? ReadType { get; init; }
+
+        public TimeProvider Clock
+        {
+            get
+            {
+                return ReadClock?.Invoke() ?? _clock;
+            }
+            init
+            {
+                _clock = value;
+            }
+        }
 
         public bool IsSecured { get; init; } = true;
 

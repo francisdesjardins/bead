@@ -98,9 +98,10 @@ pub struct SessionRequest<'a> {
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct RouterServerOptions {
-    /// The clock it runs on: its transport's, which one given must be; the platform's when none.
+    /// The clock it runs on: its transport's, which one given must be.
     pub clock: Option<SharedClock>,
-    /// The runtime its owner runs on: the current one when none.
+    /// The runtime its owner runs on: the current one when none. Its timers run on its clock, its
+    /// transport's, so on the runtime that clock arms on.
     pub runtime: Option<Handle>,
     /// How much it reads, writes and holds.
     pub limits: Option<RouterLimitsOptions>,
@@ -362,8 +363,7 @@ impl Side for ServerState {
         let released = self
             .notifications
             .pacing_of(header.call_id, connection_handle)
-            .map(|pacing| pacing.credit(header.credit_end))
-            .unwrap_or_default();
+            .map_or_default(|pacing| pacing.credit(header.credit_end));
 
         for payload in released {
             send_notification(
@@ -1774,10 +1774,6 @@ impl RouterServer {
         Self::build(transport, (options, None))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the server binds its transport, clock, session providers and owner in one construction"
-    )]
     pub(crate) fn build(
         transport: Arc<dyn ServerTransport>,
         (options, facade): (&RouterServerOptions, Option<crate::server::Facade>),
@@ -1788,16 +1784,11 @@ impl RouterServer {
         )?;
         let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
         let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
-            beneath: transport.clock().as_ref(),
+            beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a server's router",
             below: "its transport",
-        })?
-        .unwrap_or_else(|| {
-            let platform: SharedClock = Arc::new(crate::clock::SystemClock::on(runtime.clone()));
-
-            platform
-        });
+        })?;
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
         let pacing = pacing_limits_of(&options.pacing.clone().unwrap_or_default())?;
         let intake = Intake::new(intake_limits_of(

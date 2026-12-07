@@ -29,6 +29,7 @@ use crate::duration::{NEVER, hold};
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
 use crate::judgement::security::is_secure;
+use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
@@ -37,16 +38,17 @@ use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
-    Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting, caught,
-    caught_future, hold_reconnection, is_field_value, refused_unless_open,
+    ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
+    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
+    attempting, caught, caught_future, hold_reconnection, is_field_value, refused_unless_open,
 };
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
-    GOING_AWAY, MAXIMUM_MESSAGE_BYTES, NORMAL, Wire, config_of, ended_of,
+    MAXIMUM_MESSAGE_BYTES, Wire, config_of, ended_of,
 };
 use crate::websocket::heartbeat::{Heartbeat, HeartbeatHooks, Reads, hold_heartbeat};
 use crate::websocket::meter::{FrameMeterOptions, Meter, Metering};
+use crate::websocket_frame::{GOING_AWAY, NORMAL_CLOSURE};
 
 #[cfg(test)]
 mod tests;
@@ -264,15 +266,16 @@ pub(crate) struct ClientInner {
     runtime: Handle,
     // the platform's clock, which its timers that bound the platform's socket run on
     platform: SharedClock,
-    // the clock its connect's timeout runs on, and the one it was given
+    // the clock its connect's timeout runs on: the one given, or the platform's
     clock: SharedClock,
-    given: Option<SharedClock>,
     settings: Settings,
     racing: RacingOptions,
     // the TLS its secured connects speak, built at the first
     upgrade_tls: Mutex<Option<Arc<ClientConfig>>>,
     state: Mutex<ClientState>,
     listeners: Listeners<dyn ClientListener>,
+    // its dispose, final (spec 15.15)
+    life: ClientLife,
     // one call per provider, by its identity; an earlier attempt's outcome serves none after it
     pending: Mutex<(u64, HashMap<usize, Pending>)>,
 }
@@ -950,6 +953,10 @@ impl WebSocketTransportClient {
     pub fn new(options: &WebSocketTransportClientOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "a WebSocket transport client")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
         let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
 
         Self::on_platform((runtime, platform), options)
@@ -1001,13 +1008,21 @@ impl WebSocketTransportClient {
             options.tls.as_ref().unwrap_or(&NO_TLS),
         )?;
 
+        let life = {
+            let runtime = runtime.clone();
+
+            ClientLife::new(Box::new(move |future| {
+                drop(platform::spawn(&runtime, future));
+            }))
+        };
+
         Ok(Self {
             inner: Arc::new_cyclic(|me| ClientInner {
                 me: Weak::clone(me),
+                life,
                 runtime,
                 platform,
                 clock,
-                given: options.clock.clone(),
                 settings: Settings {
                     close_timeout,
                     heartbeat,
@@ -1047,6 +1062,9 @@ impl WebSocketTransportClient {
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
 
+        // * its dispose refuses first, before anything moves
+        inner.life.admit(locked(&inner.state).is_attempting)?;
+
         // * held before anything moves or is kept, so a reconnection connects again with them held
         assert_credential(options)?;
 
@@ -1056,6 +1074,10 @@ impl WebSocketTransportClient {
         )?;
         let attempt = {
             let mut state = locked(&inner.state);
+
+            // ! again under its lock: what a connect let through after its dispose opens, nothing
+            // would let go of
+            inner.life.admit(state.is_attempting)?;
 
             if !state.is_attempting
                 && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
@@ -1104,194 +1126,6 @@ impl WebSocketTransportClient {
         ));
 
         Ok(outcome)
-    }
-
-    /// Closes its connection and tells its close, which says it was clean as its options say: with
-    /// 1000, settling once its server answered or its close timeout passed; or, quick, at once, its
-    /// socket dropped, its close going out going away, 1001, unwaited. A dispose meanwhile drops the
-    /// socket, and no close is told. It ends closed. Its close starts as it is called, the future
-    /// only waiting for its end.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError::ReadyState`] when it is not open, refused as it is called, nothing
-    /// changed.
-    #[expect(
-        clippy::same_name_method,
-        reason = "the router's disconnect, of its own accord, is this one with its default options, named as on the other sides"
-    )]
-    pub fn disconnect(
-        &self,
-        options: &TransportClientDisconnectOptions,
-    ) -> Result<BoxFuture<()>, TransportError> {
-        let inner = &self.inner;
-        let is_clean = options.is_clean.unwrap_or(true);
-        let is_quick = options.is_quick.unwrap_or(false);
-        let (done, ended) = oneshot::channel();
-        let open = {
-            let mut state = locked(&inner.state);
-            let open = if state.ready == ReadyState::Open {
-                state.current.take()
-            } else {
-                None
-            };
-            let Some(open) = open else {
-                return Err(TransportError::ReadyState(ReadyStateError::new(
-                    state.ready,
-                    ReadyState::Open,
-                )));
-            };
-
-            if is_quick {
-                // a connection dropped tells nothing of its end: this close tells it
-                state.ready = ReadyState::Closed;
-                drop(state);
-
-                open
-            } else {
-                // ! a socket that closes reads on to its peer's Close, so its handshake never waits
-                // on its own pause (RFC 6455 §7.1.1); its end settles this close
-                state.ready = ReadyState::Closing;
-                state.disconnecting = Some(Disconnecting {
-                    serial: open.serial,
-                    is_clean,
-                    done,
-                });
-                open.heartbeat.stop();
-                open.commands.close(NORMAL);
-                state.current = Some(open);
-                drop(state);
-
-                return Ok(Box::pin(async move {
-                    ended.await.ok();
-                }));
-            }
-        };
-
-        released(&open);
-        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, true));
-
-        Ok(Box::pin(async {}))
-    }
-
-    /// Lets go of its connection at once, its close going out going away, 1001, unwaited and told
-    /// to no listener; of a close under way, which settles telling none; and of a connect under
-    /// way, which fails. A reconnection under way is not stopped by it, only the attempt it is
-    /// making: cancel its signal.
-    pub fn dispose(&self) {
-        self.inner.drop_all();
-    }
-
-    /// Closes its connection cleanly when it is open, as its disconnect does, telling its close,
-    /// then lets go of everything, as its dispose does; not open, it lets go at once. It starts as
-    /// it is called, the future only waiting for its end: where the memory and broker clients'
-    /// disconnect waits on nothing, this one's waits on its server's answer.
-    pub fn close(&self) -> BoxFuture<()> {
-        let Ok(closing) = self.disconnect(&TransportClientDisconnectOptions::default()) else {
-            self.inner.drop_all();
-
-            return Box::pin(async {});
-        };
-        let inner = Arc::clone(&self.inner);
-        let (done, ended) = oneshot::channel();
-
-        drop(platform::spawn(&self.inner.runtime, async move {
-            closing.await;
-            inner.drop_all();
-            done.send(()).ok();
-        }));
-
-        Box::pin(async move {
-            ended.await.ok();
-        })
-    }
-
-    /// Connects again with the options of the last connect its guard let through, replacing an
-    /// open connection without a close, and tells `on_reconnect` as it starts. The first attempt
-    /// goes at once, each next one after its delay; attempts that run out end it closed, with a
-    /// [`TransportError::Reconnect`]; a cancel stops them, ending it closed, and one after an
-    /// attempt opened disconnects, which tells a close.
-    ///
-    /// # Errors
-    ///
-    /// A [`TransportError`] for a reconnection under way, a client never connected, one connecting
-    /// or closing, a fixed delay out of bounds (spec 1.4), or a signal cancelled already: each
-    /// refused before anything moves, in that order.
-    pub fn reconnect(
-        &self,
-        options: &TransportClientReconnectOptions,
-    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
-        let inner = &self.inner;
-        let (target, replaced) = {
-            let mut state = locked(&inner.state);
-
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-
-            // before the drop below, so a signal cancelled already leaves an open connection alone
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
-
-            // taken out as it turns to reconnecting, so its end, however soon, tells nothing
-            let replaced = state.current.take();
-
-            state.ready = ReadyState::Reconnecting;
-            drop(state);
-
-            (target, replaced)
-        };
-
-        // each listener within its guard, its panic reported; the connection replaced goes
-        // whatever a listener does
-        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
-
-        if let Some(replaced) = replaced {
-            released(&replaced);
-        }
-
-        let (reply, outcome) = oneshot::channel();
-        let client = self.clone();
-        let options = options.clone();
-
-        drop(platform::spawn(&inner.runtime, async move {
-            let reconnected = client.reconnecting((target, options)).await;
-
-            if reconnected.is_err() {
-                locked(&client.inner.state).ready = ReadyState::Closed;
-            }
-
-            reply.send(reconnected).ok();
-        }));
-
-        Ok(Box::pin(async move {
-            outcome
-                .await
-                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
-        }))
     }
 
     async fn reconnecting(
@@ -1356,12 +1190,68 @@ impl RouterClientTransport for WebSocketTransportClient {
         self.inner.listeners.remove(listener);
     }
 
-    // * its close starts as it is called, the future only waiting for its end; not open, nothing
-    fn disconnect(&self) {
-        drop(Self::disconnect(
-            self,
-            &TransportClientDisconnectOptions::default(),
-        ));
+    /// Closes its connection and tells its close, which says it was clean as its options say: with
+    /// 1000, settling once its server answered or its close timeout passed; or, quick, at once, its
+    /// socket dropped, its close going out going away, 1001, unwaited. A dispose meanwhile drops the
+    /// socket, and no close is told. It ends closed. Its close starts as it is called, the future
+    /// only waiting for its end.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError::ReadyState`] when it is not open, refused as it is called, nothing
+    /// changed.
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        let inner = &self.inner;
+        let is_clean = options.is_clean.unwrap_or(true);
+        let is_quick = options.is_quick.unwrap_or(false);
+        let (done, ended) = oneshot::channel();
+        let open = {
+            let mut state = locked(&inner.state);
+            let open = if state.ready == ReadyState::Open {
+                state.current.take()
+            } else {
+                None
+            };
+            let Some(open) = open else {
+                return Err(TransportError::ReadyState(ReadyStateError::new(
+                    state.ready,
+                    ReadyState::Open,
+                )));
+            };
+
+            if is_quick {
+                // a connection dropped tells nothing of its end: this close tells it
+                state.ready = ReadyState::Closed;
+                drop(state);
+
+                open
+            } else {
+                // ! a socket that closes reads on to its peer's Close, so its handshake never waits
+                // on its own pause (RFC 6455 §7.1.1); its end settles this close
+                state.ready = ReadyState::Closing;
+                state.disconnecting = Some(Disconnecting {
+                    serial: open.serial,
+                    is_clean,
+                    done,
+                });
+                open.heartbeat.stop();
+                open.commands.close(NORMAL_CLOSURE);
+                state.current = Some(open);
+                drop(state);
+
+                return Ok(Box::pin(async move {
+                    ended.await.ok();
+                }));
+            }
+        };
+
+        released(&open);
+        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, true));
+
+        Ok(Box::pin(async {}))
     }
 
     // ! its state's lock alone, which it never holds as it tells a listener: its socket read no
@@ -1387,8 +1277,8 @@ impl RouterClientTransport for WebSocketTransportClient {
         }
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        self.inner.given.clone()
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.inner.clock)
     }
 
     // * judged from the options of its last connect, never from what its host resolves to (spec
@@ -1434,5 +1324,132 @@ impl RouterClientTransport for WebSocketTransportClient {
 
     fn ready_state(&self) -> ReadyState {
         locked(&self.inner.state).ready
+    }
+}
+
+impl ClientTransport for WebSocketTransportClient {
+    /// Connects again with the options of the last connect its guard let through, replacing an
+    /// open connection without a close, and tells `on_reconnect` as it starts. The first attempt
+    /// goes at once, each next one after its delay; attempts that run out end it closed, with a
+    /// [`TransportError::Reconnect`]; a cancel stops them, ending it closed, and one after an
+    /// attempt opened disconnects, which tells a close.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError`] refused before anything moves, in this order: once disposed, a
+    /// reconnection under way, a client never connected, one connecting or closing, a fixed delay
+    /// out of bounds (spec 1.4), or a signal cancelled already. Its dispose cancels it, as its
+    /// signal does.
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        let inner = &self.inner;
+        let (target, replaced) = {
+            let mut state = locked(&inner.state);
+
+            if inner.life.is_disposed() {
+                return Err(ClientLife::refused());
+            }
+
+            if state.ready == ReadyState::Reconnecting {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client is already reconnecting",
+                )));
+            }
+
+            let Some(target) = state.last_connect.clone() else {
+                return Err(TransportError::Refused(ProgrammerError::new(
+                    "the transport client was never connected",
+                )));
+            };
+
+            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
+                return Err(TransportError::Refused(ProgrammerError::new(format!(
+                    "the transport client cannot reconnect while {}",
+                    state.ready.said()
+                ))));
+            }
+
+            // * a fixed delay out of bounds refused as it is given, before anything moves
+            hold_reconnection(options)?;
+
+            // before the drop below, so a signal cancelled already leaves an open connection alone
+            if options
+                .signal
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+            }
+
+            // taken out as it turns to reconnecting, so its end, however soon, tells nothing
+            let replaced = state.current.take();
+
+            state.ready = ReadyState::Reconnecting;
+            drop(state);
+
+            (target, replaced)
+        };
+
+        // each listener within its guard, its panic reported; the connection replaced goes
+        // whatever a listener does
+        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
+
+        if let Some(replaced) = replaced {
+            released(&replaced);
+        }
+
+        let (reply, outcome) = oneshot::channel();
+        let client = self.clone();
+        // * its own signal joined with its dispose, which ends it as that signal does
+        let signal = inner.life.signal_of(options.signal.as_ref());
+        let options = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
+
+        drop(platform::spawn(&inner.runtime, async move {
+            // ! cancelled as it ends, which lets its life forget it
+            let _ended = signal.drop_guard();
+            let reconnected = client.reconnecting((target, options)).await;
+
+            if reconnected.is_err() {
+                locked(&client.inner.state).ready = ReadyState::Closed;
+            }
+
+            reply.send(reconnected).ok();
+        }));
+
+        Ok(Box::pin(async move {
+            outcome
+                .await
+                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
+        }))
+    }
+
+    // * its connection closed cleanly when open, as its disconnect does, telling its close, then
+    // everything let go, as its drop does; not open, let go at once: its close waits on its
+    // server's answer, its close timeout at most
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let client = self.clone();
+
+        self.inner.life.dispose(move || {
+            let Ok(closing) = RouterClientTransport::disconnect(
+                &client,
+                &TransportClientDisconnectOptions::default(),
+            ) else {
+                client.inner.drop_all();
+
+                return Box::pin(async { Ok(()) });
+            };
+
+            Box::pin(async move {
+                closing.await;
+                client.inner.drop_all();
+
+                Ok(())
+            })
+        })
     }
 }

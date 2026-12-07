@@ -5,6 +5,24 @@ namespace Bead.Transport.WebSockets.Tests;
 /// <summary>The connection's queues, with a socket whose frames and first send the test controls.</summary>
 public sealed class WebSocketConnectionTests
 {
+    [Fact]
+    public void Takes_a_number_of_milliseconds_a_timer_holds_rounded_to_the_nearest_whole_one_or_infinity_for_none_and_refuses_infinity_which_the_durations_file_holds_no_input_of()
+    {
+        foreach (var (given, held) in new[]
+        {
+            (TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(1)),
+            (TimeSpan.FromMilliseconds(1.5), TimeSpan.FromMilliseconds(2)),
+            (TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30)),
+            (Clocks.LongestTimer, Clocks.LongestTimer),
+            (Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan),
+        })
+        {
+            Assert.Equal(held, WebSocketConnection.AssertHeartbeat(given, nameof(WebSocketTransportClientOptions.Heartbeat)));
+        }
+        Assert.Equal(TimeSpan.FromSeconds(30), new WebSocketTransportClientOptions().Heartbeat);
+        Assert.Throws<OverflowException>(() => { return TimeSpan.FromMilliseconds(double.NegativeInfinity); });
+    }
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private sealed class HeldWebSocket : WebSocket
@@ -109,6 +127,7 @@ public sealed class WebSocketConnectionTests
         {
             MaximumMessageBytes = 64,
             CloseTimeout = Timeout.InfiniteTimeSpan,
+            Platform = TimeProvider.System,
             Pace = isPaced ? new WebSocketConnection.Pacing
             {
                 MaximumUnsentBytes = 64,
@@ -189,25 +208,42 @@ public sealed class WebSocketConnectionTests
 
     // decision 0056: what a message held is let go of with it
     [Fact]
-    public async Task Replaces_a_writer_grown_past_its_read_buffer_once_its_message_is_whole()
+    public async Task Gives_back_to_its_pool_the_buffer_of_a_message_of_several_reads_once_it_is_whole_renting_none_for_one_read()
     {
         using var socket = new HeldWebSocket();
-        var connection = new WebSocketConnection(socket, (1_048_576, Timeout.InfiniteTimeSpan));
+        var connection = new WebSocketConnection(socket, new WebSocketConnection.Bounds
+        {
+            MaximumMessageBytes = 1_048_576,
+            CloseTimeout = Timeout.InfiniteTimeSpan,
+            Platform = TimeProvider.System,
+        });
         var messages = new List<TransportMessage>();
+        // what its read held as each message was handed on
+        var held = new List<int>();
 
-        // * a message of three reads of 16 KiB, then one of an octet
-        socket.Incoming.Enqueue((new byte[16 * 1024], false));
-        socket.Incoming.Enqueue((new byte[16 * 1024], false));
-        socket.Incoming.Enqueue((new byte[16 * 1024], true));
-        socket.Incoming.Enqueue(([1], true));
+        // * a message of three reads of 16 KiB, each of its own octet, then one of a single octet
+        for (byte part = 1; part <= 3; part += 1)
+        {
+            socket.Incoming.Enqueue((Enumerable.Repeat(part, 16 * 1024).ToArray(), part == 3));
+        }
 
-        await connection.Read(messages.Add).WaitAsync(Patience, TestContext.Current.CancellationToken);
+        socket.Incoming.Enqueue(([4], true));
+
+        await connection.Read((message) =>
+        {
+            messages.Add(message);
+            held.Add(connection.HeldCapacity);
+        }).WaitAsync(Patience, TestContext.Current.CancellationToken);
 
         Assert.Equal([48 * 1024, 1], messages.Select((message) =>
         {
             return message.Bytes.Length;
         }));
-        Assert.True(connection.HeldCapacity < 16 * 1024, $"its writer holds room for {connection.HeldCapacity} bytes");
+        Assert.Equal([1, 2, 3, 4], messages.SelectMany((message) =>
+        {
+            return message.Bytes.ToArray();
+        }).Distinct());
+        Assert.Equal([0, 0], held);
     }
 
     [Theory]
@@ -265,6 +301,7 @@ public sealed class WebSocketConnectionTests
         {
             MaximumMessageBytes = 64,
             CloseTimeout = Timeout.InfiniteTimeSpan,
+            Platform = TimeProvider.System,
             Pace = new WebSocketConnection.Pacing
             {
                 MaximumUnsentBytes = 1,
@@ -297,7 +334,12 @@ public sealed class WebSocketConnectionTests
         // what no socket of the platform's throws: whatever its abort throws, the close settles
         var failure = new NotSupportedException("the socket cannot abort");
         using var socket = new HeldWebSocket { AbortFailure = failure };
-        var connection = new WebSocketConnection(socket, (64, TimeSpan.FromMilliseconds(1)));
+        var connection = new WebSocketConnection(socket, new WebSocketConnection.Bounds
+        {
+            MaximumMessageBytes = 64,
+            CloseTimeout = TimeSpan.FromMilliseconds(1),
+            Platform = TimeProvider.System,
+        });
 
         try
         {

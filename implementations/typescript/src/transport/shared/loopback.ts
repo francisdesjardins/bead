@@ -3,7 +3,7 @@
 // dependencies
 
 import type { Socket } from 'node:net';
-import { type IClock, LONGEST_TIMER, PLATFORM_CLOCK, type TimeoutId } from './clock';
+import { type IClock, LONGEST_TIMER, type TimeoutId } from './clock';
 import { toError } from './errors';
 import { noop } from './noop';
 import { isLoopbackHost } from './secure';
@@ -11,24 +11,11 @@ import { builtinOf, type INodeTlsOptions } from './tls';
 
 // interfaces
 
-/** What `dns.lookup` is asked with: one address or all, of one family or either. */
-interface ILookupOptions {
-  all?: boolean | undefined;
-  family?: number | string | undefined;
-}
-
-/** An address `dns.lookup` answers with, when it is asked for all of them. */
-interface ILookupAddress {
+/** A loopback address and its family. */
+interface ILoopbackAddress {
   address: string;
   family: 4 | 6;
 }
-
-/** What `dns.lookup` answers with: an error, or one address and its family, or all of them. */
-// oxlint-disable-next-line max-params, bead/options-last -- dns.lookup's own callback, which Node calls
-type Answer = (error: Error | null, address: string | ILookupAddress[], family?: number) => void;
-
-/** What `dns.lookup` is asked: its options, the family alone, or nothing but its callback. */
-type Asked = ILookupOptions | number | Answer;
 
 /** What a race of the loopback's two addresses takes: its bound, and the seams of a test. */
 export interface IRaceLoopbackOptions {
@@ -37,8 +24,8 @@ export interface IRaceLoopbackOptions {
    * 64 KiB as undici's own, by default.
    */
   attempt?: ((address: string, port: number) => Socket) | undefined;
-  /** The clock its attempt delay and its timeout run on: the platform's by default. */
-  clock?: IClock | undefined;
+  /** The clock its attempt delay and its timeout run on: its stack's platform clock. */
+  clock: IClock;
   /** Gives the race up: every attempt ended, the race rejected with the signal's reason. */
   signal?: AbortSignal | null | undefined;
   /**
@@ -155,28 +142,13 @@ const KEEP_ALIVE = 60_000;
 
 // ! IPv4 first, against RFC 6724's default policy: a server on its defaults listens on 127.0.0.1,
 // and a server given 127.0.0.1 alone is then never pre-empted by a process on [::1] (spec 15.12)
-const LOOPBACK_ADDRESSES: readonly ILookupAddress[] = Object.freeze([
+const LOOPBACK_ADDRESSES: readonly ILoopbackAddress[] = Object.freeze([
   { address: '127.0.0.1', family: 4 },
   { address: '::1', family: 6 },
 ]);
 
 // ! a specifier no bundler reads, so that no page's bundle carries undici, which a page never loads
 const UNDICI = 'undici';
-
-// helpers
-
-// the family `dns.lookup` is asked for: 4, 6, or 0 for either
-const familyOf = (family: number | string | undefined): number => {
-  if (family === 'IPv4') {
-    return 4;
-  }
-
-  if (family === 'IPv6') {
-    return 6;
-  }
-
-  return typeof family === 'number' ? family : 0;
-};
 
 // definition
 
@@ -194,56 +166,6 @@ export const isLocalhostName = (host: string): boolean => {
   const name = new URL(`http://${host}/`).hostname;
 
   return name === 'localhost' || name.endsWith('.localhost');
-};
-
-/**
- * A lookup of `dns.lookup`'s shape that answers a localhost name itself, `127.0.0.1` then `::1`, of
- * the family it is asked for, and asks no resolver (spec 13.4). It hands any other name to Node's
- * own `dns.lookup`, reached as it is called, so that one agent serves every host it is handed.
- */
-// oxlint-disable-next-line max-params, bead/options-last -- dns.lookup's own shape, which Node calls
-export const loopbackLookup = (hostname: string, options: Asked, callback?: Answer): void => {
-  if (!isLocalhostName(hostname)) {
-    const dns = builtinOf('node:dns') as { lookup: typeof loopbackLookup };
-
-    if (callback === undefined) {
-      dns.lookup(hostname, options);
-    } else {
-      dns.lookup(hostname, options, callback);
-    }
-
-    return;
-  }
-
-  const done = typeof options === 'function' ? options : callback;
-  const asked: ILookupOptions =
-    typeof options === 'number' ? { family: options } : typeof options === 'object' ? options : {};
-  const family = familyOf(asked.family);
-  const addresses = LOOPBACK_ADDRESSES.filter((address) => {
-    return family === 0 || address.family === family;
-  });
-  const [first] = addresses;
-
-  // answered from a microtask, as a resolver answers after its call returns
-  queueMicrotask(() => {
-    if (first === undefined) {
-      done?.(
-        Object.assign(new Error(`no loopback address of family ${String(asked.family)}`), {
-          code: 'ENOTFOUND',
-        }),
-        []
-      );
-    } else if (asked.all === true) {
-      done?.(
-        null,
-        addresses.map((address) => {
-          return { ...address };
-        })
-      );
-    } else {
-      done?.(null, first.address, first.family);
-    }
-  });
 };
 
 // an attempt's socket by default: Node's `net.connect`, reached as it is called
@@ -287,7 +209,7 @@ const everyFailureOf = (errors: readonly Error[]): AggregateError => {
  */
 export const raceLoopback = (
   port: number,
-  { attempt = connectOf, clock = PLATFORM_CLOCK, signal, timeout }: IRaceLoopbackOptions
+  { attempt = connectOf, clock, signal, timeout }: IRaceLoopbackOptions
 ): Promise<Socket> => {
   return new Promise<Socket>((resolve, reject) => {
     if (signal?.aborted === true) {
@@ -409,16 +331,21 @@ export const raceLoopback = (
 
 /**
  * `http`'s `createConnection` in its callback form, for `ws`, to a localhost name `host`: it races
- * the loopback by {@link raceLoopback}, bounded by `timeout` and `signal`, of which `ws` hands none,
- * then, under `wss`, lays TLS over the winner with the options `ws` handed it, its TLS options
- * among them, and the server name `ws` would set, none for an IP literal.
+ * the loopback by {@link raceLoopback}, on `clock`, its stack's platform clock, bounded by
+ * `timeout` and `signal`, of which `ws` hands none, then, under `wss`, lays TLS over the winner
+ * with the options `ws` handed it, its TLS options among them, and the server name `ws` would set,
+ * none for an IP literal.
  */
 export const loopbackCreateConnection = (
   host: string,
-  { signal, timeout }: { signal?: AbortSignal | null | undefined; timeout: number }
+  {
+    clock,
+    signal,
+    timeout,
+  }: { clock: IClock; signal?: AbortSignal | null | undefined; timeout: number }
 ): CreateConnection => {
   return (options, oncreate) => {
-    raceLoopback(Number(options.port), { signal, timeout }).then(
+    raceLoopback(Number(options.port), { clock, signal, timeout }).then(
       (socket) => {
         // ! `ws` gives a `wss` URL's request 443 as its default port, and a `ws` one's 80
         if (options.defaultPort !== 443) {
@@ -464,14 +391,18 @@ export const loopbackCreateConnection = (
 };
 
 /**
- * undici's `connect` function over `undici.buildConnector(tls)`, `tls` last as its options: a host but a localhost name goes to
- * undici's own connector unchanged. A localhost name races the loopback by {@link raceLoopback},
- * bounded by {@link LOOPBACK_CONNECT_TIMEOUT}. Under `https:`, the winner goes to that same connector
- * as its `httpSocket`, so its ALPN, its server name, its session cache, its keep-alive, its
- * `setNoDelay` and its connect timer hold over the TLS handshake; in the clear, the winner takes
- * undici's keep-alive and `setNoDelay` here.
+ * undici's `connect` function over `undici.buildConnector(tls)`: a host but a localhost name goes
+ * to undici's own connector unchanged. A localhost name races the loopback by
+ * {@link raceLoopback}, on `clock`, its stack's platform clock, bounded by
+ * {@link LOOPBACK_CONNECT_TIMEOUT}. Under `https:`, the winner goes to that same connector as its
+ * `httpSocket`, so its ALPN, its server name, its session cache, its keep-alive, its `setNoDelay`
+ * and its connect timer hold over the TLS handshake; in the clear, the winner takes undici's
+ * keep-alive and `setNoDelay` here.
  */
-export const loopbackConnector = (undici: IUndici, tls: INodeTlsOptions): UndiciConnector => {
+export const loopbackConnector = (
+  undici: IUndici,
+  { clock, tls }: { clock: IClock; tls: INodeTlsOptions }
+): UndiciConnector => {
   const connector = undici.buildConnector(tls);
 
   return (options, callback) => {
@@ -484,7 +415,7 @@ export const loopbackConnector = (undici: IUndici, tls: INodeTlsOptions): Undici
     const isSecure = options.protocol === 'https:';
     const port = options.port === '' ? (isSecure ? 443 : 80) : Number(options.port);
 
-    raceLoopback(port, { timeout: LOOPBACK_CONNECT_TIMEOUT }).then(
+    raceLoopback(port, { clock, timeout: LOOPBACK_CONNECT_TIMEOUT }).then(
       (socket) => {
         if (isSecure) {
           // ! a connector that throws as it is called fails the connect, its socket let go
@@ -626,12 +557,18 @@ export const undiciOf = async (): Promise<IUndici> => {
 
 /**
  * A client's undici and its agent, whose connect, {@link loopbackConnector}, takes `tls` and races a
- * localhost name on the loopback, so that one agent serves a host on the loopback and one under TLS
- * alike.
+ * localhost name on the loopback, on `clock`, its stack's platform clock, so that one agent serves
+ * a host on the loopback and one under TLS alike.
  * Where the package undici does not resolve, it draws none, and the client takes Node's global
  * `fetch` and `WebSocket`, which ask the platform's resolver (spec 13.4).
  */
-export const createUndiciDialer = (tls: INodeTlsOptions): IUndiciDialer => {
+export const createUndiciDialer = ({
+  clock,
+  tls,
+}: {
+  clock: IClock;
+  tls: INodeTlsOptions;
+}): IUndiciDialer => {
   // `null` once undici was found not to resolve, for this client's life
   let undici: IUndici | null | undefined;
   let agent: IUndiciAgent | undefined;
@@ -659,7 +596,7 @@ export const createUndiciDialer = (tls: INodeTlsOptions): IUndiciDialer => {
         return undefined;
       }
 
-      agent ??= new undici.Agent({ connect: loopbackConnector(undici, tls) });
+      agent ??= new undici.Agent({ connect: loopbackConnector(undici, { clock, tls }) });
 
       return { agent, undici };
     },

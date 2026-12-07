@@ -5,7 +5,7 @@ use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use http_body::{Frame, SizeHint};
 
@@ -21,6 +21,7 @@ use crate::service::{
     AdmissionRule, Descriptor, DescriptorInit, NotifyingDescriptor, ServiceProcedure,
     ServiceServer, ServiceServerOptions, notifying_of, request_of,
 };
+use crate::testing::closed_port::drawn_non_ephemeral;
 use crate::testing::patience;
 use crate::testing::wire::ResponseReader;
 use crate::transcoding::routes::{HttpRouteInit, route_of};
@@ -137,6 +138,7 @@ struct Fixture {
     news: crate::managers::service::Notifier<TextCodec>,
     handles: Arc<Mutex<Vec<String>>>,
     reported: Arc<Mutex<Vec<String>>>,
+    refuse_news: Arc<AtomicBool>,
 }
 
 impl Fixture {
@@ -173,10 +175,21 @@ impl Fixture {
                 Arc::new(|request, response| response.result(request.payload)),
             )
             .expect("raw answered");
+        let refuse_news = Arc::new(AtomicBool::new(false));
+        let refusing = Arc::clone(&refuse_news);
         offered
             .on_notifying(
                 &service.news,
-                Arc::new(|_request, response| response.result("open".to_owned())),
+                Arc::new(move |_request, response| {
+                    if refusing.load(Ordering::SeqCst) {
+                        response.failure(&Failure::protocol(
+                            ProtocolCode::SESSION_REQUIRED,
+                            crate::constants::RouterSide::Server,
+                        ))
+                    } else {
+                        response.result("open".to_owned())
+                    }
+                }),
             )
             .expect("news answered");
         offered.offer(&server).expect("offered");
@@ -219,6 +232,7 @@ impl Fixture {
             news,
             handles,
             reported,
+            refuse_news,
         }
     }
 
@@ -766,6 +780,51 @@ async fn refuses_a_window_of_0_a_member_given_in_its_policy_and_beside_it_and_tw
     );
 }
 
+// transcoding 3.9
+#[tokio::test]
+async fn refuses_a_gateway_s_routes_for_each_route_s_own_rules_before_a_tie_between_two() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("the in-memory transport");
+    let service = Service::new();
+    let refusal = |routes: Vec<HttpRoute>| {
+        HttpGateway::new(&HttpGatewayOptions::new(memory.clone(), routes))
+            .err()
+            .map(|error| error.message().to_owned())
+    };
+    let get = |procedure: ServiceProcedure, template: &str| {
+        route_of(HttpRouteInit {
+            procedure,
+            request: HttpPayload::Text,
+            result: HttpPayload::Text,
+            notification: None,
+            failures: vec![],
+            no_side_effects: false,
+            routes: vec![HttpRouteTemplate {
+                method: HttpMethod::Get,
+                template: template.to_owned(),
+                body: None,
+                response_body: None,
+            }],
+        })
+        .expect("a route")
+    };
+    let p = get(ServiceProcedure::from(&service.echo), "/a");
+    let q = get(ServiceProcedure::from(&service.echo), "/a");
+    let r = get(ServiceProcedure::from(&service.raw), "/a/**/b");
+
+    // * r's template breaks its own rule, after the tie of p and q: its rule is judged first
+    assert_eq!(
+        refusal(vec![p.clone(), q.clone(), r]),
+        Some("raw's route GET /a/**/b: a ** that is not its last segment".to_owned())
+    );
+
+    // without it, the tie is the refusal
+    assert_eq!(
+        refusal(vec![p, q]),
+        Some("echo's route GET /a ties echo's route GET /a".to_owned())
+    );
+}
+
 #[tokio::test]
 async fn listens_once_until_it_stops_and_never_once_disposed() {
     let fixture = Fixture::new(|_| {}, true).await;
@@ -799,6 +858,113 @@ async fn listens_once_until_it_stops_and_never_once_disposed() {
             .to_string(),
         "the gateway is disposed"
     );
+    fixture.server.dispose().await.expect("the server disposed");
+}
+
+// whether nothing listens on `port`: it binds again
+fn listens_on_none(port: u16) -> bool {
+    std::net::TcpListener::bind((HOST, port)).is_ok()
+}
+
+// a start binds as it is made: one its stop or its dispose overtakes before it is awaited gives its
+// address, and nothing listens there once that stop or that dispose settles
+#[tokio::test]
+async fn settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_listens_on_none_once_that_settles()
+ {
+    for is_disposing in [false, true] {
+        let fixture = Fixture::new(|_| {}, false).await;
+        // ! its port probed once it let it go: one below the ephemeral range, which no other
+        // test's bind of port 0 takes meanwhile
+        let starting = fixture.gateway.start(&HttpGatewayStartOptions {
+            address: Some(HOST.to_owned()),
+            port: Some(drawn_non_ephemeral().unwrap()),
+            ..HttpGatewayStartOptions::default()
+        });
+        let ending = if is_disposing {
+            fixture.gateway.dispose()
+        } else {
+            fixture.gateway.stop()
+        };
+        let port = starting.await.expect("its address").port;
+
+        ending.await.expect("ended");
+        assert!(port > 0, "disposing {is_disposing}: its port");
+        assert!(
+            listens_on_none(port),
+            "disposing {is_disposing}: nothing listens"
+        );
+        fixture.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_second_start_while_its_first_binds_a_gateway_listens_once() {
+    let fixture = Fixture::new(|_| {}, false).await;
+    let start = HttpGatewayStartOptions {
+        address: Some(HOST.to_owned()),
+        find_open_port: Some(true),
+        ..HttpGatewayStartOptions::default()
+    };
+    let starting = fixture.gateway.start(&start);
+
+    assert_eq!(
+        fixture
+            .gateway
+            .start(&start)
+            .await
+            .expect_err("a second start")
+            .to_string(),
+        "a gateway listens once"
+    );
+
+    let port = starting.await.expect("its address").port;
+
+    assert_eq!(
+        raw_answer_of(
+            port,
+            head_of(("GET", "/openapi.json"), (port, &[])).as_bytes()
+        )
+        .await
+        .status,
+        200,
+        "the first listens"
+    );
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn judges_a_start_s_disposal_then_its_address_then_whether_it_listens() {
+    let fixture = Fixture::new(|_| {}, true).await;
+    let elsewhere = "example.test";
+    let start_on = |address: &str| HttpGatewayStartOptions {
+        address: Some(address.to_owned()),
+        find_open_port: Some(true),
+        ..HttpGatewayStartOptions::default()
+    };
+    let refusal = |address: &str| {
+        let gateway = fixture.gateway.clone();
+        let start = start_on(address);
+
+        async move {
+            gateway
+                .start(&start)
+                .await
+                .expect_err("refused")
+                .to_string()
+        }
+    };
+
+    // listening: its address judged first
+    assert_eq!(
+        refusal(elsewhere).await,
+        format!(
+            "a server listens on an IP address, or on localhost, both loopbacks, not \"{elsewhere}\""
+        )
+    );
+    assert_eq!(refusal(HOST).await, "a gateway listens once");
+    fixture.gateway.dispose().await.expect("disposed");
+    // disposed: its disposal judged first
+    assert_eq!(refusal(elsewhere).await, "the gateway is disposed");
     fixture.server.dispose().await.expect("the server disposed");
 }
 
@@ -922,6 +1088,48 @@ async fn answers_a_mounted_head_that_asks_a_stream_with_an_ended_body_and_frees_
     assert_eq!(stream.status(), 200, "a second stream of its address");
     assert!(!stream.body().is_end_stream(), "a stream open");
     drop((head, stream));
+    fixture.until_drawn_none().await;
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn answers_a_refused_head_subscription_with_an_empty_problem_response_and_frees_its_place() {
+    let fixture = Fixture::new(
+        |options| {
+            options.maximum_exchanges = Some(1);
+            options.maximum_connections_per_address = Some(1);
+            options.heartbeat = Some(NEVER);
+        },
+        false,
+    )
+    .await;
+    fixture.refuse_news.store(true, Ordering::SeqCst);
+    let problem = b"{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}";
+
+    for method in ["HEAD", "HEAD", "GET"] {
+        let request = mounted(
+            (method, "/v1/news"),
+            (
+                &[("accept", EVENT_STREAM_MEDIA_TYPE)],
+                Handed {
+                    frames: VecDeque::new(),
+                    is_end_stream: true,
+                    exact: Some(0),
+                },
+            ),
+        );
+        let answer = fixture.gateway.answer(request, None).await;
+        assert_eq!(answer.status(), 401);
+        assert_eq!(answer.headers()["content-type"], "application/problem+json");
+        assert!(!answer.headers().contains_key("bead-refusal"));
+        assert_eq!(
+            answer.headers()["content-length"],
+            problem.len().to_string()
+        );
+        let body = body_of(answer).await;
+        assert_eq!(body, if method == "HEAD" { &b""[..] } else { problem });
+    }
+    assert_eq!(fixture.reported(), Vec::<String>::new());
     fixture.until_drawn_none().await;
     fixture.stop().await;
 }

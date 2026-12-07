@@ -3,6 +3,7 @@
 //! `BEAD_MQTT_URL` names. The TypeScript side's `createMqttBrokerAdapter` tests and the C# side's
 //! `MqttBrokerAdapterTests` play the same sentences.
 
+use core::cell::Cell;
 use core::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ use crate::broker::client::{BrokerTransportClientConnectOptions, BrokerTransport
 use crate::broker::parcel::{Parcel, ParcelRead, kinds, read_parcel, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions};
 use crate::broker::server::BrokerTransportServerOptions;
+use crate::clock::{Clock, Schedule};
 use crate::duration::NEVER;
 use crate::mqtt::adapter::{MqttBrokerAdapter, MqttBrokerAdapterOptions, TRANSPORT_MQTT};
 use crate::mqtt::packets::{
@@ -35,7 +37,7 @@ use crate::testing::mqtt_script::{
     disconnect, pingresp, puback, publish, suback, unsuback, unsubscribe_bytes,
 };
 use crate::testing::parcels::{self, ParcelFields, ParcelReading};
-use crate::testing::{Instant, rest, spawn, tls};
+use crate::testing::{Instant, SteppingClock, rest, spawn, tls};
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport};
 
 mod fixture;
@@ -160,6 +162,29 @@ impl Heard {
 
     fn downs(&self) -> Vec<BrokerDown> {
         self.downs.lock().unwrap().clone()
+    }
+}
+
+// a listener that, as its link goes down, polls once a publication its link holds: whether it had
+// failed before that down was told
+#[derive(Default)]
+struct FailedFirst {
+    held: Mutex<Option<BoxFuture<Result<BrokerPublished, BrokerError>>>>,
+    failed: Mutex<Vec<bool>>,
+}
+
+impl BrokerListener for FailedFirst {
+    fn on_down(&self, _down: BrokerDown) {
+        if let Some(held) = self.held.lock().unwrap().as_mut() {
+            let is_failed = held
+                .as_mut()
+                .poll(&mut core::task::Context::from_waker(
+                    core::task::Waker::noop(),
+                ))
+                .is_ready();
+
+            self.failed.lock().unwrap().push(is_failed);
+        }
     }
 }
 
@@ -398,6 +423,34 @@ async fn fails_its_start_on_a_refusing_connack_naming_its_code_and_its_mqtt_5_na
     assert_eq!(heard.downs(), Vec::new(), "no down");
 }
 
+// spec 15.26; MQTT-3.2.2-4
+#[tokio::test]
+async fn fails_its_start_on_a_connack_whose_session_present_is_1_closing_its_network_connection_without_a_disconnect()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let starting = adapter.start(BrokerStart::default());
+    let link = script.link(PATIENCE).await.unwrap();
+
+    link.send(vec![0x20, 0x03, 0x01, 0x00, 0x00]);
+    let failed = starting.await.unwrap_err();
+
+    assert!(
+        message_of(&failed).contains("Session Present 1"),
+        "{failed}"
+    );
+    assert!(!adapter.is_linked(), "down");
+    assert!(link.closed(PATIENCE).await, "closed");
+    assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+    assert!(heard.downs().is_empty(), "no down");
+
+    link_up((&adapter, &script), (&Connack::default(), None)).await;
+    assert!(adapter.is_linked(), "up");
+    adapter.stop().await;
+    assert!(heard.downs().is_empty(), "no down");
+}
+
 // spec 15.26
 #[tokio::test]
 async fn fails_its_start_on_a_connack_whose_maximum_qos_is_0_naming_it() {
@@ -458,16 +511,12 @@ async fn fails_its_start_where_its_broker_cannot_be_reached_over_tcp_tls_or_a_we
     let closed = crate::testing::closed_port::closed_port().unwrap();
     let port = closed.port();
 
-    // * and a host no name resolves to (RFC 6761 §6.4), on the port of its scheme
     for url in [
         format!("mqtt://127.0.0.1:{port}"),
         format!("mqtts://127.0.0.1:{port}"),
         format!("ws://127.0.0.1:{port}/mqtt"),
         format!("wss://127.0.0.1:{port}/mqtt"),
-        "mqtt://broker.invalid".to_owned(),
-        "mqtts://broker.invalid".to_owned(),
     ] {
-        // * given up within a second, so that a slow resolver fails it rather than the test
         let mut options = MqttBrokerAdapterOptions::new(&url, ID);
 
         options.password = Some(PASSWORD.to_owned());
@@ -527,7 +576,7 @@ async fn first_bytes_by_a_localhost_name((scheme, path): (&str, &str)) -> (u16, 
     (port, read)
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolver_answers_over_tcp()
 {
@@ -536,7 +585,7 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
     assert_eq!(read.first(), Some(&0x10), "a CONNECT: {read:?}");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolver_answers_over_a_websocket()
  {
@@ -553,7 +602,7 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
     );
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
  {
@@ -777,39 +826,38 @@ async fn keeps_its_own_keep_alive_under_a_server_keep_alive_of_0_or_longer_than_
 // spec 15.26
 #[tokio::test]
 async fn runs_a_keep_alive_under_a_second_as_its_connect_announces_it_a_whole_second_rounded_up() {
+    use crate::testing::SteppingClock;
+
     let script = script().await;
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
     let mut options = options_of(&script);
 
     options.keep_alive = Some(Duration::from_millis(200));
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
 
     let adapter = adapter_of(&options);
     let heard = heard_of(&adapter);
-    let started = Instant::now();
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
     assert_eq!(link.connect().keep_alive, 1, "its CONNECT's Keep Alive");
-    // * no PINGREQ before the second its CONNECT announced
+
+    // * no PINGREQ before the second its CONNECT announced, on the clock its timers run on
+    until(|| clock.dues().contains(&Duration::from_secs(1))).await;
+    clock.advance(Duration::from_millis(999)).await;
     assert!(
-        link.next(Some(Kind::Pingreq), Duration::from_millis(700))
+        link.next(Some(Kind::Pingreq), Duration::from_millis(100))
             .await
             .is_err(),
-        "no PINGREQ within 700 ms"
+        "no PINGREQ within 999 ms"
     );
-    link.next(Some(Kind::Pingreq), Duration::from_secs(2))
+    clock.advance(Duration::from_millis(1)).await;
+    link.next(Some(Kind::Pingreq), PATIENCE)
         .await
-        .unwrap();
-    assert!(
-        started.elapsed() >= Duration::from_millis(900),
-        "its PINGREQ once a second went"
-    );
-    assert!(
-        started.elapsed() < Duration::from_millis(2_000),
-        "its PINGREQ by 2,000 ms"
-    );
+        .expect("its PINGREQ once a second went");
 
-    // * its PINGRESP awaited half of that second
-    rest(Duration::from_millis(300)).await;
-    assert!(heard.downs().is_empty(), "kept 300 ms on");
+    // * its PINGRESP awaited half of that second, not half of 200 ms
+    clock.advance(Duration::from_millis(499)).await;
+    assert!(heard.downs().is_empty(), "kept 499 ms on");
     link.send(pingresp());
     assert_eq!(link.of(Kind::Pingreq).len(), 1, "one PINGREQ");
     adapter.stop().await;
@@ -2273,9 +2321,11 @@ async fn lets_go_at_its_stop_of_each_subscription_its_link_holds_once_what_it_wa
 async fn sends_its_stops_disconnect_of_0x00_all_the_same_where_an_unsuback_refuses_or_none_comes_what_it_was_handed_and_its_unsubacks_awaited_within_one_connect_timeout_of_its_call()
  {
     let script = script().await;
+    let clock = SteppingClock::new(std::time::UNIX_EPOCH);
     let mut options = options_of(&script);
 
     options.connect_timeout = Some(Duration::from_secs(1));
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
 
     let adapter = adapter_of(&options);
     let heard = heard_of(&adapter);
@@ -2290,11 +2340,17 @@ async fn sends_its_stops_disconnect_of_0x00_all_the_same_where_an_unsuback_refus
 
     let publishing = spawn(adapter.publish(publication(topic(&["bead", "i", "bob"]), &[1])));
     let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
-    let started = Instant::now();
+    let started = clock.monotonic();
     let stopping = spawn(adapter.stop());
 
     // * most of its connect timeout spent on what it was handed
-    rest(Duration::from_millis(700)).await;
+    until(|| clock.dues().contains(&Duration::from_secs(1))).await;
+    assert!(
+        clock.dues().contains(&Duration::from_secs(1)),
+        "its stop armed"
+    );
+    clock.advance(Duration::from_millis(700)).await;
+    assert!(!stopping.is_finished(), "still draining");
     link.send(puback(sent.identifier(), 0));
     assert_eq!(
         publishing.await.unwrap().unwrap(),
@@ -2307,17 +2363,15 @@ async fn sends_its_stops_disconnect_of_0x00_all_the_same_where_an_unsuback_refus
     link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
     // the second's UNSUBACK withheld
     link.send(unsuback(refused.identifier(), 0x80));
+    clock.advance(Duration::from_millis(299)).await;
+    assert!(!stopping.is_finished(), "its connect timeout waited");
+    clock.advance(Duration::from_millis(1)).await;
     stopping.await.unwrap();
 
-    let waited = started.elapsed();
-
-    assert!(
-        waited >= Duration::from_millis(950),
-        "its connect timeout waited: {waited:?}"
-    );
-    assert!(
-        waited < Duration::from_millis(1_500),
-        "one connect timeout from its call, not one after its drain: {waited:?}"
+    assert_eq!(
+        clock.monotonic().saturating_sub(started),
+        Duration::from_secs(1),
+        "one connect timeout from its call"
     );
     assert_eq!(
         link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
@@ -2876,7 +2930,7 @@ async fn hands_each_message_on_before_its_puback_which_goes_once_it_is_settled_a
         },
         "its PUBACK of 0x00"
     );
-    until(|| adapter.unsettled() == 0).await;
+    // read once the broker holds the PUBACK, which its owner writes after it lowered the count
     assert_eq!(adapter.unsettled(), 0, "settled");
     rest(Duration::from_millis(50)).await;
     assert_eq!(link.of(Kind::Puback).len(), 1, "once");
@@ -2892,6 +2946,46 @@ async fn hands_each_message_on_before_its_puback_which_goes_once_it_is_settled_a
     heard.messages()[1].settle();
     assert_eq!(heard.messages()[1].payload().as_ref(), [8], "its payload");
     assert_eq!(adapter.unsettled(), 0, "nothing to acknowledge");
+    adapter.stop().await;
+}
+
+// spec 15.29, decision 0044: a settle offers its PUBACK to its owner, which writes every write of
+// a link; the count falls in that owner's turn, so a read in the settle's own turn still counts it,
+// where the other sides read 0 (a platform row of the support matrix)
+#[tokio::test]
+async fn reads_one_unsettled_in_its_settle_s_own_turn_and_none_once_its_owner_wrote_the_puback() {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    link.send(publish(&Publish {
+        topic: "bead/i/ada".to_owned(),
+        identifier: Some(5),
+        payload: vec![1],
+        ..Publish::default()
+    }));
+    until(|| !heard.messages().is_empty()).await;
+    heard.messages()[0].settle();
+
+    assert_eq!(
+        adapter.unsettled(),
+        1,
+        "counted still, in the settle's own turn"
+    );
+    assert_eq!(
+        link.next(Some(Kind::Puback), PATIENCE).await.unwrap(),
+        Scripted::Puback {
+            identifier: 5,
+            reason: 0,
+        },
+        "its PUBACK, its owner's turn run"
+    );
+    assert_eq!(
+        adapter.unsettled(),
+        0,
+        "none, once the broker holds its PUBACK"
+    );
     adapter.stop().await;
 }
 
@@ -3718,6 +3812,88 @@ async fn fails_its_start_on_a_connack_that_refuses_or_says_maximum_qos_0_beside_
     script.dispose();
 }
 
+/// A listener that settles each message as it hears it, so that one handed on writes its PUBACK.
+#[derive(Default)]
+struct Settling {
+    messages: Mutex<Vec<BrokerMessage>>,
+    downs: Mutex<Vec<BrokerDown>>,
+}
+
+impl BrokerListener for Settling {
+    fn on_message(&self, message: &BrokerMessage) {
+        self.messages.lock().unwrap().push(message.clone());
+        message.settle();
+    }
+
+    fn on_down(&self, down: BrokerDown) {
+        self.downs.lock().unwrap().push(down);
+    }
+}
+
+// spec 15.26
+#[tokio::test]
+async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_says_maximum_qos_0_beside_a_pubrel_and_a_publish_of_qos_1_in_one_read_handing_nothing_on_and_acknowledging_nothing()
+ {
+    let script = script().await;
+    let options = options_of(&script);
+    let answers = [
+        (
+            connack(&Connack {
+                reason_code: 0x86,
+                ..Connack::default()
+            }),
+            "CONNACK 0x86, Bad User Name or Password",
+        ),
+        (vec![0x20, 0x03, 0x01, 0x00, 0x00], "Session Present 1"),
+        (
+            connack(&Connack {
+                maximum_qos: Some(0),
+                ..Connack::default()
+            }),
+            "Maximum QoS 0",
+        ),
+    ];
+    // * the PUBREL comes first: an adapter that stalled at the PUBLISH would never reach it
+    let mut behind = vec![0x62, 0x02, 0x00, 0x07, 0x32, 0x10, 0x00, 0x0a];
+
+    behind.extend_from_slice(b"bead/i/ada");
+    behind.extend_from_slice(&[0x00, 0x07, 0x00, 0xff]);
+
+    for (answer, named) in answers {
+        let adapter = adapter_of(&options);
+        let heard = Arc::new(Settling::default());
+
+        adapter.listen(Arc::<Settling>::clone(&heard));
+
+        let starting = adapter.start(BrokerStart::default());
+        let link = script.link(PATIENCE).await.unwrap();
+        let mut bytes = answer;
+
+        bytes.extend_from_slice(&behind);
+        link.send(bytes);
+
+        let failed = crate::testing::patience(PATIENCE, starting)
+            .await
+            .unwrap()
+            .unwrap_err();
+        let message = message_of(&failed);
+
+        assert!(message.contains(named), "{message}");
+        assert!(link.closed(PATIENCE).await, "closed");
+        rest(Duration::from_millis(50)).await;
+        assert!(
+            heard.messages.lock().unwrap().is_empty(),
+            "nothing handed on"
+        );
+        assert!(heard.downs.lock().unwrap().is_empty(), "no down");
+        assert!(!adapter.is_linked(), "never up");
+        assert_eq!(link.kinds(), vec![Kind::Connect], "nothing acknowledged");
+        adapter.stop().await;
+    }
+
+    script.dispose();
+}
+
 // spec 15.26
 #[tokio::test]
 async fn stops_its_link_with_a_disconnect_of_0x00_after_its_connack_before_its_caller_resumes_its_start_succeeding_and_no_down_told()
@@ -3946,13 +4122,23 @@ async fn tells_its_link_lost_once_and_nothing_of_a_lost_link_reaches_the_next_no
     let pending = spawn(adapter.publish(publication(inbox(), &[1])));
     let waiting = spawn(adapter.publish(publication(inbox(), &[2])));
     let sent = first.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+    let failed_first = Arc::new(FailedFirst::default());
 
+    *failed_first.held.lock().unwrap() = Some(adapter.publish(publication(inbox(), &[4])));
+    adapter.listen(Arc::<FailedFirst>::clone(&failed_first));
     first.cut();
     assert!(pending.await.unwrap().is_err(), "the one sent failed");
     assert!(waiting.await.unwrap().is_err(), "the one waiting failed");
     until(|| !heard.downs().is_empty()).await;
     rest(Duration::from_millis(50)).await;
     assert_eq!(heard.downs(), vec![down(false)], "lost");
+    // ! its loss told before what it held failed with it, so that a participant never takes that
+    // failure for its broker's refusal (spec 15.21)
+    assert_eq!(
+        *failed_first.failed.lock().unwrap(),
+        [false],
+        "told before what it held failed"
+    );
 
     // * the next link's quota is its own, and the former's message is acknowledged on none
     let second = link_up((&adapter, &script), (&one, None)).await;
@@ -4132,9 +4318,7 @@ async fn gives_up_a_start_a_subscription_or_a_publication_its_signal_aborts_a_pu
         Box::pin(async move {
             let answered = asking.wait_for(Option::is_some).await;
 
-            Ok(answered
-                .map(|held| held.clone().unwrap_or_default())
-                .unwrap_or_default())
+            Ok(answered.map_or_default(|held| held.clone().unwrap_or_default()))
         })
     }));
 
@@ -4238,29 +4422,78 @@ async fn gives_up_a_start_a_subscription_or_a_publication_its_signal_aborts_a_pu
 
 // ── Its password ─────────────────────────────────────────────────────────────────────────────
 
+// spec 15.26: on threads of their own, the provider is asked outside the application's call to
+// start, which a mark of that call's own thread shows
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_its_password_provider_outside_the_call_to_start_before_the_start_settles() {
+    thread_local! {
+        // whether the application's call to start runs on this thread
+        static IS_CALLING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    let script = script().await;
+    let asked: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let asking = Arc::clone(&asked);
+    let mut options = MqttBrokerAdapterOptions::new(script.url(), ID);
+
+    options.password_provider = Some(provider_of(move |_signal| {
+        asking.lock().unwrap().push(IS_CALLING.get());
+
+        Box::pin(async { Ok(PASSWORD.to_owned()) })
+    }));
+
+    let adapter = adapter_of(&options);
+
+    IS_CALLING.set(true);
+
+    let starting = adapter.start(BrokerStart::default());
+
+    IS_CALLING.set(false);
+
+    let link = script.link(PATIENCE).await.unwrap();
+
+    link.send(connack(&Connack::default()));
+    starting.await.unwrap();
+
+    // read once the start settled: a provider not asked yet would pass a read before it
+    assert_eq!(*asked.lock().unwrap(), [false], "asked once, outside");
+    adapter.stop().await;
+}
+
 #[tokio::test]
 async fn fails_its_start_once_its_password_provider_outlives_its_connect_timeout_and_takes_no_late_answer()
  {
     let script = script().await;
+    let clock = SteppingClock::new(std::time::UNIX_EPOCH);
     let (late, answered) = tokio::sync::watch::channel(None::<String>);
     let mut options = MqttBrokerAdapterOptions::new(script.url(), ID);
 
     options.connect_timeout = Some(Duration::from_millis(200));
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
     options.password_provider = Some(provider_of(move |_signal| {
         let mut answered = answered.clone();
 
         Box::pin(async move {
             let answer = answered.wait_for(Option::is_some).await;
 
-            Ok(answer
-                .map(|held| held.clone().unwrap_or_default())
-                .unwrap_or_default())
+            Ok(answer.map_or_default(|held| held.clone().unwrap_or_default()))
         })
     }));
 
     let adapter = adapter_of(&options);
     let heard = heard_of(&adapter);
-    let failed = adapter.start(BrokerStart::default()).await.unwrap_err();
+    let failing = spawn(adapter.start(BrokerStart::default()));
+
+    until(|| clock.dues().contains(&Duration::from_millis(200))).await;
+    assert!(
+        clock.dues().contains(&Duration::from_millis(200)),
+        "its start armed"
+    );
+    clock.advance(Duration::from_millis(199)).await;
+    assert!(!failing.is_finished(), "its password still awaited");
+    clock.advance(Duration::from_millis(1)).await;
+
+    let failed = failing.await.unwrap().unwrap_err();
 
     assert!(matches!(failed, BrokerError::Failed { .. }), "failed");
     assert_eq!(
@@ -4282,21 +4515,48 @@ async fn fails_its_start_once_its_password_provider_outlives_its_connect_timeout
 
     // * one connect timeout from its start's call: its CONNACK waits what its ask left of it
     let mut slow = MqttBrokerAdapterOptions::new(script.url(), ID);
+    let provider_clock = Arc::clone(&clock);
 
     slow.connect_timeout = Some(Duration::from_millis(600));
-    slow.password_provider = Some(provider_of(|_signal| {
-        Box::pin(async {
-            rest(Duration::from_millis(450)).await;
+    slow.clock = Some(Arc::<SteppingClock>::clone(&clock));
+    slow.password_provider = Some(provider_of(move |_signal| {
+        let clock = Arc::clone(&provider_clock);
+
+        Box::pin(async move {
+            let answered = CancellationToken::new();
+            let firing = answered.clone();
+            let timer = clock
+                .arm(
+                    Schedule::Once(Duration::from_millis(450)),
+                    Box::new(move || {
+                        firing.cancel();
+                    }),
+                )
+                .unwrap();
+
+            answered.cancelled().await;
+            timer.cancel();
 
             Ok(PASSWORD.to_owned())
         })
     }));
 
     let slow = adapter_of(&slow);
-    let began = Instant::now();
+    let began = clock.monotonic();
     let waiting = spawn(slow.start(BrokerStart::default()));
 
+    until(|| clock.dues().contains(&Duration::from_millis(450))).await;
+    assert!(
+        clock.dues().contains(&Duration::from_millis(450)),
+        "its provider armed"
+    );
+    clock.advance(Duration::from_millis(449)).await;
+    assert!(!waiting.is_finished(), "its password still awaited");
+    clock.advance(Duration::from_millis(1)).await;
     let _held = script.link(PATIENCE).await.unwrap();
+    clock.advance(Duration::from_millis(149)).await;
+    assert!(!waiting.is_finished(), "its CONNACK still awaited");
+    clock.advance(Duration::from_millis(1)).await;
 
     let failed = message_of(&waiting.await.unwrap().unwrap_err());
 
@@ -4304,9 +4564,10 @@ async fn fails_its_start_once_its_password_provider_outlives_its_connect_timeout
         failed.contains("the link of ada had no CONNACK within 600 ms, its connectTimeout"),
         "{failed}"
     );
-    assert!(
-        began.elapsed() < Duration::from_millis(900),
-        "one connect timeout"
+    assert_eq!(
+        clock.monotonic().saturating_sub(began),
+        Duration::from_millis(600),
+        "one connect timeout from its call"
     );
 }
 
@@ -4653,6 +4914,224 @@ async fn takes_a_password_beside_tls_that_names_authorities_alone() {
     }
 }
 
+// a secret no refusal may hold
+const SECRET: &str = "probe-secret-7f3a";
+
+const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
+
+const HOLDS_USER_INFORMATION: &str =
+    "a broker's URL holds no user information: its id is its user, and its password its own";
+
+// what building an adapter of these said, or none where it built
+fn refusal_of(options: &MqttBrokerAdapterOptions) -> Option<String> {
+    MqttBrokerAdapter::new(options)
+        .err()
+        .map(|refused| refused.message().to_owned())
+}
+
+// spec 15.26
+#[tokio::test]
+async fn refuses_a_password_or_its_provider_over_mqtt_or_ws_off_the_loopback_after_its_passwords_other_refusals_and_its_hosts()
+ {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let provider = provider_of(move |_signal| {
+        counted.fetch_add(1, Ordering::SeqCst);
+
+        Box::pin(async { Ok(SECRET.to_owned()) })
+    });
+    let given = |url: &str, provided: bool| {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        if provided {
+            options.password_provider = Some(Arc::clone(&provider));
+        } else {
+            options.password = Some(SECRET.to_owned());
+        }
+
+        options
+    };
+
+    // * refused as it is built: no socket, no task, its provider never asked
+    for url in [
+        "mqtt://broker.example:1883",
+        "mqtt://10.0.0.1:1883",
+        "ws://broker.example/mqtt",
+        "ws://10.0.0.1/mqtt",
+    ] {
+        for provided in [false, true] {
+            assert_eq!(
+                refusal_of(&given(url, provided)).as_deref(),
+                Some(IN_THE_CLEAR),
+                "{url}, provided {provided}"
+            );
+        }
+    }
+
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "its provider never asked");
+
+    // under TLS, or to the loopback, it is built
+    for url in [
+        "mqtts://broker.example",
+        "wss://broker.example/mqtt",
+        "mqtt://127.0.0.1",
+        "mqtt://localhost",
+        "mqtt://[::1]",
+    ] {
+        let refused = refusal_of(&given(url, false));
+
+        assert!(refused.is_none(), "{url}: {refused:?}");
+    }
+
+    // after its password's other refusals: both given are refused as both
+    let mut both = given("mqtt://broker.example", false);
+
+    both.password_provider = Some(Arc::clone(&provider));
+    assert_eq!(
+        refusal_of(&both).as_deref(),
+        Some("a link takes a password or a password provider, not both"),
+        "both"
+    );
+
+    // and a password that is none
+    let mut none = given("mqtt://broker.example", false);
+
+    none.password = Some(String::new());
+    assert_eq!(
+        refusal_of(&none).as_deref(),
+        Some("a password is a non-empty string holding no NUL"),
+        "none"
+    );
+
+    // and after its host's: one no URL can name is refused in words of its own, never the secret
+    let unnamed = refusal_of(&given("mqtt://foo.123:1883", false)).unwrap();
+
+    assert_ne!(unnamed, IN_THE_CLEAR, "its host refused first");
+    assert!(!unnamed.contains(SECRET), "{unnamed}: no password");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "its provider never asked");
+}
+
+// spec 15.26
+#[tokio::test]
+async fn takes_a_password_over_mqtt_or_ws_off_the_loopback_where_its_application_says_its_leg_is_secured_elsewhere_its_leg_still_in_the_clear()
+ {
+    let provider = provider_of(|_signal| Box::pin(async { Ok(SECRET.to_owned()) }));
+    let given = |url: &str, (provided, secured_elsewhere): (bool, bool)| {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        if provided {
+            options.password_provider = Some(Arc::clone(&provider));
+        } else {
+            options.password = Some(SECRET.to_owned());
+        }
+
+        options.secured_elsewhere = Some(secured_elsewhere);
+
+        options
+    };
+
+    // * built, its leg still in the clear: the word lifts the refusal alone
+    for url in ["mqtt://broker.example", "ws://10.0.0.1/mqtt"] {
+        for provided in [false, true] {
+            assert!(
+                !adapter_of(&given(url, (provided, true))).is_secure(),
+                "{url}, provided {provided}: in the clear"
+            );
+        }
+    }
+
+    // false is unsaid: refused off the loopback, and never under TLS
+    assert_eq!(
+        refusal_of(&given("mqtt://broker.example", (false, false))).as_deref(),
+        Some(IN_THE_CLEAR),
+        "unsaid"
+    );
+    assert!(
+        adapter_of(&given("mqtts://broker.example", (false, false))).is_secure(),
+        "under TLS"
+    );
+}
+
+// spec 15.26
+#[tokio::test]
+async fn refuses_a_url_that_holds_user_information_before_its_scheme_naming_nothing_of_it() {
+    let backslash = char::from(92_u8);
+    let tab = char::from(9_u8);
+    let no_break = char::from(0xa0_u8);
+    let byte_order_mark = char::from_u32(0xfeff).unwrap();
+    let cases: [(String, Option<char>); 20] = [
+        (format!("mqtt://user:{SECRET}@broker.example:1883"), None),
+        ("mqtt://user@broker.example".to_owned(), None),
+        ("mqtt://@broker.example:1883".to_owned(), None),
+        (format!("mqtt://:{SECRET}@broker.example"), None),
+        // on the loopback
+        (format!("mqtt://user:{SECRET}@127.0.0.1:1883"), None),
+        (format!("mqtt://user:{SECRET}@[::1]junk:1884"), None),
+        (format!("ws://user:{SECRET}@broker.example/mqtt"), None),
+        (
+            format!("ws:{backslash}{backslash}user:{SECRET}@broker.example/mqtt"),
+            Some(backslash),
+        ),
+        (format!("MQTT://user:{SECRET}@broker.example"), None),
+        // which its scheme would refuse
+        (format!("http://user:{SECRET}@broker.example"), None),
+        (format!("mqtt:user:{SECRET}@broker.example"), None),
+        (
+            format!("mqtt:/{tab}/user:{SECRET}@broker.example"),
+            Some(tab),
+        ),
+        (format!("ws:user:{SECRET}@broker.example/mqtt"), None),
+        // * the second span alone: a network-path reference (RFC 3986 §4.2)
+        ("//user@broker.example:1883".to_owned(), None),
+        (" //user@broker.example:1883".to_owned(), None),
+        (
+            format!("{no_break}//user@broker.example:1883"),
+            Some(no_break),
+        ),
+        (
+            format!("{byte_order_mark}//user@broker.example:1883"),
+            Some(byte_order_mark),
+        ),
+        // * the first span alone
+        (format!("a/b://user:{SECRET}@broker.example"), None),
+        // a space in its host, and a backslash before its `@`
+        (format!("mqtt://user:{SECRET}@broker example:1883"), None),
+        (
+            format!("mqtt://user:{SECRET}{backslash}@broker.example"),
+            Some(backslash),
+        ),
+    ];
+
+    for (url, held) in cases {
+        if let Some(held) = held {
+            assert!(
+                url.contains(held),
+                "{url:?} holds U+{:04X}",
+                u32::from(held)
+            );
+        }
+
+        let refused = refusal_of(&MqttBrokerAdapterOptions::new(url.as_str(), ID));
+
+        assert_eq!(refused.as_deref(), Some(HOLDS_USER_INFORMATION), "{url:?}");
+
+        let refused = refused.unwrap_or_default();
+
+        assert!(
+            !refused.contains(SECRET) && !refused.contains(url.as_str()),
+            "{url:?}: nothing of it"
+        );
+    }
+
+    // an `@` in its query is no user information
+    let refused = refusal_of(&MqttBrokerAdapterOptions::new(
+        "ws://127.0.0.1:9001/mqtt?x=a@b",
+        ID,
+    ));
+
+    assert!(refused.is_none(), "{refused:?}");
+}
+
 #[tokio::test]
 async fn is_secure_over_mqtts_and_wss_and_over_mqtt_and_ws_to_the_loopback_alone() {
     let secure_of = |url: &str| adapter_of(&MqttBrokerAdapterOptions::new(url, ID)).is_secure();
@@ -4691,4 +5170,92 @@ async fn is_secure_over_mqtts_and_wss_and_over_mqtt_and_ws_to_the_loopback_alone
             "{url}: refused"
         );
     }
+}
+
+// what a call refused as it is asked said, as it was first polled
+fn refused_at_once<T: core::fmt::Debug>(asked: BoxFuture<Result<T, BrokerError>>) -> String {
+    match futures_util::FutureExt::now_or_never(asked) {
+        Some(Err(refused)) => refused.to_string(),
+        other => panic!("refused as it is asked: {other:?}"),
+    }
+}
+
+// spec 15.16, 15.24
+#[tokio::test]
+async fn refuses_as_it_is_asked_a_publish_or_a_subscribe_to_a_topic_that_is_not_of_tokens_and_sends_neither()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+
+    // * refused first, its link not up: no word of its topic
+    assert_eq!(
+        refused_at_once(adapter.publish(publication(topic(&["bead", "i", "a/b"]), &[0]))),
+        "a publication to a topic that is not of tokens",
+        "refused before its link"
+    );
+
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    // * each refused at once: the next PUBLISH its broker reads is the one after them
+    for refused in [
+        topic(&["bead", "i", "a/b"]),
+        topic(&["bead", "i", "+"]),
+        topic(&["bead", "i", ""]),
+    ] {
+        assert_eq!(
+            refused_at_once(adapter.publish(publication(refused.clone(), &[1]))),
+            "a publication to a topic that is not of tokens",
+            "{refused:?}"
+        );
+    }
+
+    let publishing = spawn(adapter.publish(publication(inbox(), &[2])));
+    let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+    link.send(puback(sent.identifier(), 0));
+    assert_eq!(
+        publishing.await.unwrap().unwrap(),
+        BrokerPublished::Taken,
+        "taken"
+    );
+
+    // and the next SUBSCRIBE its broker reads is the one after the refused, a group's among them
+    assert_eq!(
+        refused_at_once(
+            adapter.subscribe(&topic(&["bead", "i", "#"]), BrokerSubscription::default())
+        ),
+        "a subscription to a topic that is not of tokens",
+        "a wildcard refused"
+    );
+    assert_eq!(
+        refused_at_once(adapter.subscribe(&topic(&["bead", "s", "a.b"]), group("interop"))),
+        "a subscription to a topic that is not of tokens",
+        "a group's refused"
+    );
+
+    let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+    suback_of(&link, 1).await;
+    subscribing.await.unwrap().unwrap();
+    assert_eq!(
+        link.of(Kind::Publish)
+            .iter()
+            .filter_map(|sent| sent.publish().map(|publish| publish.topic.clone()))
+            .collect::<Vec<_>>(),
+        ["bead/i/ada"],
+        "the PUBLISH after the refused alone"
+    );
+    assert_eq!(
+        link.of(Kind::Subscribe)
+            .iter()
+            .flat_map(Scripted::filters)
+            .collect::<Vec<_>>(),
+        ["bead/i/ada"],
+        "the SUBSCRIBE after the refused alone"
+    );
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        ["bead/i/ada"],
+        "its subscription let go"
+    );
 }

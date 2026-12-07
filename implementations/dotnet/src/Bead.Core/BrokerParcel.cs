@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
@@ -37,16 +38,19 @@ internal static class BrokerParcelKinds
     /// <summary>A broker's, as a participant's will: its incarnation gone.</summary>
     public const byte Gone = 0x09;
 
+    /// <summary>The first advisory kind (spec 15.17): from it to 0xFF, each is taken in its order and skipped.</summary>
+    public const byte FirstAdvisory = 0x80;
+
     /// <summary>Whether a kind is advisory: taken in its order and skipped, whatever it holds.</summary>
     public static bool IsAdvisory(byte kind)
     {
-        return kind >= 0x80;
+        return kind >= FirstAdvisory;
     }
 
     /// <summary>Whether a kind is one to come: a parcel of one, taken in its order, closes its connection with 1002.</summary>
     public static bool IsToCome(byte kind)
     {
-        return kind is >= 0x0A and < 0x80;
+        return kind is > Gone and < FirstAdvisory;
     }
 }
 
@@ -61,6 +65,31 @@ internal static class BrokerParcelFlags
 
     /// <summary>On an OPEN and an ACCEPT: its sender's own leg is secure (spec 15.22).</summary>
     public const byte Secure = 0x04;
+}
+
+/// <summary>
+/// The codes a CLOSE carries (spec 15.17): four of WebSocket's, under RFC 6455's names, then Bead's
+/// own two.
+/// </summary>
+internal static class BrokerParcelCodes
+{
+    /// <summary>RFC 6455 §7.4.1: 1000, Normal Closure, the connection's purpose fulfilled.</summary>
+    public const int NormalClosure = 1000;
+
+    /// <summary>RFC 6455 §7.4.1: 1001, Going Away, its end going down.</summary>
+    public const int GoingAway = 1001;
+
+    /// <summary>RFC 6455 §7.4.1: 1002, Protocol Error.</summary>
+    public const int ProtocolError = 1002;
+
+    /// <summary>RFC 6455 §7.4.1: 1009, Message Too Big, an envelope past what its end takes.</summary>
+    public const int MessageTooBig = 1009;
+
+    /// <summary>Bead's own (spec 15.17): 4000, lost, its connection given up on, a bound passed or a gap.</summary>
+    public const int Lost = 4000;
+
+    /// <summary>Bead's own (spec 15.17): 4001, unanswered, nothing of its peer come for its heartbeat (spec 15.21).</summary>
+    public const int Unanswered = 4001;
 }
 
 /// <summary>
@@ -138,6 +167,9 @@ internal static class BrokerParcels
     /// <summary>The layout this side writes and reads whole.</summary>
     public const byte Layout = 0xB1;
 
+    /// <summary>The last layout a parcel's first byte may be (spec 15.17): from <see cref="Layout"/> to it.</summary>
+    public const byte LastLayout = 0xBF;
+
     /// <summary>The bytes of every parcel's prefix.</summary>
     public const int PrefixBytes = 28;
 
@@ -154,7 +186,18 @@ internal static class BrokerParcels
     public const int LongestToken = 64;
 
     // the codes a CLOSE carries, a WebSocket's (RFC 6455 §7.4.1), and the private two
-    private static readonly int[] Codes = [1000, 1001, 1002, 1009, 4000, 4001];
+    private static readonly int[] Codes =
+    [
+        BrokerParcelCodes.NormalClosure,
+        BrokerParcelCodes.GoingAway,
+        BrokerParcelCodes.ProtocolError,
+        BrokerParcelCodes.MessageTooBig,
+        BrokerParcelCodes.Lost,
+        BrokerParcelCodes.Unanswered,
+    ];
+
+    // base64url's alphabet, a token's characters (RFC 4648 §5)
+    private static readonly SearchValues<char> TokenCharacters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
 
     // why a body does not read as its kind's, by its length
     private const string Shorter = "a body shorter than its kind's";
@@ -164,16 +207,37 @@ internal static class BrokerParcels
     /// <summary>Whether <paramref name="text"/> is a token: 1 to 64 characters of base64url's alphabet (RFC 4648 §5).</summary>
     public static bool IsToken(string? text)
     {
-        return text is { Length: > 0 and <= LongestToken } && text.All((character) =>
+        // ! allocates nothing: every publication's topic is judged by it (spec 15.24)
+        return text is { Length: > 0 and <= LongestToken } && !text.AsSpan().ContainsAnyExcept(TokenCharacters);
+    }
+
+    /// <summary>An adapter's refusal of a publication to a topic that is not of tokens, naming no topic (spec 15.24).</summary>
+    public const string PublicationNotOfTokens = "a publication to a topic that is not of tokens";
+
+    /// <summary>An adapter's refusal of a subscription to a topic that is not of tokens, naming no topic (spec 15.24).</summary>
+    public const string SubscriptionNotOfTokens = "a subscription to a topic that is not of tokens";
+
+    /// <summary>
+    /// Whether each segment of <paramref name="topic"/> is a token: a topic that is not of tokens is
+    /// its caller's misuse, which every adapter refuses as it is asked (spec 15.16, 15.24).
+    /// </summary>
+    public static bool IsOfTokens(IReadOnlyList<string> topic)
+    {
+        for (var at = 0; at < topic.Count; at += 1)
         {
-            return character is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_';
-        });
+            if (!IsToken(topic[at]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Whether <paramref name="layout"/> is one a parcel's first byte may be: 0xB1 to 0xBF.</summary>
     public static bool IsLayout(byte layout)
     {
-        return layout is >= 0xB1 and <= 0xBF;
+        return layout is >= Layout and <= LastLayout;
     }
 
     /// <summary>
@@ -395,7 +459,8 @@ internal static class BrokerParcels
     }
 
     // a layout to come, read as every layout keeps it: its prefix; an OPEN's id at the head of its
-    // body; a REFUSE whole
+    // body; a REFUSE whole; an OPEN whose id is no token does not read, whatever its layout (spec
+    // 15.17)
     private static BrokerParcelReading ReadToCome((BrokerParcel Prefix, ReadOnlyMemory<byte> Body, byte Kept) parcel)
     {
         var (prefix, body, kept) = parcel;
@@ -404,12 +469,16 @@ internal static class BrokerParcels
         {
             var span = body.Span;
 
-            if (span.Length >= 1 && span.Length >= 1 + span[0])
+            if (span.Length < 1 || span.Length < 1 + span[0])
             {
-                return new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0, Id = Encoding.Latin1.GetString(span.Slice(1, span[0])) }, null);
+                return Refused(prefix, "an OPEN whose id runs past its bytes");
             }
 
-            return Refused(prefix, "an OPEN whose id runs past its bytes");
+            var id = Encoding.Latin1.GetString(span.Slice(1, span[0]));
+
+            return IsToken(id)
+                ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0, Id = id }, null)
+                : Refused(prefix, "an id that is no token");
         }
 
         if (prefix.Kind != BrokerParcelKinds.Refuse)
@@ -441,9 +510,10 @@ internal static class BrokerParcels
                     var id = Encoding.Latin1.GetString(span.Slice(1, span[0]));
                     var bound = (long)BinaryPrimitives.ReadUInt32BigEndian(span[(1 + span[0] + 16)..]);
 
-                    // ! an OPEN's id that is no token, or its bound under 1,024, is its acceptor's to
-                    // refuse 400 (spec 15.18); an ACCEPT's does not read
-                    if (prefix.Kind == BrokerParcelKinds.Accept && !IsToken(id))
+                    // * an OPEN's id or an ACCEPT's that is no token does not read: an OPEN's receive
+                    // bound under 1,024 is its acceptor's to refuse, 400, its id then a token (spec
+                    // 15.17, 15.18)
+                    if (!IsToken(id))
                     {
                         return Refused(prefix, "an id that is no token");
                     }

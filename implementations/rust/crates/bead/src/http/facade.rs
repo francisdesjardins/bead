@@ -7,10 +7,6 @@ use core::fmt;
 use core::time::Duration;
 use std::sync::Arc;
 
-use futures_util::future::{Either, select};
-use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
-
 use crate::client::{Client, ClientOptions};
 use crate::errors::{ProgrammerError, TransportError};
 use crate::http::client::{
@@ -18,7 +14,7 @@ use crate::http::client::{
 };
 use crate::http::server::{HttpTransportServer, HttpTransportServerOptions};
 use crate::managers::service::{ServiceManagerClient, ServiceManagerServer};
-use crate::platform::{self, Handle};
+use crate::platform;
 use crate::router::client::RouterClient;
 use crate::router::server::RouterServer;
 use crate::router::types::{
@@ -94,17 +90,6 @@ impl HttpServer {
         let mut server_options = options.server.clone().unwrap_or_default();
         let (whole, limits) = whole_limits_of(&server_options.limits.clone().unwrap_or_default())?;
         let mut transport_options = options.transport.clone().unwrap_or_default();
-
-        // ! every layer runs on its transport's clock: a server given another, its transport on the
-        // platform's, would come apart from it
-        if let Some(given) = server_options.clock.as_ref()
-            && transport_options.clock.is_none()
-        {
-            return Err(ProgrammerError::new(format!(
-                "an HTTP server runs on the clock of its transport, the platform's, and was given another, {}",
-                given.description()
-            )));
-        }
 
         // * every layer on one runtime: the transport's own where its options name one, else the
         // server's
@@ -218,9 +203,6 @@ pub struct HttpClientOptions {
 pub struct HttpClient {
     client: Client,
     transport: HttpTransportClient,
-    runtime: Handle,
-    // ends with the client: a reconnection it started must not outlive it
-    lifetime: CancellationToken,
 }
 
 impl fmt::Debug for HttpClient {
@@ -256,12 +238,7 @@ impl HttpClient {
         let transport = HttpTransportClient::new(&transport_options)?;
         let client = Client::new(Arc::new(transport.clone()), &client_options)?;
 
-        Ok(Self {
-            client,
-            transport,
-            runtime,
-            lifetime: CancellationToken::new(),
-        })
+        Ok(Self { client, transport })
     }
 
     /// The client it builds on, which every client's code takes.
@@ -293,7 +270,7 @@ impl HttpClient {
         self.transport.connect(options)
     }
 
-    /// Closes its transport's connection, as [`HttpTransportClient::disconnect`] does.
+    /// Closes its transport's connection, as its [`Client::disconnect`] does.
     ///
     /// # Errors
     ///
@@ -302,11 +279,11 @@ impl HttpClient {
         &self,
         options: &TransportClientDisconnectOptions,
     ) -> Result<BoxFuture<()>, TransportError> {
-        self.transport.disconnect(options)
+        self.client.disconnect(options)
     }
 
-    /// Reconnects its transport, as [`HttpTransportClient::reconnect`] does; its dispose cancels
-    /// it, as the signal given does.
+    /// Reconnects its transport, as its [`Client::reconnect`] does; its dispose cancels it, as the
+    /// signal given does.
     ///
     /// # Errors
     ///
@@ -315,75 +292,18 @@ impl HttpClient {
         &self,
         options: &TransportClientReconnectOptions,
     ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
-        let signal = self.lifetime.child_token();
-        // * its end, once the reconnection settled: the signal given then moves nothing
-        let finished = signal.child_token();
-
-        if let Some(given) = options.signal.clone() {
-            if given.is_cancelled() {
-                signal.cancel();
-            } else {
-                let linked = signal.clone();
-                let ended = finished.clone();
-
-                drop(platform::spawn(&self.runtime, async move {
-                    let given_up = core::pin::pin!(given.cancelled_owned());
-                    let over = core::pin::pin!(ended.cancelled_owned());
-
-                    if let Either::Left(_) = select(given_up, over).await {
-                        linked.cancel();
-                    }
-                }));
-            }
-        }
-
-        let mut linked = options.clone();
-
-        linked.signal = Some(signal);
-
-        let reconnecting = self.transport.reconnect(&linked).inspect_err(|_refused| {
-            finished.cancel();
-        })?;
-
-        // * settled by a task of its own, as it is called: its future only waits, and dropping
-        // it leaves the watch on the signal given to end with the reconnection
-        let (done, settled) = oneshot::channel();
-
-        drop(platform::spawn(&self.runtime, async move {
-            let reconnected = reconnecting.await;
-
-            finished.cancel();
-            done.send(reconnected).ok();
-        }));
-
-        Ok(Box::pin(async move {
-            settled.await.unwrap_or_else(|_gone| {
-                Err(TransportError::cancelled(
-                    "the reconnection ended with its runtime",
-                ))
-            })
-        }))
+        self.client.reconnect(options)
     }
 
-    /// Cancels a reconnection under way, so none reopens a connection nothing owns; then takes its
-    /// layers apart in the reverse of the order they were built in: its router rejects what still
-    /// waits, as disposed, then its transport closes, as [`HttpTransportClient::close`] does. It
-    /// starts as it is called, the future only waiting for its end.
-    pub fn dispose(&self) -> BoxFuture<()> {
-        self.lifetime.cancel();
-
-        let disposed = self.client.dispose();
-        let transport = self.transport.clone();
-        let (done, ended) = oneshot::channel();
-
-        drop(platform::spawn(&self.runtime, async move {
-            disposed.await;
-            transport.close().await;
-            done.send(()).ok();
-        }));
-
-        Box::pin(async move {
-            ended.await.ok();
-        })
+    /// Takes its layers apart in the reverse of the order they were built in, as its
+    /// [`Client::dispose`] does: a reconnection under way cancelled, its router disposed, then,
+    /// once that dispose ran, its transport closed for good. It starts as it is called, the future
+    /// only waiting for its end; a later dispose settles with the first.
+    ///
+    /// # Errors
+    ///
+    /// What its transport's dispose failed with, its router disposed all the same.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        self.client.dispose()
     }
 }

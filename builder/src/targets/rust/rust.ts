@@ -36,7 +36,7 @@ import {
 } from '../../model/blueprint.ts';
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
-import { cutOf } from '../../model/selection.ts';
+import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import {
@@ -66,6 +66,7 @@ import {
 import { EXTERNAL_INCLUDE_FILE, type IRustOptions } from './options.ts';
 import { HTTP_FILE, HTTP_MODULE, printRustHttp } from './http.ts';
 import { printRustServed, SERVED_FILE, SERVED_MODULE } from './served.ts';
+import { printRustWiring, WIRING_FILE, WIRING_MODULE } from './wiring.ts';
 import { printService } from './templates.ts';
 import { printRustValidators } from './validators.ts';
 
@@ -88,11 +89,13 @@ export const RUST_CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'ServerOptions',
   'Commands',
   'Notifiers',
+  'Resolvers',
   'Server',
   'Windows',
   'ClientOptions',
   'Requesters',
   'Notifications',
+  'CommandResolvers',
   'Client',
 ]);
 
@@ -148,6 +151,19 @@ const SERVED_ALLOW = [
   ')]',
 ];
 
+const WIRING_ALLOW = [
+  '#[rustfmt::skip]',
+  '#[allow(',
+  `${INDENT}dead_code,`,
+  `${INDENT}deprecated,`,
+  `${INDENT}unreachable_pub,`,
+  `${INDENT}clippy::allow_attributes,`,
+  `${INDENT}clippy::struct_field_names,`,
+  `${INDENT}clippy::type_complexity,`,
+  `${INDENT}reason = "an application builds its wiring and mounts the tree where it will, beadc's code registers what it marks deprecated, a record's fields are its transports' and its services' names, and a factory's type names its record by its whole path"`,
+  ')]',
+];
+
 // the contract a package's file names, and the line that names it
 const CONTRACT = [
   '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
@@ -156,11 +172,13 @@ const CONTRACT = [
 
 // helpers
 
-// each message of the set, by its full name, as its path under `messages` names it, or
-// buffa-types' for a well-known type, as Buffa's context maps them: a package's segments, then the
-// module of its nested types, its top-level message's deconflicted against the package's
-// sub-packages
-const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<string, string> => {
+/**
+ * Each message of the set, by its full name, as its path under `messages` names it, or
+ * buffa-types' for a well-known type, as Buffa's context maps them: a package's segments, then the
+ * module of its nested types, its top-level message's deconflicted against the package's
+ * sub-packages.
+ */
+export const messagePathsOf = (files: readonly FileDescriptorProto[]): Map<string, string> => {
   const packages = new Set(
     files.map((file) => {
       return file.package;
@@ -245,6 +263,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
   name: 'rust',
   features: new Set([LEGACY_REQUIRED_FEATURE, VALIDATE_FEATURE]),
   http: true,
+  wiring: new Set<TransportKind>(['websocket', 'http', 'mqtt']),
   generate: (input: ITargetInput, options: IRustOptions): readonly IGeneratedFile[] => {
     // * what the output holds: every procedure, both sides whole, where no cut is given
     const cut = input.cut ?? cutOf(input.blueprint, {});
@@ -439,6 +458,27 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             },
           ];
 
+    // * an output with wiring: the wiring of its transports, server and clients
+    const wiringFiles =
+      cut.wiring === undefined
+        ? []
+        : [
+            {
+              name: WIRING_FILE,
+              content: `${headerOf(blueprint, { source })}${printRustWiring({
+                services: blueprint.services,
+                served: cut.served,
+                called: cut.called,
+                wiring: cut.wiring,
+                moduleOf: (service) => {
+                  const packageName = packageOf(service, packages);
+
+                  return `super::${[SERVICES_FOLDER, ...(packageName === '' ? [] : packageName.split('.').map(identifierOf))].join('::')}::`;
+                },
+              }).join('\n')}`,
+            },
+          ];
+
     // * the services' module tree: a module a package segment, each package's file included where
     // its last segment is, the unnamed package's in `services` itself
     interface INode {
@@ -526,6 +566,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         : [
             "its gateway's routes, the document it serves at `/openapi.json` and each service's HTTP client",
           ]),
+      ...(wiringFiles.length === 0 ? [] : ['the wiring of its transports, server and clients']),
     ];
     const said =
       parts.length === 1
@@ -562,6 +603,17 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             `${INDENT}include!("${HTTP_FILE}");`,
             '}',
           ]),
+      ...(wiringFiles.length === 0
+        ? []
+        : [
+            '',
+            ...WIRING_ALLOW,
+            `pub mod ${WIRING_MODULE} {`,
+            `${INDENT}//! The wiring of its transports, server and clients.`,
+            '',
+            `${INDENT}include!("${WIRING_FILE}");`,
+            '}',
+          ]),
       '',
     ];
 
@@ -578,6 +630,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
       ...written,
       ...served,
       ...httpFiles,
+      ...wiringFiles,
     ];
   },
 });

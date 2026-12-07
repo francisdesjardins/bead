@@ -1,3 +1,4 @@
+import { ProtocolCode } from '../constants';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../../transport/shared/errors';
 import {
@@ -326,4 +327,16 @@ test.describe('microsecondsOf', () => {
       })
     ).toEqual([0, 30, 30, 100, 1_000, 1_000_000, 2_500]);
   });
+});
+
+test('counts a protocol failure outside a resolvers family as procedure failed', () => {
+  const registry = createMetricsRegistry();
+  const series = registry
+    .attach('server')
+    .declareResolver({ ...echo, serviceId: 1, serviceRevision: 1 }, { notifies: false }).calls;
+  series.start();
+  series.end(ProtocolCode.ENVELOPE_MALFORMED, 7);
+  expect(registry.exposition().text.split('\n')).toContain(
+    'bead_server_call_handled_total{service="1",procedure="echo",type="request",outcome="failure",code="PROCEDURE_FAILED"} 1'
+  );
 });

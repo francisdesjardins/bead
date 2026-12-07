@@ -20,6 +20,8 @@ import { InputError } from './diagnostics.ts';
 import type { ProcedureKind } from './model/blueprint.ts';
 import { DEFAULT_PREFIX, PREFIX } from './model/routes.ts';
 import {
+  type IClientSide,
+  type IClientTransport,
   type IdempotencyLevelName,
   type ISelection,
   type IServerSide,
@@ -27,6 +29,7 @@ import {
   type ITransportSide,
   SELECTOR,
   type Selections,
+  type TransportKind,
 } from './model/selection.ts';
 import { NAMESPACE } from './targets/csharp/options.ts';
 import { Messages } from './targets/messages.ts';
@@ -65,8 +68,10 @@ export interface ITypeScriptOutput {
   readonly keepHttpOptions?: boolean;
   /** What its server class holds, and what each transport of it takes (decision 0048). */
   readonly server?: IServerSide;
-  /** What its client class holds. */
-  readonly client?: ISide;
+  /** What its client class holds, and its transports, each a kind (decision 0058). */
+  readonly client?: IClientSide;
+  /** Whether generate writes its wiring, `bead_wiring.ts` (decision 0058). */
+  readonly wiring?: boolean;
   /**
    * What its route table, its document and its HTTP client hold, for a gateway (decision 0037),
    * and the module the route table imports its runtime from, as `runtime` names one; none without.
@@ -87,8 +92,10 @@ export interface ICSharpOutput {
   readonly keepHttpOptions?: boolean;
   /** As a TypeScript output's: its server class, and each transport of it. */
   readonly server?: IServerSide;
-  /** As a TypeScript output's: its client class. */
-  readonly client?: ISide;
+  /** As a TypeScript output's: its client class, and its transports. */
+  readonly client?: IClientSide;
+  /** As a TypeScript output's: its wiring, `BeadWiring.cs`. */
+  readonly wiring?: boolean;
   /** As a TypeScript output's: its route table, its document and its HTTP client, for a gateway. */
   readonly gateway?: ISide;
 }
@@ -124,14 +131,34 @@ export interface IRustOutput {
   readonly keepHttpOptions?: boolean;
   /** As a TypeScript output's: its server, and each transport of it. */
   readonly server?: IServerSide;
-  /** As a TypeScript output's: its client. */
-  readonly client?: ISide;
+  /** As a TypeScript output's: its client, and its transports. */
+  readonly client?: IClientSide;
+  /** As a TypeScript output's: its wiring, `bead_wiring.rs`. */
+  readonly wiring?: boolean;
   /** As a TypeScript output's: its route table, its document and its HTTP client, for a gateway. */
   readonly gateway?: ISide;
 }
 
 /** An output `beadc generate` writes. */
 export type Output = ITypeScriptOutput | ICSharpOutput | IRustOutput;
+
+/** What `beadc init` chose, which a second init reads (decision 0058). */
+export interface IInitChoices {
+  /** The beadc whose templates wrote the folder's files. */
+  readonly beadc: string;
+  /** A proto package's part. */
+  readonly name: string;
+  /** Where a service's resolvers are written: one file, or a file a procedure; a service's alone. */
+  readonly layout?: 'file' | 'procedure';
+}
+
+/** The contract a service takes from a folder under its own (decision 0058). */
+export interface IContractSource {
+  /** The folder, resolved, whose `beadc.yaml` holds `contract.version`. */
+  readonly path: string;
+  /** The exact version this service takes, SemVer 2.0.0. */
+  readonly version: string;
+}
 
 /** What an earlier release's `beadc.yaml` gives `beadc breaking`: its source, and its blueprint. */
 export interface IAgainstConfig {
@@ -143,6 +170,12 @@ export interface IAgainstConfig {
 
 /** `beadc.yaml`, read, each path resolved against its folder. */
 export interface IConfig extends IAgainstConfig {
+  /** What `beadc init` chose, where it wrote the folder. */
+  readonly init?: IInitChoices;
+  /** This contract's release, where the folder holds a contract its owner moves (SemVer 2.0.0). */
+  readonly contract?: { readonly version: string };
+  /** The contract this service takes from a folder under its own, at a version. */
+  readonly sourceContract?: IContractSource;
   /** What `beadc generate` writes, when `beadc.yaml` names any. */
   readonly outputs?: readonly Output[];
   /**
@@ -174,12 +207,25 @@ export const CONFIG_FILE = 'beadc.yaml';
  */
 export const BEADC_FOLDER = '.beadc';
 
-const KEYS = new Set(['version', 'source', 'blueprint', 'outputs', 'clean', 'http', 'openapi']);
+const KEYS = new Set([
+  'version',
+  'init',
+  'contract',
+  'source',
+  'blueprint',
+  'outputs',
+  'clean',
+  'http',
+  'openapi',
+]);
+const INIT_KEYS = new Set(['beadc', 'name', 'layout']);
+const CONTRACT_KEYS = new Set(['version']);
+const SOURCE_CONTRACT_KEYS = new Set(['path', 'version']);
 const HTTP_KEYS = new Set(['prefix']);
 const OPENAPI_KEYS = new Set(['out', 'title', 'security', 'problemTypes']);
 // the types of an OpenAPI 3.1 Security Scheme Object
 const SECURITY_TYPES = new Set(['apiKey', 'http', 'mutualTLS', 'oauth2', 'openIdConnect']);
-const SOURCE_KEYS = new Set(['proto', 'blueprint']);
+const SOURCE_KEYS = new Set(['proto', 'blueprint', 'contract']);
 const TYPESCRIPT_KEYS = new Set([
   'language',
   'out',
@@ -193,6 +239,7 @@ const TYPESCRIPT_KEYS = new Set([
   'server',
   'client',
   'gateway',
+  'wiring',
 ]);
 const CSHARP_KEYS = new Set([
   'language',
@@ -204,6 +251,7 @@ const CSHARP_KEYS = new Set([
   'server',
   'client',
   'gateway',
+  'wiring',
 ]);
 const RUST_KEYS = new Set([
   'language',
@@ -214,6 +262,7 @@ const RUST_KEYS = new Set([
   'server',
   'client',
   'gateway',
+  'wiring',
 ]);
 // an output's keys a later beadc reads under another, refused naming it (decision 0048)
 const SUCCEEDED: Readonly<Record<string, string>> = Object.freeze({
@@ -221,7 +270,29 @@ const SUCCEEDED: Readonly<Record<string, string>> = Object.freeze({
   httpRuntime: 'said by gateway.runtime',
 });
 const SERVER_KEYS = new Set(['procedures', 'transports']);
+const CLIENT_KEYS = new Set(['procedures', 'transports']);
 const SIDE_KEYS = new Set(['procedures']);
+// a transport's entry: a server's, its procedures and its kind; a client's, its kind alone
+const SERVER_TRANSPORT_KEYS = new Set(['procedures', 'kind']);
+const CLIENT_TRANSPORT_KEYS = new Set(['kind']);
+/** The kinds of a transport, which the wiring makes it by (decision 0058). */
+export const TRANSPORT_KINDS: readonly TransportKind[] = Object.freeze([
+  'websocket',
+  'http',
+  'mqtt',
+  'amqp',
+]);
+// the kinds one join takes once each: two of them would be one type of transport (spec 15.14)
+const ONCE_KINDS: ReadonlySet<TransportKind> = new Set<TransportKind>(['websocket', 'http']);
+/** A version, SemVer 2.0.0's grammar, its build metadata allowed. */
+export const SEMVER =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+/**
+ * A proto package's part, buf's lower snake case: the name `init` takes; at most 57 characters, so
+ * each token init derives from it, `<name>-server` and `<name>-client` the longest, fits spec
+ * 15.16's 64.
+ */
+export const INIT_NAME = /^(?=[a-z0-9_]{1,57}$)[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
 const TYPESCRIPT_GATEWAY_KEYS = new Set(['procedures', 'runtime']);
 const SELECTION_KEYS = new Set(['include', 'exclude', 'kind', 'idempotencyLevel']);
 const KINDS: readonly string[] = Object.freeze(['request', 'notifies', 'command']);
@@ -329,8 +400,11 @@ const documentOf = (
   return { value, refuse, resolved };
 };
 
-// a document's source, its `.proto` roots or a blueprint, and the blueprint it writes from roots
-const sourceOf = (document: IDocument): { source: Source; blueprint?: string } => {
+// a document's source, its `.proto` roots or a blueprint, and the blueprint it writes from roots;
+// the contract its roots are taken from, a folder under it at a version
+const sourceOf = (
+  document: IDocument
+): { source: Source; blueprint?: string; sourceContract?: IContractSource } => {
   const { value, refuse, resolved } = document;
   const source = value['source'];
 
@@ -360,10 +434,39 @@ const sourceOf = (document: IDocument): { source: Source; blueprint?: string } =
   const roots = (Array.isArray(given) ? given : [given]).map((root: unknown) => {
     return resolved(root, 'source.proto');
   });
+  const contract = source['contract'];
+
+  if (contract === undefined) {
+    return {
+      source: { proto: roots },
+      ...('blueprint' in value ? { blueprint: resolved(value['blueprint'], 'blueprint') } : {}),
+    };
+  }
+
+  if (!isRecord(contract)) {
+    return refuse(
+      'source.contract is a mapping of path, a folder under this one, and version, the version this service takes'
+    );
+  }
+
+  for (const key of Object.keys(contract)) {
+    if (!SOURCE_CONTRACT_KEYS.has(key)) {
+      refuse(`source.contract.${key}, a key beadc does not read`);
+    }
+  }
+
+  const version = contract['version'];
+
+  if (typeof version !== 'string' || !SEMVER.test(version)) {
+    return refuse(
+      'source.contract.version is the exact version this service takes of its contract, SemVer 2.0.0: 1.2.0'
+    );
+  }
 
   return {
     source: { proto: roots },
     ...('blueprint' in value ? { blueprint: resolved(value['blueprint'], 'blueprint') } : {}),
+    sourceContract: { path: resolved(contract['path'], 'source.contract.path'), version },
   };
 };
 
@@ -527,6 +630,20 @@ export const parseConfig = (
         : [selectionOf(procedures, `${key}.procedures`)],
     };
   };
+  // a transport's kind, where its entry names one
+  const kindOf = (entry: Record<string, unknown>, key: string): { kind?: TransportKind } => {
+    if (!('kind' in entry)) {
+      return {};
+    }
+
+    const kind = entry['kind'];
+
+    if (typeof kind !== 'string' || !(TRANSPORT_KINDS as readonly string[]).includes(kind)) {
+      return refuse(`${key}.kind is websocket, http, mqtt or amqp`);
+    }
+
+    return { kind: kind as TransportKind };
+  };
   // a server's transports, each under the key the application hands it its procedures by
   const transportsOf = (
     server: Record<string, unknown>,
@@ -554,10 +671,49 @@ export const parseConfig = (
           );
         }
 
+        const entry = mappingOf(value ?? {}, {
+          key: at,
+          keys: SERVER_TRANSPORT_KEYS,
+          holds: 'procedures and kind',
+        });
+
         return {
           key: name,
-          ...proceduresOf(
-            mappingOf(value ?? {}, { key: at, keys: SIDE_KEYS, holds: 'procedures' }),
+          ...proceduresOf(entry, at),
+          ...kindOf(entry, at),
+        };
+      }),
+    };
+  };
+  // a client's transports, each under its key, its kind alone
+  const clientTransportsOf = (
+    client: Record<string, unknown>,
+    key: string
+  ): { transports?: readonly IClientTransport[] } => {
+    if (!('transports' in client)) {
+      return {};
+    }
+
+    const transports = client['transports'];
+
+    if (!isRecord(transports)) {
+      return refuse(
+        `${key}.transports is a mapping: each key a transport of the client, each value a mapping of its kind`
+      );
+    }
+
+    return {
+      transports: Object.entries(transports).map(([name, value]) => {
+        const at = `${key}.transports.${name}`;
+
+        if (!TRANSPORT_KEY.test(name)) {
+          refuse(`${at}: a key is an ASCII lower-case letter, then ASCII letters and digits`);
+        }
+
+        return {
+          key: name,
+          ...kindOf(
+            mappingOf(value ?? {}, { key: at, keys: CLIENT_TRANSPORT_KEYS, holds: 'kind' }),
             at
           ),
         };
@@ -569,7 +725,13 @@ export const parseConfig = (
   const sidesOf = (
     given: Record<string, unknown>,
     key: string
-  ): { server?: IServerSide; client?: ISide; gateway?: ISide; runtime?: unknown } => {
+  ): {
+    server?: IServerSide;
+    client?: IClientSide;
+    gateway?: ISide;
+    runtime?: unknown;
+    wiring?: boolean;
+  } => {
     for (const [name, successor] of Object.entries(SUCCEEDED)) {
       if (name in given) {
         refuse(`${key}.${name} is no key beadc reads: ${successor}`);
@@ -587,8 +749,16 @@ export const parseConfig = (
         : undefined;
     const client =
       'client' in given
-        ? mappingOf(given['client'], { key: `${key}.client`, keys: SIDE_KEYS, holds: 'procedures' })
+        ? mappingOf(given['client'], {
+            key: `${key}.client`,
+            keys: CLIENT_KEYS,
+            holds: 'procedures and transports',
+          })
         : undefined;
+
+    if ('wiring' in given) {
+      mappingOf(given['wiring'], { key: `${key}.wiring`, keys: new Set(), holds: 'nothing: {}' });
+    }
     const gateway =
       'gateway' in given
         ? mappingOf(given['gateway'], {
@@ -607,7 +777,15 @@ export const parseConfig = (
               ...transportsOf(server, `${key}.server`),
             },
           }),
-      ...(client === undefined ? {} : { client: proceduresOf(client, `${key}.client`) }),
+      ...(client === undefined
+        ? {}
+        : {
+            client: {
+              ...proceduresOf(client, `${key}.client`),
+              ...clientTransportsOf(client, `${key}.client`),
+            },
+          }),
+      ...('wiring' in given ? { wiring: true } : {}),
       ...(gateway === undefined ? {} : { gateway: proceduresOf(gateway, `${key}.gateway`) }),
       ...(gateway !== undefined && 'runtime' in gateway ? { runtime: gateway['runtime'] } : {}),
     };
@@ -657,6 +835,7 @@ export const parseConfig = (
       ...(sides.server === undefined ? {} : { server: sides.server }),
       ...(sides.client === undefined ? {} : { client: sides.client }),
       ...(sides.gateway === undefined ? {} : { gateway: sides.gateway }),
+      ...(sides.wiring === true ? { wiring: true } : {}),
     };
   };
   // a Rust output, its keys read or refused: two transports' keys that render as one field refused
@@ -691,6 +870,22 @@ export const parseConfig = (
       fields.set(field, transport.key);
     }
 
+    // * a client's keys are the wiring's fields alike
+    const clientFields = new Map<string, string>();
+
+    for (const transport of sides.client?.transports ?? []) {
+      const field = toSnakeCase(transport.key);
+      const other = clientFields.get(field);
+
+      if (other !== undefined) {
+        refuse(
+          `${key}.client.transports: ${other} and ${transport.key} are one field of the wiring in Rust, ${field}: rename one of them`
+        );
+      }
+
+      clientFields.set(field, transport.key);
+    }
+
     return {
       language: 'rust',
       out: resolved(given['out'], `${key}.out`),
@@ -700,6 +895,7 @@ export const parseConfig = (
       ...(sides.server === undefined ? {} : { server: sides.server }),
       ...(sides.client === undefined ? {} : { client: sides.client }),
       ...(sides.gateway === undefined ? {} : { gateway: sides.gateway }),
+      ...(sides.wiring === true ? { wiring: true } : {}),
     };
   };
   // each output, its keys read or refused, its folders under this one
@@ -789,7 +985,71 @@ export const parseConfig = (
       ...(sides.gateway === undefined
         ? {}
         : { gateway: { ...sides.gateway, runtime: httpRuntime } }),
+      ...(sides.wiring === true ? { wiring: true } : {}),
     };
+  };
+  // * the wiring: one output of a file; each of its transports a kind, one join taking one
+  // transport that listens of a type (spec 15.14); what a target wires is generate's to hold
+  // (WIRING_UNGENERATED)
+  const wiringOf = (outputs: readonly Output[]): void => {
+    const wired = outputs.flatMap((output, at) => {
+      return output.wiring === true ? [at] : [];
+    });
+
+    if (wired.length > 1) {
+      refuse(
+        `outputs[${String(wired[1])}].wiring: the wiring is written for one output of a file, and outputs[${String(wired[0])}] holds it (WIRING_TWICE): several services in one folder are ahead`
+      );
+    }
+
+    for (const at of wired) {
+      const output = outputs[at] as Output;
+      const key = `outputs[${String(at)}]`;
+
+      if (output.server === undefined && output.client === undefined) {
+        refuse(
+          `${key}.wiring makes a server's transports or a client's: name server.transports or client.transports, each with its kind (WIRING_KIND_MISSING)`
+        );
+      }
+
+      for (const side of ['server', 'client'] as const) {
+        const held = output[side];
+
+        if (held === undefined) {
+          continue;
+        }
+
+        const transports = held.transports ?? [];
+
+        if (transports.length === 0) {
+          refuse(
+            `${key}.${side}.transports names no transport, and the wiring makes each of its ${side}'s by its kind: name one, with its kind (WIRING_KIND_MISSING)`
+          );
+        }
+
+        const seen = new Map<TransportKind, string>();
+
+        for (const transport of transports) {
+          const { kind } = transport;
+
+          if (kind === undefined) {
+            return refuse(
+              `${key}.${side}.transports.${transport.key} names no kind, which the wiring makes it by: kind: websocket, http, mqtt or amqp (WIRING_KIND_MISSING)`
+            );
+          }
+
+          const other = seen.get(kind);
+
+          if (side === 'server' && ONCE_KINDS.has(kind) && other !== undefined) {
+            refuse(
+              `${key}.server.transports: ${other} and ${transport.key} are both ${kind}, and one join takes one transport of a type (WIRING_KIND_TWICE, spec 15.14)`
+            );
+          }
+
+          seen.set(kind, transport.key);
+        }
+      }
+    }
   };
   const outputsOf = (): { outputs?: readonly Output[] } => {
     if (!('outputs' in value)) {
@@ -850,6 +1110,8 @@ export const parseConfig = (
         }
       }
     });
+
+    wiringOf(outputs);
 
     return { outputs };
   };
@@ -934,6 +1196,54 @@ export const parseConfig = (
       },
     };
   };
+  // `init`: the choices init wrote the folder by
+  const initOf = (): { init?: IInitChoices } => {
+    if (!('init' in value)) {
+      return {};
+    }
+
+    const { beadc, name, layout } = mappingOf(value['init'], {
+      key: 'init',
+      keys: INIT_KEYS,
+      holds: 'beadc, name and layout',
+    });
+
+    if (typeof beadc !== 'string' || !SEMVER.test(beadc)) {
+      return refuse(
+        "init.beadc is the version of the beadc whose templates wrote this folder's files"
+      );
+    }
+
+    if (typeof name !== 'string' || !INIT_NAME.test(name)) {
+      return refuse(
+        "init.name is a proto package's part, buf's lower snake case, of at most 57 characters"
+      );
+    }
+
+    if (layout !== undefined && layout !== 'file' && layout !== 'procedure') {
+      return refuse('init.layout is file or procedure');
+    }
+
+    return { init: { beadc, name, ...(layout === undefined ? {} : { layout }) } };
+  };
+  // `contract`: this contract's release, which its owner moves
+  const contractOf = (): { contract?: { version: string } } => {
+    if (!('contract' in value)) {
+      return {};
+    }
+
+    const { version } = mappingOf(value['contract'], {
+      key: 'contract',
+      keys: CONTRACT_KEYS,
+      holds: 'version',
+    });
+
+    if (typeof version !== 'string' || !SEMVER.test(version)) {
+      return refuse("contract.version is the contract's release, SemVer 2.0.0: 0.1.0");
+    }
+
+    return { contract: { version } };
+  };
   const read = sourceOf(document);
   const clean = value['clean'];
 
@@ -941,8 +1251,16 @@ export const parseConfig = (
     refuse('clean is true or false: whether generate takes out what it no longer writes');
   }
 
+  if (read.sourceContract !== undefined && 'contract' in value) {
+    refuse(
+      "contract and source.contract: a folder's contract is its own, contract.version, or a folder's under it, source.contract"
+    );
+  }
+
   return {
     folder,
+    ...initOf(),
+    ...contractOf(),
     ...read,
     ...outputsOf(),
     ...(clean === true ? { clean } : {}),

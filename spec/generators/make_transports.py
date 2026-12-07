@@ -282,11 +282,20 @@ SIGNED_CASE = ("a request whose Content-Length is signed, +0, -0 or +5, is answe
                "judged, and its connection closed")
 SIGNED = [{'row': 'A signed `Content-Length`', 'language': 'C#'}]
 # the largest count of a Content-Length (spec 15.12), 2⁶³ − 1, and the values each case sends about it,
-# read by value whatever zeros lead them: two at the count, five past it; 2⁶⁴ − 2 and 2⁶⁴ − 1 stay
-# out, since hyper answers them 431, a row of docs/support.md
+# read by value whatever zeros lead them: two at the count, five past it. 2⁶⁴ − 2 and 2⁶⁴ − 1, EDGES,
+# stay out of PAST_COUNT, which the HTTP case shares: the upgrade case takes them, since every side
+# answers them alike there, and over HTTP a case of their own carries the Rust side's row, hyper
+# answering them 431, a row of docs/support.md
 COUNT = 2 ** 63 - 1
 PAST_COUNT = [('counted', str(COUNT)), ('padded', f'0000{COUNT}'), ('past', str(COUNT + 1)),
               ('beyond', f'0000{COUNT + 1}'), ('nineteen', '9' * 19), ('wide', str(2 ** 64)), ('long', '9' * 23)]
+EDGES = [('edge', str(2 ** 64 - 2)), ('top', str(2 ** 64 - 1))]
+EDGES_CASE = ("a request whose Content-Length is 2⁶⁴ − 2 or 2⁶⁴ − 1 is answered 400 unmarked, before its host is "
+              "judged, and its connection closed")
+EDGES_ROW = [{'row': 'A `Content-Length` of 2⁶⁴ − 2 or 2⁶⁴ − 1, over HTTP/1.1', 'language': 'Rust'}]
+CODING_CASE = ("a request whose Transfer-Encoding names chunked in any ASCII case is read so: a Chunked exchange is "
+               "answered 204, Chunked and CHUNKED are judged on to their host, and gzip, CHUNKED is answered 400 "
+               "unmarked, before its host is judged, and its connection closed")
 # a chunked body's last chunk, and a CANCEL of call 5 in one chunk before it
 LAST_CHUNK = text('0\r\n\r\n')
 CHUNKED_CANCEL = ' '.join([text('8\r\n'), cancel(5), text('\r\n0\r\n\r\n')])
@@ -478,7 +487,7 @@ cases = [
         connect('taken', host='bead.test'), expect('taken', 201)]),
     # 15.12: the hosts every server takes, each by its host on any port, and no other
     ('a server given no hosts takes localhost, a name under .localhost and an IP literal, on any port or none, and refuses any other host 403, marked, a page that rebinds its name among them',
-     ['15.6.5', '15.12'], None, [
+     ['13.4.1', '15.6.5', '15.12'], None, [
          connect('localhost', host='localhost:8080'), expect('localhost', 201),
          connect('under', host='Bead.LocalHost'), expect('under', 201),
          connect('ipv4', host='192.0.2.1:80'), expect('ipv4', 201),
@@ -487,6 +496,7 @@ cases = [
          refused('rebound', 403, 'host-refused'),
          connect('suffixed', host='localhost.example'), refused('suffixed', 403, 'host-refused'),
          connect('final', host='localhost.'), refused('final', 403, 'host-refused'),
+         connect('dotted', host='a.localhost.'), refused('dotted', 403, 'host-refused'),
          connect('short', host='127.1'), refused('short', 403, 'host-refused'),
          connect('octal', host='0177.0.0.1'), refused('octal', 403, 'host-refused'),
          connect('named', host='127.0.0.1.example'), refused('named', 403, 'host-refused'),
@@ -612,6 +622,32 @@ cases = [
                       (send(on, 'POST', host='elsewhere.test', fields={'content-type': BEAD}, length=length,
                             close=False),
                        unmarked(on), {'expect': {'end': True}, 'on': on}))]),
+    # 15.12: 2⁶⁴ − 2 and 2⁶⁴ − 1, past the count, answered as every Content-Length past it; a case of
+    # their own, since hyper answers them 431, and a differs excuses a whole case
+    (EDGES_CASE, ['15.12'], {'hosts': ['bead.test']}, [
+        step
+        for on, length in EDGES
+        for step in (send(on, 'POST', host='elsewhere.test', fields={'content-type': BEAD}, length=length,
+                          close=False),
+                     unmarked(on), {'expect': {'end': True}, 'on': on})]),
+    # 15.12: a coding's name compared in any ASCII case (RFC 9112 §7): an exchange framed by Chunked is
+    # served, Chunked and CHUNKED alone go on to the host's 403, and gzip, CHUNKED lists a coding before
+    # its chunked, refused before hosts is read and its connection closed once answered
+    (CODING_CASE, ['15.12'], {'hosts': ['bead.test']}, [
+        *drawn('drawn'),
+        send('framed', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                       ('transfer-encoding', 'Chunked')], length=[], body=CHUNKED_CANCEL),
+        expect('framed', 204, body=''),
+        *[step
+          for on, coding in (('mixed', 'Chunked'), ('upper', 'CHUNKED'))
+          for step in (send(on, 'POST', host='elsewhere.test', fields=[('content-type', BEAD),
+                                                                       ('transfer-encoding', coding)],
+                            length=[], body=LAST_CHUNK),
+                       refused(on, 403, 'host-refused'))],
+        send('coded', 'POST', host='elsewhere.test', fields=[('content-type', BEAD),
+                                                             ('transfer-encoding', 'gzip, CHUNKED')],
+             length=[], body=LAST_CHUNK, close=False),
+        unmarked('coded'), {'expect': {'end': True}, 'on': 'coded'}]),
     # 15.7 and 15.12: a chunk size past what a server holds, answered as HTTP answers it and never 2xx,
     # and its connection closed once answered, on a socket that asks no close, on an exchange of a
     # connection drawn; a connect is refused at its head, a body declared, before its size is read
@@ -982,6 +1018,13 @@ cases = [
      ['15.12', '15.12.14'], {'headersTimeout': HEAD_TIMEOUT}, [
          {'send': {'head': 'POST /bead HTTP/1.1\r\nhost: {host}\r\n'}, 'on': 'slow'},
          {**unmarked_as('slow', 408), 'after': HEAD_408_AFTER, 'within': HEAD_408_WITHIN}]),
+    # played on the real clock: a socket kept alive and idle closes past headersTimeout, within 2
+    # seconds of it, nothing written past its answer (HEAD_408_AFTER, HEAD_408_WITHIN)
+    ('an HTTP socket kept alive with no head and no answer under way closes past headersTimeout, nothing written',
+     ['15.12', '15.12.14'], {'headersTimeout': HEAD_TIMEOUT}, [
+         send('idle', 'POST', fields={'content-type': BEAD}, close=False),
+         expect('idle', 201, fields={'bead-connection-token': {'shape': 'token'}}),
+         {'expect': {'end': True}, 'on': 'idle', 'after': HEAD_408_AFTER, 'within': HEAD_408_WITHIN}]),
     ('a DELETE ends its connection, and an exchange after it is refused 404', ['15.4', '15.6.3', '15.6.6'], None, [
         *drawn(), send('delete', 'DELETE', fields={'bead-connection-token': '{token}'}), expect('delete', 204, body=''),
         post('after', ECHO), refused('after', 404, 'connection-unknown')]),
@@ -1305,6 +1348,13 @@ def heard(on, within=None, **received):
     return {'expect': received, 'on': on, **({'within': within} if within else {})}
 
 
+def reported(*naming, on=None):
+    """The next error the transport under test reported of its own, its message holding each of these
+    words: over a WebSocket, of the connection of the exchange on names, or of any with no on; over a
+    broker, of the connection of the peer it names, or with none."""
+    return {'reported': list(naming), **({'on': on} if on else {})}
+
+
 ECHO_HEADER, ECHO_PAYLOAD = ECHO.split(' | ')
 
 # an unsolicited pong's data, and a pong's that echoes no ping: "beat" and "other" in ASCII
@@ -1336,8 +1386,9 @@ PER_FRAME = 128
 
 def frame(opcode, payload='', *, fin=False, length=None):
     """A frame the peer sends: its payload given, and the length its head announces where a case has
-    it announce more, the rest never sent."""
-    assert length is None or length > len(octets(payload)), 'a length announced is past the payload given'
+    it announce more, the rest never sent. The length is a count a double holds exactly, since a
+    player may read it as JSON's number (RFC 8259 §6)."""
+    assert length is None or len(octets(payload)) < length < 1 << 64 and float(length) == length,         'a length announced is past the payload given, and a count below 2**64 a double reads exactly'
     return {'opcode': opcode, 'fin': fin, 'payload': payload, **({'length': length} if length is not None else {})}
 
 
@@ -1519,6 +1570,16 @@ def arriving(held, asking, frames, budget):
 
 # a message's first frame of an echo's header alone, and a pong between its frames
 HEADER_FRAME, BEAT_FRAME = frame(BINARY, ECHO_HEADER), {'opcode': PONG, 'fin': True, 'payload': BEAT}
+# the values a failed connection's report names beside its bound, as every side writes them (spec 15.3):
+# SMALL's limit of a message, and the rate's floor
+SMALL_BYTES = f'{SMALL["maximumEnvelopeBytes"]} bytes'
+RATE_BYTES = f'{DEFAULTS["minimumBodyBytesPerSecond"]} bytes'
+
+
+def cast_off_report(budget, on):
+    """What the transport under test reports of a connection messageBytesBudget casts off: the budget
+    and its value."""
+    return reported('messageBytesBudget', f'{budget} bytes', on=on)
 
 
 def most_first():
@@ -1545,8 +1606,10 @@ def most_first():
                 *upgrade('ada'), *upgrade('bob'), *upgrade('carol'), *upgrade('dave'),
                 message('ada', frames=[ada]), until('messageBytes', charged([ada])),
                 message('bob', frames=[bob]), until('messageBytes', charged([ada, bob])),
-                message('carol', frames=[carol]), heard('ada', close=TRY_AGAIN), until('messageBytes', with_carol[1]),
-                message('dave', frames=[dave]), heard('dave', close=TRY_AGAIN), until('messageBytes', with_dave[1]),
+                message('carol', frames=[carol]), heard('ada', close=TRY_AGAIN),
+                cast_off_report(budget, 'ada'), until('messageBytes', with_carol[1]),
+                message('dave', frames=[dave]), heard('dave', close=TRY_AGAIN),
+                cast_off_report(budget, 'dave'), until('messageBytes', with_dave[1]),
                 message('carol', frames=[carol_tail]), heard('carol', envelope=result(1, value)),
                 until('messageBytes', charged([bob]))])
 
@@ -1566,7 +1629,8 @@ def byte_by_byte():
             ['15.12', '15.12.19'], {'options': {'messageBytesBudget': budget}}, [
                 *upgrade('x'), *upgrade('a'),
                 message('x', frames=[x]), until('messageBytes', 600),
-                message('a', frames=a), heard('x', close=TRY_AGAIN), until('messageBytes', with_a[1])])
+                message('a', frames=a), heard('x', close=TRY_AGAIN), cast_off_report(budget, 'x'),
+                until('messageBytes', with_a[1])])
 
 
 def alone_past():
@@ -1585,8 +1649,8 @@ def alone_past():
             ['15.12', '15.12.19'], {'options': {'messageBytesBudget': budget}}, [
                 *upgrade('p'), *upgrade('a'),
                 message('p', frames=[p]), until('messageBytes', 1_096),
-                message('a', frames=[a]), heard('p', close=TRY_AGAIN), heard('a', close=TRY_AGAIN),
-                until('messageBytes', with_a[1])])
+                message('a', frames=[a]), heard('p', close=TRY_AGAIN), cast_off_report(budget, 'p'),
+                heard('a', close=TRY_AGAIN), cast_off_report(budget, 'a'), until('messageBytes', with_a[1])])
 
 
 def ahead_of_a_verdict():
@@ -1613,6 +1677,7 @@ def ahead_of_a_verdict():
                 step
                 for name, close in (('whole', TRY_AGAIN), ('partway', TRY_AGAIN), ('edge', PROTOCOL_ERROR))
                 for step in (*upgrade(name), message(name, frames=sockets[name]), heard(name, close=close),
+                             cast_off_report(budget, name) if close == TRY_AGAIN else reported(on=name),
                              until('messageBytes', 0))])
 
 
@@ -1637,18 +1702,19 @@ websocket = [
         *upgrade(), message('socket', text='x'), {'report': 1, 'on': 'socket'},
         message('socket', binary=request(3, 'echo', '"y"')), heard('socket', envelope=result(3, '"y"'))]),
     ('a message past the side\'s own limit fails its connection with 1009', ['15.3', '12.2.1'], {'limits': SMALL}, [
-        *upgrade(), message('socket', binary=request(1, 'echo', '"' + 'x' * 51 + '"')), heard('socket', close=TOO_BIG)]),
+        *upgrade(), message('socket', binary=request(1, 'echo', '"' + 'x' * 51 + '"')), heard('socket', close=TOO_BIG),
+        reported('maximumMessageBytes', SMALL_BYTES, on='socket')]),
     # 15.3: a frame judged at its head, its payload never awaited: a first frame's, a continuation's
     # that takes its message past the limit, and one behind a message whole in the same write, which
     # its router has first, a text it reports
     ('a frame whose head would take its message past the side’s own limit fails its connection with 1009 at its head, without waiting for its payload, a continuation’s among them, and a message whole ahead of it in the same read is handed on',
      ['15.3', '12.2.1'], {'limits': SMALL}, [
          *upgrade('first'), message('first', frames=[frame(BINARY, fin=True, length=100)]),
-         heard('first', close=TOO_BIG),
+         heard('first', close=TOO_BIG), reported('maximumMessageBytes', SMALL_BYTES, on='first'),
          *upgrade('second'), message('second', frames=[HEADER_FRAME, frame(CONTINUATION, length=60)]),
-         heard('second', close=TOO_BIG),
+         heard('second', close=TOO_BIG), reported('maximumMessageBytes', SMALL_BYTES, on='second'),
          *upgrade('third'), message('third', frames=[frame(TEXT, text('x'), fin=True), frame(BINARY, fin=True, length=100)]),
-         {'report': 1}, heard('third', close=TOO_BIG)]),
+         {'report': 1}, heard('third', close=TOO_BIG), reported('maximumMessageBytes', SMALL_BYTES, on='third')]),
     ('a message of maximumMessageFrames frames is one envelope, and the frame past them fails its connection with 1008 at its head, an empty frame counting',
      ['15.3'], {'options': {'maximumMessageFrames': 4}}, [
          *upgrade('whole'), message('whole', frames=[HEADER_FRAME, frame(CONTINUATION), frame(CONTINUATION),
@@ -1656,16 +1722,18 @@ websocket = [
          heard('whole', envelope=result(1, '"x"')),
          *upgrade('past'), message('past', frames=[frame(BINARY, text('x')), *[frame(CONTINUATION)] * 3,
                                                    frame(CONTINUATION, length=10)]),
-         heard('past', close=POLICY_VIOLATION)]),
+         heard('past', close=POLICY_VIOLATION), reported('maximumMessageFrames', '4 frames', on='past')]),
     # 15.12: a message's rate counts its payload alone, from its first byte, on the clock given
     ('a message that comes slower than minimumBodyBytesPerSecond once bodyGracePeriod passed since its first byte fails its connection with 1008, its heads and control frames counting for nothing',
      ['15.3', '15.12', '15.12.15', '15.12.16'], {}, [
          *upgrade(), message('socket', frames=[HEADER_FRAME]), beat('socket'),
          message('socket', frames=EMPTY_CONTINUATIONS), armed(DEFAULTS['bodyGracePeriod']),
-         advance(DEFAULTS['bodyGracePeriod']), heard('socket', close=POLICY_VIOLATION)]),
+         advance(DEFAULTS['bodyGracePeriod']), heard('socket', close=POLICY_VIOLATION),
+         reported('minimumBodyBytesPerSecond', RATE_BYTES, 'bodyGracePeriod', on='socket')]),
     ('a message’s grace grows with its payload: 1,440 bytes hold it 6 seconds', ['15.12', '15.12.15', '15.12.16'], {}, [
         *upgrade(), message('socket', frames=[frame(BINARY, filler(1_440))]), armed(due_of(1_440)),
-        advance(due_of(1_440)), heard('socket', close=POLICY_VIOLATION)]),
+        advance(due_of(1_440)), heard('socket', close=POLICY_VIOLATION),
+        reported('minimumBodyBytesPerSecond', RATE_BYTES, on='socket')]),
     most_first(),
     byte_by_byte(),
     alone_past(),
@@ -1676,15 +1744,17 @@ websocket = [
          beat('socket'), until('messageBytes', charged([HEADER_FRAME, BEAT_FRAME])),
          message('socket', frames=[frame(CONTINUATION, ECHO_PAYLOAD, fin=True)]),
          heard('socket', envelope=result(1, '"x"')), until('messageBytes', 0)]),
-    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them',
+    ('a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them',
      ['15.3'], {}, [
          *upgrade(), message('socket', frames=[frame(CONTINUATION, text('x'), fin=True)]),
-         heard('socket', close=PROTOCOL_ERROR)]),
+         heard('socket', close=PROTOCOL_ERROR), reported(on='socket'),
+         *upgrade('topbit'), message('topbit', frames=[frame(BINARY, fin=True, length=1 << 63)]),
+         heard('topbit', close=PROTOCOL_ERROR), reported(on='topbit')]),
     # 15.3: FF and FE are never UTF-8 (RFC 3629 §1), written as a frame since a text is a JSON string,
     # which holds no octet past UTF-8
     ('a text message that is not UTF-8 fails its connection with 1007', ['15.3'], {}, [
         *upgrade(), message('socket', frames=[{'opcode': TEXT, 'fin': True, 'payload': 'FF FE'}]),
-        heard('socket', close=INVALID_PAYLOAD)]),
+        heard('socket', close=INVALID_PAYLOAD), reported(on='socket')]),
     # 15.1 and 15.2: the Authorization of an upgrade from no page, carried beside every envelope of its
     # connection; the verifier holds a value of its grammar alone, so whoami answers only if its
     # auth-scheme came with it and the spaces and tabs around it went
@@ -1756,11 +1826,12 @@ websocket = [
          for step in (handshake(on, [('content-length', length) for length in lengths], host='elsewhere.test'),
                       unmarked(on), {'expect': {'end': True}, 'on': on})]),
     # 15.2, step 1, and 15.12: a Content-Length past 2⁶³ − 1, read by value, judged before hosts is
-    # read; one at the count goes on to its host
+    # read; one at the count goes on to its host; 2⁶⁴ − 2 and 2⁶⁴ − 1 among them, which every side's
+    # WebSocket address answers alike
     ('an upgrade whose Content-Length passes 2⁶³ − 1, its leading zeros read by value, is answered 400 unmarked, before its host is judged, and its connection closed',
      ['15.2', '15.2.1', '15.12'], {'options': {'hosts': ['bead.test']}}, [
          step
-         for on, length in PAST_COUNT
+         for on, length in PAST_COUNT + EDGES
          for step in ((handshake(on, [('content-length', length)], host='elsewhere.test'),
                        refused(on, 403, 'host-refused', UPGRADE_REFUSED))
                       if int(length) <= COUNT else
@@ -1815,6 +1886,17 @@ websocket = [
                         unmarked(on), {'expect': {'end': True}, 'on': on})],
          handshake('empty', [('transfer-encoding', ', chunked')], host='elsewhere.test'),
          refused('empty', 403, 'host-refused', UPGRADE_REFUSED)]),
+    # 15.2, step 1, and 15.12: a coding's name compared in any ASCII case (RFC 9112 §7): Chunked and
+    # CHUNKED alone go on to step 2's host, and gzip, CHUNKED lists a coding before its chunked, judged
+    # before hosts is read
+    ('an upgrade whose Transfer-Encoding names its codings in any ASCII case is read so: Chunked and CHUNKED are judged on to its host, and gzip, CHUNKED is answered 400 unmarked, before its host is judged, and its connection closed',
+     ['15.2', '15.2.1', '15.12'], {'options': {'hosts': ['bead.test']}}, [
+         *[step
+           for on, coding in (('mixed', 'Chunked'), ('upper', 'CHUNKED'))
+           for step in (handshake(on, [('transfer-encoding', coding)], host='elsewhere.test'),
+                        refused(on, 403, 'host-refused', UPGRADE_REFUSED))],
+         handshake('coded', [('transfer-encoding', 'gzip, CHUNKED')], host='elsewhere.test', body=LAST_CHUNK),
+         unmarked('coded'), {'expect': {'end': True}, 'on': 'coded'}]),
     # 15.2, step 1, and 15.12: a Transfer-Encoding an HTTP/1.0 request carries, judged before hosts is
     # read and before step 4 would answer it 426, an upgrade asked or none
     ('an HTTP/1.0 request at a WebSocket\'s address carrying a Transfer-Encoding is answered 400 unmarked, before its host is judged, and its connection closed',
@@ -1915,7 +1997,7 @@ websocket = [
          handshake('hyphen', host='xn---bad-cpa.test'), refused('hyphen', 403, 'host-refused', UPGRADE_REFUSED)]),
     # 15.12: the hosts every server takes, judged before the method and the upgrade
     ('a WebSocket server given no hosts takes localhost, a name under .localhost and an IP literal, and refuses any other host 403, marked, whatever its method, its upgrade or its form',
-     ['15.2', '15.2.2', '15.6.5', '15.12'], {}, [
+     ['13.4.1', '15.2', '15.2.2', '15.6.5', '15.12'], {}, [
          *upgrade('localhost', host='localhost:8080'), message('localhost', binary=ECHO),
          heard('localhost', envelope=result(1, '"x"')),
          *upgrade('under', host='a.localhost'), *upgrade('ipv6', host='[::1]'),
@@ -1923,6 +2005,7 @@ websocket = [
          refused('rebound', 403, 'host-refused', UPGRADE_REFUSED),
          asked('post', method='POST', host='rebind.example'), refused('post', 403, 'host-refused', UPGRADE_REFUSED),
          asked('final', host='localhost.'), refused('final', 403, 'host-refused', UPGRADE_REFUSED),
+         asked('dotted', host='a.localhost.'), refused('dotted', 403, 'host-refused', UPGRADE_REFUSED),
          asked('empty', host=''), refused('empty', 403, 'host-refused', UPGRADE_REFUSED),
          asked('old', http='HTTP/1.0', host=None), refused('old', 403, 'host-refused', UPGRADE_REFUSED)]),
     ('an upgrade is taken from the hosts listed besides those every server takes, each by its host on any port',
@@ -2303,12 +2386,6 @@ def reads(peer, parcel, *, told=None, within=None, at=None):
             **({'at': at} if at else {}), **({'within': within} if within else {})}
 
 
-def reported(*naming, on=None):
-    """The next error the transport under test reports of its own, its message naming each of these,
-    with the connection of the peer it names, or with none."""
-    return {'reported': list(naming), **({'on': on} if on else {})}
-
-
 def closed(clean, on=None):
     """The next close the transport under test tells: of a connection of that peer in the server role,
     of its one connection in the client role."""
@@ -2462,35 +2539,117 @@ def accepted_on_the_openers_inbox(transport):
 @case(IN_MEMORY, MQTT, AMQP)
 def told_at_the_third_leg(transport):
     captures = Captures(transport)
-    first, second, third, fourth = (Connection(label, opener=half(n))
-                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
+    first, second, third = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'second', 'third'), 1))
 
-    # a half-open connection holds its place; past acceptTimeout, on the clock given, it is forgotten,
-    # its place freed, and its third leg, come late, draws nothing
+    # past acceptTimeout, on the clock given, a half-open connection is forgotten, telling nothing, its
+    # place freed, and its third leg, come late, draws nothing; the next OPEN's ACCEPT, read with no
+    # RESET before it, shows that it took no place still held (spec 15.18)
     return ('the server tells its router a connection once its client\'s first parcel names both halves, and an ACCEPT left unanswered past acceptTimeout opens nothing and frees its place',
             ['15.18', '15.23.2'], {'options': {'maximumConnections': 1, 'acceptTimeout': 1_000}}, [
                 *accepted(captures, first), until('halfOpen', 1), until('connections', 0),
                 *third_leg(first), until('connections', 1), until('halfOpen', 0),
                 publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
                 *accepted(captures, second), until('halfOpen', 1),
-                publish(PEER, 'name', open_of(third)), refused_open(third, 503),
                 armed(1_000), advance(1_000), until('halfOpen', 0),
                 publish(PEER, 'inbox', second.by_peer(Kind.PING)),
-                *accepted(captures, fourth), until('halfOpen', 1), until('connections', 0)])
+                *accepted(captures, third), until('halfOpen', 1), until('connections', 0)])
 
 
 @case(IN_MEMORY, MQTT, AMQP)
 def malformed_open(transport):
-    odd, low = Connection('odd', 'peer.1', opener=half(1)), Connection('low', opener=half(2))
+    low = Connection('low', opener=half(1))
 
-    # ! peer.1 is no token: its peer is an adapter, of the in-memory broker or of a user of a real
-    # broker, which takes any id, as a broker takes any name, where a participant refuses one as it
-    # is built
-    return ('an OPEN whose id is no token or whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing',
-            ['15.18'], {'peers': ['peer.1', PEER]}, [
-                publish('peer.1', 'name', open_of(odd)), refused_open(odd, 400),
+    return ('an OPEN whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing',
+            ['15.18'], {}, [
                 publish(PEER, 'name', open_of(low, bound=LEAST_BOUND - 1)), refused_open(low, 400),
                 until('halfOpen', 0), until('connections', 0)])
+
+
+# the ids, in hexadecimal, an OPEN names that are no token (spec 15.16): MQTT 5's wildcards, alone and
+# within a level; U+0000 and U+0001, which an MQTT 5 string may not hold; a level's separator, a
+# routing key's, and what RFC 3986 escapes; the empty id; one past the longest token; and a byte past
+# ASCII
+NO_TOKENS = [*(text(each) for each in ('+', '#', 'a+b')), '00', '01',
+             *(text(each) for each in ('a/b', 'a.b', '%', 'a b', 'a?b')), '',
+             text('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_A'), 'E9']
+assert len(NO_TOKENS[-2].split()) == 65
+
+
+def open_naming(opener, identifier, *, layout=PARCEL_LAYOUT):
+    """The bytes of an OPEN naming an id given in hexadecimal, which no writer writes where it is no
+    token; of a layout to come, with bytes of its own past its receive bound."""
+    named = f'{len(identifier.split()):02X}' + (f' {identifier}' if identifier else '')
+    rest = '  01 02 03 04' if layout != PARCEL_LAYOUT else ''
+    return raw_parcel(Kind.OPEN, opener, NO_HALF, 1, f'{named}  {INCARNATION}  {word(PEER_BOUND, 4)}{rest}',
+                      flags=Flag.SECURE, layout=layout)
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def open_id_no_token(transport):
+    captures, first = Captures(transport), Connection('first', opener=half(1))
+    opens = [*(open_naming(half(n), identifier) for n, identifier in enumerate(NO_TOKENS, 2)),
+             open_naming(half(len(NO_TOKENS) + 2), text('+'), layout=LAYOUT_TO_COME)]
+    steps = opened(captures, first)
+    ping = first.by_peer(Kind.PING)
+
+    # ! the PONG is the peer's next parcel: a server that an OPEN made lose its link closes first and,
+    # linked again, resets its peer before any PONG (spec 15.21); a REFUSE would go to the id's inbox,
+    # which no peer reads, so no step reads one
+    return ('an OPEN whose id is no token, at its layout or one to come, is dropped and reported, answered nothing, and the server keeps its link and its connections',
+            ['15.17', '15.18', '15.24'], {}, [
+                *steps,
+                *(step for sent in opens for step in (publish(PEER, 'name', sent), reported('does not read', 'no token'))),
+                publish(PEER, 'inbox', ping), reads(PEER, first.by_side(Kind.PONG, answers=ping['sequence'])),
+                until('connections', 1), until('halfOpen', 0)])
+
+
+@case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.31'], over_amqp=['15.33', '15.38'])
+def accept_to_no_reader(transport):
+    captures = Captures(transport)
+    first, nobody, second = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'nobody', 'second'), 1))
+    steps = opened(captures, first)
+
+    # ! nobody is a token no peer and no user holds: its ACCEPT finds no subscriber, and goes before
+    # second's on the same link, so halfOpen at 1 once second is accepted shows that nobody's
+    # connection ended by it, well before acceptTimeout. A deployment whose grant names its users'
+    # inboxes alone refuses that ACCEPT, and ends the session that sends it (spec 15.38)
+    return ('an OPEN naming a token no participant reads is accepted, its ACCEPT finds no subscriber and its half-open connection ends alone, reported nothing',
+            ['15.18', '15.21'], {}, [
+                *steps, publish(PEER, 'name', open_of(nobody, identity='nobody')),
+                *accepted(captures, second), until('halfOpen', 1), *third_leg(first)])
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def oldest_half_open_taken(transport):
+    captures = Captures(transport)
+    first, second, third, fourth = (Connection(label, opener=half(n))
+                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
+    steps = [*accepted(captures, first), *accepted(captures, second)]
+    sent, answer = accepted(captures, third)
+    late = first.by_peer(Kind.PING)
+
+    # ! first's RESET goes to the inbox before third's ACCEPT, and first's late PING draws nothing, so
+    # the peer's next parcel after it is second's PONG (spec 15.18, 15.21)
+    return ('past maximumConnections, an OPEN takes the place of the oldest half-open connection, which is forgotten with a RESET to its inbox, and an OPEN past every place held open is refused 503 busy',
+            ['15.18', '15.12.1'], {'options': {'maximumConnections': 2}}, [
+                *steps, until('halfOpen', 2), sent, reads(PEER, first.by_side(Kind.RESET)), answer, until('halfOpen', 2),
+                publish(PEER, 'inbox', late), *third_leg(second), *third_leg(third), until('connections', 2),
+                publish(PEER, 'name', open_of(fourth)), refused_open(fourth, 503)])
+
+
+@case(IN_MEMORY, MQTT, AMQP)
+def oldest_half_open_of_its_id_taken(transport):
+    captures = Captures(transport)
+    first, second = Connection('first', opener=half(1)), Connection('second', opener=half(2))
+    other = Connection('other', 'other', opener=half(3))
+    steps = [*accepted(captures, first), *accepted(captures, other)]
+    sent, answer = accepted(captures, second)
+
+    # other's PONG shows its half-open connection kept, though it is older than second's
+    return ('past maximumConnectionsPerAddress, an OPEN takes the place of its id\'s oldest half-open connection, never another id\'s',
+            ['15.18', '15.12.2'], {'options': {'maximumConnectionsPerAddress': 1}, 'peers': [PEER, 'other']}, [
+                *steps, sent, reads(PEER, first.by_side(Kind.RESET)), answer,
+                *third_leg(other), until('connections', 1), until('halfOpen', 1)])
 
 
 @case(IN_MEMORY, MQTT, AMQP)
@@ -2872,32 +3031,38 @@ def a_transfer(transport):
 @case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.27'], over_amqp=['15.34', '15.38'])
 def a_group_at_its_bound(transport):
     captures = Captures(transport)
-    first, second, third = (Connection(label, opener=half(n)) for n, label in enumerate(('first', 'second', 'third'), 1))
+    first, second, third, fourth = (Connection(label, opener=half(n))
+                                    for n, label in enumerate(('first', 'second', 'third', 'fourth'), 1))
 
     if transport == AMQP:
-        # ! the OPENs that come while the name is let go wait in its queue, and the server takes one
-        # each time it serves the name again, the others left there (spec 15.34, 15.38): a REFUSE of
-        # the third would be the next parcel its peer reads, ahead of its ACCEPT. Each ACCEPT is what
-        # shows the name served again, and the third's the second forgotten by its RESET: the server,
-        # full once more as it takes the next OPEN, holds the name and has room for about two round
-        # trips, less than a gauge's poll, so no gauge reads either
+        # ! the OPENs that come while the name is let go wait in its queue, which no participant
+        # consumes, and its broker hands them on in their order once the server serves the name again
+        # (spec 15.34, 15.38): the second is accepted, and the third, past maximumConnections, takes
+        # its half-open place, since a half-open connection never makes the server let its name go.
+        # The second's ACCEPT, its RESET and the third's ACCEPT go from one publisher to one inbox, so
+        # their order is fixed
         steps = [until('names', 1), *opened(captures, first), until('names', 0)]
         waiting, answered = accepted(captures, second)
         waiting_too, answered_too = accepted(captures, third)
-        return ('a server serving its name in a group leaves it while it holds maximumConnections, and each time it holds fewer serves one of the OPENs that waited in its name\'s queue, the others left there',
+        return ('a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and once it holds fewer serves the OPENs that waited in its name\'s queue, the newest taking the oldest half-open place',
                 ['15.18'], {'options': {'group': True, 'maximumConnections': 1}}, [
                     *steps, waiting, waiting_too,
                     publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
-                    answered, until('names', 0),
-                    publish(PEER, 'inbox', second.by_peer(Kind.RESET)),
-                    answered_too, until('names', 0)])
+                    answered, reads(PEER, second.by_side(Kind.RESET)), answered_too,
+                    *third_leg(third), until('connections', 1), until('names', 0)])
 
-    return ('a server serving its name in a group leaves it while it holds maximumConnections, and serves it again once it holds fewer',
+    steps = [until('names', 1), *accepted(captures, first), until('names', 1)]
+    sent, answer = accepted(captures, second)
+
+    # ! a half-open connection never makes the server let its name go: second's OPEN reaches it and
+    # takes first's place, first's RESET read before second's ACCEPT
+    return ('a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and serves it again once it holds fewer',
             ['15.18'], {'options': {'group': True, 'maximumConnections': 1}}, [
-                until('names', 1), *opened(captures, first), until('names', 0),
-                publish(PEER, 'name', open_of(second), refused='no-subscriber'),
-                publish(PEER, 'inbox', first.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
-                until('names', 1), *accepted(captures, third)])
+                *steps, sent, reads(PEER, first.by_side(Kind.RESET)), answer,
+                *third_leg(second), until('names', 0),
+                publish(PEER, 'name', open_of(third), refused='no-subscriber'),
+                publish(PEER, 'inbox', second.by_peer(Kind.CLOSE, code=NORMAL)), until('connections', 0),
+                until('names', 1), *accepted(captures, fourth)])
 
 
 # ! a queue bound per subscriber is the in-memory broker's: a real broker's is its own, for every
@@ -3029,7 +3194,7 @@ def an_accept_not_secure(transport):
     captures, first = Captures(transport), Connection('first', acceptor=half(1))
 
     return ('a client whose acceptor\'s ACCEPT is not marked secure is not secure, though its own leg is',
-            ['15.22', '13.4'], {'role': 'client'}, [*client_opened(captures, first, secure=False), side(secure=False)])
+            ['15.22', '13.4.1'], {'role': 'client'}, [*client_opened(captures, first, secure=False), side(secure=False)])
 
 
 @case(IN_MEMORY, MQTT, AMQP)
@@ -3077,11 +3242,31 @@ def a_name_served_with_a_twin(transport):
 
     # the twin serves the name in its group beside the server under test, and answers nothing: each
     # OPEN reaches one of them, as a listening socket's accept takes one connection. Over MQTT 5 it
-    # holds the share name of 15.25 and the name's own topic its access control grants (15.31)
+    # holds the share name of 15.25 and its broker grants it the name's shared subscription (15.31)
     return ('a name served in a group by the server and a twin hands each OPEN to one of them alone',
             ['15.16', '15.18'], {'options': {'group': True, 'twin': 'twin'}}, [
                 until('names', 1), publish(PEER, 'name', *[open_of(connection) for connection in connections]),
                 {'expect': {'placed': {'with': 'twin', 'openers': [connection.opener for connection in connections]}}}])
+
+
+@case(MQTT, over_mqtt=['15.25', '15.27', '15.28', '15.31'])
+def a_name_its_broker_does_not_let_read(transport):
+    captures = Captures(transport)
+    nobody = Connection('nobody', opener=half(5))
+    connections = [Connection(f'opener{n}', opener=half(n)) for n in range(1, 5)]
+
+    # the stranger asks the name by its topic and by its shared subscription, and its broker
+    # refuses each at the SUBSCRIBE (15.31), so it holds no subscription: while the server is
+    # stopped an OPEN finds no subscriber, where one the broker kept at QoS 0 or 2 would take it,
+    # and once the server serves again it accepts every OPEN, where a group member that may not
+    # read would be handed every other one. No ACCEPT comes before the start, so the first one
+    # captures the incarnation
+    return ('a stranger its broker lets write a name but not read it is refused both of its subscriptions as it asks them: an OPEN while the server is stopped finds no subscriber, and every OPEN once it serves reaches it',
+            ['15.18', '15.21', '15.22'], {'options': {'group': True, 'stranger': 'stranger'}}, [
+                until('names', 1), participant('stop'), until('names', 0),
+                publish(PEER, 'name', open_of(nobody), refused='no-subscriber'),
+                participant('start'), until('names', 1),
+                *[step for connection in connections for step in accepted(captures, connection)]])
 
 
 @case(IN_MEMORY, MQTT, AMQP, over_mqtt=['15.28'], over_amqp=['15.35'])
@@ -3423,21 +3608,25 @@ def tell(steps, options):
 
 def mqtt_broker():
     """The broker the cases over MQTT 5 play against, and every user they name: the participant under
-    test of each role, each peer and each twin, its access control spec 15.31's."""
-    users = {SERVER, CLIENT}
+    test of each role, each peer, each twin and each stranger, its access control spec 15.31's."""
+    users, strangers = {SERVER, CLIENT}, set()
 
     for _name, _clauses, fields, _steps in played[MQTT]:
         users.update(fields.get('peers', [PEER]))
         users.update([fields['options']['twin']] if 'twin' in fields.get('options', {}) else [])
+        strangers.update([fields['options']['stranger']] if 'stranger' in fields.get('options', {}) else [])
+
+    users.update(strangers)
 
     return {
         '$comment': [
             "The Mosquitto 2.1.2 the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run: its Maximum Packet Size, its retained messages refused, and its users, each authenticated by the run's password, its Client Identifier tied to its user. It offers shared subscriptions, which no setting of Mosquitto's turns off.",
-            "Its access control is spec 15.31's for them: a participant reads its own inbox and its will writes its own departure; every participant writes any inbox and reads any departure; and every user reads and writes every name, so that a peer plays an acceptor. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
+            "Its access control is spec 15.31's for them, every subscription judged as the SUBSCRIBE asks it: a participant subscribes its own inbox and its will writes its own departure; every participant writes any inbox and subscribes any departure; every user but a stranger subscribes and writes every name, by its topic and by its shared subscription, so that a peer plays an acceptor; a stranger writes every name and is refused a name's subscription, SUBACK 0x87. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing.",
         ],
         'maximumPacketSize': MQTT_BROKER_PACKET_SIZE,
         'retainAvailable': False,
         'users': sorted(users),
+        'strangers': sorted(strangers),
     }
 
 
@@ -3453,7 +3642,7 @@ def amqp_broker():
     return {
         '$comment': [
             "The RabbitMQ 4.4.0 the cases over AMQP 1.0 play against, which tools/amqp-broker.mjs starts for a run: its max_message_size, which every sender's ATTACH names; the topic exchange named the root, exchange, durable; the names whose queues it provisions, each a queue of the root, s and the name, bound to the exchange by its own name, so that nobody is a name no deployment provisioned; and its users, each authenticated by the run's password, its user name its id.",
-            "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of every user listed, peer.1's among them; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will.",
+            "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of any token, by one pattern; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will.",
         ],
         'maximumMessageSize': AMQP_BROKER_MESSAGE_SIZE,
         'exchange': AMQP_EXCHANGE,
@@ -3463,11 +3652,12 @@ def amqp_broker():
 
 
 # the cases over HTTP played on the real clock, as what no clock given reaches is
-HTTP_REAL_TIME = {'a request whose head does not come whole within headersTimeout is answered 408, unmarked, and told by none'}
+HTTP_REAL_TIME = {'a request whose head does not come whole within headersTimeout is answered 408, unmarked, and told by none',
+                  'an HTTP socket kept alive with no head and no answer under way closes past headersTimeout, nothing written'}
 assert HTTP_REAL_TIME <= {name for name, *_ in cases}
 # the cases over HTTP a row of docs/support.md excuses a side from, by their names
 HTTP_DIFFERS = {HASH: HASHES, SCHEME_CASE: SCHEMES_CASE, METHOD_CASE: METHODS_CASE, LENGTHS_CASE: LENGTHS,
-                CL_TE_CASE: CL_TE, SIGNED_CASE: SIGNED}
+                CL_TE_CASE: CL_TE, SIGNED_CASE: SIGNED, EDGES_CASE: EDGES_ROW}
 assert set(HTTP_DIFFERS) <= {name for name, *_ in cases}
 
 for _name, _clauses, _options, _steps in cases:
@@ -3480,16 +3670,16 @@ document = {
     '$schema': 'schemas/transports.schema.json',
     '$comment': [
         "Bead's transports' cases: what a server of the interop service (its blueprint, interop-blueprint.json, and what it does, interop-service.json) does at its transport's edge, over HTTP, over WebSocket and over a broker, in memory, over MQTT 5 or over AMQP 1.0, with what a peer of the test's own sends it, played by every implementation's tests against its own server; and, over a broker, what a client's transport does with what the peers that play its acceptors send it.",
-        'A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server\'s host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host\'s socket takes, since a case holds a server\'s outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.',
+        'A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report, reported. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server\'s host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host\'s socket takes, since a case holds a server\'s outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.',
         'expect reads the next response on the exchange it names, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {"shape"} for a value of that shape, {"capture", "shape"} to keep it under that name; its body, exactly, in hexadecimal; or envelope, the one envelope it holds, as conversations.json expects one; or batch, the envelopes of a batch in order. told, on a marked refusal, is what the server\'s transport tells of it (spec 15.1): its status, its reason, the request\'s authority and origin as they came, or null, the client\'s address and the port it sent from, {port}, the local port of the socket the exchange was sent on, {host} put in as in a head; null where it tells nothing, as of the 404 that ends an exchange or a listen already taken as its connection closes (spec 15.7). On an exchange a behind wrote on, each told is the next refusal told on it, in order. A response is read by its content-length, or de-chunked, as responses checks every reader, several on one socket among them, each read whole after the one before. orLost true lets the exchange be lost instead, its socket ending before any status, as a request handed on may be when its connection closes (spec 15.7). No expect of an exchange a behind wrote on is orLost or told null: a refusal told names its socket, not its request, so neither could be matched to one response. An expect of end, once its responses were read, reads that its server ended its side of the socket, as an answer written before its body is whole has it (spec 15.12), and that nothing came past those responses. The cut that follows a head is no step\'s to read: an exchange of that connection after its close, refused 404 connection-unknown, stands for it.',
         'Over WebSocket, an exchange answered 101 keeps its socket as a WebSocket. send then writes a message: binary, in hexadecimal; text; frames, each with its opcode, its fin and its payload, and, where given, its length, the one its head announces, past the payload, which alone follows the head; or close and its code; every frame masked, as a client\'s is, and the frames of one send written in one write. expect then reads the next thing the server sends on it: envelope, one binary message holding that envelope; binary, its bytes; close, a close frame and its code; ping, a ping; end, the socket ended. The peer answers every ping with a pong, unless its case says answersPings false. within bounds an expect\'s wait, and after is the soonest what it reads may come, each in milliseconds from its step\'s start. stop stops the server under test. wait waits that many milliseconds on the real clock, in a case marked realTime. A case marked realTime plays on the real clock what no clock given reaches.',
-        'until waits, on the real clock and within a patience, for a gauge of the transport, which both sides name alike, to reach its value: over WebSocket, messageBytes is what its server holds of messages partway against messageBytesBudget, what their frames bring from a message\'s first head to the end of its last frame, each byte of payload as it is read, control frames\' between them among it, and each frame\'s head once whole, its bytes and 128 more, a charge of n deciding as n charges of one (spec 15.12). report is the next thing the server reports to its application, as in conversations.json.',
-        'Before each send, behind and close, and at the end, the server reported nothing, and told no refusal, that a case does not expect.',
+        'until waits, on the real clock and within a patience, for a gauge of the transport, which both sides name alike, to reach its value: over WebSocket, messageBytes is what its server holds of messages partway against messageBytesBudget, what their frames bring from a message\'s first head to the end of its last frame, each byte of payload as it is read, control frames\' between them among it, and each frame\'s head once whole, its bytes and 128 more, a charge of n deciding as n charges of one (spec 15.12). report is the next thing the server reports to its application, as in conversations.json. reported, over WebSocket, reads an error its transport reported of its own (spec 15.1), as over a broker, its message holding each of the words given: the first one it reported of the connection of the exchange on names, or, where on is absent, the next of any connection.',
+        "Before each send, behind and close, and at the end, the server reported nothing, over WebSocket its transport's own errors among it, and told no refusal, that a case does not expect.",
         'A step may move time, on the clock the server is given (decision 0011): until timer waits, on the real clock and within a patience, for a timer armed on it, due exactly that many milliseconds from now; advance steps it that many milliseconds from due to due, as spec/clocks.json states and holds the test clocks of both sides to, and follows an until timer since the last send, behind, expect or advance; wall moves the wall clock alone, forward or back. wallClock is where the wall clock starts.',
         'Here an advance goes no further than the due its until timer named, and one meant to fire that timer ends on it: what a timer fired leads to, on the platform\'s threads, reads the clock, which must not have run past it. Here an until timer waits for the earliest timer armed to be due as it names, and the only one so due: one armed before it and not yet cleared, on the platform\'s threads, would fire first.',
         'options, where given, are the server\'s bounds by the names sections 15.3 and 15.12 give them, and its hosts, * among them, its origins, its trustedProxies and its unnamedProxies, for either transport; any other is its default, as defaults states them, in milliseconds for a time. connectionInactivityTimeout is the HTTP server\'s own connection timeout (spec 13.7), which its server layer holds, not its transport. limits, where given, are its router\'s, as in conversations.json.',
         'Shapes: token, 16 bytes in base64url without padding; delay-seconds, a number of seconds in ASCII digits; http-date, an IMF-fixdate (RFC 9110, section 5.6.7).',
-        "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others: an id that is no token among them, which the in-memory broker takes as a broker takes any name. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
+        "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
         "Over MQTT 5 (transport mqtt), the broker is a Mosquitto 2.1.2 as brokers.mqtt describes it, which tools/mqtt-broker.mjs starts for a run, its access control spec 15.31's for its users. Every participant is a link of the side's MQTT adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumPacketSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777188 (spec 15.30). Each peer subscribes as over a broker, and answers nothing of its own. The cases are played one at a time on a side, every participant of a case, its peers, its twin and a takeover's link among them, stopped clean before the next, since every case's participant under test has the same id, and a link left up would take the next case's over. Where no broker is given, BEAD_MQTT_URL unset, each case over MQTT 5 is skipped, saying so; BEAD_MQTT_REQUIRED=1 fails it instead.",
         "Over AMQP 1.0 (transport amqp), the broker is a RabbitMQ 4.4.0 as brokers.amqp describes it, which tools/amqp-broker.mjs starts for a run, its permissions spec 15.38's for its users. Every participant is a link of the side's AMQP 1.0 adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumMessageSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777156 (spec 15.37). Each peer subscribes as over a broker, but that in the client role it reads the server's name through a queue of its own, exclusive to its link and bound to the exchange by the name, so that each reads every OPEN, as each subscriber does over MQTT 5; it answers nothing of its own. Each case begins with every name's queue empty, the player purging what an earlier case left in one, an OPEN that waited among it. The cases are played one at a time on a side, every participant of a case, its peers and its twin among them, stopped clean before the next, its inbox ending with its connection, since every case's participant under test has the same id, and a link left up would hold the inbox of the next case's. Where no broker is given, BEAD_AMQP_URL unset, each case over AMQP 1.0 is skipped, saying so; BEAD_AMQP_REQUIRED=1 fails it instead.",
         'publish is what a peer, from, publishes in one turn, each in its order, none awaited before the next: to the server\'s name, to the inbox of the participant under test, or to its own departure, as its broker publishes its will; each a parcel by its fields, which its peer\'s codec writes, or bytes, for what no writer writes, in hexadecimal, a captured half put in by its {name}. retained true hands it on marked retained, as a broker hands a message it kept; refused no-subscriber is the broker\'s word on it, no subscriber taking it, the in-memory broker\'s refusal, MQTT 5\'s PUBACK of 0x10 or AMQP 1.0\'s released, where every other publication is taken. A case copies a parcel by publishing it twice, and reorders by publishing out of its sequence. A parcel\'s fields are vectors.json\'s, its envelope or its part what a DATA carries: envelope, as a send of conversations.json writes one, or, read, as conversations.json expects one; part, in hexadecimal. A half is its 8 bytes, a captured half\'s {name}, or, read, {"capture", "shape"}; an incarnation alike. A field a parcel is read without is one it does not have: a DATA read without credential carries none.',

@@ -213,6 +213,24 @@ pub struct GreeterNotifiers {
     pub watch: ::bead::Notifier<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Timestamp>>,
 }
 
+/// Each procedure's resolver the server side of `bead.messages.v1.GreeterService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct GreeterResolvers {
+    /// The resolver of `sayHello`.
+    pub say_hello: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Greeting>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::greeting::Reply>>,
+    /// The resolver of `watch`, which notifies.
+    #[deprecated(note = "Use sayHello.")]
+    pub watch: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Greeting>, ::bead::JsonCodec>,
+    /// The resolver of `sayGoodbye`.
+    pub say_goodbye: ::bead::ResolverCallback<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Farewell>, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::farewell::Reply>>,
+}
+
+impl ::core::fmt::Debug for GreeterResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("GreeterResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `bead.messages.v1.GreeterService` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -260,6 +278,20 @@ pub struct GreeterNotifications {
     /// The notification of `watch`.
     #[deprecated(note = "Use sayHello.")]
     pub watch: ::bead::Notification<::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Greeting>, ::bead::JsonCodec, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Timestamp>>,
+}
+
+/// Each command's resolver a client side of `bead.messages.v1.GreeterService` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct GreeterCommandResolvers {
+    /// The resolver of `name`.
+    #[deprecated(note = "No replacement is named.")]
+    pub name: ::bead::ResolverCallback<::bead::TextCodec, ::bead_protobuf::ProtoCodec<super::super::super::super::messages::bead::messages::v1::Greeting>>,
+}
+
+impl ::core::fmt::Debug for GreeterCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("GreeterCommandResolvers").finish_non_exhaustive()
+    }
 }
 
 /// The server side of `bead.messages.v1.GreeterService`, offered on one Bead server: only its resolvers are written.

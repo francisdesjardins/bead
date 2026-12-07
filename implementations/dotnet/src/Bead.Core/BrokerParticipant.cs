@@ -16,7 +16,7 @@ public sealed record BrokerParticipantOptions
     /// <summary>
     /// How long a connection is silent before it is pinged, and a ping unanswered before it is
     /// closed with 4001 (spec 15.21): 30 seconds unless told, or
-    /// <see cref="Timeout.InfiniteTimeSpan"/>, never; on the platform's timer, whatever clock it is
+    /// <see cref="Timeout.InfiniteTimeSpan"/>, never; on its platform's clock, whatever clock it is
     /// given (0011).
     /// </summary>
     public TimeSpan Heartbeat { get; init; } = TimeSpan.FromSeconds(30);
@@ -65,6 +65,9 @@ public sealed record BrokerParticipantOptions
 
     /// <summary>Where its state is touched, one turn at a time: one of its own when none; the tests' way to share one with a broker in memory.</summary>
     internal SerialScheduler? Scheduler { get; init; }
+
+    /// <summary>The platform's clock its own bounds of a platform run on: <c>TimeProvider.System</c> unless a test replaces it.</summary>
+    internal TimeProvider? Platform { get; init; }
 }
 
 /// <summary>
@@ -86,6 +89,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
 {
     private readonly IBrokerAdapter _adapter;
     private readonly BrokerParticipantOptions _options;
+    // * the platform's clock its own bounds of a platform run on: each connection's heartbeat
+    private readonly TimeProvider _platform;
     private readonly TimeProvider _clock;
     // where its state is touched, one turn at a time
     private readonly SerialScheduler _scheduler;
@@ -190,7 +195,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
         };
         _adapter = adapter;
         _receiveBound = receiveBound;
-        _clock = _options.Clock ?? TimeProvider.System;
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
+        _clock = _options.Clock ?? _platform;
         _scheduler = _options.Scheduler ?? new SerialScheduler();
         _budget = new BrokerBudget(_options.HeldBytesBudget);
         PartsBounds = new BrokerPartsBounds
@@ -219,7 +227,11 @@ public sealed class BrokerParticipant : IAsyncDisposable
         adapter.Down += _hearDown;
     }
 
-    /// <summary>What it reports of its own: a message to it that is no parcel, which it drops, its link given up on, or its link taken over.</summary>
+    /// <summary>
+    /// What it reports of its own: a message to it that is no parcel, or an OPEN that does not read,
+    /// which it drops; a parcel of no connection its broker refused, naming the refusal; its link
+    /// given up on, or its link taken over (spec 15.1).
+    /// </summary>
     public event Action<Exception>? Error;
 
     /// <summary>The trace of parcels (debugging 13), synchronous on its scheduler, each listener guarded.</summary>
@@ -451,6 +463,15 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
+    // the platform's clock its connections' heartbeats run on
+    internal TimeProvider Platform
+    {
+        get
+        {
+            return _platform;
+        }
+    }
+
     /// <summary>Its incarnation, drawn as its link last connected.</summary>
     public UInt128 Incarnation
     {
@@ -558,7 +579,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// A server transport over it, serving <see cref="BrokerTransportServerOptions.Names"/>; a name
-    /// another of its server transports serves is an <see cref="ArgumentException"/>.
+    /// they give twice, or one another of its server transports serves, is an
+    /// <see cref="ArgumentException"/> (spec 15.16).
     /// </summary>
     public BrokerTransportServer Server(BrokerTransportServerOptions options)
     {
@@ -961,8 +983,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
         catch (Exception reason) when (captured.IsMarked)
         {
             // * its stop met as it linked, the stop's own refusal racing this check among it: a
-            // connect it overtook, what its link failed with inside
-            throw StoppedAsItConnected(reason);
+            // connect it overtook, what its link failed with inside, but none for the stop's own
+            // cancellation, as on the other sides
+            throw StoppedAsItConnected(reason is OperationCanceledException ? null : reason);
         }
         catch (Exception reason) when (reason is (InvalidOperationException and not ObjectDisposedException) or ArgumentException)
         {
@@ -1013,6 +1036,60 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
+    /// <summary>In its turn: its link's epoch, renewed as it links, as it goes down and as it stops, which a publication asked takes.</summary>
+    internal long LinkEpoch
+    {
+        get
+        {
+            return _linkEpoch;
+        }
+    }
+
+    /// <summary>
+    /// In its turn, as a parcel's publication asked under <c>Epoch</c> settled: what reports it,
+    /// naming its broker's or its adapter's refusal; none where it settled, and none where its stop
+    /// or its link's loss failed it, its stop under way, its link down or linked anew since (spec
+    /// 15.1, 15.21).
+    /// </summary>
+    internal IOException? RefusalOf(BrokerParcel parcel, (Task<BrokerPublished> Published, long Epoch) publication)
+    {
+        var (published, epoch) = publication;
+
+        if (published.IsCompletedSuccessfully || IsStopping || !IsLinked || epoch != _linkEpoch)
+        {
+            return null;
+        }
+
+        var reason = published.Exception?.InnerException ?? new OperationCanceledException("the publication was given up on");
+
+        return new IOException($"its broker refused {BrokerParcels.KindNamed(parcel.Kind)}: {reason.Message}", reason);
+    }
+
+    /// <summary>
+    /// In its turn: a parcel of no connection published, a REFUSE or a RESET, its refusal reported
+    /// by it as <see cref="RefusalOf"/> says (spec 15.1).
+    /// </summary>
+    internal void Send(BrokerPublication publication, BrokerParcel parcel)
+    {
+        var epoch = _linkEpoch;
+        var published = Publish(publication, parcel);
+
+        _ = published.ContinueWith(
+            (done) =>
+            {
+                _scheduler.Post(() =>
+                {
+                    if (RefusalOf(parcel, (done, epoch)) is { } refused)
+                    {
+                        Report(refused);
+                    }
+                });
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
     /// <summary>In its turn: a connection held by its pair.</summary>
     internal void Hold(BrokerConnection connection)
     {
@@ -1056,7 +1133,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         var (opener, acceptor) = reset.Pair;
 
         var parcel = new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = acceptor };
-        _ = Publish(new BrokerPublication
+        Send(new BrokerPublication
         {
             Topic = InboxOf(reset.PeerId),
             Payload = BrokerParcels.Write(parcel),
@@ -1120,8 +1197,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// Lets a name go, its unsubscription made as it is called; held no more once its broker let it
-    /// go, its <c>names</c> event told, and held still where its broker refused or its link was lost
-    /// as it stopped (debugging 13.5).
+    /// go, its <c>names</c> event told behind the turn that let it go, and held still where its broker
+    /// refused or its link was lost as it stopped (debugging 13.5).
     /// </summary>
     internal async Task Unsubscribe(string name)
     {
@@ -1129,26 +1206,33 @@ public sealed class BrokerParticipant : IAsyncDisposable
         var epoch = _linkEpoch;
         await _adapter.Unsubscribe(NameOf(name));
 
-        // * its link lost as it stopped let it go of its own: told nothing, and held until that stop
-        // settles
-        if (epoch != _linkEpoch || IsLostAsItStops)
+        // ! on its scheduler by name, behind the turn that let it go, wherever this resumed: a stop's
+        // CLOSEs, handed in that turn, come first (debugging 13.5)
+        await _scheduler.RunBehind(() =>
         {
-            return;
-        }
-        lock (_gate)
-        {
-            _heldNames.Remove(name);
-        }
-        if (IsDebugging)
-        {
-            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
-        }
+            // * its link lost as it stopped let it go of its own: told nothing, and held until that
+            // stop settles
+            if (epoch != _linkEpoch || IsLostAsItStops)
+            {
+                return Task.CompletedTask;
+            }
+            lock (_gate)
+            {
+                _heldNames.Remove(name);
+            }
+            if (IsDebugging)
+            {
+                Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
+            }
+
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>
     /// What it ends no connection for, reported on its own and by each of its server's transports
-    /// with no handle: a message that is no parcel, or an OPEN that does not read, which it drops
-    /// (spec 15.1, 15.17).
+    /// with no handle: a message that is no parcel, or an OPEN that does not read, which it drops,
+    /// and a parcel of no connection its broker refused (spec 15.1, 15.17, 15.21).
     /// </summary>
     internal void Report(Exception reason)
     {
@@ -1331,14 +1415,18 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return (connection.PeerId, connection.Pair);
         }).ToList();
 
+        // * a connection whose connect is under way fails that connect as one awaiting its answer
+        // does, in the same words, never reported (spec 15.21)
+        var words = down.IsTakenOver ? $"{TakenOver} as it connected" : $"the link of {Id} went down as it connected";
+
         foreach (var connection in _connections.Values.ToList())
         {
-            connection.Drop();
+            connection.Drop(new ConnectException(words));
         }
 
         foreach (var pending in _connects.Values.ToList())
         {
-            pending.Down(down.IsTakenOver ? $"{TakenOver} as it connected" : $"the link of {Id} went down as it connected");
+            pending.Down(words);
         }
 
         _connects.Clear();

@@ -20,6 +20,7 @@
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_6 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_6;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_6 = true;
@@ -31,6 +32,7 @@ export const GENERATED_CODE_SUPPORTS_VERSION_6 = true;
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_7 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_7;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
@@ -43,6 +45,31 @@ export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_8 } from '@francisdesjardins/bead/service';
  *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
  * void GENERATED_CODE_SUPPORTS_VERSION_8;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
+
+/**
+ * Beside the contract 8, `ServiceCommandResolvers`, a client's record of its commands' resolvers,
+ * and the factories and option types a generated `bead_wiring.ts` calls.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_9 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_9;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_9 = true;
+
+/**
+ * Beside the contract 9, a client's dispose disposes its transport once its router's own dispose
+ * ran.
+ *
+ * @example
+ * import { GENERATED_CODE_SUPPORTS_VERSION_10 } from '@francisdesjardins/bead/service';
+ *
+ * // oxlint-disable-next-line typescript/no-meaningless-void-operator
+ * void GENERATED_CODE_SUPPORTS_VERSION_10;
+ */
+export const GENERATED_CODE_SUPPORTS_VERSION_10 = true;

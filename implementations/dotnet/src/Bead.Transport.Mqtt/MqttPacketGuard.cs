@@ -28,8 +28,9 @@ internal sealed record MqttPacketGuardOptions
     public Action? ReadsEnded { get; init; }
 
     /// <summary>
-    /// Settled once its client's connect returned, whatever its outcome: a read after its CONNACK
-    /// waits for it; none waits for nothing.
+    /// Settled once its client's connect returned a CONNACK that put its link up: a read after its
+    /// CONNACK waits for it, and one that fails its start leaves it unsettled, its reads ended by its
+    /// client's dispose; none waits for nothing.
     /// </summary>
     public Task? Connected { get; init; }
 }
@@ -156,7 +157,7 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 
     /// <summary>
     /// The next packet, or none at its connection's end, its end told first; one after its CONNACK
-    /// read once its connect returned.
+    /// read once that CONNACK put its link up.
     /// </summary>
     public async Task<MqttPacket> ReceivePacketAsync(CancellationToken cancellationToken)
     {
@@ -225,9 +226,6 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 /// </summary>
 internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions options) : IMqttChannel
 {
-    // the widest fixed header: its first byte and a Remaining Length of four bytes (MQTT 5.0 §1.5.5)
-    private const int WidestHeader = 5;
-
     // the fixed header read so far: its bytes, its first among them, and its Remaining Length so far
     private int _width;
     private long _length;
@@ -346,13 +344,13 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
 
             var digit = buffer[at];
 
-            _length += (long)(digit & 0x7F) << (7 * (_width - 1));
+            _length += (long)(digit & MqttPackets.DigitMask) << (7 * (_width - 1));
             _width += 1;
 
-            if ((digit & 0x80) != 0)
+            if ((digit & MqttPackets.ContinuationBit) != 0)
             {
                 // ! malformed: MQTTnet refuses it and ends the link; nothing more is judged
-                if (_width == WidestHeader)
+                if (_width - 1 == MqttPackets.LongestVariableByteInteger)
                 {
                     _isJudging = false;
 

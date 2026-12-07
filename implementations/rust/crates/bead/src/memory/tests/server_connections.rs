@@ -3,10 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::{
-    Ends, FIRST, MemoryTransportClient, MemoryTransportServer, MemoryTransportServerOptions,
-    message_of, taken,
-};
+use super::{Ends, FIRST, MemoryTransportServer, MemoryTransportServerOptions, message_of, taken};
 use crate::router::types::{ConnectionHandle, Gauges};
 use crate::server::{Server, ServerOptions};
 use crate::transport::{ReadyState, ServerTransport, TransportServerClient};
@@ -61,7 +58,7 @@ async fn clients_is_a_copy_without_the_sockets() {
     ends.server.stop().await.expect("stopped");
     ends.clock.settle().await;
     for client in [first, second, third, fourth, fifth] {
-        client.dispose();
+        client.drop_all();
     }
 }
 
@@ -76,7 +73,7 @@ async fn close_resolves_false_for_an_unknown_handle_without_reaching_the_transpo
     assert!(ends.server.close(&Arc::from(FIRST)).await);
     assert_eq!(ends.server_told(), [format!("closed {FIRST} true")]);
     assert_eq!(ends.server.clients(), []);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -95,7 +92,7 @@ async fn send_to_an_unknown_handle_resolves_without_reaching_the_transport() {
     ends.clock.settle().await;
     assert_eq!(taken(&told), ["heard 78 carrying None"]);
     assert_eq!(handles(&ends.server.clients()), [Arc::from(FIRST)]);
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -107,7 +104,7 @@ async fn stop_forgets_every_connection() {
     ends.server.stop().await.expect("stopped");
     assert_eq!(ends.server.clients(), []);
     assert_eq!(ends.server.ready_state(), ReadyState::Closed);
-    client.dispose();
+    client.drop_all();
 }
 
 #[tokio::test]
@@ -125,27 +122,30 @@ async fn counts_the_connections_it_holds_and_gives_their_handles_for_no_one_outs
     );
     ends.server.stop().await.expect("stopped");
     for client in [first, second] {
-        MemoryTransportClient::dispose(&client);
+        client.drop_all();
     }
 }
 
-// * a transport gives the clock it was given, or none; a server over one that gives none runs on
-// the platform's
+// * a transport gives the clock it was given, or its platform's, which a server over it runs on
 #[tokio::test]
 async fn runs_on_the_clock_its_transport_supplies_the_platform_s_when_it_supplies_none() {
     let ends = Ends::unstarted();
-    let supplied = ends.server.clock().expect("the clock it was given");
+    let supplied = ends.server.clock();
 
     assert!(Arc::ptr_eq(&supplied, &ends.shared), "its own clock");
 
     let unclocked = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
         .expect("a server on no clock of its own");
+    let unclocked_clock = unclocked.clock();
 
-    assert!(unclocked.clock().is_none(), "none supplied");
+    assert_eq!(unclocked_clock.description(), "the platform's");
 
     let server = Server::new(Arc::new(unclocked), &ServerOptions::default())
         .expect("a server on the platform's clock");
 
-    assert_eq!(server.router().clock().description(), "the platform's");
+    assert!(
+        Arc::ptr_eq(&unclocked_clock, &server.router().clock()),
+        "the server runs on the clock its transport supplies"
+    );
     server.dispose().await.expect("disposed");
 }

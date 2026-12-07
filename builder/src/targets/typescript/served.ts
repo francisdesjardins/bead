@@ -11,6 +11,7 @@
 import type { GeneratedFile } from '@bufbuild/protoplugin';
 
 import type { ITransportCut } from '../../model/selection.ts';
+import { CONTRACT_DIRECTIVE } from './templates.ts';
 
 // constants
 
@@ -66,5 +67,6 @@ export const printServed = (
   f.print(
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
+  f.print(CONTRACT_DIRECTIVE);
   f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_8', details.runtime), ';');
 };

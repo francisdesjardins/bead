@@ -173,12 +173,15 @@ public sealed record RouterClientOptions
 /// scheduler. A connection that closes, or that a reconnection replaces, takes with it what still
 /// waits, the session and the notifications.
 /// </summary>
-public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable
+public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsyncDisposable
 {
     /// <summary>How a client's router names its one peer, the server.</summary>
     public const string ServerConnectionHandle = "server";
 
     private readonly RouterCore _core;
+    // its dispose's job, posted once: a second dispose posts nothing and settles with it
+    private readonly Lock _disposeGate = new();
+    private Task? _whenDisposed;
     private readonly TaskScheduler _callbacks;
 
     // what it counts its calls and its notifications through, attached to the registry it was
@@ -329,8 +332,8 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable
     /// <see cref="Bead.Credential.Jwt"/>, or an <see cref="Bead.Credential.Elsewhere(string)"/> with
     /// what its transport carries; none presents none. Given anew, it renews it, and ends a
     /// withdrawal, as none given does: going on without one is written. OPAQUE, which a call asks for
-    /// alone, is an <see cref="ArgumentException"/>, and so is a JWT under limits that hold a chunk's
-    /// envelope or an envelope under 1,024 bytes (spec 12.2).
+    /// alone, is an <see cref="ArgumentException"/>, and so is a JWT with no token, and one under
+    /// limits that hold a chunk's envelope or an envelope under 1,024 bytes (spec 12.2).
     /// </summary>
     public Credential? Credential
     {
@@ -353,6 +356,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable
                         nameof(value));
                 }
 
+                CallSession.AssertPresentable(given);
                 CredentialResolver.AssertLimits(_core.Limits, given.Scheme == CredentialScheme.Jwt);
             }
 
@@ -694,6 +698,20 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable
     /// </summary>
     public void Dispose()
     {
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // * claimed first, its work done outside the lock: a second dispose, one a listener makes
+        // meanwhile among them, posts nothing and settles with the first
+        lock (_disposeGate)
+        {
+            if (_whenDisposed is not null)
+            {
+                return;
+            }
+
+            _whenDisposed = disposed.Task;
+        }
+
         _core.MarkDisposed();
 
         // * a transport outlives its router: resumed before it hears no more, and never paused
@@ -707,12 +725,48 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable
         Transport.Reconnect -= OnReconnect;
         _core.Post(() =>
         {
-            _core.DisposeOnLoop(() =>
+            try
             {
-                _sessionToken = null;
-                DropNotifications();
-            });
+                _core.DisposeOnLoop(() =>
+                {
+                    _sessionToken = null;
+                    DropNotifications();
+                });
+                disposed.SetResult();
+            }
+            catch (Exception reason)
+            {
+                disposed.SetException(reason);
+
+                throw;
+            }
         });
+    }
+
+    /// <summary>
+    /// Disposes it as <see cref="Dispose"/> does, then settles once what it lets go was let go,
+    /// behind what was made before it, the turn it was made in included: a call made before it has
+    /// gone to its transport (spec 9.1). A second settles with the first.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+        await WhenDisposed;
+    }
+
+    /// <summary>
+    /// Settles once what <see cref="Dispose"/> ran on the core's scheduler: the session forgotten,
+    /// the notifications dropped and what waited rejected, not merely posted.
+    /// </summary>
+    internal Task WhenDisposed
+    {
+        get
+        {
+            lock (_disposeGate)
+            {
+                return _whenDisposed ?? Task.CompletedTask;
+            }
+        }
     }
 
     // the call that subscribes, bound as its call id is drawn: before the request goes out, so a

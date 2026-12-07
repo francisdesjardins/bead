@@ -35,7 +35,9 @@ export const INTEROP = Object.freeze({
   names: Object.freeze(['interop-ts', 'interop-cs', 'interop-rs', 'interop-both']),
 });
 
-// the user a start links as to see its broker up, granted nothing a participant is
+// the user a start links as to see its broker up: over AMQP 1.0 granted nothing a participant is;
+// over MQTT 5 a participant granted no name, as the suites that link over a WebSocket use it, and
+// refused each of a name's subscriptions at the start
 export const READINESS_USER = 'fixture';
 
 // what spec/transports.json describes, the brokers the cases play against among it
@@ -123,7 +125,7 @@ export const runContainer = (broker, { name, folder, image, ports, args = [], co
     );
   } catch (error) {
     // ! a container whose ports could not be read is still up, under its name alone
-    spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+    spawnSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'ignore' });
     throw error;
   }
 };
@@ -135,7 +137,7 @@ export const removeContainer = (broker, name) => {
     ['inspect', '--format', `{{ index .Config.Labels "${labelOf(broker)}" }}`, name],
     { encoding: 'utf8' }
   );
-  spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+  spawnSync('docker', ['rm', '--force', '--volumes', name], { stdio: 'ignore' });
   const folder = inspected.status === 0 ? inspected.stdout.trim() : '';
 
   if (folder !== '') {

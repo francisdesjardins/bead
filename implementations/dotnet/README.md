@@ -9,6 +9,13 @@ reaches, and proven against the TypeScript and Rust sides in the interop. The ru
 warning an error, one serial scheduler a router, and how the surface maps in .NET's terms — are
 [decision 0007](../../docs/decisions/0007-csharp-interfaces-blocks-two-parameters-no-warning.md)'s.
 
+## Install
+
+Download the release's eight `.nupkg` files into one folder and add it as a local NuGet feed.
+Choose the `Bead.*` packages the application calls, pinned to the release's version. The root's
+[Install](../../README.md#install) gives the commands and the sums and attestation checks. The
+packages target .NET 10.
+
 ## Build and test
 
 The .NET 10 SDK, as `global.json` pins it, that one and no later, a new one coming by Dependabot's
@@ -198,7 +205,9 @@ the adapter offers a message's life. A server's transport
 starts once its broker holds each name it serves and stops once it let each go, its gauge `names`
 its broker's word. `MemoryBroker` offers every capability an adapter may, and copies, holds, drops
 and redelivers a message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
-with its will (`Lose`) or has it taken over (`TakeOver`): the broker cases of
+with its will (`Lose`) or has it taken over (`TakeOver`). Its adapters, as every adapter does,
+refuse as they are asked a publication or a subscription to a topic that is not of tokens (spec
+15.24). The broker cases of
 [`spec/transports.json`](../../spec/transports.json), in both roles, play over it in
 `BrokerTransportsTests`, and the conversations through a broker pair. `BrokerCasePlayer` plays them,
 over whatever broker it is given.
@@ -249,7 +258,13 @@ await transport.Start();
 
 A password is UTF-8 text, never empty and holding no NUL; the adapter is refused as it is built, an
 `ArgumentException`, given one that is not, a password and a provider both, or either beside a
-certificate, and its start fails on an answer that is not. Its provider is asked with a token its
+certificate, and its start fails on an answer that is not. A password or a provider is refused the
+same way over `mqtt` or `ws` to a host off the loopback, judged as a client's URL is (spec 13.4),
+unless `SecuredElsewhere` says that something the adapter cannot see secures its leg: TLS terminated
+before its broker, or a tunnel or a network that keeps what crosses it confidential. That word adds
+no TLS, and `IsSecure` stays as the URL says. A URL that holds user information, `mqtt://user@host`
+say, is refused first, before its scheme is judged, in words that name nothing of it: the id is the
+user, and the password its own. Its provider is asked with a token its
 start's own token, its stop and its `ConnectTimeout` cancel, and that is cancelled once its start
 ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start, a
 `TimeoutException`, and one a stop meets an `IOException`, whether or not it hears its token, a
@@ -258,13 +273,13 @@ later answer serving nothing; what it throws fails it, an `IOException` its caus
 its stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
 The options' string says whether a password or a provider is set, never its value.
 
-Its link is up as a CONNACK of 0x00 whose Maximum QoS is not 0 is read: a loss right behind it is
-told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and its start succeeds all
-the same. A CONNACK of any other code fails its start, an `IOException` naming it, `CONNACK 0x86`
-say, as does one of Maximum QoS 0, and a start that fails sends no DISCONNECT; a stop once MQTTnet
-says it connected sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and
-none once a packet its client cannot read ended its link, which ends that stop at once, no down
-told (spec 15.29). A
+Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a
+loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
+its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
+naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0, and a start that
+fails reads nothing past its CONNACK and sends no DISCONNECT; a stop once MQTTnet says it connected
+sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and none once a packet
+its client cannot read ended its link, which ends that stop at once, no down told (spec 15.29). A
 subscription or a publication its token gives up once what it asked may have gone, at either QoS,
 a publication at most once given up before its packet is written among them, retires its link, so
 that nothing of it enters another: what else its link was asked fails with an `IOException` saying
@@ -282,7 +297,9 @@ AMQPNetLite (spec 15.32 to 15.38, decision 0043): `amqp://` or `amqps://`; one n
 opened anew at each start, its container-id the participant's id, authenticated by SASL PLAIN under
 its id, its `Password` as given or what its `PasswordProvider` hands at each link's start, or by
 EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`), never ANONYMOUS: the adapter is refused as it is
-built given neither, and its password is given, asked and refused as an MQTT 5 link's is; its start
+built given neither, and its password is given, asked and refused as an MQTT 5 link's is, over
+`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused first when
+it holds user information; its start
 waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
 sessions; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
 RabbitMQ's management on that connection, so that it ends with it, and deleted through it at a
@@ -490,7 +507,11 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   its bytes at `MinimumSendBytesPerSecond` is lost, its connection dropped at both ends and
   reported through `Error` as its connection ends, naming the bound and its value, as an outbox past
   `MaximumOutboxBytes` is. A head is Kestrel's `RequestHeadersTimeout`, the transport's
-  `HeadersTimeout`, 30 s, on both transports, answered 408 as HTTP answers it. Every answer written
+  `HeadersTimeout`, 30 s, on both transports, answered 408 as HTTP answers it. Kestrel's
+  `KeepAliveTimeout` and, under TLS, its `HandshakeTimeout` are `HeadersTimeout` too: a socket with
+  no answer under way, or a handshake, that takes longer is closed without a word. An HTTP/2
+  session is timed by the transport, from its handshake's end and again from its last answer's
+  end, a PING moving nothing, and ended by a GOAWAY past `HeadersTimeout`. Every answer written
   before its body is whole closes its socket in stages (RFC 9112 §9.6): its end flushed, what still
   comes read and dropped until its client closes or 2 seconds pass, then its socket closed, so a
   reset never erases it. Kestrel's connection has no half-close, and a shutdown of its socket races

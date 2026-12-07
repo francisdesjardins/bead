@@ -42,6 +42,17 @@ const refusalOf = (tls: Parameters<typeof assertTls>[0]): string => {
 // definition
 
 test.describe('assertTls', () => {
+  test('refuses a TLS private key whose PEM label is valid and whose DER is not', () => {
+    for (const label of ['PRIVATE KEY', 'EC PRIVATE KEY', 'RSA PRIVATE KEY']) {
+      expect(
+        refusalOf({
+          certificate: PKI.clientChain,
+          key: `-----BEGIN ${label}-----\nAAAA\n-----END ${label}-----\n`,
+        })
+      ).toBe('key reads as no key');
+    }
+  });
+
   // spec 15.39
   test('refuses as it is built a certificate without its key or a key without its certificate, a key of another, an encrypted one, and a certificate or authorities that read as no certificate', () => {
     expect(refusalOf({ certificate: PKI.clientChain })).toBe(NOT_PAIRED);
@@ -92,4 +103,14 @@ test.describe('assertTls', () => {
     });
     expect(nodeTlsOf(undefined)).toEqual({});
   });
+});
+
+test('refuses TLS certificates with unreadable PEM or DER', () => {
+  for (const contents of ['not-base64!', 'nope', 'AAAA']) {
+    const pem = `-----BEGIN CERTIFICATE-----\n${contents}\n-----END CERTIFICATE-----\n`;
+    expect(refusalOf({ authorities: pem })).toBe('authorities reads as no certificate');
+    expect(refusalOf({ certificate: pem, key: PKI.clientKey })).toBe(
+      'certificate reads as no certificate'
+    );
+  }
 });

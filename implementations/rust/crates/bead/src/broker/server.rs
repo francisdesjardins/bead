@@ -1,13 +1,16 @@
 //! A server's transport over a broker's participant (spec 15.18 to 15.23): it serves its names,
-//! judges each OPEN that comes to them in order — a layout to come refused 426, an id that is no
-//! token or a receive bound under 1,024 refused 400, past its bounds or once its stop or its
-//! participant's began 503 — and answers any other with an ACCEPT, its connection then half-open,
-//! holding its place and telling nothing; it tells its router the connection, drawing its handle
+//! judges each OPEN that comes to them in order — a layout to come refused 426, a receive bound
+//! under 1,024 refused 400, a copy of one it holds dropped, once its stop or its participant's
+//! began 503; past `maximumConnectionsPerAddress` an OPEN takes the place of its id's oldest
+//! half-open connection, and past `maximumConnections` of the oldest it holds, refused 503 where
+//! there is none — and answers any other with an ACCEPT, its connection then half-open, holding its
+//! place and telling nothing; it tells its router the connection, drawing its handle
 //! `type=…;participant=…;ordinal=…`, once the client's first parcel naming both halves proves it
-//! reads its inbox, and forgets one whose third leg did not come within its accept timeout. It
-//! hands its router each envelope with its peer participant's id as its address and no port, the
-//! credential its DATA carried beside it; it carries none toward its client. A connection its
-//! router paused is held by its participant, never its link (spec 15.12, 15.23).
+//! reads its inbox. It forgets a half-open connection whose third leg did not come within its
+//! accept timeout, or whose place an OPEN took, the second with a RESET to its peer before that
+//! OPEN's ACCEPT. It hands its router each envelope with its peer participant's id as its address
+//! and no port, the credential its DATA carried beside it; it carries none toward its client. A
+//! connection its router paused is held by its participant, never its link (spec 15.12, 15.23).
 
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -57,18 +60,20 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[non_exhaustive]
 pub struct BrokerTransportServerOptions {
     /// The names it serves, each a token, a server's as a host name is (spec 15.16): its clients'
-    /// OPENs go to them; one at least.
+    /// OPENs go to them; one at least, none given twice.
     pub names: Vec<String>,
     /// Whether it serves its names in a group, its broker handing each OPEN to one of the
     /// participants serving it, as a name served by several needs (spec 15.18); while it holds
-    /// `maximum_connections` it then leaves its names, and serves them again once it holds fewer.
-    /// False when none.
+    /// `maximum_connections` open connections, never counting a half-open one, it then leaves its
+    /// names, and serves them again once it holds fewer. False when none.
     pub is_in_group: Option<bool>,
-    /// The connections it holds at once, half-open ones among them, past which an OPEN is refused
-    /// 503 (spec 15.12): [`MAXIMUM_CONNECTIONS`] when none.
+    /// The connections it holds at once, half-open ones among them, past which an OPEN takes the
+    /// place of the oldest half-open connection, or is refused 503 where none is half-open (spec
+    /// 15.12, 15.18): [`MAXIMUM_CONNECTIONS`] when none.
     pub maximum_connections: Option<u64>,
-    /// The connections one participant's id holds at once (spec 15.12):
-    /// [`MAXIMUM_CONNECTIONS_PER_ADDRESS`] when none.
+    /// The connections of one participant's id it holds at once, half-open ones among them, past
+    /// which its OPEN takes the place of that id's oldest half-open connection, or is refused 503
+    /// where that id holds none (spec 15.12, 15.18): [`MAXIMUM_CONNECTIONS_PER_ADDRESS`] when none.
     pub maximum_connections_per_address: Option<u64>,
     /// What may wait for its broker on a connection (spec 15.23), past which the connection is
     /// lost, a CLOSE of 4000: [`MAXIMUM_UNSENT_BYTES`] when none.
@@ -116,6 +121,9 @@ struct HeldConnection {
     room: u64,
     handle: Option<ConnectionHandle>,
     accepting: Option<Arc<dyn Timer>>,
+    // the order of its ACCEPT, which says the oldest half-open connection
+    accepted: u64,
+    // the order of its third leg, which its handle names
     arrival: u64,
     last_activity: Option<SystemTime>,
     paused: Arc<AtomicBool>,
@@ -132,6 +140,7 @@ struct ServerState {
     joining: BTreeSet<String>,
     // whether it left its names while it holds its bound, served in a group
     is_full: bool,
+    accepts: u64,
     arrivals: u64,
 }
 
@@ -171,7 +180,7 @@ impl fmt::Debug for BrokerTransportServer {
 }
 
 /// Refuses an OPEN with `status`, to the inbox it names: what names no inbox, nor a half, is
-/// answered nowhere; an empty id names one, as its id.
+/// answered nowhere.
 pub(crate) fn refuse_open(state: &ParticipantState, (open, status): (&Parcel, u16)) {
     let Some(id) = &open.id else {
         return;
@@ -284,48 +293,82 @@ impl ServerInner {
             return;
         }
 
-        let id = open.id.clone().unwrap_or_default();
-
-        if !is_token(&id) || open.bound.unwrap_or(0) < LEAST_BOUND {
+        // * its id a token here: an OPEN whose id is no token does not read (spec 15.17)
+        if open.bound.unwrap_or(0) < LEAST_BOUND {
             self.refuse(state, (&open, 400));
 
             return;
         }
 
+        let id = open.id.clone().unwrap_or_default();
+
+        // ! an OPEN whose id and half name a connection held is a copy, dropped in silence
+        if locked(&self.state)
+            .held
+            .values()
+            .any(|connection| connection.peer_id == id && connection.opener == open.opener)
+        {
+            return;
+        }
+
         // * its participant's stop under way: what its broker hands it as it lets its names go is
         // refused, its adapter still up (spec 15.18, 15.21)
-        let is_stopping = state.config.is_stopping();
-        let is_busy = {
-            let held = locked(&self.state);
-
-            // ! an OPEN whose id and half name a connection held is a copy, dropped in silence
-            if held
-                .held
-                .values()
-                .any(|connection| connection.peer_id == id && connection.opener == open.opener)
-            {
-                return;
-            }
-
-            let of_id = held
-                .held
-                .values()
-                .filter(|connection| connection.peer_id == id)
-                .count();
-
-            is_stopping
-                || self.ready() != ReadyState::Open
-                || u64::try_from(held.held.len()).unwrap_or(u64::MAX) >= self.maximum_connections
-                || u64::try_from(of_id).unwrap_or(u64::MAX) >= self.maximum_per_address
-        };
-
-        if is_busy {
+        if state.config.is_stopping()
+            || self.ready() != ReadyState::Open
+            || !self.place_for(state, &id)
+        {
             self.refuse(state, (&open, 503));
 
             return;
         }
 
         self.accept(state, (&open, name));
+    }
+
+    // * past a bound, the oldest half-open connection's place taken, of the OPEN's id first, then of
+    // every id: whether a place is left to the OPEN (spec 15.18)
+    fn place_for(&self, state: &mut ParticipantState, id: &str) -> bool {
+        // ! each bound read as it is reached: a place its id's bound took leaves the second
+        if self.count_of(Some(id)) >= self.maximum_per_address && !self.take_place(state, Some(id))
+        {
+            return false;
+        }
+
+        self.count_of(None) < self.maximum_connections || self.take_place(state, None)
+    }
+
+    // the connections it holds, half-open ones among them, of `id` where given
+    fn count_of(&self, id: Option<&str>) -> u64 {
+        let count = locked(&self.state)
+            .held
+            .values()
+            .filter(|connection| id.is_none_or(|id| connection.peer_id == id))
+            .count();
+
+        u64::try_from(count).unwrap_or(u64::MAX)
+    }
+
+    // * a place taken: the oldest half-open connection, of `id` where given, by the order of their
+    // ACCEPTs, forgotten, telling nothing, and a RESET of its pair to the inbox its OPEN named,
+    // before the ACCEPT of the OPEN that takes it, so that its client learns at once (spec 15.18,
+    // after RFC 4987 §3.4); whether there was one
+    fn take_place(&self, state: &mut ParticipantState, id: Option<&str>) -> bool {
+        let oldest = locked(&self.state)
+            .held
+            .iter()
+            .filter(|(_, connection)| {
+                connection.handle.is_none() && id.is_none_or(|id| connection.peer_id == id)
+            })
+            .min_by_key(|(_, connection)| connection.accepted)
+            .map(|(pair, connection)| (*pair, connection.peer_id.clone()));
+        let Some((pair, peer)) = oldest else {
+            return false;
+        };
+
+        state.drop_connection(pair, None);
+        state.reset_peer((&peer, pair));
+
+        true
     }
 
     // an OPEN refused, to the inbox it names, and told (spec 15.1)
@@ -384,7 +427,7 @@ impl ServerInner {
             Box::new(move || {
                 participant.post(move |state: &mut ParticipantState| {
                     if state.is_half_open(pair) {
-                        state.drop_connection(pair);
+                        state.drop_connection(pair, None);
                     }
                 });
             }),
@@ -393,17 +436,20 @@ impl ServerInner {
         let accepting = match accepting {
             Ok(timer) => timer,
             Err(error) => {
-                state.drop_connection(pair);
+                state.drop_connection(pair, None);
                 self.participant
                     .inner
                     .config
                     .report(&RouterError::Other(Arc::new(error)));
-                self.leave();
                 return;
             }
         };
         {
             let mut held = locked(&self.state);
+
+            held.accepts = held.accepts.saturating_add(1);
+
+            let accepted = held.accepts;
 
             held.held.insert(
                 pair,
@@ -415,6 +461,7 @@ impl ServerInner {
                     room,
                     handle: None,
                     accepting: Some(accepting),
+                    accepted,
                     arrival: 0,
                     last_activity: None,
                     paused,
@@ -424,7 +471,6 @@ impl ServerInner {
 
         // * its first parcel, as each of its connection's: held to what may wait for its broker
         state.accept_on((pair, self.is_secure));
-        self.leave();
     }
 
     /// Its names subscribed, as it starts, a name refused failing its start, and as its
@@ -581,15 +627,20 @@ impl ServerInner {
         })
     }
 
-    // * served in a group: its names left while it holds its bound, so its capacity is its
-    // broker's placement (spec 15.18)
+    // the connections its router was told of, open: never a half-open one
+    fn open_count(state: &ServerState) -> u64 {
+        u64::try_from(state.handles.len()).unwrap_or(u64::MAX)
+    }
+
+    // * served in a group: its names left while it holds its bound of open connections, so its
+    // capacity is its broker's placement, and a flood of OPENs never lets them go (spec 15.18)
     fn leave(self: &Arc<Self>) {
         {
             let mut state = locked(&self.state);
 
             if !self.is_in_group
                 || state.is_full
-                || u64::try_from(state.held.len()).unwrap_or(u64::MAX) < self.maximum_connections
+                || Self::open_count(&state) < self.maximum_connections
             {
                 return;
             }
@@ -659,9 +710,7 @@ impl ServerInner {
         let is_served = {
             let mut state = locked(&self.state);
 
-            if !state.is_full
-                || u64::try_from(state.held.len()).unwrap_or(u64::MAX) >= self.maximum_connections
-            {
+            if !state.is_full || Self::open_count(&state) >= self.maximum_connections {
                 return;
             }
 
@@ -759,6 +808,10 @@ impl ConnectionOwner for ServerInner {
             Some(&handle),
         ));
 
+        if let Some(me) = self.me.upgrade() {
+            me.leave();
+        }
+
         Some(handle)
     }
 
@@ -788,11 +841,14 @@ impl ConnectionOwner for ServerInner {
         ));
     }
 
-    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), (is_clean, reported): End) {
+    fn ended(&self, (pair, _handle): (Pair, Option<ConnectionHandle>), end: End) -> bool {
+        let End {
+            is_clean, reported, ..
+        } = end;
         let handle = {
             let mut state = locked(&self.state);
             let Some(mut held) = state.held.remove(&pair) else {
-                return;
+                return false;
             };
 
             if let Some(timer) = held.accepting.take() {
@@ -809,6 +865,8 @@ impl ConnectionOwner for ServerInner {
         };
 
         // a half-open connection lost is reported with no handle, as its router was never told it
+        let is_told = reported.is_some();
+
         if let Some(reported) = reported {
             self.report((&reported, handle.as_ref()));
         }
@@ -823,6 +881,18 @@ impl ConnectionOwner for ServerInner {
         if let Some(me) = self.me.upgrade() {
             me.rejoin();
         }
+
+        is_told
+    }
+
+    fn reported(
+        &self,
+        (_pair, handle): (Pair, Option<ConnectionHandle>),
+        error: &RouterError,
+    ) -> bool {
+        self.report((error, handle.as_ref()));
+
+        true
     }
 }
 
@@ -832,10 +902,10 @@ impl BrokerTransportServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for no name, a name that is no token, one another of its participant's
-    /// server transports serves, a group its adapter does not offer, a bound under 1, an accept
-    /// timeout spec 1.4 does not hold, procedures that name service 0 or an id 0, or procedures
-    /// given for a name it does not serve (spec 9.12).
+    /// A [`ProgrammerError`] for no name, a name that is no token, a name given twice or one
+    /// another of its participant's server transports serves (spec 15.16), a group its adapter
+    /// does not offer, a bound under 1, an accept timeout spec 1.4 does not hold, procedures that
+    /// name service 0 or an id 0, or procedures given for a name it does not serve (spec 9.12).
     pub fn new(
         participant: &BrokerParticipant,
         options: &BrokerTransportServerOptions,
@@ -844,6 +914,15 @@ impl BrokerTransportServer {
             return Err(ProgrammerError::new(
                 "a broker's server transport serves one name at least, each a token of base64url's alphabet, 1 to 64 characters",
             ));
+        }
+
+        // * a name given twice, refused once its names are tokens, before any is reserved (spec 15.16)
+        let mut given = BTreeSet::new();
+
+        if let Some(twice) = options.names.iter().find(|name| !given.insert(*name)) {
+            return Err(ProgrammerError::new(format!(
+                "the name {twice} is given twice"
+            )));
         }
 
         let is_in_group = options.is_in_group.unwrap_or(false);
@@ -876,14 +955,7 @@ impl BrokerTransportServer {
             "acceptTimeout",
             options.accept_timeout.unwrap_or(ACCEPT_TIMEOUT),
         )?;
-        let mut names: Vec<String> = Vec::new();
-
-        for name in &options.names {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-
+        let names = options.names.clone();
         let taken = "a broker's server transport";
         let procedures = options
             .procedures
@@ -924,6 +996,7 @@ impl BrokerTransportServer {
                 subscribed: BTreeSet::new(),
                 joining: BTreeSet::new(),
                 is_full: false,
+                accepts: 0,
                 arrivals: 0,
             }),
             listeners: Listeners::default(),
@@ -1080,7 +1153,7 @@ impl ServerTransport for BrokerTransportServer {
                 let pair = locked(&server.state).handles.get(&handle).copied();
 
                 pair.is_some_and(|pair| {
-                    state.close(pair, (crate::broker::parcel::codes::NORMAL, true));
+                    state.close(pair, (crate::broker::parcel::codes::NORMAL_CLOSURE, true));
 
                     true
                 })
@@ -1134,8 +1207,8 @@ impl ServerTransport for BrokerTransportServer {
         }
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        self.inner.participant.config().given.clone()
+    fn clock(&self) -> SharedClock {
+        self.inner.participant.clock()
     }
 
     // its own leg, and its peer's, as its OPEN said (spec 15.22)

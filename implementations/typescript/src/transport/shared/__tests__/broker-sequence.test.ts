@@ -23,6 +23,32 @@ const bytesOf = (length: number, byte = 0x78): Uint8Array => {
 // definition
 
 test.describe('broker sequence', () => {
+  test('keeps no room for an envelope’s parts once its envelope is whole or its parts let go', () => {
+    const held = createHeldBytes(100);
+    const parts = createBrokerParts(
+      { held, slow: () => {} },
+      {
+        bodyGracePeriod: 5_000,
+        clock: createTestClock(),
+        maximumEnvelopePartsBytes: 100,
+        minimumBodyBytesPerSecond: 240,
+      }
+    );
+
+    expect(parts.add(bytesOf(40, 1), { isLast: false })).toEqual({ held: true });
+    expect(parts.bytes).toBe(40);
+    expect(held.held).toBe(40);
+    expect(parts.add(bytesOf(20, 2), { isLast: true })).toEqual({
+      credential: undefined,
+      envelope: Uint8Array.from([...bytesOf(40, 1), ...bytesOf(20, 2)]),
+    });
+    expect({ bytes: parts.bytes, held: held.held }).toEqual({ bytes: 0, held: 0 });
+
+    expect(parts.add(bytesOf(30, 3), { isLast: false })).toEqual({ held: true });
+    parts.stop();
+    expect({ bytes: parts.bytes, held: held.held }).toEqual({ bytes: 0, held: 0 });
+  });
+
   test('hands parcels on in their order once each, drops a copy, and loses the connection at a gap', () => {
     const sequence = createBrokerSequence(2);
 
@@ -101,7 +127,7 @@ test.describe('broker sequence', () => {
     parts.add(bytesOf(60), { isLast: false });
     expect(parts.add(bytesOf(5), { isLast: false })).toEqual({
       lost: {
-        code: CloseCode.TOO_BIG,
+        code: CloseCode.MESSAGE_TOO_BIG,
         reason: "an envelope's parts would pass maximumEnvelopePartsBytes, 64 bytes",
       },
     });
@@ -171,7 +197,7 @@ test.describe('broker sequence', () => {
     bounded.add(bytesOf(1), { isLast: false });
     expect(bounded.add(bytesOf(1), { isLast: false })).toEqual({
       lost: {
-        code: CloseCode.TOO_BIG,
+        code: CloseCode.MESSAGE_TOO_BIG,
         reason: "an envelope's parts would pass maximumEnvelopePartsBytes, 1 byte",
       },
     });

@@ -133,7 +133,9 @@ public sealed class SessionManager<TData> : IDisposable
         _sessionTimeoutDefault = Clocks.AssertHeld(
             (nameof(SessionManagerOptions.SessionInactivityTimeout), nameof(SessionManagerOptions.SessionInactivityTimeout)),
             options?.SessionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
+#pragma warning disable RS0030 // the clock given defaults to the platform's, read where the stack starts
         _clock = options?.Clock ?? TimeProvider.System;
+#pragma warning restore RS0030
         _fill = options?.Fill ?? RandomNumberGenerator.Fill;
         _dataComparer = options?.DataComparer;
     }
@@ -701,7 +703,9 @@ public sealed class SessionManager<TData> : IDisposable
     }
 
     // a timer that fires the session as it is then, not as it was when the timer was set; its
-    // callers hold that the connection has a session, or is given one once it is armed
+    // callers hold that the connection has a session, or is given one once it is armed, and arm it
+    // under the gate. One that a touch replaced, or a stop stopped, as it fired reaches nothing
+    // (spec 13.7)
     private ITimer? ArmOf(string connectionHandle, (TimeSpan Timeout, bool IsConnection) timer)
     {
         if (timer.Timeout == Timeout.InfiniteTimeSpan)
@@ -709,13 +713,24 @@ public sealed class SessionManager<TData> : IDisposable
             return null;
         }
 
-        return _clock.CreateTimer(
+        ITimer? armed = null;
+
+        armed = _clock.CreateTimer(
             (_) =>
             {
                 Session<TData>? reached;
 
                 lock (_gate)
                 {
+                    var (connection, session) = _timers.GetValueOrDefault(connectionHandle);
+
+                    // ! read under the gate it was armed and placed under, so it is the timer its
+                    // connection holds, or one replaced already
+                    if (armed is null || !ReferenceEquals(timer.IsConnection ? connection : session, armed))
+                    {
+                        return;
+                    }
+
                     reached = StoredOf(connectionHandle);
                 }
 
@@ -736,5 +751,7 @@ public sealed class SessionManager<TData> : IDisposable
             null,
             timer.Timeout,
             Timeout.InfiniteTimeSpan);
+
+        return armed;
     }
 }

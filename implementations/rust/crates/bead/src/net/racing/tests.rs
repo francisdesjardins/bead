@@ -4,8 +4,7 @@ use std::sync::Mutex;
 use tokio::net::TcpListener;
 
 use super::*;
-use crate::clock::SystemClock;
-use crate::testing::{Instant, patience};
+use crate::testing::{Instant, patience, platform_clock};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -24,7 +23,7 @@ fn answering(addresses: &[IpAddr]) -> Resolve {
 }
 
 fn platform() -> SharedClock {
-    Arc::new(SystemClock::current().unwrap())
+    Arc::new(platform_clock().unwrap())
 }
 
 // says once it is dropped: an attempt given up
@@ -304,7 +303,7 @@ async fn ends_every_attempt_leaving_no_socket_once_its_connect_is_given_up() {
     );
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn connects_a_localhost_name_to_the_loopback_asking_its_resolver_nothing() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -331,7 +330,7 @@ async fn connects_a_localhost_name_to_the_loopback_asking_its_resolver_nothing()
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn tries_the_ipv4_loopback_first_for_a_localhost_name_then_the_ipv6_one_an_attempt_delay_after()
  {
@@ -390,7 +389,7 @@ async fn tries_the_ipv4_loopback_first_for_a_localhost_name_then_the_ipv6_one_an
     );
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn asks_its_resolver_for_any_other_name_localhost_with_a_trailing_dot_among_them() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -421,7 +420,7 @@ async fn asks_its_resolver_for_any_other_name_localhost_with_a_trailing_dot_amon
     assert_eq!(*asked.lock().unwrap(), names, "each asked");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no_resolver_asked() {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -452,4 +451,17 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
         "{failed}"
     );
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
+}
+
+#[tokio::test]
+async fn racing_diagnostics_name_its_delay_without_resolving_or_connecting() {
+    let options = RacingOptions {
+        resolve: Some(Arc::new(|_| panic!("formatting resolves no name"))),
+        attempt: Some(Arc::new(|_| panic!("formatting connects no socket"))),
+        ..RacingOptions::on(platform())
+    };
+    assert_eq!(
+        format!("{options:?}"),
+        "RacingOptions { attempt_delay: 250ms, .. }"
+    );
 }

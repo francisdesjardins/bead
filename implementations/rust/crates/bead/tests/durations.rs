@@ -24,9 +24,9 @@ use bead::{
     BrokerParticipant, BrokerParticipantOptions, BrokerPublication, BrokerStart,
     BrokerSubscription, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
     BrokerTransportServer, BrokerTransportServerOptions, Call, CallError, ClientListener,
-    ConnectionHandle, DebugEvent, Descriptor, DescriptorInit, DestinationOptions, DurationRefusal,
-    HttpGateway, HttpGatewayOptions, HttpMethod, HttpPayload, HttpPolicy, HttpPolicyOptions,
-    HttpRoute, HttpRouteInit, HttpRouteTemplate, HttpTransportClient,
+    ClientTransport, ConnectionHandle, DebugEvent, Descriptor, DescriptorInit, DestinationOptions,
+    DurationRefusal, HttpGateway, HttpGatewayOptions, HttpMethod, HttpPayload, HttpPolicy,
+    HttpPolicyOptions, HttpRoute, HttpRouteInit, HttpRouteTemplate, HttpTransportClient,
     HttpTransportClientConnectOptions, HttpTransportClientOptions, HttpTransportServer,
     HttpTransportServerOptions, LIMIT_DEFAULTS, LONGEST_TIMER, MemoryBroker, MemoryBrokerAdapter,
     MemoryBrokerAdapterOptions, MemoryBrokerOptions, MemoryTransportClient,
@@ -184,9 +184,10 @@ fn hold<S: FnOnce() -> String>(holds: bool, said: S) -> Result<(), String> {
 
 // ── The transports ───────────────────────────────────────────────────────────────────────────
 
-// a client's transport, open, which records what it sends
-#[derive(Debug, Default)]
+// a client's transport, open, on its test's clock, which records what it sends
+#[derive(Debug)]
 struct Recording {
+    clock: SharedClock,
     sent: Mutex<Vec<Bytes>>,
 }
 
@@ -204,10 +205,11 @@ impl RouterClientTransport for Recording {
     // a pause holds nothing here: it hands nothing
     fn pause(&self) {}
 
-    // it holds no connection to close
-    fn disconnect(&self) {}
-
     fn resume(&self) {}
+
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
+    }
 
     fn ready_state(&self) -> ReadyState {
         ReadyState::Open
@@ -218,9 +220,10 @@ impl RouterClientTransport for Recording {
     }
 }
 
-// a server's transport of the connections it is told, which records what it closes
-#[derive(Default)]
+// a server's transport of the connections it is told, on its test's clock, which records what it
+// closes
 struct Pipe {
+    clock: SharedClock,
     listeners: Mutex<Vec<Arc<dyn ServerListener>>>,
     closed: Mutex<Vec<ConnectionHandle>>,
 }
@@ -232,6 +235,14 @@ impl core::fmt::Debug for Pipe {
 }
 
 impl Pipe {
+    fn on(clock: &Arc<SteppingClock>) -> Self {
+        Self {
+            clock: shared_of(clock),
+            listeners: Mutex::default(),
+            closed: Mutex::default(),
+        }
+    }
+
     fn open(&self, handle: &str) {
         let handle: ConnectionHandle = Arc::from(handle);
 
@@ -284,6 +295,10 @@ impl ServerTransport for Pipe {
 
     fn resume(&self, _connection_handle: &ConnectionHandle) {}
 
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
+    }
+
     fn is_secure(&self, _connection_handle: &ConnectionHandle) -> bool {
         true
     }
@@ -315,7 +330,10 @@ struct Calling {
 
 fn calling() -> Result<Calling, String> {
     let clock = SteppingClock::new(epoch());
-    let transport = Arc::new(Recording::default());
+    let transport = Arc::new(Recording {
+        clock: shared_of(&clock),
+        sent: Mutex::default(),
+    });
     let mut options = RouterClientOptions::default();
 
     options.clock = Some(shared_of(&clock));
@@ -604,7 +622,7 @@ struct Relaying {
 
 fn relaying(relay: &RelayOptions) -> Result<Relaying, ProgrammerError> {
     let clock = SteppingClock::new(epoch());
-    let pipe = Arc::new(Pipe::default());
+    let pipe = Arc::new(Pipe::on(&clock));
     let mut options = RouterServerOptions::default();
 
     options.clock = Some(shared_of(&clock));
@@ -690,7 +708,7 @@ struct Serving {
 
 fn serving(options: &ServerOptions) -> Result<Serving, ProgrammerError> {
     let clock = SteppingClock::new(epoch());
-    let pipe = Arc::new(Pipe::default());
+    let pipe = Arc::new(Pipe::on(&clock));
     let mut options = options.clone();
 
     options.clock = Some(shared_of(&clock));
@@ -1099,7 +1117,7 @@ async fn connect_timeout_by_web_socket(given: Option<Duration>) -> Played {
     let connecting = client.connect(&connect);
     let dues = clock.dues();
 
-    client.dispose();
+    drop(client.dispose());
 
     match connecting.await {
         Err(TransportError::Refused(refused)) => {
@@ -1520,7 +1538,7 @@ async fn connect_timeout_by_broker(given: Option<Duration>) -> Played {
     let dues = clock.dues();
 
     // * no answer comes: let go of it, the connect failing
-    client.dispose();
+    drop(client.dispose());
 
     let observed = match connecting.await {
         Err(TransportError::Refused(refused)) => {
@@ -2272,7 +2290,7 @@ impl ClientDrive {
             closing.await;
         }
 
-        self.client.dispose();
+        drop(self.client.dispose());
     }
 }
 
@@ -2487,7 +2505,7 @@ async fn connect_timeout_by_http(given: Option<Duration>) -> Played {
     let connecting = client.connect(&connect);
     let dues = clock.dues();
 
-    client.dispose();
+    drop(client.dispose());
 
     match connecting.await {
         Err(TransportError::Refused(refused)) => {

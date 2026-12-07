@@ -13,7 +13,7 @@
 // dependencies
 
 import type { IBlueprint, IDeprecation, IServiceEntry } from '../model/blueprint.ts';
-import type { ICut } from '../model/selection.ts';
+import type { ICut, TransportKind } from '../model/selection.ts';
 import { beadcVersion } from '../version.ts';
 
 // types
@@ -68,6 +68,8 @@ export interface ITarget<Options> {
   readonly name: string;
   readonly features: ReadonlySet<string>;
   readonly http: boolean;
+  /** The kinds of transport its wiring makes; a key of another is WIRING_UNGENERATED (decision 0058). */
+  readonly wiring: ReadonlySet<TransportKind>;
   readonly generate: (input: ITargetInput, options: Options) => readonly IGeneratedFile[];
 }
 

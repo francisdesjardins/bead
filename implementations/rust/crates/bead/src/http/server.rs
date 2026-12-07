@@ -463,9 +463,8 @@ pub(crate) struct ServerInner {
     loopback_binding: Mutex<Option<crate::net::loopbacks::LoopbackBinding>>,
     // the platform's clock, which its timers that bound the platform's socket run on
     platform: SharedClock,
-    // the clock it stamps and times bodies on, and the one it was given
+    // the clock it stamps and times bodies on: the one given, or the platform's
     clock: SharedClock,
-    given: Option<SharedClock>,
     settings: Settings,
     life: Life,
     state: Mutex<ServerState>,
@@ -559,7 +558,7 @@ fn is_token(token: &str) -> bool {
 // what HTTP refuses of its own (RFC 9112 §3.2, §3.2.2; RFC 9110 §5.5), as HTTP answers it,
 // unmarked, with none of the path's fields; over HTTP/2, its stream reset, `PROTOCOL_ERROR`,
 // nothing written (RFC 9113 §8.1.1)
-fn malformed(flow: &Arc<Flow>) -> Response<AnswerBody> {
+fn malformed() -> Response<AnswerBody> {
     let mut response = response_of(
         400,
         (
@@ -567,7 +566,7 @@ fn malformed(flow: &Arc<Flow>) -> Response<AnswerBody> {
                 ("connection", "close".to_owned()),
                 ("content-length", "0".to_owned()),
             ],
-            AnswerBody::whole(None).settling(flow),
+            AnswerBody::whole(None),
         ),
     );
 
@@ -874,7 +873,7 @@ impl ServerInner {
             && fields.has_counted_length()
             && fields.is_transfer_encoding_framed();
         let Some(authority) = is_visible.then(|| fields.authority(&target)).flatten() else {
-            return ready(malformed(&flow));
+            return ready(malformed());
         };
         let authority = authority.authority.map(str::to_owned);
         let facts = Facts {
@@ -2438,6 +2437,10 @@ impl HttpTransportServer {
     pub fn new(options: &HttpTransportServerOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "an HTTP transport server")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
         let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
 
         Self::on_platform((runtime, platform), options)
@@ -2568,7 +2571,6 @@ impl HttpTransportServer {
             loopback_binding: Mutex::default(),
             platform,
             clock,
-            given: options.clock.clone(),
             settings,
             life: Life::new(Box::new(move |future| {
                 drop(platform::spawn(&covering, future));
@@ -2781,8 +2783,8 @@ impl ServerTransport for HttpTransportServer {
         }
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        self.inner.given.clone()
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.inner.clock)
     }
 
     // its client said at connect that it listens: the server may send of its own

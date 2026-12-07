@@ -1,7 +1,7 @@
 // dependencies
 
 import { expect, test } from '@playwright/test';
-import { ProgrammerError } from '../errors';
+import { GenericError, ProgrammerError } from '../errors';
 import {
   BROKER_DELIVERIES,
   BROKER_PUBLISHED,
@@ -491,5 +491,50 @@ test.describe('memory broker', () => {
     bob.takeOver();
     await settled();
     expect(downs).toEqual([{ isTakenOver: true }, { isTakenOver: false }]);
+  });
+
+  // spec 15.16, 15.24
+  test('refuses as it is asked, and never hands on, a publication or a subscription to a topic that is not of tokens', async () => {
+    const broker = createMemoryBroker();
+    const ada = broker.adapter({ id: 'ada' });
+    const bob = broker.adapter({ id: 'bob' });
+    // * a topic of tokens that one segment holding a `/` would stand for, were it taken
+    const split: BrokerTopic = ['bead', 'i', 'a', 'b'];
+    const joined: BrokerTopic = ['bead', 'i', 'a/b'];
+    const heard = heardBy(ada);
+
+    // * refused first, its link not up: no word of its topic
+    await expect(bob.publish({ payload: bytesOf('idle'), topic: joined })).rejects.toThrow(
+      new GenericError('a publication to a topic that is not of tokens')
+    );
+
+    await ada.start();
+    await bob.start();
+
+    // * a subscription refused holds nothing: a publication to the topic it stands for finds none
+    await expect(ada.subscribe(joined)).rejects.toThrow(
+      new GenericError('a subscription to a topic that is not of tokens')
+    );
+    await expect(ada.subscribe(['bead', 'i', '+'])).rejects.toThrow(
+      'a subscription to a topic that is not of tokens'
+    );
+    expect(await bob.publish({ payload: bytesOf('none'), topic: split })).toBe(
+      BROKER_PUBLISHED.NO_SUBSCRIBER
+    );
+
+    // * a publication refused goes nowhere: the subscriber's first message is the one after it
+    await ada.subscribe(split);
+    await expect(bob.publish({ payload: bytesOf('lost'), topic: joined })).rejects.toThrow(
+      'a publication to a topic that is not of tokens'
+    );
+    await expect(
+      bob.publish({ payload: bytesOf('lost'), topic: ['bead', 'i', ''] })
+    ).rejects.toThrow('a publication to a topic that is not of tokens');
+    expect(await bob.publish({ payload: bytesOf('kept'), topic: split })).toBe(
+      BROKER_PUBLISHED.TAKEN
+    );
+    await settled();
+
+    expect(heard).toEqual([{ isRetained: false, text: 'kept', topic: 'bead/i/a/b' }]);
   });
 });

@@ -270,10 +270,10 @@ describe('the seeds', () => {
 
   test("seed the parcel target with every side's parcel mutation seeds, in their order and digest", () => {
     // * the count and the digest every side's broker parcel fuzz test asserts of its seeds
-    assert.equal(SEEDS['broker-parcel'].length, 72);
+    assert.equal(SEEDS['broker-parcel'].length, 76);
     assert.equal(
       digestOf(inSeedOrder(SEEDS['broker-parcel'])),
-      '654a2c65cf1911a21e201cd09d3f1cb59af1688e318e7ddf1f2f0d3c73984d45'
+      '94237f6a5d105873d3590f7db7918f3ebbe35baab8dc46132210500593ed8563'
     );
     assert.ok(
       SEEDS['broker-parcel'].some((seed) => {
@@ -334,10 +334,10 @@ describe('the seeds', () => {
     const vectors = hexUnder(specOf('vectors.json'), ['bytes', 'record']);
 
     // * the count and the digest every side's envelope fuzz test asserts of its seeds
-    assert.equal(vectors.length, 275);
+    assert.equal(vectors.length, 289);
     assert.equal(
       digestOf(inSeedOrder(vectors)),
-      '107796c1b11a3cdb2a3a74f3c67472a51ec8771eac0ff3c5952f40dfeb1bc430'
+      '56346a0e33d1baacf34e21f5eca47c26384e7c23f1c9c55a4eb52da104a5f6c2'
     );
     assert.deepEqual(SEEDS.envelope.slice(0, vectors.length), vectors);
   });

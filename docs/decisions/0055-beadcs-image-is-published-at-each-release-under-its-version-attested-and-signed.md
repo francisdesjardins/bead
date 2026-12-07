@@ -10,15 +10,15 @@
   image's contents and its wrappers' contract stay
   [0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s;
   versions and names [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md)'s. The
-  packages stay unpublished.
+  npm, NuGet and crates.io packages stay unpublished.
 
 ## Context
 
 **The wrappers name an image the engine pulls.** `beadc wrapper` and `beadc init` write wrappers
 that run `ghcr.io/francisdesjardins/beadc:<version>`, and an engine pulls an image it does not hold.
 The image holds beadc, buf, protoc-gen-es, protoc and protoc-gen-buffa, each at its pin, and no
-runtime: it is the one part of Bead a team can run without building it, and a team that builds it
-from a clone names its build by `BEADC_IMAGE`.
+runtime: it is the one part of Bead a team runs as a container, and a team that builds it from a
+clone names its build by `BEADC_IMAGE`.
 
 **A pulled image is trusted by what proves where it came from.** A tag on a registry moves; a
 digest names one manifest. Two proofs a reader can check without trusting the registry: GitHub's
@@ -84,16 +84,19 @@ imports Bead's: protoc 36.2 exits 1, and buf 1.73.0 exits 100
 
 ## Decision
 
-**The image, and nothing else, is published.** At each release, `image.yml` publishes
-`ghcr.io/francisdesjardins/beadc:<version>`, for linux/amd64 and linux/arm64. The npm, NuGet and
-crates.io packages stay unpublished, as
+**The image is the one part of Bead on a registry.** At each release, `image.yml` publishes
+`ghcr.io/francisdesjardins/beadc:<version>`, for linux/amd64 and linux/arm64. The libraries are
+attached to each release's GitHub Release, as the root README's [Install](../../README.md#install)
+says. The npm, NuGet and crates.io packages stay unpublished, as
 [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md) keeps them.
 
 **Its tag is beadc's version.** The workflow reads the version from `builder/package.json` at the
 release's tag, and refuses a tag that names another: one product version, as 0008 states. A
 version's image is pushed once: the workflow refuses a version unless the registry says it is not
 there, at the start and again before its push. The one index it admits there is the run's own, of
-exactly the digests it built, which a failed job run again finds. No other tag is pushed.
+exactly the digests it built, which a failed job run again finds. No other version tag is pushed;
+the attestation and the signature are referrers, which GHCR, answering no referrers API, keeps
+under the tag `sha256-<index digest>`, the fallback of OCI 1.1's distribution specification.
 
 **Each platform is built natively, and tested before it is pushed.** On `ubuntu-26.04` and
 `ubuntu-26.04-arm`, from the tag's commit, checked out and asserted, the Dockerfile's test stage
@@ -167,13 +170,14 @@ An image built from a clone runs the same way, by its local name in `BEADC_IMAGE
 ## Consequences
 
 - **A team needs no clone for beadc**: the engine pulls the image the wrappers name. The runtimes
-  still come from a clone at the release's tag, so the generated code and its runtime are one
-  release.
+  come from the release's assets, or from its Git tag for Rust, so the generated code and its
+  runtime are one release.
 - **The default is a tag**, which the registry could move: the wrappers do not verify what they
   pull. A team that pins the digest runs what it verified.
 - **Every image's identity is `image.yml` at its tag and that tag's commit**; 0.16.0's alone is
-  develop's, at `576bf111`, its tag older than the workflow. Its block, in the getting-started
-  guide, names that identity and holds the index's revision annotation to the tag's commit.
+  develop's, at `576bf111`, its tag older than the workflow. Its block, which the builder's
+  README describes, names that identity and holds the index's revision annotation to the tag's
+  commit.
 - **The proofs hold as far as write access to the repository and the package is kept.** The
   workflow refuses a tag whose commit is off `main`, against a mistaken tag; a writer could remove
   that check, so a verifier who wants the ancestry holds it, as the block's `merge-base` line does.
@@ -190,7 +194,7 @@ An image built from a clone runs the same way, by its local name in `BEADC_IMAGE
   has its failed job run again, `gh run rerun <run> --failed`, from the digests its builds kept for
   a week, since a new dispatch refuses the version the registry holds.
 - **BuildKit and buildx are pinned**, BuildKit by its version and its digest, buildx by its version,
-  and a release moves them with the base's digest.
+  and a release moves them with the base's digests.
 - **Each release pays two builds**, a platform's on a runner of its own, its test stage included.
 - **Its gates**: none is a pull request's. CI's image legs build and test the image on every push
   ([0006](0006-a-rule-has-its-gate.md)). `image.yml` refuses a run off a release's tag, a tag that
@@ -218,8 +222,8 @@ the answers that hold:
 
 ### On the image built from its tag
 
-| Objection                                                                                                                                                                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **O1.** The guide's verify block is pasted without `set -eu` or `$ErrorActionPreference`, so a failed `gh` or `cosign` check, or an empty digest, still exports `BEADC_IMAGE`, and the guide's next steps pull it. Chain the export behind both checks, in POSIX shell and PowerShell 7, the export a command after `&&`. | **Accepted, and carried further.** A probe of each shell showed the export after two failed checks unchained, and none chained. A further probe found one more hole: `gh attestation verify` with `--source-digest ""` exits 0, an empty digest read as unset, so a failed clone would leave the commit unchecked. The chain guards the commit beside the digest, and the guide says `BEADC_IMAGE` is set only once every check passes.                                                                                                                                   |
-| **O2.** Every cosign line the guide states is unrun, and the proposal's own `gh` output is empty. Make it a gate: the publish job ends by running the guide's block against the digest it signed; a `ci.yml` job runs 0.16.0's block on the branch's push; the quoted output comes from that run.                         | **In part.** `gh attestation verify` of 0.16.0's index under its identity exits 0, and under another exits 1. The gate is taken. But the guide's block is 0.16.0's exception, which no image built on its tag passes, so the publish job runs the builder's README's general block, set to its version, by `tools/verify-image.mjs`. 0.16.0's block runs in `guides.yml`, a workflow filtered on the guide's, the README's and the tool's paths, not a `ci.yml` job that would ask the registry and Sigstore on every push. The guide's quoted output comes from its run. |
-| **O3.** The ancestry check in `image.yml` guards against a mistaken tag, not the proofs: a writer who tags a commit off `main` can remove it from that commit's file. Saying "a tag's commit is on main" presents it as a property of the proofs.                                                                         | **Accepted.** A tag runs its own commit's `image.yml`; `v0.16.0` is on `main`, and develop's `576bf111` is not. The record says the workflow refuses a tag off `main` against a mistake, and that the proofs come down to write access. The block holds the ancestry for a verifier: `git -C bead-pinned merge-base --is-ancestor HEAD origin/main`.                                                                                                                                                                                                                      |
+| Objection                                                                                                                                                                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **O1.** The guide's verify block is pasted without `set -eu` or `$ErrorActionPreference`, so a failed `gh` or `cosign` check, or an empty digest, still exports `BEADC_IMAGE`, and the guide's next steps pull it. Chain the export behind both checks, in POSIX shell and PowerShell 7, the export a command after `&&`. | **Accepted, and carried further.** A probe of each shell showed the export after two failed checks unchained, and none chained. A further probe found one more hole: `gh attestation verify` with `--source-digest ""` exits 0, an empty digest read as unset, so a failed clone would leave the commit unchecked. The chain guards the commit beside the digest, and the guide says `BEADC_IMAGE` is set only once every check passes.                                                                                                                                                              |
+| **O2.** Every cosign line the guide states is unrun, and the proposal's own `gh` output is empty. Make it a gate: the publish job ends by running the guide's block against the digest it signed; a `ci.yml` job runs 0.16.0's block on the branch's push; the quoted output comes from that run.                         | **In part.** `gh attestation verify` of 0.16.0's index under its identity exits 0, and under another exits 1. The gate is taken, by the builder's README's general block: the publish job runs it, set to its version, by `tools/verify-image.mjs`. The guide's block pins one release. 0.16.0's block is an exception: no image built on its tag passes it. The guide's block runs in `guides.yml`, a workflow filtered on the guide's, the README's and the tool's paths, not a `ci.yml` job that would ask the registry and Sigstore on every push. The guide's quoted output comes from its run. |
+| **O3.** The ancestry check in `image.yml` guards against a mistaken tag, not the proofs: a writer who tags a commit off `main` can remove it from that commit's file. Saying "a tag's commit is on main" presents it as a property of the proofs.                                                                         | **Accepted.** A tag runs its own commit's `image.yml`; `v0.16.0` is on `main`, and develop's `576bf111` is not. The record says the workflow refuses a tag off `main` against a mistake, and that the proofs come down to write access. The block holds the ancestry for a verifier: `git -C bead-pinned merge-base --is-ancestor HEAD origin/main`.                                                                                                                                                                                                                                                 |

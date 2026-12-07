@@ -16,10 +16,12 @@ use tokio::runtime::Handle;
 use crate::clock::SharedClock;
 use crate::constants::{EnvelopeKind, RouterSide};
 use crate::envelope::{Envelope, ReadEnvelopeOptions, read_envelope, write_envelope};
+use crate::errors::TransportError;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
-    TransportServerRefusal,
+    ClientListener, ClientTransport, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
+    Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
+    TransportClientReconnectOptions, TransportServerRefusal,
 };
 
 #[cfg(test)]
@@ -254,6 +256,23 @@ pub struct ScriptedClient {
     paced: Mutex<Paced>,
     pauses: Mutex<Vec<bool>>,
     disconnects: AtomicUsize,
+    disconnections: Mutex<Vec<TransportClientDisconnectOptions>>,
+    reconnections: Mutex<Vec<TransportClientReconnectOptions>>,
+    holds_reconnections: AtomicBool,
+    // the listeners still holding it as each dispose was called
+    disposes: Mutex<Vec<usize>>,
+    disposing: Mutex<Disposing>,
+}
+
+/// What a scripted client's dispose does as it is called, beyond counting it.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub enum Disposing {
+    /// It settles at once.
+    #[default]
+    Settled,
+    /// It fails with this error.
+    Failing(RouterError),
 }
 
 impl core::fmt::Debug for ScriptedClient {
@@ -281,6 +300,11 @@ impl ScriptedClient {
             paced: Mutex::default(),
             pauses: Mutex::default(),
             disconnects: AtomicUsize::new(0),
+            disconnections: Mutex::default(),
+            reconnections: Mutex::default(),
+            holds_reconnections: AtomicBool::new(false),
+            disposes: Mutex::default(),
+            disposing: Mutex::default(),
         })
     }
 
@@ -370,10 +394,40 @@ impl ScriptedClient {
         locked(&self.pauses).clone()
     }
 
-    /// How many times its router disconnected it of its own accord.
+    /// How many times it was disconnected, its router's own disconnects among them.
     #[must_use]
     pub fn disconnects(&self) -> usize {
         self.disconnects.load(Ordering::SeqCst)
+    }
+
+    /// The options of each disconnect, in order.
+    #[must_use]
+    pub fn disconnections(&self) -> Vec<TransportClientDisconnectOptions> {
+        locked(&self.disconnections).clone()
+    }
+
+    /// The options of each reconnection asked of it, in order.
+    #[must_use]
+    pub fn reconnections(&self) -> Vec<TransportClientReconnectOptions> {
+        locked(&self.reconnections).clone()
+    }
+
+    /// Holds each reconnection from now on until its signal is cancelled, when `holding`; settles
+    /// each at once otherwise.
+    pub fn hold_reconnections(&self, holding: bool) {
+        self.holds_reconnections.store(holding, Ordering::SeqCst);
+    }
+
+    /// Each dispose, in order, as the listeners still holding it as it was called: a router
+    /// that let go of it first holds it no more.
+    #[must_use]
+    pub fn disposes(&self) -> Vec<usize> {
+        locked(&self.disposes).clone()
+    }
+
+    /// Disposes as `disposing` says from now on.
+    pub fn dispose_as(&self, disposing: Disposing) {
+        *locked(&self.disposing) = disposing;
     }
 
     // in a task of its own: what it holds handed on, in order, until its router pauses it again
@@ -467,10 +521,16 @@ impl RouterClientTransport for ScriptedClient {
         locked(&self.paced).is_paused = true;
     }
 
-    // counted, its close told as its connection closing tells it
-    fn disconnect(&self) {
+    // counted and kept, its close told as its connection closing tells it
+    fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
         self.disconnects.fetch_add(1, Ordering::SeqCst);
+        locked(&self.disconnections).push(options.clone());
         self.close_connection();
+
+        Ok(Box::pin(async {}))
     }
 
     // ! as `pause`: what it holds handed on by a task of its own, never within this call
@@ -489,8 +549,8 @@ impl RouterClientTransport for ScriptedClient {
         }
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        Some(Arc::clone(&self.clock))
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
     }
 
     fn is_secure(&self) -> bool {
@@ -503,6 +563,53 @@ impl RouterClientTransport for ScriptedClient {
 
     fn ready_state(&self) -> ReadyState {
         *locked(&self.ready)
+    }
+}
+
+impl ClientTransport for ScriptedClient {
+    // kept, then settled at once, or held until its signal is cancelled; refused when that signal
+    // is cancelled already
+    fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        locked(&self.reconnections).push(options.clone());
+
+        let signal = options.signal.clone();
+
+        if signal
+            .as_ref()
+            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+        {
+            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+        }
+
+        if !self.holds_reconnections.load(Ordering::SeqCst) {
+            return Ok(Box::pin(async { Ok(()) }));
+        }
+
+        Ok(Box::pin(async move {
+            match signal {
+                Some(signal) => signal.cancelled_owned().await,
+                None => core::future::pending().await,
+            }
+
+            Err(TransportError::cancelled(RECONNECTION_CANCELLED))
+        }))
+    }
+
+    // kept, then as `dispose_as` says
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let listening = self.listener_count();
+
+        locked(&self.disposes).push(listening);
+
+        let disposing = locked(&self.disposing).clone();
+
+        match disposing {
+            Disposing::Settled => Box::pin(async { Ok(()) }),
+            Disposing::Failing(failure) => Box::pin(async move { Err(failure) }),
+        }
     }
 }
 
@@ -883,8 +990,8 @@ impl ServerTransport for ScriptedServer {
         assert!(!self.is_pacing_broken.load(Ordering::SeqCst), "no resume");
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        Some(Arc::clone(&self.clock))
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
     }
 
     fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {

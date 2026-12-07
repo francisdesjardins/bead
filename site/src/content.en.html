@@ -18,13 +18,13 @@
     <h2 id="methode-h">Where Bead stands</h2>
     <p>
       Bead is one person’s project, kept at its author’s pace. It has not reached 1.0.0, and it has
-      not run in production. It is not offered as a product to depend on: it is a vision of a
-      company’s own protocol. A team takes it whole and
-      makes it its own, the protocol included: it changes the specification to its needs, and the
-      conformance files and <a href="{{blob path="docs/maintaining.md"}}">the method</a> keep its
-      implementations in step as it does. That method is in the repository, with its gates,
+      not run in production. It is not offered as a product to depend on. It is a vision of a
+      company’s own protocol. A team takes Bead whole and makes it its own, the protocol included.
+      The team changes the specification to its needs, and the conformance files and
+      <a href="{{blob path="docs/maintaining.md"}}">the method</a> keep Bead’s implementations in
+      step. That method is in the repository, with its gates,
       <a href="{{tree path=".claude/workflows"}}">its workflows</a> and its agents’ instructions, so
-      a team can carry it on with an agent.
+      a team can carry Bead on with an agent.
     </p>
     <p id="methode-agents">
       The ideas, the project’s values, the protocol’s design and the decisions are its author’s, and
@@ -54,7 +54,7 @@
   </div>
 </div>
 
-<section id="essentiel" data-toc="Bead in one example">
+<section id="essentiel" data-toc="Bead in one example" data-bead-face="happy">
   <h2>Bead in one example</h2>
   <p class="gist">
     Bead is a binary protocol for calls between a client and a server. A request receives its
@@ -129,8 +129,10 @@
   <p class="space">
     The architecture guide sets Bead
     <a href="{{blob path="docs/guides/architecture-overview.md"}}#bead-beside-grpc-web-connect-and-signalr">beside gRPC-Web, Connect and SignalR</a>.
-    Its table quotes or sums up the other three projects’ own pages. What Bead lacks beside them: its
-    packages are unpublished, and it speaks three languages.
+    Its table quotes or sums up the other three projects’ own pages. What Bead lacks beside them: no
+    package registry carries its libraries, and it speaks fewer languages than Connect. Each release
+    attaches the TypeScript and C# libraries to its GitHub Release, and the Rust side is taken by its
+    Git tag.
   </p>
 </section>
 
@@ -143,8 +145,11 @@
   </p>
   <p>
     A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the
-    resolvers and the calls. <code>beadc</code> writes the rest, in each language: the typed server
-    and client, the validators, the route table, the OpenAPI document and the HTTP client.
+    resolvers and the calls. To start, <code>beadc init</code> writes a service that compiles,
+    starts and answers, each resolver failing until the team writes it. <code>beadc</code> writes
+    the rest, in each language: the messages, the typed server and client, the validators and the
+    wiring that joins them to their transports. For a gateway, it also writes the route table, the
+    OpenAPI document and the HTTP client.
   </p>
   <p>
     A payload’s rules belong to the contract too, written with protovalidate’s options in the
@@ -188,9 +193,9 @@
   <p>
     The gateway is one more client of its application’s server, through the
     <a href="#memoire">in-memory transport</a>. Each HTTP exchange draws its own Bead connection,
-    closed when its response ends. What Bead ties to a connection, its session or its
-    subscriptions, thus stays with a single caller: a shared connection would lend the next caller
-    the first one’s session (CWE-441). Its calls go through the server’s router, admission, sessions
+    closed when its response ends. So a session or a subscription, which Bead ties to a connection,
+    stays with one caller. A shared connection would lend the next caller the first one’s session
+    (CWE-441). Its calls go through the server’s router, admission, sessions
     and rules, like any client’s.
   </p>
   <p>
@@ -199,11 +204,12 @@
     <code>localhost</code> by default, or mounts into the application’s web server.
   </p>
   <p>
-    A connection’s session, a command and a stream’s window are carried by the wire and not by a
-    gateway. Each is a row of the support matrix’s
-    <a href="{{blob path="docs/support.md"}}#leveled-down">“Leveled down”</a> (the companion’s §2.5,
-    §2.6 and §8.8). A stream’s resumption has its row there too (§8.3): Server-Sent Events offer
-    it, and a Bead subscription keeps no notification past its end.
+    Through a gateway, a connection’s session ends with its exchange, and no command reaches the
+    caller. The caller names no window either: the gateway credits a stream within a window of its
+    own, 16 by default. Each of the three is a row of the support matrix’s
+    <a href="{{blob path="docs/support.md"}}#leveled-down">“Leveled down”</a> register (the
+    companion’s §2.5, §2.6 and §8.8). A stream’s resumption has its row there too (§8.3):
+    Server-Sent Events offer it, and a Bead subscription keeps no notification past its end.
   </p>
   <figure class="figure">
     <figcaption>One connection per exchange: what it holds ends with it</figcaption>
@@ -211,7 +217,8 @@
   </figure>
   <p class="space">
     A call’s credential is its request’s <code>authorization</code> field. By default, the gateway
-    presents it ELSEWHERE, and the server’s verifier makes of it what the application decides. With
+    presents it under the scheme <code>ELSEWHERE</code>, and the server’s verifier makes of it what
+    the application decides. With
     its option <code>authorization</code> at <code>bearer-jwt</code>, it presents a
     <code>Bearer</code> field’s token as a JWT,
     which the server verifies. It reads no credential from a cookie or a query string.
@@ -367,7 +374,7 @@
   </p>
 </section>
 
-<section id="transports" data-toc="The transports">
+<section id="transports" data-toc="The transports" data-bead-face="listening">
   <h2 id="transports-h">The transports</h2>
   <p class="gist">
     Both ends keep the same API whatever carries the envelopes, so a team picks the transport by
@@ -382,7 +389,7 @@
   </p>
 </section>
 
-<section id="implantations" data-toc="The same behaviour on every side">
+<section id="implantations" data-toc="The same behaviour on every side" data-bead-face="focused">
   <h2 id="implantations-h">The same behaviour on every side</h2>
   <p class="gist">
     The three sides answer to one specification, and to the conformance files that are its
@@ -392,9 +399,9 @@
     each difference is a row of the support matrix, with the test that shows it.
   </p>
   <p>
-    TypeScript and C# are at behavioural parity, but for the C# side’s core in a page and in a
-    worker, ahead with its Web Worker transport. The Rust side has the parts below, and what it
-    lacks is ahead.
+    TypeScript and C# are at behavioural parity. Each difference between them is a row of the
+    matrix. The C# side’s core in a page and in a worker is ahead, with its Web Worker transport.
+    The Rust side has the parts below, and what it lacks is ahead.
   </p>
   {{implementations}}
   <p class="space">
@@ -474,9 +481,9 @@
     {{excerpt path="implementations/typescript/src/transport/shared/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
-      the clock alone. Clippy’s <code>disallowed-methods</code> and <code>disallowed-types</code>
-      refuse every other path, so the core also compiles for a browser’s WebAssembly,
-      <code>wasm32-unknown-unknown</code>, which CI checks:
+      the clock alone. So the core also compiles for a browser’s WebAssembly,
+      <code>wasm32-unknown-unknown</code>, and CI checks that it does. Clippy’s
+      <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
   </details>
@@ -523,9 +530,10 @@
     a leak, and fails. Each end-to-end test ends on a server back to zero.
   </p>
   <p>
-    Debugging stays beside the wire, in a companion, <code>spec/debugging.md</code>, under its own
-    version, {{fact of="debugging"}}. A constrained side can leave it out of its build and still conform to
-    the wire.
+    Debugging stays beside the wire. It has its own document, <code>spec/debugging.md</code>, and
+    its own version, {{fact of="debugging"}}. The three sides build all of it. The spec lets a
+    constrained side leave it out of its build by its switches and still conform to the wire. A
+    constrained C side that does so is ahead.
   </p>
   <p>
     Bead’s trace is each side’s own. It carries no trace context between peers, so a call that
@@ -630,7 +638,7 @@
   </details>
 </section>
 
-<section id="securite" data-toc="Security">
+<section id="securite" data-toc="Security" data-bead-face="surprised">
   <h2 id="securite-h">Security, plainly</h2>
   <p class="gist">
     A Bead server keeps itself behind six gates, from the outermost to the innermost. Each gate
@@ -886,7 +894,7 @@
           <tr>
             <td><code>headersTimeout</code></td>
             <td class="code-num">30 s</td>
-            <td>The time a request’s head has to come</td>
+            <td>The time a request’s head has to come, and an idle socket stays</td>
           </tr>
           <tr>
             <td><code>minimumBodyBytesPerSecond</code></td>
@@ -922,7 +930,7 @@
   </p>
 </section>
 
-<section id="protocole" data-toc="Bead’s choices" data-part="The protocol, in detail">
+<section id="protocole" data-toc="Bead’s choices" data-part="The protocol, in detail" data-bead-face="focused">
   <h2 id="protocole-h">The protocol, in detail</h2>
   <p class="gist">
     For the reader who implements a side, audits one, or wants the bytes. Each section follows the
@@ -991,7 +999,7 @@
   </p>
 </section>
 
-<section id="enveloppe" data-toc="The envelope">
+<section id="enveloppe" data-toc="The envelope" data-bead-face="focused">
   <h2 id="enveloppe-h">The envelope</h2>
   <p class="gist">
     Every envelope opens with the same 8-byte prefix. The kind and the flags add fields at fixed
@@ -1130,7 +1138,7 @@
   </figure>
 </section>
 
-<section id="echecs" data-toc="Failures">
+<section id="echecs" data-toc="Failures" data-bead-face="surprised">
   <h2 id="echecs-h">A failure travels once</h2>
   <p class="gist">
     A failure is the payload of a FAILURE, and nowhere else. It holds a 2-byte code, the number of
@@ -1172,7 +1180,7 @@
   {{code of="failure"}}
 </section>
 
-<section id="porte" data-toc="What does not read">
+<section id="porte" data-toc="What does not read" data-bead-face="surprised">
   <h2 id="porte-h">What does not read</h2>
   <p class="gist">
     An envelope that does not read has no callId to trust. Answering it at random could settle
@@ -1192,7 +1200,7 @@
   </figure>
 </section>
 
-<section id="regles" data-toc="A payload’s rules">
+<section id="regles" data-toc="A payload’s rules" data-bead-face="focused">
   <h2 id="regles-h">A payload’s rules</h2>
   <p class="gist">
     A request must often hold more than its encoding says: a count of 10 at most, a name of 1 to 63
@@ -1260,8 +1268,8 @@
   <p class="space">
     It sends one when its timeout expires, when its signal aborts it, or when it drops a
     subscription. The other end forgets the call, undoes the subscription and aborts its
-    resolver’s signal. The requester then reserves the callId for the call’s timeout, 5 s if it had
-    none, and drops what arrives late on it. It is HTTP/2’s <code>RST_STREAM</code>, kept to the
+    resolver’s signal. The requester reserves the callId as it sends the CANCEL,
+    for the call’s timeout, 5 s if it had none, and drops what arrives late on it. It is HTTP/2’s <code>RST_STREAM</code>, kept to the
     requester. The side that answers ends a call with a FAILURE, which
     carries a code, and so needs no CANCEL.
   </p>
@@ -1291,15 +1299,15 @@
     granted. The client grants as its callbacks finish. An asynchronous callback finishes once its
     work is done. With a window of one, the client grants the next notification once its callbacks
     are done with the previous one. With a wider window, it grants as far as the window reaches past what they finished, and
-    grants again at half the window. It grants with a CREDIT that carries PACED.
+    grants again each time they finish half a window more. It grants with a CREDIT that carries PACED.
     That credit counts notifications, as RSocket’s <code>REQUEST_N</code> does. But it is absolute,
     as a transfer’s credit is.
   </p>
   <p>
     Past its credit, a notification waits in a queue. The server can give it a key. A notification
     of the same key replaces the one waiting, so an entity’s state keeps only its latest value. If
-    an article changes forty-five times while a callback fetches its data, the client receives two
-    notifications: the first change, then the last. Without a key, every event is kept, in order. A
+    an article changes forty-five times while a callback fetches its data, a client with a window of
+    one receives two notifications: the first change, then the last. Without a key, every event is kept, in order. A
     full queue, 64 notifications or 1 MiB by default, ends the subscription with
     <code>CAPACITY_EXCEEDED</code>. Nothing is lost in silence: the client’s application subscribes
     again and reads the state anew.
@@ -1476,14 +1484,14 @@
   </p>
   <p>
     A bearer credential leaves the machine only under TLS (RFC 6750 §5.3): <code>wss</code>,
-    <code>https</code>, or a broker that each peer reaches under TLS. On the machine, the loopback, a Web Worker or a router of the same process
-    are enough. The loopback is judged by the host the client names, never by what that name
-    resolves to. A client connects a <code>localhost</code> name to the loopback itself, asking no
-    resolver, and a host on the loopback through no proxy. A page leaves that connect to its
-    browser, and Node without undici to its platform.
-    Elsewhere, the call fails before it goes with <code>DESTINATION_UNREACHABLE</code>,
-    and the credential stays. A server behind a TLS proxy declares itself secure by the
-    <code>secure</code> option.
+    <code>https</code>, or a broker that each peer reaches under TLS. On the machine, the loopback, a
+    Web Worker or a router of the same process is enough. The client judges the loopback by the host
+    it names, never by the address that name resolves to. It connects a <code>localhost</code> name to
+    the loopback itself, asking no resolver, and reaches a host on the loopback through no proxy. In a
+    page, the browser makes that connection. In Node without undici, the TypeScript side’s WebSocket
+    and HTTP clients leave it to the platform. Elsewhere, the call fails before it goes with
+    <code>DESTINATION_UNREACHABLE</code>, and the credential stays. A server behind a TLS proxy declares
+    itself secure with the <code>secure</code> option.
   </p>
 </section>
 
@@ -1694,8 +1702,11 @@
     </p>
     <p>
       All of a relay’s requesters share its leg B: one space of callIds, the same 64 calls at once,
-      the same capacity for transfers. So the relay’s admission, which sees the procedure and the
-      destination, checks the rights. By default, the relay does not verify a JWT it forwards, so a forged
+      the same capacity for transfers. A requester that presents a JWT or an ELSEWHERE runs at the
+      destination in its own session, which the destination verifies. A requester that presents
+      none or OPAQUE shares leg B’s session there only if the application lets it. Its rights are
+      then checked at the relay alone, and only by a <code>beforeRoute</code> of the application’s
+      own, which sees the procedure and the destination. <code>shareLegBSession</code> checks none. By default, the relay does not verify a JWT it forwards, so a forged
       token learns which destinations exist before the destination refuses it. With the
       <code>verifies</code> option, the relay verifies the token itself, from its first step.
     </p>
@@ -1706,7 +1717,7 @@
   </details>
 </section>
 
-<section id="http" data-toc="Over HTTP">
+<section id="http" data-toc="Over HTTP" data-bead-face="listening">
   <h2 id="http-h">Over HTTP</h2>
   <p class="gist">
     Over WebSocket, each envelope is a binary message, in both directions. HTTP serves where
@@ -1767,7 +1778,8 @@
     <summary>A request’s timeouts, and WebSocket’s handshake</summary>
     <p>
       A request’s head must come whole within 30 s, <code>headersTimeout</code>, or the HTTP server
-      answers 408 before the transport reads anything, unmarked. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
+      answers 408 before the transport reads anything, unmarked. A socket or an HTTP/2 session with
+      nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
       or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
     </p>
@@ -1782,7 +1794,7 @@
   </details>
 </section>
 
-<section id="memoire" data-toc="In memory">
+<section id="memoire" data-toc="In memory" data-bead-face="listening">
   <h2 id="memoire-h">In memory, and several transports</h2>
   <p class="gist">
     The in-memory transport joins a client’s router and a server’s within one process. The joined
@@ -1791,7 +1803,7 @@
   <p>
     In memory, each envelope is copied as it leaves, then delivered whole, once, in order, at a later
     turn. The transport carries a credential beside a request, as <code>Authorization</code> does
-    over HTTP. It never leaves the process, so both its ends are secure. Each side plays its
+    over HTTP. The transport never leaves the process, so both its ends are secure. Each side plays its
     conformance conversations through a pair of this transport.
   </p>
   <p>
@@ -1810,7 +1822,7 @@
   {{code of="joined"}}
 </section>
 
-<section id="courtier" data-toc="Over a broker">
+<section id="courtier" data-toc="Over a broker" data-bead-face="listening">
   <h2 id="courtier-h">Over a broker</h2>
   <p class="gist">
     A topic-based publish/subscribe broker is one more transport, and Bead never becomes a network
@@ -1877,7 +1889,7 @@
   </details>
 </section>
 
-<section id="suite" data-toc="What is ahead" data-part="">
+<section id="suite" data-toc="What is ahead" data-part="" data-bead-face="serene">
   <h2 id="suite-h">What is ahead</h2>
   <p class="gist">
     The first four come in this order, the others in no set order.

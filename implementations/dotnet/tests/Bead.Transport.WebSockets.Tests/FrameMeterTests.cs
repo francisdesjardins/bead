@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net.WebSockets;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bead.Transport.WebSockets.Tests;
 
@@ -9,10 +10,38 @@ namespace Bead.Transport.WebSockets.Tests;
 /// </summary>
 public sealed class FrameMeterTests
 {
+    [Fact]
+    public void Reports_each_frame_once_its_head_is_whole_with_its_end_opcode_final_bit_and_length()
+    {
+        var frames = new List<MeteredFrame>();
+        var meter = new FrameMeter(new FrameMeter.MeterOptions
+        {
+            IsServer = true,
+            MaximumMessageBytes = 1024,
+            Budget = new MessageBudget(4096),
+            Framed = frames.Add,
+        });
+        var first = FrameOf((0x02, new byte[] { 1, 2 }, false));
+        var ping = FrameOf((0x89, Array.Empty<byte>(), false));
+        var last = FrameOf((0x80, new byte[] { 3 }, false));
+        var bytes = first.Concat(ping).Concat(last).ToArray();
+
+        for (var at = 0; at < bytes.Length; at += 1)
+        {
+            Assert.Equal(1, meter.Read(bytes.AsSpan(at, 1)));
+            Assert.Equal((at >= 5 ? 1 : 0) + (at >= first.Length + 5 ? 1 : 0)
+                + (at >= first.Length + ping.Length + 5 ? 1 : 0), frames.Count);
+        }
+
+        Assert.Equal(new MeteredFrame(first.Length, 2, false, 2), frames[0]);
+        Assert.Equal(new MeteredFrame(first.Length + ping.Length, 9, true, 0), frames[1]);
+        Assert.Equal(new MeteredFrame(bytes.Length, 0, true, 1), frames[2]);
+    }
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // a masking key, as a client draws one (RFC 6455 §5.3)
-    private static readonly byte[] Key = [0x37, 0xFA, 0x21, 0x3D];
+    private static readonly byte[] MaskingKey = [0x37, 0xFA, 0x21, 0x3D];
 
     // helpers
 
@@ -52,11 +81,11 @@ public sealed class FrameMeterTests
             head.Add((byte)(0x80 | payload.Length));
         }
 
-        head.AddRange(Key);
+        head.AddRange(MaskingKey);
 
         return [.. head, .. payload.Select((octet, index) =>
         {
-            return (byte)(octet ^ Key[index % Key.Length]);
+            return (byte)(octet ^ MaskingKey[index % MaskingKey.Length]);
         })];
     }
 
@@ -236,6 +265,130 @@ public sealed class FrameMeterTests
 
     // definition
 
+    [Fact]
+    public void Counts_a_message_s_time_only_while_its_connection_is_not_paused()
+    {
+        var clock = new FakeTimeProvider();
+        var meter = new FrameMeter(new FrameMeter.MeterOptions
+        {
+            MaximumMessageBytes = 64,
+            IsServer = true,
+            Rate = new FrameMeter.RateOptions { MinimumBodyBytesPerSecond = 240, BodyGracePeriod = TimeSpan.FromSeconds(3), Clock = clock },
+        });
+        var first = FrameOf((0x02, new byte[10], false));
+
+        Assert.Equal(first.Length, meter.Read(first));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        meter.Hold();
+        clock.Advance(TimeSpan.FromSeconds(9));
+        Assert.Null(meter.Verdict);
+        meter.Unhold();
+        clock.Advance(TimeSpan.FromMilliseconds(1_999));
+        Assert.Null(meter.Verdict);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, meter.Verdict?.Code);
+        meter.End();
+    }
+
+    [Fact]
+    public void Fails_with_1009_at_its_head_a_frame_that_takes_its_message_past_its_bound_a_continuation_s_among_them()
+    {
+        var options = new FrameMeter.MeterOptions { MaximumMessageBytes = 64, IsServer = true };
+        var meter = new FrameMeter(options);
+        byte[] head = [0x82, 0x80 | 100, .. MaskingKey];
+
+        Assert.Equal(0, meter.Read(head));
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, meter.Verdict?.Code);
+
+        var first = FrameOf((0x02, new byte[40], false));
+        byte[] continuation = [0x80, 0x80 | 25, .. MaskingKey];
+        var continued = new FrameMeter(options);
+
+        Assert.Equal(first.Length, continued.Read([.. first, .. continuation]));
+        Assert.Equal(WebSocketCloseStatus.MessageTooBig, continued.Verdict?.Code);
+    }
+
+    [Fact]
+    public void Fails_with_1008_the_frame_past_its_bound_at_its_head_an_empty_frame_counting_a_control_frame_not()
+    {
+        var meter = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = 64, MaximumMessageFrames = 2, IsServer = true });
+        byte[] before = [.. FrameOf((0x02, [1], false)), .. FrameOf((0x89, [], false)), .. FrameOf((0x00, [], false))];
+
+        Assert.Equal(before.Length, meter.Read([.. before, 0x80]));
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, meter.Verdict?.Code);
+    }
+
+    [Fact]
+    public void Fails_with_1002_each_head_RFC_6455_forbids_at_the_byte_that_draws_it()
+    {
+        foreach (var (bytes, reason) in new (byte[] Bytes, string Reason)[]
+        {
+            ([0xC2, 0x80], "a reserved bit set"),
+            ([0x83, 0x80], "a reserved opcode, 3"),
+            ([0x8B, 0x80], "a reserved opcode, 11"),
+            ([0x09, 0x80], "a control frame not final"),
+            ([0x80, 0x80], "a continuation with no message under way"),
+            ([0x89, 0xFE], "a control frame longer than 125 bytes"),
+            ([0x8A, 0xFF], "a control frame longer than 125 bytes"),
+            ([0x82, 0x00], "an unmasked frame"),
+            ([0x82, 0xFF, 0x80], "a 64-bit length with its top bit set"),
+        })
+        {
+            var meter = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = int.MaxValue, IsServer = true });
+
+            Assert.Equal(0, meter.Read(bytes));
+            Assert.Equal(WebSocketCloseStatus.ProtocolError, meter.Verdict?.Code);
+            Assert.Equal($"a frame head RFC 6455 forbids, {reason}", meter.Verdict?.Why);
+        }
+
+        var first = FrameOf((0x02, [1], false));
+        var continued = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = int.MaxValue, IsServer = true });
+
+        Assert.Equal(first.Length, continued.Read([.. first, 0x82]));
+        Assert.Equal(WebSocketCloseStatus.ProtocolError, continued.Verdict?.Code);
+        Assert.EndsWith("a data frame that is not a continuation while a message is under way", continued.Verdict?.Why, StringComparison.Ordinal);
+
+        var client = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = int.MaxValue, IsServer = false });
+
+        Assert.Equal(0, client.Read(FrameOf((0x82, [1], false))));
+        Assert.Equal(WebSocketCloseStatus.ProtocolError, client.Verdict?.Code);
+        Assert.EndsWith("a masked frame", client.Verdict?.Why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Takes_a_length_not_in_its_minimal_form_as_tungstenite_takes_it()
+    {
+        var meter = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = int.MaxValue, IsServer = true });
+        var frame = FrameOf((0x82, [1, 2, 3], true));
+
+        Assert.Equal(frame.Length, meter.Read(frame));
+        Assert.Null(meter.Verdict);
+    }
+
+    [Fact]
+    public void Charges_each_byte_of_a_message_partway_and_128_a_head_a_pong_between_its_frames_among_it()
+    {
+        var budget = new MessageBudget(long.MaxValue);
+        var meter = MeterOf(budget);
+        var before = FrameOf((0x89, [], false));
+        byte[] message = [.. FrameOf((0x02, new byte[12], false)), .. FrameOf((0x8A, "beat"u8.ToArray(), false)), .. FrameOf((0x80, new byte[3], false))];
+
+        Assert.Equal(before.Length, meter.Read(before));
+        Assert.Equal(0, budget.Charged);
+        foreach (var octet in message[..^1])
+        {
+            Assert.Equal(1, meter.Read([octet]));
+            Assert.Null(meter.Verdict);
+        }
+
+        Assert.Equal((6 + 12 + 128) + (6 + 4 + 128) + (6 + 3 + 128) - 1, budget.Charged);
+        Assert.Equal(1, meter.Read(message.AsSpan(message.Length - 1)));
+        Assert.Equal(0, budget.Charged);
+        Assert.Equal(before.Length, meter.Read(before));
+        Assert.Equal(0, budget.Charged);
+        Assert.Null(meter.Verdict);
+    }
+
     // spec 15.3, 15.12
     [Fact]
     public void Charges_a_frame_s_head_once_whole_so_a_head_that_draws_a_verdict_charges_nothing_and_a_cast_off_at_an_earlier_byte_wins_over_it()
@@ -256,7 +409,7 @@ public sealed class FrameMeterTests
         // 1002 at its second byte, never whole, and charges nothing, in one read or cut at its first
         // byte: 1002, not 1013
         var charged = FrameOf((0x02, PayloadOf(364), false));
-        byte[] edge = [.. charged, 0x89, 0x80 | 126, 0x00, 0x7E, .. Key];
+        byte[] edge = [.. charged, 0x89, 0x80 | 126, 0x00, 0x7E, .. MaskingKey];
 
         foreach (var cut in new[] { edge.Length, charged.Length + 1 })
         {
@@ -280,7 +433,7 @@ public sealed class FrameMeterTests
         byte[] past = [.. FrameOf((0x02, PayloadOf(464), false)), .. FrameOf((0x83, [0x78], false))];
 
         Assert.Equal(0, castMeter.Read(past));
-        Assert.Equal(FrameVerdict.TryAgainLater, castMeter.Verdict?.Code);
+        Assert.Equal(WebSocketFrame.TryAgainLater, castMeter.Verdict?.Code);
         Assert.Equal(0, castOff.Charged);
     }
 

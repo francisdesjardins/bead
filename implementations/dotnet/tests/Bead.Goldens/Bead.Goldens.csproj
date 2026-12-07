@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The C# target's goldens, builder/test/golden/csharp, built as a consumer builds them: under
-       this side's gates, against Bead.Core, Bead.Protobuf, Bead.Transcoding and Google.Protobuf,
-       their code style the copy of this side's .editorconfig beside them, which a builder test
-       holds equal to it. -->
+       this side's gates, against Bead.Core, Bead.Protobuf, Bead.Transcoding, the transports and
+       their gateway, and Google.Protobuf, their code style the copy of this side's .editorconfig
+       beside them, which a builder test holds equal to it. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -12,6 +12,13 @@
     <ProjectReference Include="../../src/Bead.Protobuf/Bead.Protobuf.csproj" />
     <!-- the route tables of an output with a gateway, transcoding/BeadHttp.cs and subsets/BeadHttp.cs -->
     <ProjectReference Include="../../src/Bead.Transcoding/Bead.Transcoding.csproj" />
+    <!-- the wiring of a wired output, wiring/BeadWiring.cs, which makes a transport and a client of
+         each kind, each broker kind's participants, and the gateway -->
+    <ProjectReference Include="../../src/Bead.Transport.WebSockets/Bead.Transport.WebSockets.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Http/Bead.Transport.Http.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Mqtt/Bead.Transport.Mqtt.csproj" />
+    <ProjectReference Include="../../src/Bead.Transport.Amqp/Bead.Transport.Amqp.csproj" />
+    <ProjectReference Include="../../src/Bead.Transcoding.Http/Bead.Transcoding.Http.csproj" />
     <PackageReference Include="Google.Protobuf" />
   </ItemGroup>
 

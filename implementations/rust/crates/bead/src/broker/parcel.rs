@@ -73,16 +73,14 @@ pub(crate) mod flags {
     pub(crate) const SECURE: u8 = 0x04;
 }
 
-/// A CLOSE's codes, a WebSocket's (RFC 6455 §7.4.1), 4000 and 4001 of its private range.
+/// A CLOSE's codes (spec 15.17): a WebSocket's, which `websocket_frame` names after RFC 6455
+/// §7.4.1 (a clean end, its end going away, a parcel its end refuses, an envelope's parts past their
+/// bound), and 4000 and 4001 of its private range, Bead's own.
 pub(crate) mod codes {
-    /// A clean end.
-    pub(crate) const NORMAL: u16 = 1_000;
-    /// Its end going away: a server's stop.
-    pub(crate) const GOING_AWAY: u16 = 1_001;
-    /// A parcel its end refuses.
-    pub(crate) const PROTOCOL_ERROR: u16 = 1_002;
-    /// An envelope's parts past their bound.
-    pub(crate) const TOO_BIG: u16 = 1_009;
+    pub(crate) use crate::websocket_frame::{
+        GOING_AWAY, MESSAGE_TOO_BIG, NORMAL_CLOSURE, PROTOCOL_ERROR,
+    };
+
     /// A parcel lost, or a bound passed.
     pub(crate) const LOST: u16 = 4_000;
     /// A ping left unanswered.
@@ -91,10 +89,10 @@ pub(crate) mod codes {
 
 // the codes a CLOSE carries
 const CODES: [u16; 6] = [
-    codes::NORMAL,
+    codes::NORMAL_CLOSURE,
     codes::GOING_AWAY,
     codes::PROTOCOL_ERROR,
-    codes::TOO_BIG,
+    codes::MESSAGE_TOO_BIG,
     codes::LOST,
     codes::UNANSWERED,
 ];
@@ -195,6 +193,12 @@ pub(crate) fn is_token(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+/// Whether each segment of `topic` is a token: a topic that is not of tokens is its caller's
+/// misuse, which every adapter refuses as it is asked (spec 15.16, 15.24).
+pub(crate) fn is_of_tokens(topic: &[String]) -> bool {
+    topic.iter().all(|segment| is_token(segment))
 }
 
 /// Whether `layout` is one a parcel's first byte may be: 0xB1 to 0xBF.
@@ -420,19 +424,25 @@ fn prefix_fault_of(prefix: &Parcel) -> Option<String> {
 }
 
 // a layout to come, read as every layout keeps it: its prefix; an OPEN's id at the head of its
-// body; a REFUSE whole
+// body; a REFUSE whole; an OPEN whose id is no token does not read, whatever its layout (spec
+// 15.17)
 fn read_to_come((prefix, body): (Parcel, Bytes), (flag_byte, kept): (u8, u8)) -> ParcelRead {
     if prefix.kind == kinds::OPEN {
         let length = body.first().map(|length| usize::from(*length));
         let id = length.and_then(|length| body.get(1..length.checked_add(1)?));
 
-        return match id {
-            Some(id) => ParcelRead::Parcel(Parcel {
-                id: Some(latin1_of(id)),
-                ..prefix
-            }),
-            None => refused(prefix, "an OPEN whose id runs past its bytes"),
+        let Some(id) = id.map(latin1_of) else {
+            return refused(prefix, "an OPEN whose id runs past its bytes");
         };
+
+        if !is_token(&id) {
+            return refused(prefix, "an id that is no token");
+        }
+
+        return ParcelRead::Parcel(Parcel {
+            id: Some(id),
+            ..prefix
+        });
     }
 
     if prefix.kind != kinds::REFUSE {
@@ -486,9 +496,10 @@ fn read_body(prefix: Parcel, body: &Bytes) -> ParcelRead {
             let incarnation = u128_at(span, id_length.saturating_add(1));
             let bound = u32_at(span, id_length.saturating_add(1 + INCARNATION_BYTES));
 
-            // ! an OPEN's id that is no token, or its bound under 1,024, is its acceptor's to
-            // refuse 400 (spec 15.18); an ACCEPT's does not read
-            if prefix.kind == kinds::ACCEPT && !is_token(&id) {
+            // * an OPEN's id or an ACCEPT's that is no token does not read: an OPEN's receive
+            // bound under 1,024 is its acceptor's to refuse, 400, its id then a token (spec 15.17,
+            // 15.18)
+            if !is_token(&id) {
                 return refused(prefix, "an id that is no token");
             }
 
@@ -684,10 +695,11 @@ pub(crate) fn encode_parcel(parcel: &Parcel) -> Result<Vec<u8>, ProgrammerError>
 /// # Errors
 ///
 /// A [`ProgrammerError`] for one that would not read back, an advisory kind, a kind to come, a
-/// layout other than `0xB1`, or an OPEN its acceptor refuses 400 (spec 15.18).
+/// layout other than `0xB1`, an OPEN whose id is no token, which does not read, or one its
+/// acceptor refuses 400 (spec 15.17, 15.18).
 pub(crate) fn write_parcel(parcel: &Parcel) -> Result<Bytes, ProgrammerError> {
-    // ! what a side reads and no writer writes: a layout to come, an advisory kind, and an OPEN its
-    // acceptor refuses 400 (spec 15.18)
+    // ! what a side reads and no writer writes: a layout to come, an advisory kind, and an OPEN
+    // whose id is no token or that its acceptor refuses 400 (spec 15.17, 15.18)
     if parcel.layout != LAYOUT || parcel.kind == 0 || parcel.kind > kinds::GONE {
         return Err(ProgrammerError::new(format!(
             "a parcel of the layout {} and the kind {} is read, never written",

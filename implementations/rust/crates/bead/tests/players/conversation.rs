@@ -14,13 +14,13 @@ use bead::testing::{SteppingClock, hexadecimal};
 use bead::{
     BoxFuture, BrokerAdapter, BrokerParticipant, BrokerParticipantOptions, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, BrokerTransportServer,
-    BrokerTransportServerOptions, ClientListener, CommandOptions, ConnectionHandle, Credential,
-    CredentialScheme, DebugDirection, EnvelopeKind, MemoryBroker, MemoryBrokerAdapterOptions,
-    MemoryBrokerOptions, MemoryTransportClient, MemoryTransportClientConnectOptions,
-    MemoryTransportClientOptions, MemoryTransportServer, MemoryTransportServerOptions,
-    MetricsRegistry, NEVER, PacingLimitsOptions, ProcedureAddress, RelayOptions,
-    RouterClientTransport, RouterError, RouterLimitsOptions, RouterSide, Sent, Server,
-    ServerListener, ServerOptions, ServerTransport, SharedClock, TracedEnvelope,
+    BrokerTransportServerOptions, ClientListener, ClientTransport, CommandOptions,
+    ConnectionHandle, Credential, CredentialScheme, DebugDirection, EnvelopeKind, MemoryBroker,
+    MemoryBrokerAdapterOptions, MemoryBrokerOptions, MemoryTransportClient,
+    MemoryTransportClientConnectOptions, MemoryTransportClientOptions, MemoryTransportServer,
+    MemoryTransportServerOptions, MetricsRegistry, NEVER, PacingLimitsOptions, ProcedureAddress,
+    RelayOptions, RouterClientTransport, RouterError, RouterLimitsOptions, RouterSide, Sent,
+    Server, ServerListener, ServerOptions, ServerTransport, SharedClock, TracedEnvelope,
     TransportClientDisconnectOptions, TransportMessage, require_credential, require_session,
     share_leg_b_session,
 };
@@ -126,13 +126,13 @@ impl Script {
     }
 }
 
-/// A transport server of the connections a conversation names, each under a handle of its own: it
-/// records what it sends on each, with the credential it is given beside it, delivers what it is
-/// given, and says what each carries and the procedures it takes, as its open declared; it names
-/// procedures when an open of its conversation gives them, which its router asks once, as it is
-/// built.
-#[derive(Default)]
+/// A transport server of the connections a conversation names, each under a handle of its own, on
+/// its conversation's clock: it records what it sends on each, with the credential it is given
+/// beside it, delivers what it is given, and says what each carries and the procedures it takes, as
+/// its open declared; it names procedures when an open of its conversation gives them, which its
+/// router asks once, as it is built.
 struct Scripted {
+    clock: SharedClock,
     script: Mutex<Script>,
     listeners: Mutex<Vec<Arc<dyn ServerListener>>>,
     names_procedures: bool,
@@ -211,6 +211,10 @@ impl ServerTransport for Scripted {
     fn pause(&self, _connection_handle: &ConnectionHandle) {}
 
     fn resume(&self, _connection_handle: &ConnectionHandle) {}
+
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
+    }
 
     fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
         !locked(&self.script).one_way.contains(connection_handle)
@@ -642,8 +646,10 @@ impl Connections {
 
                 options.is_clean = Some(false);
 
+                // * its close starts as it is called: its future only waits
                 client
                     .disconnect(&options)
+                    .map(drop)
                     .map_err(|error| error.to_string())
             }
             // unclean, as the scripted connections close
@@ -658,8 +664,10 @@ impl Connections {
 
                 options.is_clean = Some(false);
 
+                // * its close starts as it is called: its future only waits
                 client
                     .disconnect(&options)
+                    .map(drop)
                     .map_err(|error| error.to_string())
             }
         }
@@ -680,7 +688,7 @@ impl Connections {
                     .extend(memory.clients.keys().cloned());
 
                 for client in memory.clients.values() {
-                    client.close();
+                    drop(client.dispose());
                 }
             }
             // * each stop takes effect as it is made: its future only waits
@@ -690,7 +698,7 @@ impl Connections {
                     .extend(broker.clients.keys().cloned());
 
                 for client in broker.clients.values() {
-                    client.close();
+                    drop(client.dispose());
                 }
 
                 for participant in broker.participants.values() {
@@ -1263,8 +1271,10 @@ pub(crate) async fn play(conversation: &Value, options: &PlayOptions) -> Result<
         }))
     } else {
         Connections::Scripted(Arc::new(Scripted {
+            clock: Arc::clone(&shared),
+            script: Mutex::default(),
+            listeners: Mutex::default(),
             names_procedures: steps.iter().any(|step| step.get("procedures").is_some()),
-            ..Scripted::default()
         }))
     };
     let limits = limits_of(conversation)?;
@@ -1370,14 +1380,11 @@ async fn play_steps(
             .get("on")
             .and_then(Value::as_str)
             .unwrap_or(ONLY_CONNECTION);
-        let unknown: Vec<&String> = step
-            .as_object()
-            .map(|step| {
-                step.keys()
-                    .filter(|key| !STEP_KEYS.contains(&key.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let unknown: Vec<&String> = step.as_object().map_or_default(|step| {
+            step.keys()
+                .filter(|key| !STEP_KEYS.contains(&key.as_str()))
+                .collect()
+        });
 
         hold(unknown.is_empty(), || {
             format!("{at}: the keys this player does not read: {unknown:?}")

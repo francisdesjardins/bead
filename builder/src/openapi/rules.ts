@@ -198,7 +198,7 @@ export const ecmaPatternOf = (pattern: string): string | undefined => {
 
   try {
     // ! the dialect JSON Schema's patterns are read in, its `u` flag
-    void new RegExp(out, 'u');
+    RegExp(out, 'u');
   } catch {
     return undefined;
   }

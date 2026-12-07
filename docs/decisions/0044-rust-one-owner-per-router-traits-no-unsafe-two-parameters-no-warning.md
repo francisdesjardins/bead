@@ -205,7 +205,8 @@ a twin.
   crates.io has no namespace, and `bead` is another's there.
 - `[workspace.package]` holds the product's one version, which `tools/release.mjs` moves with the
   TypeScript manifest and `Directory.Build.props`, and `publish = false` until a first publication
-  sets it, as the TypeScript manifest stays `private: true`.
+  on crates.io sets it, as the TypeScript manifest stays `private: true`. A team takes the Rust
+  side by its Git tag.
 
 ### The toolchain
 
@@ -454,14 +455,16 @@ hold.
 
 ### The clock and the durations
 
-A `Clock` trait, `Send + Sync + Debug`, gives the monotonic reading, the wall clock and a timer
-armed ([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)); **`SystemClock`**, the
-platform's, runs on tokio's timers and `SystemTime::now()`, one clock a stack, a second refused.
+A `Clock` trait, `Any + Send + Sync + Debug`, gives the monotonic reading, the wall clock and a
+timer armed ([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)); **`SystemClock`**,
+the platform's, runs on tokio's timers and `SystemTime::now()`, one clock a stack, a second refused.
 **tokio's paused time is not the test clock**: it moves no wall clock, fires every timer due at once
 in its own order and settles nothing between them, where `spec/clocks.json` asks the armed order, a
 periodic timer armed again before its callback and a settle between timers. The stepping clock is
-the core's own, in its kit, `SteppingClock.cs`'s twin. What a platform's own socket times stays on
-the real clock, as on the other sides.
+the core's own, in its kit, `SteppingClock.cs`'s twin. What bounds a platform's own socket runs on
+the platform's clock, `SystemClock`, set where a stack starts, which a test steps through the
+stack's private `on_platform`, as the other sides step theirs
+([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)).
 
 **A duration is a `std::time::Duration`**, never milliseconds as a float
 ([0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)); **never is
@@ -507,7 +510,8 @@ refusal: answered `PROCEDURE_FAILED` with no detail and reported, as every side 
 throws other than its refusal (spec 9.0, 17.2). Its panic as it reads a result fails the call here,
 undecodable; as it writes, the call fails with its throw and nothing goes. A rule's panic is its
 error: at a resolver, answered `PROCEDURE_FAILED` and reported `a rule panicked: …`; at a requester,
-its call failed before anything goes. A hook's panic fails its own call; a `send`'s is the
+its call failed before anything goes. A hook's panic fails its own call, and cancels it
+once its request went (spec 10.1), its hook told nothing more; a `send`'s is the
 transport's error, the send undone and reported, as the other sides' writers take a `send` that
 throws. **A panic past those sites**, within a turn — a custom clock's, say — leaves the owner's
 state half changed with nothing to undo it: the owner ends at once, each call it waits on failed

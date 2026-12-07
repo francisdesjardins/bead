@@ -1,0 +1,80 @@
+{
+  "format": "bead-blueprint/1",
+  "requires": [],
+  "reservedServices": {
+    "ids": [],
+    "names": []
+  },
+  "services": [
+    {
+      "description": "A station, wired whole: its requests and its watch served over WebSocket, and called by a client of its own.",
+      "failures": [
+        {
+          "code": 1,
+          "description": "No such reading.",
+          "failureName": "NOT_FOUND"
+        }
+      ],
+      "procedures": [
+        {
+          "admission": "none",
+          "description": "Reports a reading.",
+          "failures": [
+            "NOT_FOUND"
+          ],
+          "procedureId": 1,
+          "procedureKind": "request",
+          "procedureName": "report",
+          "request": {
+            "encoding": "json"
+          },
+          "result": {
+            "encoding": "json"
+          }
+        },
+        {
+          "admission": {
+            "hook": "operator"
+          },
+          "description": "Notifies each reading, for an operator.",
+          "failures": [],
+          "notification": {
+            "encoding": "json"
+          },
+          "procedureId": 2,
+          "procedureKind": "notifies",
+          "procedureName": "watch",
+          "request": {
+            "encoding": "json"
+          },
+          "result": {
+            "encoding": "json"
+          }
+        },
+        {
+          "admission": "none",
+          "description": "Asks a client its name.",
+          "failures": [],
+          "procedureId": 3,
+          "procedureKind": "command",
+          "procedureName": "askName",
+          "request": {
+            "encoding": "text"
+          },
+          "result": {
+            "encoding": "text"
+          }
+        }
+      ],
+      "reserved": {
+        "failureCodes": [],
+        "procedureIds": [],
+        "procedureNames": []
+      },
+      "serviceId": 1,
+      "serviceName": "Station",
+      "serviceRevision": 1
+    }
+  ],
+  "specVersion": "0.18.0"
+}

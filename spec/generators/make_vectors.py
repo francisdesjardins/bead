@@ -9,6 +9,7 @@ import string
 
 import amqp_messages
 from conformance import hexadecimal, nested, text, write_json
+from details import escaped
 from jws import base64url, compact, part, signed, unbase64url
 from mqtt_packets import (LARGEST_PACKET, MAXIMUM_PACKET_SIZE, largest_payload, publish_bytes, remaining_length,
                           width)
@@ -186,7 +187,7 @@ header_refusals = [
     ('a kind of 0x0F, never one', ['3.2', '5.1.5'], 'A1 0F 00 02  00 00 00 03', MALFORMED, None),
     ('a kind to come, 0x17', ['3.3', '5.1.6'], 'A1 17 00 02  00 00 00 03', KIND_UNSUPPORTED, None),
     ('a kind to come, 0x7F', ['3.3', '5.1.6'], 'A1 7F 00 02  00 00 00 03', KIND_UNSUPPORTED, None),
-    ('a call id of 0', ['3.5', '5.1.7'], 'A1 11 00 02  00 00 00 00', MALFORMED, None),
+    ('a call id of 0', ['3.5', '5.1.7'], 'A1 11 00 02  00 00 00 00', MALFORMED, 'a call id is never 0'),
     # a kept bit, which 4.2 refuses on every kind, kept bits included
     ('the kept bit 0x01 on a request, 16 bytes after its procedure', ['4.1', '4.2', '4.2.1'], f'A1 10 01 07  00 00 00 03  00 02 00 01  {TOKEN_BYTES}',
      MALFORMED, 'a 0x10 envelope carries no flag 0x01'),
@@ -194,50 +195,54 @@ header_refusals = [
      MALFORMED, 'a 0x11 envelope carries no flag 0x01'),
     ('the kept bit 0x01 on a failure, 16 bytes after its prefix', ['4.1', '4.2', '4.2.3'], f'A1 12 01 06  00 00 00 03  {TOKEN_BYTES}',
      MALFORMED, 'a 0x12 envelope carries no flag 0x01'),
-    ('the bit 0x40 on a request', ['4.2.1'], 'A1 10 40 03  00 00 00 03  00 02 00 01', MALFORMED, None),
-    ('the reserved bit 0x80 on a request', ['4.1', '4.2', '4.2.1'], 'A1 10 80 03  00 00 00 03  00 02 00 01', MALFORMED, None),
+    ('the bit 0x40 on a request', ['4.2.1'], 'A1 10 40 03  00 00 00 03  00 02 00 01', MALFORMED, 'a 0x10 envelope carries no flag 0x40'),
+    ('the reserved bit 0x80 on a request', ['4.1', '4.2', '4.2.1'], 'A1 10 80 03  00 00 00 03  00 02 00 01', MALFORMED, 'a 0x10 envelope carries no flag 0x80'),
     ('a request paced that opens no subscription', ['4.8'], 'A1 10 20 03  00 00 00 03  00 02 00 01', MALFORMED,
      'a request paced opens a subscription'),
-    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, None),
-    ('a total not counted in the header length', ['4.3'], 'A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a total on a failure', ['4.2.3'], 'A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a total on a notification', ['4.2.4'], 'A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a destination on a result', ['4.2.2', '4.5'], 'A1 11 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
-    ('a destination on a failure', ['4.2.3', '4.5'], 'A1 12 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
+    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, 'a total is below 2⁵³'),
+    ('a total not counted in the header length', ['4.3'], 'A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x10 header of flags 0x04 is 20 bytes, not 12 of 20'),
+    ('a total on a failure', ['4.2.3'], 'A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x12 envelope carries no flag 0x04'),
+    ('a total on a notification', ['4.2.4'], 'A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x13 envelope carries no flag 0x04'),
+    ('a destination on a result', ['4.2.2', '4.5'], 'A1 11 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x11 envelope carries no flag 0x02'),
+    ('a destination on a failure', ['4.2.3', '4.5'], 'A1 12 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x12 envelope carries no flag 0x02'),
     ('a credential on a cancel', ['4.2.7'], f'A1 16 08 07  00 00 00 05  {OPAQUE_BLOCK}', MALFORMED, 'a 0x16 envelope carries no flag 0x08'),
-    ('a destination on a cancel', ['4.2.7'], 'A1 16 02 03  00 00 00 05  00 00 00 07', MALFORMED, None),
-    ('a total on a cancel', ['4.2.7'], 'A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08', MALFORMED, None),
-    ('an offset of 2^53', ['1.2'], 'A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00', MALFORMED, None),
-    ('an end of 2^64 - 1', ['1.2'], 'A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF', MALFORMED, None),
-    ('a chunk on call 0', ['3.5'], 'A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('a credit on call 0', ['3.5'], 'A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, None),
+    ('a destination on a cancel', ['4.2.7'], 'A1 16 02 03  00 00 00 05  00 00 00 07', MALFORMED, 'a 0x16 envelope carries no flag 0x02'),
+    ('a total on a cancel', ['4.2.7'], 'A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08', MALFORMED, 'a 0x16 envelope carries no flag 0x04'),
+    ('an offset of 2^53', ['1.2'], 'A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00', MALFORMED, "a chunk's offset is below 2⁵³"),
+    ('an end of 2^64 - 1', ['1.2'], 'A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF', MALFORMED, "a credit's end is below 2⁵³"),
+    ('a chunk on call 0', ['3.5'], 'A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, 'a call id is never 0'),
+    ('a credit on call 0', ['3.5'], 'A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00', MALFORMED, 'a call id is never 0'),
     ('a credential on a chunk', ['4.2.5'], f'A1 14 08 09  00 00 00 07  00 00 00 00 00 00 00 00  {OPAQUE_BLOCK}',
      MALFORMED, 'a 0x14 envelope carries no flag 0x08'),
     ('a credential on a credit', ['4.2.6'], f'A1 15 08 09  00 00 00 07  00 00 00 00 00 00 00 00  {OPAQUE_BLOCK}',
      MALFORMED, 'a 0x15 envelope carries no flag 0x08'),
-    ('a total on a credit', ['4.2.6'], 'A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10', MALFORMED, None),
-    ('MORE on a credit', ['4.2.6'], 'A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
+    ('a total on a credit', ['4.2.6'], 'A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10', MALFORMED, 'a 0x15 envelope carries no flag 0x04'),
+    ('MORE on a credit', ['4.2.6'], 'A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x15 envelope carries no flag 0x40'),
     ('the kept bit 0x01 on a chunk', ['4.1', '4.2', '4.2.5'], 'A1 14 01 04  00 00 00 07  00 00 00 00 00 00 00 00',
      MALFORMED, 'a 0x14 envelope carries no flag 0x01'),
-    ('PACED on a chunk', ['4.2.5'], 'A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('SUBSCRIPTION on a credit', ['4.2.6'], 'A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, None),
-    ('MORE on a result', ['4.2.2'], 'A1 11 40 02  00 00 00 07', MALFORMED, None),
+    ('PACED on a chunk', ['4.2.5'], 'A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x14 envelope carries no flag 0x20'),
+    ('SUBSCRIPTION on a credit', ['4.2.6'], 'A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x15 envelope carries no flag 0x10'),
+    ('MORE on a result', ['4.2.2'], 'A1 11 40 02  00 00 00 07', MALFORMED, 'a 0x11 envelope carries no flag 0x40'),
 ] + [
-    (f'{flag_name} on a {kind_name}', [row], f'A1 {kind} {flag} 02  00 00 00 03', MALFORMED, None)
+    (f'{flag_name} on a {kind_name}', [row], f'A1 {kind} {flag} 02  00 00 00 03', MALFORMED,
+     f'a 0x{kind} envelope carries no flag 0x{flag}')
     for kind, kind_name, row in (('11', 'result', '4.2.2'), ('12', 'failure', '4.2.3'),
                                  ('13', 'notification', '4.2.4'), ('16', 'cancel', '4.2.7'))
     for flag, flag_name in (('10', 'SUBSCRIPTION'), ('20', 'PACED'))
 ] + [
     ('a credential on a notification', ['4.2.4'], f'A1 13 08 07  00 00 00 03  {OPAQUE_BLOCK}', MALFORMED, 'a 0x13 envelope carries no flag 0x08'),
-    ('a destination on a notification', ['4.2.4'], 'A1 13 02 03  00 00 00 03  00 00 00 05', MALFORMED, None),
+    ('a destination on a notification', ['4.2.4'], 'A1 13 02 03  00 00 00 03  00 00 00 05', MALFORMED, 'a 0x13 envelope carries no flag 0x02'),
 ] + [
-    (f'a header length of {words} words, not its blocks\'', ['4.3'], f'A1 10 00 {words}  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, None)
+    (f'a header length of {words} words, not its blocks\'', ['4.3'], f'A1 10 00 {words}  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED,
+     f'a 0x10 header of flags 0x00 is 12 bytes, not {int(words, 16) * 4} of 16')
     for words in ('00', '01', '02', '04')
 ] + [
+    # TODO split 4.3's check on every side, then pin these two in its run-past words: each side
+    # gives their length as the fault, and their length is their kind's and flags'
     ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED, None),
     ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED, None),
-    ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, None),
-    ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, None),
+    ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, 'a destination id is never 0'),
+    ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, 'a procedure id is never 0'),
     # the CREDENTIAL block: a scheme on a kind that does not take it
     ('NONE on a request', ['4.4', '4.4.1'], 'A1 10 08 04  00 00 00 03  00 02 00 01  00 00 00 00',
      MALFORMED, 'a request presents a credential, never NONE'),
@@ -413,6 +418,30 @@ failure_refusals = [
     ('the flag 0x80', ['7.2'], '00 13 00 80'),
     ('the flags 0x03', ['7.2'], '00 13 00 03'),
 ]
+
+# a failure's detail as 7.7 writes it into its error's message, each in an application failure 7's record
+escaped_details = [
+    ('the five controls JSON writes short, escaped short', '\b\t\n\f\r'),
+    ('the rest of C0, as \\u and four lower-case digits', '\x00\x01\x1b\x1f'),
+    ('DEL and C1, as \\u and four lower-case digits', '\x7f\x80\x85\x9f'),
+    ('the line and paragraph separators, escaped', '  '),
+    ("UAX #9's explicit formatting characters, escaped", '‪‫‬‭‮⁦⁧⁨⁩'),
+    ('a forged report line, kept on one line',
+     'late\nFORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: forged line\r\x1b[2K\x1b[31mred\x1b[0m'
+     ' ‮evil'),
+    # 18.6's example
+    ("a PAYLOAD_INVALID detail's lines, joined by an escaped line feed, their quotation marks escaped",
+     '{"bounds":{"lte":10},"fieldPath":"from","message":"must be less than or equal to 10","ruleId":"int32.lte"}\n'
+     '{"more":0}'),
+    ('a quotation mark and a backslash, escaped as JSON writes them', 'a\\b"c'),
+    ('a text that reads as escaped, escaped again so that it reads back', '\\u001b[31m\\n'),
+    ('the neighbours of each range, and the implicit marks, as they are',
+     ' ~\xa0‧ ⁥⁪‎‏؜\xe9�\U0001f600'),
+]
+
+# ! the escaped detail is a JSON string's body: between quotation marks, a JSON reader reads the detail back
+for _, detail in escaped_details:
+    assert json.loads(f'"{escaped(detail)}"') == detail, detail
 
 
 # ── The verdicts of JWTs (section 13.8) ─────────────────────────────────────────────────────────
@@ -864,9 +893,6 @@ parcels = [
      parcel_of(REFUSE, 1, '01 AA  B2', acceptor=NO_HALF, layout=LAYOUT_TO_COME),
      fields_of(REFUSE, 1, acceptor=NO_HALF, layout=LAYOUT_TO_COME, status=426, layouts=[0xB2]), False),
     # what an OPEN's acceptor refuses 400 malformed (spec 15.18) reads, and no participant writes it
-    ('an OPEN whose id is no token, read for its acceptor to refuse', ['15.17', ROW[OPEN], '15.18'],
-     parcel_of(OPEN, 1, identity_of('a/b', bound=65_536), flags=SECURE, acceptor=NO_HALF),
-     fields_of(OPEN, 1, flags=SECURE, acceptor=NO_HALF, id='a/b', incarnation=INCARNATION, bound=65_536), False),
     ('an OPEN whose receive bound is under 1,024 bytes, read for its acceptor to refuse', ['15.17', ROW[OPEN], '15.18'],
      parcel_of(OPEN, 1, identity_of(PARTICIPANT, bound=1_023), flags=SECURE, acceptor=NO_HALF),
      fields_of(OPEN, 1, flags=SECURE, acceptor=NO_HALF, id=PARTICIPANT, incarnation=INCARNATION, bound=1_023), False),
@@ -875,7 +901,8 @@ parcels = [
 NO_PARCEL, DOES_NOT_READ = 'no-parcel', 'does-not-read'
 
 # what a side refuses of a message: no parcel, which it drops in silence and reports, or a parcel that
-# does not read, which closes its connection with 1002 (spec 15.17)
+# does not read, which closes its connection with 1002, but an OPEN, which names no connection and is
+# dropped and reported (spec 15.17)
 parcel_refusals = [
     ('no byte at all', ['15.17'], '', NO_PARCEL),
     ('27 bytes, one short of a prefix', ['15.17'], ' '.join(parcel_of(PING, 2).split()[:27]), NO_PARCEL),
@@ -913,6 +940,20 @@ parcel_refusals = [
      ' '.join(parcel_of(OPEN, 1, identity_of(PARTICIPANT, bound=65_536), acceptor=NO_HALF).split()[:-1]), DOES_NOT_READ),
     ('an OPEN with a byte past its receive bound', ['15.17', ROW[OPEN]],
      parcel_of(OPEN, 1, f'{identity_of(PARTICIPANT, bound=65_536)}  00', acceptor=NO_HALF), DOES_NOT_READ),
+    # an OPEN's id is judged as an ACCEPT's and a GONE's are, at its layout and at one to come, its
+    # length byte written by hand where a character is not one byte
+    ('an OPEN whose id is no token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of('a/b', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id is empty', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of('', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id is past the longest token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, identity_of(LONGEST_ID + 'a', bound=65_536), flags=SECURE, acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN whose id holds a byte past ASCII', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, f'01 E9  {INCARNATION}  {hexadecimal((65_536).to_bytes(4, "big"))}', flags=SECURE,
+               acceptor=NO_HALF), DOES_NOT_READ),
+    ('an OPEN of a layout to come whose id is no token', ['15.17', ROW[OPEN]],
+     parcel_of(OPEN, 1, f'{identity_of("a/b", bound=65_536)}  01 02 03 04', flags=0x80, acceptor=NO_HALF,
+               layout=LAYOUT_TO_COME), DOES_NOT_READ),
     ('an ACCEPT whose id is no token', ['15.17', ROW[ACCEPT]], parcel_of(ACCEPT, 1, identity_of('a/b', bound=65_536)),
      DOES_NOT_READ),
     ('an ACCEPT whose id is empty', ['15.17', ROW[ACCEPT]], parcel_of(ACCEPT, 1, identity_of('', bound=65_536)),
@@ -1091,9 +1132,18 @@ def entry(**fields):
 
 
 def step_seven(clauses, code, detail):
-    """A header refused ENVELOPE_MALFORMED whose detail says which check failed plays 5.2 besides its
-    own units: within step 7, the detail says which check refused it."""
-    return [*clauses, '5.2'] if code == MALFORMED and detail is not None else clauses
+    """A header refused ENVELOPE_MALFORMED past step 5 whose detail says which check failed plays 5.2
+    besides its own units: within step 7, the detail says which check refused it."""
+    return [*clauses, '5.2'] if code == MALFORMED and '5.1.5' not in clauses and detail is not None else clauses
+
+
+# the two header refusals of step 7 with no detail, beside their TODO
+RUN_PAST = {'a header running past the message', 'a destination running past the message'}
+
+# ! every other header refusal of step 7 gives the detail that says which check failed (5.2)
+assert RUN_PAST <= {name for name, *_ in header_refusals}
+for name, clauses, _, code, detail in header_refusals:
+    assert code != MALFORMED or '5.1.5' in clauses or (detail is None) == (name in RUN_PAST), name
 
 
 document = {
@@ -1106,12 +1156,13 @@ document = {
         "A refusal names the protocol code a reader answers with; its detail, where given, is the detail every side writes, compared (spec 7.6).",
         "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
         "side is the side that reads: a failure says which side raised it.",
+        "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
         "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
         "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
-        "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose id is no token or whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
-        "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel of layout 0xB1 that does not read, which closes its connection with 1002, reported.",
+        "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
+        "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
         "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
         "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
         "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
@@ -1133,6 +1184,8 @@ document = {
     'failures': [entry(name=name, clauses=clauses, record=record, maximumDetailBytes=maximum, failure=failure)
                  for name, clauses, record, maximum, failure in failures],
     'failureRefusals': [entry(name=name, clauses=clauses, record=record, code=MALFORMED) for name, clauses, record in failure_refusals],
+    'escapedDetails': [{'name': name, 'clauses': ['7.7'], 'record': f'00 07 00 01  {text(detail)}', 'escaped': escaped(detail)}
+                       for name, detail in escaped_details],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))
@@ -1157,6 +1210,6 @@ document = {
                           for name, clauses, address, maximum, largest, size in amqp_publish_bounds],
 }
 
-write_json('vectors.json', document)
+write_json('vectors.json', document, unseen_escaped=True)
 
 print({key: len(value) for key, value in document.items() if isinstance(value, list) and key != '$comment'})

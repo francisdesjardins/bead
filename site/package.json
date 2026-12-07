@@ -13,9 +13,12 @@
     "render": "node render.mjs"
   },
   "devDependencies": {
-    "mermaid": "12.3.0",
-    "playwright-core": "1.65.1",
-    "wrangler": "4.162.0"
+    "mermaid": "12.4.0",
+    "playwright-core": "1.65.2",
+    "wrangler": "4.169.1"
+  },
+  "resolutions": {
+    "ws": "^8.23.0"
   },
   "engines": {
     "node": ">=24.9"

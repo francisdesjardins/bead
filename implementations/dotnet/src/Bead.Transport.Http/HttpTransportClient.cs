@@ -77,9 +77,13 @@ public sealed record HttpTransportClientOptions
 
     /// <summary>
     /// What the stack built on it runs on, its timeouts and waits among them; the system's clock when
-    /// none. A disconnect's wait on the server bounds the platform's exchange, on the real clock.
+    /// none. A disconnect's wait on the server bounds the platform's exchange, on its platform's
+    /// clock.
     /// </summary>
     public TimeProvider? Clock { get; init; }
+
+    /// <summary>The platform's clock its own bounds of a platform run on: <c>TimeProvider.System</c> unless a test replaces it.</summary>
+    internal TimeProvider? Platform { get; init; }
 }
 
 /// <summary>Where a client connects — <c>http://host:port/pathname</c>, or <c>https://</c> when secured — and how long it waits.</summary>
@@ -146,12 +150,12 @@ public sealed record HttpTransportClientConnectOptions
 /// read still brings, handing it on once resumed, then listening again (spec 15.12).
 /// </para>
 /// </remarks>
-public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposable
+public sealed class HttpTransportClient : IClientTransport
 {
     private const int LengthBytes = 4;
 
     // how long a disconnect waits on the server before it lets the connection go all the same: on
-    // the real clock, since it bounds the platform's exchange against a server that does not
+    // its platform's clock, since it bounds the platform's exchange against a server that does not
     // answer, never what Bead times
     private static readonly TimeSpan DisconnectTimeout = TimeSpan.FromSeconds(5);
 
@@ -164,6 +168,8 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
     private static readonly TimeSpan RetryAfterDefault = TimeSpan.FromSeconds(1);
 
     private readonly HttpTransportClientOptions _options;
+    // * the platform's clock its own bounds of a platform run on: its disconnect's DELETE and its race
+    private readonly TimeProvider _platform;
     private readonly TimeProvider _clock;
     private readonly int _maximumBodyBytes;
 
@@ -187,6 +193,8 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
 
     // how its events are told: what a listener throws is reported through Error
     private readonly ListenerGuard _listeners;
+    // * its dispose, final: a connect or a reconnect after it refused (spec 15.15)
+    private readonly TransportClientLife _life = new();
 
     // * what an answer or a batch brought once its router paused it, in order, the rest of a batch
     // already read among it; no listen is asked while it holds anything, or is paused, a pause
@@ -222,7 +230,10 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
             Pause = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Pause), nameof(HttpTransportClientOptions.Pause)), given.Pause),
             Wait = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Wait), nameof(HttpTransportClientOptions.Wait)), given.Wait),
         };
-        _clock = _options.Clock ?? TimeProvider.System;
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
+        _clock = _options.Clock ?? _platform;
         _maximumBodyBytes = _options.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes;
         _listeners = new ListenerGuard((reason, _) =>
         {
@@ -309,7 +320,8 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
 
     /// <summary>
     /// Connects: the server draws a connection, and its token is kept here, never shown. Refused with
-    /// an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
+    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with a
     /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, before any
     /// socket opens, each of which leaves the state, and the target a reconnection replays, as they
@@ -447,7 +459,7 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
         }
         else
         {
-            using var deleting = new CancellationTokenSource(DisconnectTimeout, TimeProvider.System);
+            using var deleting = new CancellationTokenSource(DisconnectTimeout, _platform);
             try
             {
                 using var deleted = await Deleting(connection, deleting.Token);
@@ -476,11 +488,31 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
     /// <summary>
     /// Connects again with the options of the last connect its guard let through, replacing an open
     /// connection without a close, and raises <see cref="IRouterClientTransport.Reconnect"/> as it
-    /// starts — as the WebSocket transport client does, attempt for attempt.
+    /// starts — as the WebSocket transport client does, attempt for attempt. Refused with an
+    /// <see cref="ObjectDisposedException"/> once disposed, before anything else, no reconnect
+    /// raised; its dispose cancels it, as its token does (spec 15.15).
     /// </summary>
-    public async Task Reconnect(TransportClientReconnectOptions? options = null)
+    public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        var reconnect = options ?? new TransportClientReconnectOptions();
+        return _life.Reconnect(options, Reconnecting);
+    }
+
+    /// <summary>
+    /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
+    /// otherwise lets go of what it holds — a connect under way fails — and of its HTTP client. It
+    /// is final (spec 15.15): a reconnection under way is cancelled first, as its token does,
+    /// ending Closed with an <see cref="OperationCanceledException"/>; a connect or a reconnect
+    /// after it is refused with an <see cref="ObjectDisposedException"/>; a later dispose settles
+    /// with the first.
+    /// </summary>
+    public ValueTask DisposeAsync()
+    {
+        return new ValueTask(_life.Dispose(Disposing));
+    }
+
+    // a reconnection, its token joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    {
         var token = reconnect.CancellationToken;
         HttpTransportClientConnectOptions target;
         Drawn? replaced;
@@ -571,12 +603,9 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
         }
     }
 
-    /// <summary>
-    /// Closes an open connection as <see cref="CloseConnection"/> does, its close raised; otherwise
-    /// lets go of what it holds — a connect under way fails — and of its HTTP client, which a next
-    /// connect builds anew.
-    /// </summary>
-    public async ValueTask DisposeAsync()
+    // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
+    // what it holds let go of, its HTTP client among it
+    private async Task Disposing()
     {
         if (_readyState == ReadyState.Open)
         {
@@ -590,10 +619,24 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
             }
         }
 
+        await LettingGo(true);
+    }
+
+    // lets go of what it holds without a close, and tells nothing of it: a connect under way fails,
+    // an open client ends Closed
+    internal Task Drop()
+    {
+        return LettingGo(false);
+    }
+
+    // what a drop lets go of, and its HTTP client with it when it is final, taken in one lock: a
+    // connection it lets go of after that goes through a client of its own
+    private async Task LettingGo(bool isFinal)
+    {
         CancellationTokenSource? connecting;
         Drawn? connection;
-        HttpClient? http;
-        TlsCredentials? tls;
+        HttpClient? http = null;
+        TlsCredentials? tls = null;
 
         lock (_gate)
         {
@@ -607,10 +650,14 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
                 _readyState = ReadyState.Closed;
             }
 
-            http = _readyState == ReadyState.Reconnecting ? null : _http;
-            tls = http is null ? null : _httpTls;
-            _http = http is null ? _http : null;
-            _httpTls = http is null ? _httpTls : null;
+            // * for good: no connect builds it anew
+            if (isFinal)
+            {
+                http = _http;
+                tls = _httpTls;
+                _http = null;
+                _httpTls = null;
+            }
         }
 
         if (connecting is not null)
@@ -623,6 +670,9 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
             await connection.Exchanges.CancelAsync();
             Release(connection);
         }
+
+        // what it held goes with what it lets go of; a pause outlasts it
+        _hold.Drop();
 
         http?.Dispose();
         tls?.Dispose();
@@ -725,6 +775,12 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
         {
             if (_http is null)
             {
+                // ! none built anew once disposed: nothing would let go of it
+                if (_life.IsDisposed)
+                {
+                    throw TransportClientLife.Disposed();
+                }
+
                 _http = NewHttp(out _httpTls);
             }
 
@@ -734,8 +790,8 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
 
     // its own handler races the address families of a name, as RFC 8305 asks, where the
     // platform's tries each address in turn, connects a host on the loopback to the loopback itself
-    // through no proxy, and speaks its TLS, whose credentials `tls` hands back to be let go of with
-    // the HTTP client
+    // through no proxy, lets a pooled connection go once idle 4 s, and speaks its TLS, whose
+    // credentials `tls` hands back to be let go of with the HTTP client
     private HttpClient NewHttp(out TlsCredentials? tls)
     {
         tls = null;
@@ -745,7 +801,7 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
             return new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         }
 
-        var own = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = HappyEyeballs.ConnectCallback, Proxy = LoopbackBypassProxy.Instance };
+        var own = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform), Proxy = LoopbackBypassProxy.Instance, PooledConnectionIdleTimeout = HttpPool.IdleTimeout };
 
         if (_options.Tls is { } given)
         {
@@ -795,7 +851,7 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
         {
             try
             {
-                using var deleting = new CancellationTokenSource(DisconnectTimeout, TimeProvider.System);
+                using var deleting = new CancellationTokenSource(DisconnectTimeout, _platform);
                 using var request = RequestOf(connection, (HttpMethod.Delete, connection.Uri));
                 using var deleted = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deleting.Token);
             }
@@ -871,6 +927,12 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
     // only while the client reconnects, and leaves the state to its reconnection when it fails
     private async Task Connecting(HttpTransportClientConnectOptions given, (CancellationToken Token, bool IsAttempt) call)
     {
+        // * refused once disposed, before anything moves, ahead of what else it refuses (spec 15.15)
+        if (!call.IsAttempt)
+        {
+            _life.ThrowIfDisposed();
+        }
+
         ArgumentNullException.ThrowIfNull(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
@@ -888,6 +950,12 @@ public sealed class HttpTransportClient : IRouterClientTransport, IAsyncDisposab
 
         lock (_gate)
         {
+            // ! a dispose since its first guard: what it would open, nothing would let go of
+            if (!isAttempt && _life.IsDisposed)
+            {
+                throw TransportClientLife.Disposed();
+            }
+
             if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");

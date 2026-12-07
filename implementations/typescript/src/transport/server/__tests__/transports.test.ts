@@ -47,7 +47,12 @@ import {
 import { ParcelKind, readParcel } from '../../shared/broker-parcel';
 import { HELD_BYTES_BUDGET } from '../../shared/broker-sequence';
 import { ConnectError } from '../../shared/errors';
-import type { BrokerTopic, IBrokerMessage, IBrokerSubscription } from '../../shared/types';
+import type {
+  BrokerTopic,
+  IBrokerAdapter,
+  IBrokerMessage,
+  IBrokerSubscription,
+} from '../../shared/types';
 import { BROKER_PUBLISHED, createMemoryBroker } from '../../shared/memory-broker';
 import { createMqttBrokerAdapter, type IMqttBrokerAdapter } from '../../shared/mqtt-broker-adapter';
 import { createTestClock, duesOn, type TestClock } from '../../shared/__tests__/fixtures';
@@ -177,6 +182,8 @@ interface IStep {
   expect?: IExpectation | IHeardExpectation;
   on?: string;
   report?: number | 'exception';
+  /** The words the next error its transport reported of the connection named holds. */
+  reported?: string[];
   send?: IMessage | IRequest;
   stop?: true;
   until?: { gauge: string; is: number } | { timer: number };
@@ -213,6 +220,7 @@ interface ICase {
     maximumUnsentBytes?: number;
     messageBytesBudget?: number;
     names?: string[];
+    stranger?: string;
     timeout?: number;
     twin?: string;
     wills?: true;
@@ -289,6 +297,12 @@ type IResponseCase = { name: string; pieces: string[] } & (
 interface IReport {
   code: number | 'exception';
   connectionHandle: TransportServerConnectionHandle | undefined;
+}
+
+/** What the server's transport reported of its own, and the connection it came with. */
+interface ITransportError {
+  connectionHandle: TransportServerConnectionHandle | '';
+  message: string;
 }
 
 // types
@@ -396,6 +410,7 @@ const STEP_KEYS: ReadonlySet<string> = new Set([
   'expect',
   'on',
   'report',
+  'reported',
   'send',
   'stop',
   'until',
@@ -427,6 +442,7 @@ const OPTION_KEYS: Readonly<
     'group',
     'timeout',
     'twin',
+    'stranger',
   ]),
   broker: new Set([
     'maximumConnections',
@@ -443,6 +459,7 @@ const OPTION_KEYS: Readonly<
     'maximumQueuedMessages',
     'timeout',
     'twin',
+    'stranger',
     'wills',
   ]),
   // the in-memory broker's queue is its own: Mosquitto's is every client's
@@ -460,6 +477,7 @@ const OPTION_KEYS: Readonly<
     'group',
     'timeout',
     'twin',
+    'stranger',
     'wills',
   ]),
   http: new Set([
@@ -837,10 +855,13 @@ const serverOf = (
 };
 
 /**
- * Offers the interop service on `server`, starts it on a free port, and records what it reports
- * and each refusal its transport tells.
+ * Offers the interop service on `server`, starts it on a free port, and records what it reports,
+ * each refusal its transport tells, each error its transport reports of its own, and the port each
+ * connection's peer came from, taken as it opens, while its transport holds it.
  */
 const serve = async (server: ServerUnderTest) => {
+  const errors: ITransportError[] = [];
+  const peerPorts = new Map<ITransportError['connectionHandle'], number>();
   const refusals: ITransportServerRefusal[] = [];
   const reports: IReport[] = [];
 
@@ -853,11 +874,25 @@ const serve = async (server: ServerUnderTest) => {
   server.transport.on('refusal', (refusal) => {
     refusals.push(refusal);
   });
+  server.transport.on('error', (error, connectionHandle) => {
+    errors.push({ connectionHandle, message: error.message });
+  });
+  // * told once the connection is registered, so `clients` holds it; a failed one is gone from it
+  // by the time its error is told
+  server.transport.on('connection', (...[, connectionHandle]) => {
+    const held = server.transport.clients.find((client) => {
+      return client.connectionHandle === connectionHandle;
+    });
+
+    if (held !== undefined) {
+      peerPorts.set(connectionHandle, held.port);
+    }
+  });
   offerInterop(server);
 
   const { port } = await server.transport.start({ address: HOST, findOpenPort: true });
 
-  return { port, refusals, reports };
+  return { errors, peerPorts, port, refusals, reports };
 };
 
 /** A refusal told, in a case's terms: `null` for none, and its port as the socket's it came from. */
@@ -1473,6 +1508,7 @@ const playBrokerCase = async (
   let connecting: Promise<{ error: unknown } | { value: void }> | undefined;
   let peers: (IBrokerPeers & AsyncDisposable) | undefined;
   let twin: (IBrokerPeers & AsyncDisposable) | undefined;
+  let stranger: IBrokerAdapter | undefined;
 
   const expectNothingReported = (when: string): void => {
     expect(reports, when).toEqual([]);
@@ -1558,6 +1594,25 @@ const playBrokerCase = async (
 
         for (const name of names) {
           await twinAdapter.subscribe(['bead', 's', name], { group: name });
+        }
+      }
+
+      // * a stranger its broker lets write the names but not read them asks each by its topic and
+      // by its shared subscription, and is refused as it asks (spec 15.31). It stays linked through
+      // the steps: a subscription its broker kept would take the OPENs they expect refused
+      if (options.stranger !== undefined) {
+        stranger = await world.adapterOf(options.stranger);
+        await stranger.start();
+
+        for (const name of names) {
+          await expect(
+            stranger.subscribe(['bead', 's', name]),
+            `the stranger's subscription to ${name}`
+          ).rejects.toThrow();
+          await expect(
+            stranger.subscribe(['bead', 's', name], { group: name }),
+            `the stranger's subscription to ${name} in its group`
+          ).rejects.toThrow();
         }
       }
 
@@ -1840,6 +1895,7 @@ const playBrokerCase = async (
   } finally {
     await peers?.[Symbol.asyncDispose]();
     await twin?.[Symbol.asyncDispose]();
+    await stranger?.stop();
     await server?.[Symbol.asyncDispose]();
     await client?.[Symbol.asyncDispose]();
     await participant?.[Symbol.asyncDispose]();
@@ -2023,7 +2079,7 @@ test.describe('the transports', () => {
       // a ping's among them, stay on the real clock
       const clock = createTestClock(Date.parse(TRANSPORTS.wallClock));
       const server = serverOf(testCase, clock);
-      const { port, refusals, reports } = await serve(server);
+      const { errors, peerPorts, port, refusals, reports } = await serve(server);
       const exchanges = new Map<string, IExchange>();
       const values = new Map([['host', `${HOST}:${String(port)}`]]);
       let isStopped = false;
@@ -2051,10 +2107,34 @@ test.describe('the transports', () => {
         return held.connectionHandle;
       };
       // what the server reported, or told of a refusal, that its case did not expect: nothing,
-      // between steps
+      // between steps, over WebSocket its transport's own errors among it
       const expectNothingReported = (when: string): void => {
         expect(reports, when).toEqual([]);
         expect(refusals, `${when}: the refusals told`).toEqual([]);
+
+        if (transport === 'websocket') {
+          expect(
+            errors.map(({ message }) => {
+              return message;
+            }),
+            `${when}: what the transport reported`
+          ).toEqual([]);
+        }
+      };
+      // whether an error the transport reported is of the connection of the exchange `on` names,
+      // by the port its socket came from; any connection's where it names none
+      const isReportedOf = (
+        on: string | undefined,
+        at: string
+      ): ((error: ITransportError) => boolean) => {
+        const localPort = on === undefined ? undefined : exchangeOf(on, at).localPort;
+
+        return ({ connectionHandle }) => {
+          return (
+            on === undefined ||
+            (localPort !== undefined && peerPorts.get(connectionHandle) === localPort)
+          );
+        };
       };
 
       try {
@@ -2183,6 +2263,28 @@ test.describe('the transports', () => {
             }
           }
 
+          // * the first error of that connection, wherever it stands in the queue: one of another
+          // connection may come before it
+          if (step.reported !== undefined) {
+            const isOf = isReportedOf(step.on, at);
+
+            await pollWithinPatience(() => {
+              return errors.some(isOf);
+            });
+
+            const found = errors.findIndex(isOf);
+            const [reported] = found === -1 ? [] : errors.splice(found, 1);
+
+            expect(
+              reported?.message,
+              `${at}: what the transport reported of ${step.on ?? 'any connection'}, among ${JSON.stringify(errors)}`
+            ).toBeDefined();
+
+            for (const word of step.reported) {
+              expect(reported?.message, `${at}: what the transport reported`).toContain(word);
+            }
+          }
+
           if (step.stop === true) {
             isStopped = true;
             await server[Symbol.asyncDispose]();
@@ -2219,18 +2321,32 @@ test.describe('the transports, over MQTT 5', () => {
   // * one case at a time: each case's participant under test has the same id, and two links of one
   // id take each other over (spec 15.21)
   test.describe.configure({ mode: 'serial', retries: 0, timeout: 30_000 });
+  const declared: string[] = [];
 
   for (const testCase of TRANSPORTS.cases) {
     if (testCase.transport !== 'mqtt' || isExcused(testCase)) {
       continue;
     }
 
+    declared.push(testCase.name);
     test(testCase.name, async () => {
       test.skip(MQTT_URL === undefined && !IS_MQTT_REQUIRED, NO_BROKER);
       expect(MQTT_URL, NO_BROKER).toBeDefined();
       await playBrokerCase(testCase, { transport: 'mqtt' });
     });
   }
+
+  test('plays every MQTT case but those a row of the support matrix excuses this side from', () => {
+    const cases = TRANSPORTS.cases.filter((testCase) => {
+      return testCase.transport === 'mqtt';
+    });
+
+    expect(cases.length).toBeGreaterThan(0);
+    expect(new Set(declared).size).toBe(declared.length);
+    for (const testCase of cases) {
+      expect(declared.includes(testCase.name), testCase.name).toBe(!isExcused(testCase));
+    }
+  });
 });
 
 test.describe('the transports, over AMQP 1.0', () => {

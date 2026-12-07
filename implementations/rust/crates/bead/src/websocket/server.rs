@@ -54,10 +54,11 @@ use crate::websocket::budget::{MessageBounds, MessageBudget};
 use crate::websocket::connection::Pacing;
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
-    GOING_AWAY, MAXIMUM_MESSAGE_BYTES, NORMAL,
+    MAXIMUM_MESSAGE_BYTES,
 };
 use crate::websocket::heartbeat::{Heartbeat, HeartbeatHooks, Reads, hold_heartbeat};
 use crate::websocket::meter::{FrameMeterOptions, Meter, Metering};
+use crate::websocket_frame::{GOING_AWAY, NORMAL_CLOSURE};
 use crate::{
     HEARTBEAT, MAXIMUM_CONNECTIONS, MAXIMUM_CONNECTIONS_PER_ADDRESS, MAXIMUM_UNSENT_BYTES,
 };
@@ -201,9 +202,8 @@ pub(crate) struct ServerInner {
     loopback_binding: Mutex<Option<crate::net::loopbacks::LoopbackBinding>>,
     // the platform's clock, which its timers that bound the platform's socket run on
     platform: SharedClock,
-    // the clock it stamps and dates on, and the one it was given
+    // the clock it stamps and dates on: the one given, or the platform's
     clock: SharedClock,
-    given: Option<SharedClock>,
     settings: Settings,
     // what its connections' messages partway hold, and the rate they come at
     budget: Arc<MessageBudget>,
@@ -619,8 +619,7 @@ impl ServerInner {
     async fn upgrade(&self, socket: &mut TcpStream, fields: &[&str]) -> io::Result<()> {
         let key = lines_of(fields, "sec-websocket-key")
             .first()
-            .map(|key| key.trim_matches([' ', '\t']).to_owned())
-            .unwrap_or_default();
+            .map_or_default(|key| key.trim_matches([' ', '\t']).to_owned());
         let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
         let answer = format!(
             "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {accept}\r\n\r\n"
@@ -855,6 +854,10 @@ impl WebSocketTransportServer {
     pub fn new(options: &WebSocketTransportServerOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "a WebSocket transport server")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
         let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
 
         Self::on_platform((runtime, platform), options)
@@ -933,7 +936,6 @@ impl WebSocketTransportServer {
             loopback_binding: Mutex::default(),
             platform,
             clock,
-            given: options.clock.clone(),
             settings: Settings {
                 close_timeout,
                 headers_timeout,
@@ -1063,7 +1065,7 @@ impl ServerTransport for WebSocketTransportServer {
             return Box::pin(async { false });
         };
 
-        commands.close(NORMAL);
+        commands.close(NORMAL_CLOSURE);
 
         Box::pin(async move {
             commands.ended().await;
@@ -1094,8 +1096,8 @@ impl ServerTransport for WebSocketTransportServer {
         }
     }
 
-    fn clock(&self) -> Option<SharedClock> {
-        self.inner.given.clone()
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.inner.clock)
     }
 
     // as its application says of what stands in front of it, else by what it listens on

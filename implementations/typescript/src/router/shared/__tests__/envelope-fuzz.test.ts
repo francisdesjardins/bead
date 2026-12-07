@@ -48,10 +48,10 @@ const seeds = seedsOf(
 
 test.describe('the envelope readers, fed mutations of the vectors', () => {
   test('finds the vectors bytes', () => {
-    expect(seeds.length).toBe(275);
+    expect(seeds.length).toBe(289);
     // * the seeds in their order, as every side holds them
     expect(digestOf(seeds)).toBe(
-      '107796c1b11a3cdb2a3a74f3c67472a51ec8771eac0ff3c5952f40dfeb1bc430'
+      '56346a0e33d1baacf34e21f5eca47c26384e7c23f1c9c55a4eb52da104a5f6c2'
     );
   });
 
@@ -65,31 +65,33 @@ test.describe('the envelope readers, fed mutations of the vectors', () => {
     ).toEqual([369, 689, 461, 695, 233, 504, 482, 210]);
     // * the first eight inputs of a seed of 1, as every side draws them
     expect(digestOf(firstInputs(seeds, { count: 8, seed: 1 }))).toBe(
-      'b475a2244d28b1d3c7b57b630f84c239ab24cce7b529d08ffbbfee862db2177f'
+      '9d934df6dd08ff41e809a9b950a68b59abb04edfec590dd1e5b45b61ab23e5f9'
     );
   });
 
   for (const seed of [1, 2]) {
-    test(`reads or refuses with a failure every mutation of a vector, seed ${String(seed)}`, () => {
-      const below = generatorOf(seed);
-      const defects: (string | undefined)[] = [];
+    test.describe(`seed ${String(seed)}`, () => {
+      test('reads or refuses with a failure every mutation of a vector', () => {
+        const below = generatorOf(seed);
+        const defects: (string | undefined)[] = [];
 
-      for (let count = 0; count < INPUTS; count++) {
-        const input = mutate(seeds[below(seeds.length)]!, { below, seeds });
+        for (let count = 0; count < INPUTS; count++) {
+          const input = mutate(seeds[below(seeds.length)]!, { below, seeds });
 
-        for (const failures of [SERVER_FAILURES, CLIENT_FAILURES]) {
-          defects.push(
-            defectOf(() => {
-              return readEnvelope(input, { failures, ...LIMITS });
-            }, input),
-            defectOf(() => {
-              return readFailure(input, { failures });
-            }, input)
-          );
+          for (const failures of [SERVER_FAILURES, CLIENT_FAILURES]) {
+            defects.push(
+              defectOf(() => {
+                return readEnvelope(input, { failures, ...LIMITS });
+              }, input),
+              defectOf(() => {
+                return readFailure(input, { failures });
+              }, input)
+            );
+          }
         }
-      }
 
-      expect(defects.filter(Boolean)).toEqual([]);
+        expect(defects.filter(Boolean)).toEqual([]);
+      });
     });
   }
 

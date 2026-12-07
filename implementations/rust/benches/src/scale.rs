@@ -85,8 +85,8 @@ impl ServerTransport for Stage {
 
     fn resume(&self, _connection_handle: &ConnectionHandle) {}
 
-    fn clock(&self) -> Option<SharedClock> {
-        Some(Arc::clone(&self.clock))
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.clock)
     }
 
     fn stop(&self) -> BoxFuture<Result<(), RouterError>> {
@@ -153,6 +153,10 @@ fn handle_of(ordinal: usize) -> ConnectionHandle {
 }
 
 async fn round((layer, connections): (Layer, usize)) -> Result<Round, String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "where a stack starts: its platform's clock"
+    )]
     let clock: SharedClock = Arc::new(SystemClock::current().map_err(|error| error.to_string())?);
     let stage = Arc::new(Stage {
         clock,

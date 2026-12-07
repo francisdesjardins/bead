@@ -292,7 +292,7 @@ async fn a_refused_declaration_declares_nothing_its_registry_holding_no_series_o
         .expect("the address is free");
     assert!(registry.exposition().text.lines().any(|line| line
         == "bead_client_call_started_total{service=\"2\",procedure=\"echo\",type=\"request\"} 0"));
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("disposed");
 }
 
@@ -360,7 +360,7 @@ async fn checks_a_declaration_before_the_router_s_reasons_and_its_registry_s() {
             Some(Refusal::Identity(IdentityRefusal::OffItsForm))
         );
     }
-    pair.client.dispose().await;
+    pair.client.dispose().await.expect("disposed");
     pair.server.dispose().await.expect("disposed");
 }
 

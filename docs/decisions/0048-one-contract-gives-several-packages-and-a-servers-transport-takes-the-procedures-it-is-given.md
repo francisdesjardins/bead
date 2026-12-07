@@ -26,7 +26,9 @@
   [0010](0010-a-request-presents-a-credential-of-a-scheme.md) and
   [0034](0034-a-server-tells-each-access-it-refuses-never-the-credential.md); the Rust side's
   generated addresses, `bead_served.rs`, beadc's Rust target's
-  [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md).
+  [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md);
+  the wiring that reads a transport's `kind`, `client.transports` and `wiring`
+  [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s.
 
 ## Context
 
@@ -137,9 +139,18 @@ outputs:
   requesters and its notifiers, holds what `procedures` selects, every procedure where it is absent.
   `server.transports` maps each key, a lower-camel identifier, to the procedures one transport, or
   one name of a broker's, takes, cut from the `request` and `notifies` procedures the server holds;
-  a key names no transport type, which binds nothing in generated code.
-- **`client`**, of `procedures`: the client class, its requesters, its notifications and the
-  resolvers of the commands it answers, holds what it selects.
+  a key names no transport type. Its entry reads `{ procedures, kind }`: `kind`, `websocket`,
+  `http`, `mqtt` or `amqp`, is optional, names the transport the wiring makes for the key, and is
+  required on an output with `wiring` (`WIRING_KIND_MISSING`)
+  ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+- **`client`**, of `procedures` and `transports`: the client class, its requesters, its
+  notifications and the resolvers of the commands it answers, holds what `procedures` selects.
+  `client.transports` maps each key to `{ kind }` alone: a client transport the wiring makes, which
+  carries every procedure the client class holds.
+- **`wiring: {}`**, on one output of a file (`WIRING_TWICE`): beadc writes that output's wiring,
+  its transports made, joined and started, its resolvers registered and its clients connected
+  (0058). Under it, two server keys of `websocket`, or two of `http`, are refused
+  (`WIRING_KIND_TWICE`), since one join takes one transport of a type (spec 15.14).
 - **`gateway`**, of `procedures` and, on a TypeScript output, `runtime`: the route table, the
   document and the `<Name>HttpClient` of the `request` and `notifies` procedures it selects,
   `gateway: {}` every one, and `runtime` the route table's runtime. An output's `http` and
@@ -193,13 +204,17 @@ Nothing new goes on the wire.
 
 **Its gates**: the eleven conversations of 9.11 and the exit that counts one, played by every side;
 the twins of 9.12 and of the predicate, named on every side; the builder's tests of the keys, the
-picks and the three rules; `generate --check` over every output.
+picks and the three rules, and of `kind` and `wiring`'s rules (0058); `generate --check` over every
+output.
 
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at
 xhigh effort: ten objections, each checked against its probe or the code before it was answered.
-Nine were accepted, one in part, and none refused.
+Nine were accepted, one in part, and none refused. A transport's `kind`, `client.transports` and
+`wiring` met it in
+[0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
+round, which that record keeps.
 
 | Objection                                                                                                                                                                                                                                                                                          | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -220,5 +235,5 @@ two broker transports over one participant for two sets; `ACCESS_DENIED`, a new 
 event, where the answer hides and the series tells; a list that refuses empty; the counter unmoved;
 one `NamesProcedures` member on the TypeScript side too, whose port models "not asked" as an absent
 member already; an interop case, since a peer reads codes 18 and 19 both ways already; a package
-name per output, publication being undecided; and a C# compile-time refusal of a resolver its server
+name per output, publication on a registry being undecided; and a C# compile-time refusal of a resolver its server
 does not serve, which would need a type tag per side.

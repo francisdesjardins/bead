@@ -109,14 +109,17 @@ export interface IRouterClient<
    * a {@link DisconnectError}.
    */
   [Symbol.dispose](): void;
+  /**
+   * What `await using` calls: the dispose `using` makes, settling once what it lets go was let go —
+   * behind a call made before it, in a later turn when made within a telling (spec 9.0, 9.1); a
+   * second settles with the first.
+   */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** What a client's router is built with. */
 export interface IRouterClientOptions {
-  /**
-   * The clock it runs on: its transport's, which one given must be; the platform's when neither
-   * has one.
-   */
+  /** The clock it runs on: its transport's, which one given must be. */
   clock?: IClock | undefined;
   /**
    * The credential every call presents by default, as {@link IRouterClient.credential} says; none
@@ -158,8 +161,8 @@ export interface IRouterClientTransportLike {
    * fails before it goes, DESTINATION_UNREACHABLE (spec 13.4).
    */
   carries?(credential: string): boolean;
-  /** The clock it runs on, which the router runs on too; none, and the router takes its own. */
-  readonly clock?: IClock | undefined;
+  /** The clock it runs on, which the router runs on too. */
+  readonly clock: IClock;
   /**
    * Disconnects it — its server has the router refuse its commands past what their resolvers
    * outlive (spec 9.2, step 3). One without it stays connected.

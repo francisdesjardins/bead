@@ -21,7 +21,14 @@ import {
   WS_LARGEST_COUNT,
   WS_TOO_BIG_CODE,
 } from '../shared/constants';
-import { assertHeld, assertHeldFinite, LONGEST_TIMER, type TimeoutId } from '../shared/clock';
+import {
+  assertHeld,
+  assertHeldFinite,
+  LONGEST_TIMER,
+  PLATFORM,
+  PLATFORM_CLOCK,
+  type TimeoutId,
+} from '../shared/clock';
 import { createPromise } from '../shared/create-promise';
 import { byteCountOf, closedWithOf, ProgrammerError, toError, tooBigOf } from '../shared/errors';
 import { gaugesOf } from '../shared/gauges';
@@ -30,6 +37,14 @@ import { createHold, type IHold } from '../shared/hold';
 import { ReadyState } from '../shared/ready-state';
 import { bytesOf, createSendQueue, type ISendQueue } from '../shared/send-queue';
 import type { Data, ITransportMessage } from '../shared/types';
+import {
+  ABNORMAL_CLOSURE,
+  GOING_AWAY,
+  MESSAGE_TOO_BIG,
+  NORMAL_CLOSURE,
+  POLICY_VIOLATION,
+  TRY_AGAIN_LATER,
+} from '../shared/websocket-frame';
 import { createFrameMeter, type IFrameVerdict, rateDueOf } from '../shared/websocket-frame-meter';
 import { createMessageBudget } from '../shared/websocket-message-budget';
 import {
@@ -41,6 +56,7 @@ import {
 import {
   assertCount,
   BODY_GRACE_PERIOD,
+  boundHeadOf,
   createSendPace,
   droppedOf,
   HEADERS_TIMEOUT,
@@ -279,7 +295,6 @@ export const createWebSocketTransportServer = (
   const {
     binaryType = TRANSPORT_WEBSOCKET_BINARYTYPE,
     bodyGracePeriod: givenBodyGracePeriod = BODY_GRACE_PERIOD,
-    clock,
     closeTimeout: givenCloseTimeout = CLOSE_TIMEOUT,
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
@@ -300,6 +315,9 @@ export const createWebSocketTransportServer = (
     unnamedProxies,
     WebSocketServer,
   } = options;
+  // * its own bounds of its platform run on its platform's clock, and so does a server given none
+  const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
+  const clock = options.clock ?? platform;
   const heartbeat = assertHeartbeat(givenHeartbeat);
   const closeTimeout = assertHeld('a close timeout', givenCloseTimeout);
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
@@ -450,8 +468,8 @@ export const createWebSocketTransportServer = (
       };
 
       // resolves once `socket` has closed, dropping it when the handshake takes longer than allowed:
-      // on the real clock, whatever the server's is, since it bounds the platform's own close against
-      // a peer that does not answer (decision 0011)
+      // on its platform's clock, whatever the server's is, since it bounds the platform's own close
+      // against a peer that does not answer (decision 0011)
       const closeSocket = (socket: IServerSocketLike, code: number): Promise<void> => {
         // ! a socket that closes reads on to its peer's Close, so its handshake never waits on its
         // own pause: what it held is dropped with it (RFC 6455 §7.1.1)
@@ -470,14 +488,10 @@ export const createWebSocketTransportServer = (
           };
           // `Infinity` waits on the peer without end, where Node's timer would take it for 1 ms
           const timeoutId =
-            closeTimeout === Infinity
-              ? undefined
-              : // oxlint-disable-next-line no-restricted-properties -- a close handshake's bound is the platform's
-                globalThis.setTimeout(dropSocket, closeTimeout);
+            closeTimeout === Infinity ? undefined : platform.setTimeout(dropSocket, closeTimeout);
 
           socket.once(CLOSE_EVENT, () => {
-            // oxlint-disable-next-line no-restricted-properties -- as its bound above
-            globalThis.clearTimeout(timeoutId);
+            platform.clearTimeout(timeoutId);
             resolve();
           });
 
@@ -489,8 +503,7 @@ export const createWebSocketTransportServer = (
             // ! what it threw is the connection's first error, a terminate's that throws after it
             // reported no more (spec 15.1); its close never went out, so no answer is waited on
             fail(socket, toError(reason));
-            // oxlint-disable-next-line no-restricted-properties -- as its bound above
-            globalThis.clearTimeout(timeoutId);
+            platform.clearTimeout(timeoutId);
             dropSocket();
           }
         });
@@ -505,7 +518,7 @@ export const createWebSocketTransportServer = (
         meters.get(socket)?.stop();
         fail(
           socket,
-          code === 1009
+          code === MESSAGE_TOO_BIG
             ? tooBigOf(connectionHandle, { maximumMessageBytes: maxPayload })
             : closedWithOf(connectionHandle, { code, why })
         );
@@ -521,7 +534,7 @@ export const createWebSocketTransportServer = (
       // why a verdict fails a connection, naming the bound and its value, or the rule its head
       // broke (spec 15.3, 15.12)
       const whyOf = ({ code, reason }: IFrameVerdict): string => {
-        return code === 1008
+        return code === POLICY_VIOLATION
           ? `${reason}, ${String(maximumMessageFrames)} frames`
           : `a frame head RFC 6455 forbids, ${reason}`;
       };
@@ -586,7 +599,7 @@ export const createWebSocketTransportServer = (
           due = timers.setTimeout(
             () => {
               due = undefined;
-              failWith(1008, tooSlow);
+              failWith(POLICY_VIOLATION, tooSlow);
             },
             // ! a millisecond at least, counted whole: Bead arms no timer for less (decision 0011)
             Math.max(1, Math.ceil(dueAt - timers.performance.now()))
@@ -597,7 +610,7 @@ export const createWebSocketTransportServer = (
 
         const holder = budget.holderOf({
           castOff: () => {
-            failWith(1013, overBudget);
+            failWith(TRY_AGAIN_LATER, overBudget);
           },
         });
 
@@ -650,7 +663,7 @@ export const createWebSocketTransportServer = (
           }
 
           if (isCastOff) {
-            failWith(1013, overBudget);
+            failWith(TRY_AGAIN_LATER, overBudget);
           } else if (verdict !== undefined) {
             failWith(verdict.code, whyOf(verdict));
           } else if (meter.isEnded) {
@@ -769,7 +782,7 @@ export const createWebSocketTransportServer = (
               // * a refusal of an upgrade that declares a body closes its socket in stages, so a
               // client still sending reads it before the close (RFC 9112 §9.6; spec 15.12)
               if (hasContent(request)) {
-                lingerOn(request.socket, response);
+                lingerOn(request.socket, response, { clock: platform });
               }
 
               response.sendDate = false;
@@ -899,6 +912,7 @@ export const createWebSocketTransportServer = (
           socket,
           createSendPace(
             {
+              clock: platform,
               late: () => {
                 drop(connection, lateOf(pace));
               },
@@ -914,16 +928,20 @@ export const createWebSocketTransportServer = (
 
         // a socket that is closing has its close handshake, bounded by `closeTimeout`, to end it;
         // its ping goes to `ws` at once, ahead of what its queue holds (spec 15.3)
-        const beating = createHeartbeat(heartbeat, {
-          drop: () => {
-            terminate(socket);
+        const beating = createHeartbeat(
+          heartbeat,
+          {
+            drop: () => {
+              terminate(socket);
+            },
+            ping: (data) => {
+              if (socket.readyState === ReadyState.OPEN) {
+                socket.ping(data);
+              }
+            },
           },
-          ping: (data) => {
-            if (socket.readyState === ReadyState.OPEN) {
-              socket.ping(data);
-            }
-          },
-        });
+          { clock: platform }
+        );
 
         // * what is read of the connection: each read of its raw socket, a frame's part among it,
         // metered below `ws` where its upgrade gave the socket with `ws`'s own listener; a socket
@@ -981,7 +999,7 @@ export const createWebSocketTransportServer = (
 
           if (connections.get(connectionHandle) === connection) {
             connections.delete(connectionHandle);
-            tell(CLOSE_EVENT, [code === 1000 && failure === undefined, connectionHandle]);
+            tell(CLOSE_EVENT, [code === NORMAL_CLOSURE && failure === undefined, connectionHandle]);
           }
         };
 
@@ -989,7 +1007,7 @@ export const createWebSocketTransportServer = (
         // `ws`'s own terminate does (RFC 6455 §7.1.1)
         endings.set(socket, () => {
           taken?.destroy();
-          end(1006); // closed abnormally (RFC 6455 §7.4.1)
+          end(ABNORMAL_CLOSURE);
         });
         socket.on(CLOSE_EVENT, (code) => {
           end(code);
@@ -1032,7 +1050,7 @@ export const createWebSocketTransportServer = (
         // the connections was taken already, or its registry cleared; reached only by an injected
         // `WebSocketServer` that delivers a connection after its `close()`, since ws takes none then
         if (server.isClosing() || server.isClosed()) {
-          void closeSocket(socket, 1001); // going away
+          void closeSocket(socket, GOING_AWAY);
         }
 
         // last and synchronous: a listener meets a connection already registered and wired, and before
@@ -1067,17 +1085,12 @@ export const createWebSocketTransportServer = (
               const { onRequest, shouldUpgradeCallback } = answersOf(() => {
                 return !isServing;
               });
-              // its head within `headersTimeout`, judged each second, its 408 Node's own; no time
-              // for the whole request, which an upgrade has no body to need
-              const http = createServer(
-                {
-                  connectionsCheckingInterval: 1_000,
-                  headersTimeout,
-                  requestTimeout: 0,
-                  shouldUpgradeCallback,
-                },
-                onRequest
-              );
+              const http = createServer({ shouldUpgradeCallback }, onRequest);
+
+              // its head within `headersTimeout`, judged each second, its 408 Node's own, and a
+              // socket idle before its upgrade no longer; no time for the whole request, which an
+              // upgrade has no body to need (spec 15.12)
+              boundHeadOf(http, headersTimeout);
               const listener: IListener = {
                 http,
                 // ! its own close timer, which `ws` arms on every close, its 1009 among them: the
@@ -1183,14 +1196,14 @@ export const createWebSocketTransportServer = (
             connections
               .values()
               .map(({ socket }) => {
-                return closeSocket(socket, 1001); // going away
+                return closeSocket(socket, GOING_AWAY);
               })
               .toArray()
           );
         },
 
         close: ({ socket }) => {
-          return closeSocket(socket, 1000);
+          return closeSocket(socket, NORMAL_CLOSURE);
         },
 
         // ! ws stops its socket, and emits what it already parsed of the read under way, which the

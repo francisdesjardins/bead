@@ -12,19 +12,31 @@ import mqtt, {
   type MqttClient,
   type Packet,
 } from 'mqtt';
-import { assertHeldFinite, assertHeldWithin, LONGEST_TIMER, PLATFORM_CLOCK } from './clock';
+import {
+  assertHeldFinite,
+  assertHeldWithin,
+  type IClock,
+  LONGEST_TIMER,
+  PLATFORM,
+  PLATFORM_CLOCK,
+  type TimeoutId,
+} from './clock';
+import { isOfTokens } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
 import {
   ACKNOWLEDGEMENT_TYPES,
   type AcknowledgementType,
+  FIRST_FAILURE,
   groupFilterOf,
   LARGEST_PACKET_SIZE,
   largestPayload,
   MAXIMUM_PACKET_SIZE,
   publishBytes,
+  REASON,
   topicOf,
+  UNSPECIFIED_ERROR,
 } from './mqtt-packets';
 import { guardPackets } from './mqtt-packet-guard';
 import {
@@ -35,7 +47,7 @@ import {
   raceLoopback,
 } from './loopback';
 import { noop } from './noop';
-import { isLoopbackUrl, isSecureUrl, urlHostOf } from './secure';
+import { holdsUserInformation, isLoopbackUrl, isSecureUrl, urlHostOf } from './secure';
 import { withSlicedSends } from './sliced-sends';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
@@ -63,6 +75,13 @@ export type {
 // interfaces
 
 export interface IMqttBrokerAdapterOptions {
+  /**
+   * The clock its own bounds of its platform run on, its waits and a localhost name's race: the
+   * platform's, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
   /**
    * How long it waits, in milliseconds: its start, for its password, where it asks its provider,
    * and its CONNACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed
@@ -92,7 +111,9 @@ export interface IMqttBrokerAdapterOptions {
    * Its Password, under its id as User Name, as given: UTF-8 text, never empty and holding no NUL
    * (spec 15.26). Refused with a {@link ProgrammerError} as it is built when it is not, beside a
    * `passwordProvider`, and beside a `tls` that names a `certificate`; taken beside one that names
-   * `authorities` alone. With neither, its CONNECT carries its User Name alone.
+   * `authorities` alone. Refused too over `mqtt` or `ws` to a host off the loopback, unless
+   * `securedElsewhere` says its leg is secured elsewhere. With neither, its CONNECT carries its
+   * User Name alone.
    */
   password?: string | undefined;
   /**
@@ -105,6 +126,17 @@ export interface IMqttBrokerAdapterOptions {
    * {@link ProgrammerError} (spec 15.26).
    */
   passwordProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
+  /**
+   * Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+   * its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+   * §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26). Its
+   * leg's security, `isSecure`, stays as its URL says, so a bearer credential still crosses it only
+   * where a server's application says so with its transport's `secure`. A broker reached by a
+   * container's or a service's name is off the loopback (spec 13.4): its application says its leg
+   * is secured elsewhere only where it knows that the network between them keeps what crosses it
+   * confidential.
+   */
+  securedElsewhere?: boolean | undefined;
   /**
    * Its TLS, over `mqtts` or `wss` in Node, never in a page (spec 15.39): its client certificate
    * and key, which its broker ties to its id, its CONNECT then carrying no User Name; and the
@@ -121,7 +153,10 @@ export interface IMqttBrokerAdapterOptions {
 export interface IMqttBrokerAdapter extends IBrokerAdapter {
   /** Whether its link is up: its CONNACK read, and neither stopped nor lost since. */
   readonly isLinked: boolean;
-  /** The messages it handed its participant at least once that are not acknowledged yet. */
+  /**
+   * The messages it handed its participant at least once that are not acknowledged yet. It falls
+   * as its acknowledgement goes: at the settle, which writes its PUBACK at once.
+   */
   readonly unsettled: number;
 }
 
@@ -185,14 +220,6 @@ const LONGEST_LIFE_SECONDS = 4_294_967_295;
 // its Maximum Packet Size is larger (RFC 6455 §10.4)
 const WS_MESSAGE_BYTES = 104_857_600;
 
-const REASON = Object.freeze({
-  NO_MATCHING_SUBSCRIBERS: 0x10,
-  NO_SUBSCRIPTION_EXISTED: 0x11,
-  SESSION_TAKEN_OVER: 0x8e,
-  SHARED_SUBSCRIPTIONS_NOT_SUPPORTED: 0x9e,
-  SUCCESS: 0x00,
-});
-
 // each acknowledgement MQTT.js names, by its packet type
 const ACKNOWLEDGED = Object.freeze({
   puback: ACKNOWLEDGEMENT_TYPES.PUBACK,
@@ -208,6 +235,26 @@ const UNANSWERED_ACK = /^Protocol error: \w+ does not answer /u;
 const encoder = new TextEncoder();
 
 // helpers
+
+// MQTT.js names each interval by a number; the platform keeps its own opaque handle.
+const timerVariantOf = (platform: IClock) => {
+  let next = 0;
+  const timers = new Map<number, TimeoutId>();
+
+  return {
+    clear: (id: number) => {
+      platform.clearInterval(timers.get(id));
+      timers.delete(id);
+    },
+    set: (callback: () => void, delay: number) => {
+      const id = ++next;
+
+      timers.set(id, platform.setInterval(callback, delay));
+
+      return id;
+    },
+  };
+};
 
 // whether a library's callback came with a failure: MQTT.js gives `null`, or nothing, for none
 const isFailure = (error: unknown): error is Error => {
@@ -270,7 +317,6 @@ const loopbackLinkOf = (
   const host = bareOf(urlHostOf(url) ?? '');
   const port = mqttPortOf(url);
   const clientId = parsed.searchParams.get('clientId');
-  const username = decodeURIComponent(parsed.username);
   const options: IClientOptions = {
     ...clientOptions,
     defaultProtocol: protocol,
@@ -278,12 +324,6 @@ const loopbackLinkOf = (
     hostname: host,
     port,
     protocol,
-    // the URL's user information over the options', as MQTT.js reads it
-    ...(username === ''
-      ? {}
-      : parsed.password === ''
-        ? { username }
-        : { password: decodeURIComponent(parsed.password), username }),
     ...(clientId === null ? {} : { clientId }),
   };
   const net = builtinOf('node:net') as INetLike;
@@ -347,6 +387,11 @@ const secondsOf = (milliseconds: number): number => {
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD = 'a password is a non-empty string holding no NUL';
+// ! nor what its URL holds: its user information may be a secret
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere';
 
 /** Whether `password` is one: UTF-8 text, never empty and holding no NUL (spec 15.26). */
 const isPassword = (password: unknown): password is string => {
@@ -407,9 +452,12 @@ const assertAuthentication = ({
  * alike, its stop ended, no DISCONNECT; a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under
  * 0x80 its table does not name, or a SUBACK or an UNSUBACK of a count of codes other than one, is
  * one, awaited or not. Its link is up
- * as MQTT.js reads a CONNACK of 0x00 whose Maximum QoS is not 0, whatever comes after it; any other
- * CONNACK fails its start, naming its code, and sends nothing. Its leg is secure under TLS or to the
- * loopback.
+ * as MQTT.js reads a CONNACK of 0x00 whose Session Present is 0 and Maximum QoS is not 0,
+ * whatever comes after it; any other CONNACK fails its start, naming its code or the property that
+ * fails it, reads nothing past it and sends nothing. Its leg is secure under TLS or to the
+ * loopback. It is refused as it is built given a URL that holds user information, before its scheme
+ * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
+ * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
  * In a page, its WebSocket sends no message past 16 KiB, which Chromium sends as one frame. In Node,
  * it connects a host on the loopback to the loopback itself, a localhost name asking no resolver,
  * and through no proxy (spec 13.4); a page's WebSocket connects as its browser does.
@@ -428,6 +476,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     passwordProvider,
     url,
   } = options;
+  // * its own bounds of its platform run on its platform's clock
+  const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
   // * a tls of no member is none
   const tls = tlsOf(options.tls);
   const keepAlive = assertHeldWithin('keepAlive', options.keepAlive ?? KEEP_ALIVE, {
@@ -460,6 +510,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     );
   }
 
+  // * read from its text before any parser, so that no parser's reading of it is ever named
+  if (holdsUserInformation(url)) {
+    throw new ProgrammerError(USER_INFORMATION);
+  }
+
   let protocol: string;
 
   try {
@@ -488,6 +543,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
   if (read === undefined) {
     throw new ProgrammerError(`${new URL(url).hostname} is no host a URL can name`);
+  }
+
+  // * a password crosses off the machine under TLS, or over a leg its application says is secured
+  // elsewhere (RFC 4616 §5); its leg's security stays as its URL says
+  if (
+    (password !== undefined || passwordProvider !== undefined) &&
+    !(protocol === 'mqtts:' || isSecureUrl(url)) &&
+    options.securedElsewhere !== true
+  ) {
+    throw new ProgrammerError(IN_THE_CLEAR);
   }
 
   const hostname = read;
@@ -647,11 +712,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   const drain = (incarnation: IIncarnation): Promise<void> => {
     return new Promise<void>((resolve) => {
       const done = (): void => {
-        PLATFORM_CLOCK.clearTimeout(timer);
+        platform.clearTimeout(timer);
         incarnation.drained = undefined;
         resolve();
       };
-      const timer = PLATFORM_CLOCK.setTimeout(done, Math.min(connectTimeout, LONGEST_TIMER));
+      const timer = platform.setTimeout(done, Math.min(connectTimeout, LONGEST_TIMER));
 
       incarnation.drained = () => {
         if (
@@ -688,10 +753,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     });
 
     return new Promise<void>((resolve) => {
-      const timer = PLATFORM_CLOCK.setTimeout(resolve, Math.min(within, LONGEST_TIMER));
+      const timer = platform.setTimeout(resolve, Math.min(within, LONGEST_TIMER));
 
       void Promise.all(answered).then(() => {
-        PLATFORM_CLOCK.clearTimeout(timer);
+        platform.clearTimeout(timer);
         resolve();
       });
     });
@@ -701,7 +766,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   // was handed sent first, what is left failed, each filter let go, then its DISCONNECT of 0x00 sent
   const endOf = async (incarnation: IIncarnation): Promise<void> => {
     // * one connectTimeout from its stop's call: what it was handed, then its UNSUBACKs
-    const deadline = PLATFORM_CLOCK.performance.now() + connectTimeout;
+    const deadline = platform.performance.now() + connectTimeout;
 
     incarnation.isLinked = false;
 
@@ -723,7 +788,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     // Receive Maximum; and before it retires, so that a message that comes meanwhile is still handed
     // on and settled: MQTT.js reads no UNSUBACK behind a PUBLISH it holds unacknowledged
     if (!incarnation.isRetired && incarnation.client.connected) {
-      await letGo(incarnation, Math.max(0, deadline - PLATFORM_CLOCK.performance.now()));
+      await letGo(incarnation, Math.max(0, deadline - platform.performance.now()));
     }
 
     // ! its link lost meanwhile, a packet its client cannot read among it: its stop ends where it
@@ -750,7 +815,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       // * its DISCONNECT within a connectTimeout of its own, though the drain spent the first: then
       // its network connection ended at once, its broker never answering
       await new Promise<void>((resolve) => {
-        const timer = PLATFORM_CLOCK.setTimeout(
+        const timer = platform.setTimeout(
           () => {
             try {
               incarnation.client.stream.destroy();
@@ -764,7 +829,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         );
 
         incarnation.client.end(false, { reasonCode: 0 }, () => {
-          PLATFORM_CLOCK.clearTimeout(timer);
+          platform.clearTimeout(timer);
           resolve();
         });
       });
@@ -820,7 +885,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         }
 
         isSettled = true;
-        PLATFORM_CLOCK.clearTimeout(timer);
+        platform.clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
         ask.signal.removeEventListener('abort', giveUp);
 
@@ -834,7 +899,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       const cancel = (): void => {
         ask.abort(toCancelError(signal as AbortSignal));
       };
-      const timer = PLATFORM_CLOCK.setTimeout(
+      const timer = platform.setTimeout(
         () => {
           ask.abort(
             new GenericError(
@@ -886,7 +951,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   ): Promise<void> => {
     const asked = starts;
     // * one connectTimeout from its start's call: its password's ask, then its CONNACK
-    const deadline = PLATFORM_CLOCK.performance.now() + connectTimeout;
+    const deadline = platform.performance.now() + connectTimeout;
     const secret =
       passwordProvider === undefined
         ? password
@@ -897,7 +962,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
 
     const leftOf = (): number => {
-      return Math.max(0, Math.min(deadline - PLATFORM_CLOCK.performance.now(), LONGEST_TIMER));
+      return Math.max(0, Math.min(deadline - platform.performance.now(), LONGEST_TIMER));
     };
     // * what gives a localhost name's race up: its start's signal, and its stop
     const giveUp = signal === undefined ? ask.signal : AbortSignal.any([ask.signal, signal]);
@@ -907,7 +972,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
     if (isStreamOwned && isLocalhostName(hostname)) {
       try {
-        raced = await raceLoopback(mqttPortOf(url), { signal: giveUp, timeout: leftOf() });
+        raced = await raceLoopback(mqttPortOf(url), {
+          clock: platform,
+          signal: giveUp,
+          timeout: leftOf(),
+        });
       } catch (reason) {
         if (signal?.aborted === true) {
           throw toCancelError(signal);
@@ -954,6 +1023,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                 ? {
                     // ! `http`'s callback form, which `ws` hands its request, and its types leave out
                     createConnection: loopbackCreateConnection(hostname, {
+                      clock: platform,
                       signal: giveUp,
                       timeout: Math.max(1, left),
                     }) as never,
@@ -983,6 +1053,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         });
       },
       keepalive: Math.ceil(keepAlive / 1_000),
+      ...(platform === PLATFORM_CLOCK ? {} : { timerVariant: timerVariantOf(platform) }),
       manualConnect: true,
       properties: {
         maximumPacketSize,
@@ -1118,7 +1189,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         // whether its first CONNACK was read, and whether its start settled
         let isJudged = false;
         let isSettled = false;
-        const timer = PLATFORM_CLOCK.setTimeout(() => {
+        const timer = platform.setTimeout(() => {
           fail(
             new GenericError(
               `the link of ${id} had no CONNACK within ${String(connectTimeout)} ms, its connectTimeout`
@@ -1127,7 +1198,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         }, left);
         const fail = (error: Error): void => {
           isSettled = true;
-          PLATFORM_CLOCK.clearTimeout(timer);
+          platform.clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           reject(error);
         };
@@ -1185,9 +1256,9 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * by its own code, which MQTT.js reads in every MQTT 5 CONNACK, before MQTT.js's error:
           // MQTT 5 names none under 0x80 (§3.2.2.2)
-          if (code !== undefined && code !== 0) {
+          if (code !== undefined && code !== REASON.SUCCESS) {
             const name =
-              code >= 0x80
+              code >= FIRST_FAILURE
                 ? (mqtt.ReasonCodes as Readonly<Record<number, string | undefined>>)[code]
                 : undefined;
 
@@ -1200,8 +1271,23 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             return;
           }
 
+          // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+          if (packet.sessionPresent) {
+            // ! MQTT.js refuses a CONNACK by its code, after this listener: given one that fails,
+            // it reads nothing more of its stream and destroys it, no DISCONNECT, its _onConnect
+            // never called; the code goes nowhere else, and a bump of MQTT.js re-reads
+            // handlers/connack.js (spec 15.26)
+            packet.reasonCode = UNSPECIFIED_ERROR;
+            fail(
+              new GenericError(`the broker of ${id} says Session Present 1 under Clean Start 1`)
+            );
+
+            return;
+          }
+
           // * its subscriptions and its will are of QoS 1, which a broker of Maximum QoS 0 refuses
           if (properties.maximumQoS === 0) {
+            packet.reasonCode = UNSPECIFIED_ERROR;
             fail(
               new GenericError(`the broker of ${id} says Maximum QoS 0, and its link is of QoS 1`)
             );
@@ -1210,7 +1296,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
 
           isSettled = true;
-          PLATFORM_CLOCK.clearTimeout(timer);
+          platform.clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           held.maximumPacketSize = properties.maximumPacketSize ?? LARGEST_PACKET_SIZE;
           held.receiveMaximum = properties.receiveMaximum ?? RECEIVE_MAXIMUM;
@@ -1318,6 +1404,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     },
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
+
+      // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+      // 15.24)
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a publication to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {
@@ -1336,7 +1429,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       if (bytes > incarnation.maximumPacketSize) {
         return Promise.reject(
           new GenericError(
-            `a PUBLISH of ${byteCountOf(bytes)} to ${name}, past its broker's Maximum Packet Size, ${byteCountOf(incarnation.maximumPacketSize)}`
+            `a PUBLISH of ${byteCountOf(bytes)}, past its broker's Maximum Packet Size, ${byteCountOf(incarnation.maximumPacketSize)}`
           )
         );
       }
@@ -1392,10 +1485,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
                       incarnation.reasons.delete(messageId);
                     }
 
-                    if (code >= 0x80 || (isFailure(error) && code === 0)) {
+                    if (code >= FIRST_FAILURE || (isFailure(error) && code === REASON.SUCCESS)) {
                       refuse(
                         new GenericError(
-                          `the broker of ${id} refused a publication to ${name}: ${reasonOf(code)}`,
+                          `the broker of ${id} refused a publication, PUBACK ${reasonOf(code)}`,
                           { cause: error }
                         )
                       );
@@ -1466,7 +1559,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         // ! its provider's signal aborted once its start ended, linked or not, in a later turn,
         // so that its listeners run outside the start's own stack
         if (passwordProvider !== undefined) {
-          PLATFORM_CLOCK.setTimeout(() => {
+          // oxlint-disable-next-line no-restricted-properties -- a deferral to the next turn, which no clock times
+          globalThis.setTimeout(() => {
             ask.abort();
           }, 0);
         }
@@ -1494,6 +1588,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
       const group = subscription?.group;
+
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a subscription to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (group !== undefined && !groups) {
@@ -1536,7 +1635,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
               // ! kept where its broker may hold it, QoS 0 or 2 granted, which its stop lets go; a
               // code of 0x80 or more installed nothing
-              if (code !== undefined && code >= 0x80 && incarnation.filters.get(key) === record) {
+              if (
+                code !== undefined &&
+                code >= FIRST_FAILURE &&
+                incarnation.filters.get(key) === record
+              ) {
                 incarnation.filters.delete(key);
               }
 
@@ -1566,13 +1669,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       const key = topicOf(topic);
       const record = incarnation.filters.get(key);
       const filter = record?.filter ?? key;
-      let timer: ReturnType<typeof PLATFORM_CLOCK.setTimeout> | undefined;
+      let timer: TimeoutId | undefined;
 
       return awaited<void>(incarnation, {
         begin: ({ reject, resolve }) => {
           // * its UNSUBACK awaited within connectTimeout, past which it fails, its link kept so that
           // no will goes, and its filter kept, which its stop lets go (spec 15.27)
-          timer = PLATFORM_CLOCK.setTimeout(
+          timer = platform.setTimeout(
             () => {
               reject(
                 new GenericError(
@@ -1611,7 +1714,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           });
         },
       }).finally(() => {
-        PLATFORM_CLOCK.clearTimeout(timer);
+        platform.clearTimeout(timer);
       });
     },
   };

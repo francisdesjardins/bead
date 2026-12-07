@@ -11,6 +11,28 @@
         "../../../../implementations/typescript/src/service/service.ts"
       ],
       "@francisdesjardins/bead/proto": ["../../../../implementations/typescript/src/proto/proto.ts"],
+      // the wiring's modules, which the wired output imports beside the service layer
+      "@francisdesjardins/bead/joined-transport-server": ["../../../../implementations/typescript/src/transport/server/joined-transport-server.ts"],
+      "@francisdesjardins/bead/server": ["../../../../implementations/typescript/src/server/server.ts"],
+      "@francisdesjardins/bead/transport-server": ["../../../../implementations/typescript/src/transport/server/transport-server.ts"],
+      "@francisdesjardins/bead/websocket-client": ["../../../../implementations/typescript/src/client/websocket-client.ts"],
+      "@francisdesjardins/bead/websocket-transport-client": ["../../../../implementations/typescript/src/transport/client/websocket-transport-client.ts"],
+      "@francisdesjardins/bead/websocket-transport-server": ["../../../../implementations/typescript/src/transport/server/websocket-transport-server.ts"],
+      "@francisdesjardins/bead/amqp-broker-adapter": ["../../../../implementations/typescript/src/transport/shared/amqp-broker-adapter.ts"],
+      "@francisdesjardins/bead/broker-participant": ["../../../../implementations/typescript/src/transport/shared/broker-participant.ts"],
+      "@francisdesjardins/bead/broker-transport-client": ["../../../../implementations/typescript/src/transport/client/broker-transport-client.ts"],
+      "@francisdesjardins/bead/broker-transport-server": ["../../../../implementations/typescript/src/transport/server/broker-transport-server.ts"],
+      "@francisdesjardins/bead/client": ["../../../../implementations/typescript/src/client/client.ts"],
+      "@francisdesjardins/bead/http-client": ["../../../../implementations/typescript/src/client/http-client.ts"],
+      "@francisdesjardins/bead/http-gateway": ["../../../../implementations/typescript/src/transcoding/http-gateway.ts"],
+      "@francisdesjardins/bead/http-transport-client": ["../../../../implementations/typescript/src/transport/client/http-transport-client.ts"],
+      "@francisdesjardins/bead/http-transport-server": ["../../../../implementations/typescript/src/transport/server/http-transport-server.ts"],
+      "@francisdesjardins/bead/memory-transport-server": ["../../../../implementations/typescript/src/transport/server/memory-transport-server.ts"],
+      "@francisdesjardins/bead/mqtt-broker-adapter": ["../../../../implementations/typescript/src/transport/shared/mqtt-broker-adapter.ts"],
+      // ! the brokers' clients, whose types the runtime's adapters import from its own folder, where no
+      // install is in CI: the builder's, as @bufbuild/protobuf's
+      "mqtt": ["../../../node_modules/mqtt/build/index.d.ts"],
+      "rhea": ["../../../node_modules/rhea/typings/index.d.ts"],
       "@francisdesjardins/bead/transcoding": [
         "../../../../implementations/typescript/src/transcoding/transcoding.ts"
       ],

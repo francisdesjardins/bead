@@ -37,6 +37,7 @@ import {
   toError,
 } from '../transport/shared/errors';
 import { HEARTBEAT } from '../transport/shared/heartbeat';
+import { noop } from '../transport/shared/noop';
 import type { EmitterListener, IMemoryTransportServerLike } from '../transport/shared/types';
 import {
   assertHosts,
@@ -79,7 +80,9 @@ import {
 } from '../transport/server/http-server-fields';
 import {
   answerBeforeClose,
+  boundHandshakeOf,
   boundHeadOf,
+  boundSessionOf,
   createSendPace,
   HEADERS_TIMEOUT,
   MAXIMUM_CONNECTIONS,
@@ -98,6 +101,7 @@ import type {
   IHTTPRequestLike,
   IHTTPResponseLike,
   IHTTPServerLike,
+  ITransportServerAddress,
 } from '../transport/server/types';
 import { MAXIMUM_UNSENT_BYTES } from '../transport/server/websocket-transport-server';
 import { createHTTPBinding } from './binding';
@@ -147,6 +151,9 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /**
    * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
    * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
+   * The gateway sets its `headersTimeout` and its `keepAliveTimeout` to its own `headersTimeout`,
+   * its `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second, where the server
+   * has them, and times each HTTP/2 session and each TLS handshake to its `headersTimeout` itself.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -218,10 +225,14 @@ export interface IHTTPGateway extends AsyncDisposable {
   ) => void;
   /**
    * Listens on its own listener, built by `createServer`, once until it stops, and gives where: its
-   * address, `localhost` where both loopbacks took it, and its port.
+   * address, `localhost` where both loopbacks took it, and its port. Refused once disposed, then
+   * for its address, then while it listens or binds.
    */
-  start: (options?: IHTTPGatewayStartOptions) => Promise<{ address: string; port: number }>;
-  /** Closes its listener, and ends every exchange under way, each connection closed. */
+  start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>;
+  /**
+   * Closes its listener, and ends every exchange under way, each connection closed; a start that
+   * binds gives its address first, and nothing listens once it settles.
+   */
   stop: () => Promise<void>;
 }
 
@@ -579,6 +590,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
   const timeout = assertHeld('timeout', givenTimeout);
   const heartbeat = assertHeld('heartbeat', givenHeartbeat);
+  // * its own bounds of its platform, its pace and its linger, run on the platform's clock
+  const platform = PLATFORM_CLOCK;
   // 15.12's three durations, held once by the policy's own check and in its words, as an HTTP
   // server built on a policy holds them: each given, so each kept
   const { bodyGracePeriod, headersTimeout, sendGracePeriod } = httpPolicyOf({
@@ -747,6 +760,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     };
     const sendPace = createSendPace(
       {
+        clock: platform,
         unsent,
         late: () => {
           dropWriter(
@@ -865,7 +879,10 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
     // * a body its request declares and it did not read whole closes its connection, whatever of it
     // came; a request that declares none keeps it (spec 15.12)
-    const closing = exchange.isBodyRead || !carriesContent(request) ? {} : closingOf(exchange);
+    const closing =
+      exchange.isBodyRead || !carriesContent(request)
+        ? {}
+        : closingOf(exchange, { clock: platform });
 
     response.writeHead(status, {
       ...(isPlain
@@ -2028,6 +2045,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   const listening = new Set<IHTTPServerLike>();
   // whether a start holds its listeners, until a stop lets them go
   let isListening = false;
+  // the start that binds, which a stop waits for; and whether a dispose ended the gateway for good
+  let starting: Promise<unknown> | undefined;
+  let isDisposed = false;
 
   return {
     listener,
@@ -2041,6 +2061,11 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     },
 
     start: async ({ address = LOCALHOST, port = 0 } = {}) => {
+      // * judged in this order: its disposal, its address, then whether it listens
+      if (isDisposed) {
+        throw new ProgrammerError('the gateway is disposed');
+      }
+
       if (createServer === undefined) {
         throw new ProgrammerError(
           'a gateway built with no createServer listens on none of its own'
@@ -2069,8 +2094,14 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
           instance.close();
         };
 
+        // its head, a kept-alive socket, an HTTP/2 session and a TLS handshake each within
+        // `headersTimeout` (spec 15.12)
         boundHeadOf(instance, headersTimeout);
+        boundHandshakeOf(instance, { headersTimeout, platform });
         answerBeforeClose(instance);
+        instance.on('session', (session) => {
+          boundSessionOf(session, { headersTimeout, platform });
+        });
         listening.add(instance);
 
         return new Promise((resolve, reject) => {
@@ -2092,17 +2123,31 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         });
       };
 
+      const binding = listenOn(bind, { address, findOpenPort: false, port });
+
+      starting = binding;
+
       try {
-        return await listenOn(bind, { address, findOpenPort: false, port });
+        return await binding;
       } catch (reason) {
         // * a listen that failed listens on none, and may be tried again
         isListening = false;
 
         throw reason;
+      } finally {
+        if (starting === binding) {
+          starting = undefined;
+        }
       }
     },
 
     stop: async () => {
+      // ! a start that binds gives its address first, whatever its outcome: what it bound is let go
+      // here, and nothing listens once the stop settles
+      if (starting !== undefined) {
+        await starting.then(noop, noop);
+      }
+
       isListening = false;
 
       for (const end of live) {
@@ -2124,6 +2169,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     },
 
     [Symbol.asyncDispose]() {
+      isDisposed = true;
+
       return this.stop();
     },
   };

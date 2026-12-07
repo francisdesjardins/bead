@@ -11,6 +11,7 @@ import {
 } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { createMemoryBroker } from '../memory-broker';
+import type { IBrokerAdapter } from '../types';
 import { createTestClock } from './fixtures';
 import {
   type IParticipantDebugEvent,
@@ -24,7 +25,26 @@ const settled = (): Promise<void> => {
   return new Promise(setImmediate);
 };
 
-const pairOf = async () => {
+/** How a pair is built: its server's adapter letting a name go at once, its server's transport in a group. */
+interface IPairOptions {
+  /** The server participant's adapter settles an unsubscription at once, asking the one beneath. */
+  isLettingGoAtOnce?: boolean;
+  /** The server's transport serves its name in a group, let go while it holds this many connections. */
+  maximumConnections?: number;
+}
+
+/** An adapter that settles each unsubscription at once, as it asks `adapter` for it. */
+const lettingGoAtOnceOf = (adapter: IBrokerAdapter): IBrokerAdapter => {
+  return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+    unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+      adapter.unsubscribe(topic).catch(() => {});
+
+      return Promise.resolve();
+    },
+  });
+};
+
+const pairOf = async ({ isLettingGoAtOnce = false, maximumConnections }: IPairOptions = {}) => {
   const broker = createMemoryBroker();
   const clock = createTestClock();
   const clientAdapter = broker.adapter({ id: 'client' });
@@ -36,7 +56,7 @@ const pairOf = async () => {
     reconnect: { delay: 0 },
   });
   const serverParticipant = createBrokerParticipant({
-    adapter: serverAdapter,
+    adapter: isLettingGoAtOnce ? lettingGoAtOnceOf(serverAdapter) : serverAdapter,
     heartbeat: Infinity,
   });
   const events: IParticipantDebugEvent[] = [];
@@ -55,7 +75,11 @@ const pairOf = async () => {
   serverParticipant.on('debug', (event) => {
     serverEvents.push(event);
   });
-  const server = serverParticipant.transportServer({ names: ['interop'] });
+  const server = serverParticipant.transportServer(
+    maximumConnections === undefined
+      ? { names: ['interop'] }
+      : { group: true, maximumConnections, names: ['interop'] }
+  );
   const client = clientParticipant.transportClient();
   await server.start();
   await client.connect({ server: 'interop' });
@@ -87,6 +111,92 @@ const pairOf = async () => {
     serverParticipant,
     stop,
   };
+};
+
+/** What an adapter published: its topic, and its payload's bytes. */
+interface IPublished {
+  bytes: Uint8Array;
+  topic: string;
+}
+
+/** An adapter that records what its participant publishes, in its order, as `adapter` does it. */
+const recordedOf = (adapter: IBrokerAdapter, published: IPublished[]): IBrokerAdapter => {
+  const recorded = Object.create(adapter) as IBrokerAdapter;
+
+  return Object.assign(recorded, {
+    publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      published.push({ bytes: publication.payload.slice(), topic: publication.topic.join('/') });
+
+      return adapter.publish(publication);
+    },
+  });
+};
+
+/**
+ * A publication with the values its participant draws zeroed at their places in a parcel's layout
+ * (spec 15.17): the opener's and the acceptor's halves, and an OPEN's or an ACCEPT's incarnation,
+ * after its id. No other byte is left out.
+ */
+const drawnZeroedOf = ({ bytes, topic }: IPublished) => {
+  const zeroed = bytes.slice();
+
+  zeroed.fill(0, 4, 20);
+
+  if (zeroed[1] === ParcelKind.OPEN || zeroed[1] === ParcelKind.ACCEPT) {
+    const incarnation = 29 + (zeroed[28] ?? 0);
+
+    zeroed.fill(0, incarnation, incarnation + 16);
+  }
+
+  return { length: bytes.length, topic, zeroed };
+};
+
+/**
+ * What a client and a server participant publish, each in its order, as the client opens a
+ * connection to the server's name, sends a DATA parcel on it and closes it: with a `debug` listener
+ * on both, or with none.
+ */
+const publishedOf = async (isTraced: boolean) => {
+  const broker = createMemoryBroker();
+  const clientPublished: IPublished[] = [];
+  const serverPublished: IPublished[] = [];
+  const clientParticipant = createBrokerParticipant({
+    adapter: recordedOf(broker.adapter({ id: 'client' }), clientPublished),
+    clock: createTestClock(),
+    heartbeat: Infinity,
+    reconnect: { delay: 0 },
+  });
+  const serverParticipant = createBrokerParticipant({
+    adapter: recordedOf(broker.adapter({ id: 'server' }), serverPublished),
+    heartbeat: Infinity,
+  });
+  const events: IParticipantDebugEvent[] = [];
+
+  if (isTraced) {
+    for (const participant of [clientParticipant, serverParticipant]) {
+      participant.on('debug', (event) => {
+        events.push(event);
+      });
+    }
+  }
+
+  const server = serverParticipant.transportServer({ names: ['interop'] });
+  const client = clientParticipant.transportClient();
+
+  try {
+    await server.start();
+    await client.connect({ server: 'interop' });
+    await settled();
+    await client.send({ data: Uint8Array.of(0xde, 0xad, 0xbe, 0xef) });
+    await settled();
+    await client.disconnect();
+    await settled();
+  } finally {
+    await clientParticipant.stop();
+    await serverParticipant.stop();
+  }
+
+  return { clientPublished, events, serverPublished };
 };
 
 // definition
@@ -394,6 +504,161 @@ test('tells each name its stop lets go, once its broker let it go, after its CLO
       'its name let go, once'
     ).toEqual([{ event: 'names', name: 'interop', isHeld: false, group: undefined }]);
     expect(pair.serverParticipant.names.size, 'none held once stopped').toBe(0);
+  } finally {
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('tells each name its stop lets go, once its adapter let it go at once, after its CLOSEs and before its stopped', async () => {
+  const pair = await pairOf({ isLettingGoAtOnce: true });
+
+  try {
+    const from = pair.serverEvents.length;
+
+    await pair.serverParticipant.stop();
+
+    const told = pair.serverEvents.slice(from);
+    const close = told.findIndex(({ code, direction, kind }) => {
+      return kind === 'CLOSE' && direction === 'tx' && code === 1001;
+    });
+    const names = told.findIndex(({ event }) => {
+      return event === 'names';
+    });
+    const stopped = told.findIndex(({ event, state }) => {
+      return event === 'link' && state === 'stopped';
+    });
+
+    expect([close, names, stopped].includes(-1), 'each told').toBe(false);
+    expect(
+      close < names && names < stopped,
+      'its CLOSE, then its name let go, then its stopped'
+    ).toBe(true);
+    expect(
+      told.filter(({ event }) => {
+        return event === 'names';
+      }),
+      'its name let go, once'
+    ).toEqual([{ event: 'names', name: 'interop', isHeld: false, group: undefined }]);
+    expect(pair.serverParticipant.names.size, 'none held once stopped').toBe(0);
+  } finally {
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('tells each name its server’s transport lets go as it stops, once its adapter let it go at once, after its CLOSEs and tells no link event', async () => {
+  const pair = await pairOf({ isLettingGoAtOnce: true });
+
+  try {
+    const from = pair.serverEvents.length;
+
+    // * a link event of the stop's own would be told in its turns or the jobs they post: one
+    // macrotask after it settled, with no timer of the pair's running, reaches them all
+    await pair.server.stop();
+    await settled();
+
+    const told = pair.serverEvents.slice(from);
+    const close = told.findIndex(({ code, direction, kind }) => {
+      return kind === 'CLOSE' && direction === 'tx' && code === 1001;
+    });
+    const names = told.findIndex(({ event }) => {
+      return event === 'names';
+    });
+
+    expect([close, names].includes(-1), 'each told').toBe(false);
+    expect(close < names, 'its CLOSE, then its name let go').toBe(true);
+    expect(
+      told.filter(({ event }) => {
+        return event === 'names';
+      }),
+      'its name let go, once'
+    ).toEqual([{ event: 'names', name: 'interop', isHeld: false, group: undefined }]);
+    expect(
+      told.filter(({ event }) => {
+        return event === 'link';
+      }),
+      'no link event of its own'
+    ).toEqual([]);
+    expect(pair.serverParticipant.isLinked, 'its participant still linked').toBe(true);
+    expect(pair.serverParticipant.names.size, 'none held once stopped').toBe(0);
+  } finally {
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('tells each name its server’s transport lets go as it stops, once its broker let it go, after its CLOSEs and tells no link event', async () => {
+  const pair = await pairOf();
+
+  try {
+    const from = pair.serverEvents.length;
+
+    // * the in-memory broker settles an unsubscription at once when nothing is queued, so its word
+    // comes within two microtasks on this side; its reaction still runs after the synchronous run
+    // that handed the CLOSEs (ECMA-262 §9.5)
+    await pair.server.stop();
+    await settled();
+
+    const told = pair.serverEvents.slice(from);
+    const close = told.findIndex(({ code, direction, kind }) => {
+      return kind === 'CLOSE' && direction === 'tx' && code === 1001;
+    });
+    const names = told.findIndex(({ event }) => {
+      return event === 'names';
+    });
+
+    expect([close, names].includes(-1), 'each told').toBe(false);
+    expect(close < names, 'its CLOSE, then its name let go').toBe(true);
+    expect(
+      told.filter(({ event }) => {
+        return event === 'names';
+      }),
+      'its name let go, once'
+    ).toEqual([{ event: 'names', name: 'interop', isHeld: false, group: undefined }]);
+    expect(
+      told.filter(({ event }) => {
+        return event === 'link';
+      }),
+      'no link event of its own'
+    ).toEqual([]);
+    expect(pair.serverParticipant.isLinked, 'its participant still linked').toBe(true);
+    expect(pair.serverParticipant.names.size, 'none held once stopped').toBe(0);
+  } finally {
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('tells a name its server’s transport lets go at maximumConnections while its participant stays linked, then tells it held again below it', async () => {
+  const pair = await pairOf({ maximumConnections: 1 });
+  const namesOf = () => {
+    return pair.serverEvents.filter(({ event }) => {
+      return event === 'names';
+    });
+  };
+
+  try {
+    // * the pair's build connects its client, so its name is let go before the pair is returned;
+    // the pair's own macrotask reaches that read, and one more reaches the read after the stop
+    expect(namesOf(), 'its name held, then let go as its one connection opened').toEqual([
+      { event: 'names', name: 'interop', isHeld: true, group: 'interop' },
+      { event: 'names', name: 'interop', isHeld: false, group: 'interop' },
+    ]);
+    expect(pair.serverParticipant.isLinked, 'its participant linked').toBe(true);
+    expect(pair.serverParticipant.names.size, 'none held at maximumConnections').toBe(0);
+
+    await pair.clientParticipant.stop();
+    await settled();
+
+    expect(namesOf().at(-1), 'its name held again below maximumConnections').toEqual({
+      event: 'names',
+      name: 'interop',
+      isHeld: true,
+      group: 'interop',
+    });
+    expect(pair.serverParticipant.isLinked, 'its participant still linked').toBe(true);
+    expect([...pair.serverParticipant.names], 'its name held again').toEqual(['interop']);
   } finally {
     await pair.stop();
   }
@@ -718,4 +983,42 @@ test('traces a REFUSE its connect awaited as taken, and an ACCEPT no connect awa
     await peer.stop();
     await pair.stop();
   }
+});
+
+// debugging 2.1
+test('publishes the same parcels whether it is traced or nobody listens', async () => {
+  const plain = await publishedOf(false);
+  const traced = await publishedOf(true);
+  const kindsOf = (published: IPublished[]) => {
+    return published.map(({ bytes }) => {
+      return bytes[1];
+    });
+  };
+
+  expect(
+    traced.events
+      .filter(({ direction }) => {
+        return direction === 'tx';
+      })
+      .map(({ kind }) => {
+        return kind;
+      }),
+    'each parcel traced as it went'
+  ).toEqual(['OPEN', 'ACCEPT', 'PING', 'PONG', 'DATA', 'CLOSE']);
+  expect(kindsOf(plain.clientPublished), "the client's OPEN, PING, DATA and CLOSE").toEqual([
+    ParcelKind.OPEN,
+    ParcelKind.PING,
+    ParcelKind.DATA,
+    ParcelKind.CLOSE,
+  ]);
+  expect(kindsOf(plain.serverPublished), "the server's ACCEPT and PONG").toEqual([
+    ParcelKind.ACCEPT,
+    ParcelKind.PONG,
+  ]);
+  expect(traced.clientPublished.map(drawnZeroedOf)).toEqual(
+    plain.clientPublished.map(drawnZeroedOf)
+  );
+  expect(traced.serverPublished.map(drawnZeroedOf)).toEqual(
+    plain.serverPublished.map(drawnZeroedOf)
+  );
 });

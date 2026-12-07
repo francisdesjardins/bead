@@ -60,6 +60,13 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     private static readonly TransportServerStartOptions Loopback = new() { Address = "127.0.0.1", FindOpenPort = true };
 
+    // ! a test that probes its server's port once it stopped starts it on one below the ephemeral
+    // range, which no other test's bind of port 0 takes meanwhile
+    private static TransportServerStartOptions NonEphemeral()
+    {
+        return new TransportServerStartOptions { Address = "127.0.0.1", Port = NonEphemeralPorts.Drawn(), CancellationToken = Cancelled };
+    }
+
     private readonly Channel<(TransportMessage Message, string ConnectionHandle)> _messages = Channel.CreateUnbounded<(TransportMessage, string)>();
     private readonly Channel<(bool WasClean, string ConnectionHandle)> _closes = Channel.CreateUnbounded<(bool, string)>();
     private readonly Channel<string> _connections = Channel.CreateUnbounded<string>();
@@ -98,11 +105,11 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await Start(new WebSocketTransportServer(options));
     }
 
-    private async Task Start(WebSocketTransportServer server)
+    private async Task Start(WebSocketTransportServer server, TransportServerStartOptions? start = null)
     {
         await _server.Stop();
         _server = server;
-        await Listen();
+        await Listen(start ?? Loopback);
     }
 
     private Task Listen()
@@ -546,9 +553,24 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     // a socket of another process's on the IPv6 loopback, IPv6 alone, listening on the port given,
-    // any free one for 0
+    // for 0 one below the ephemeral range free on both loopbacks
     private static Socket HeldOnIPv6(int port)
     {
+        if (port == 0)
+        {
+            for (var attempt = 0; ; attempt += 1)
+            {
+                try
+                {
+                    return HeldOnIPv6(NonEphemeralPorts.Drawn());
+                }
+                catch (SocketException) when (attempt < 64)
+                {
+                    // taken between its draw and its hold: another draw
+                }
+            }
+        }
+
         var socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp) { DualMode = false };
 
         try
@@ -584,6 +606,18 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         var stateType = state.GetType();
 
         return ((int)stateType.GetProperty("DelayMs", Properties)!.GetValue(state)!, (int)stateType.GetProperty("TimeoutMs", Properties)!.GetValue(state)!);
+    }
+
+    // ! the count of the pings the platform's keep-alive asked for on a socket it accepted, read by the
+    // private names of .NET 10's ManagedWebSocket, which shows it nowhere else: each asked as it comes
+    // due, then queued behind the send under way
+    private static long PingsAskedOf(WebSocket socket)
+    {
+        const BindingFlags Fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        const BindingFlags Properties = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+        var state = socket.GetType().GetField("_keepAlivePingState", Fields)!.GetValue(socket)!;
+
+        return Convert.ToInt64(state.GetType().GetProperty("PingPayload", Properties)!.GetValue(state)!, CultureInfo.InvariantCulture);
     }
 
     // a server whose every socket accepted is written to the channel given, as it was accepted
@@ -971,7 +1005,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             {
                 DrawPort = () =>
                 {
-                    drawn.Add(drawn.Count == 0 ? held : Loopbacks.DrawPort());
+                    drawn.Add(drawn.Count == 0 ? held : NonEphemeralPorts.Drawn());
 
                     return drawn[^1];
                 },
@@ -1830,7 +1864,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Drops_a_connection_that_never_answers_its_close_once_the_timeout_passed_telling_no_error()
+    public async Task Drops_a_connection_that_never_answers_its_close_once_close_timeout_has_passed_telling_no_error()
     {
         await Start(new WebSocketTransportServerOptions { CloseTimeout = TimeSpan.FromMilliseconds(200) });
 
@@ -2363,7 +2397,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
         var starting = Task.Run(() =>
         {
-            return server.Start(Loopback with { CancellationToken = Cancelled });
+            return server.Start(NonEphemeral());
         }, Cancelled);
 
         await building.Task.WaitAsync(Patience, Cancelled);
@@ -2572,7 +2606,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             {
                 connected.TrySetResult();
             };
-            port = (await server.Start(Loopback with { CancellationToken = Cancelled })).Port;
+            port = (await server.Start(NonEphemeral())).Port;
             await client.ConnectAsync(UriOf(port), Cancelled);
             await connected.Task.WaitAsync(Patience, Cancelled);
             answering = AnswerClose(client);
@@ -2588,6 +2622,8 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     public async Task Shutdown_stops_it_as_Stop_does()
     {
         // the name a server's facade stops its transport by, which only the C# side has
+        await Start(new WebSocketTransportServer(), NonEphemeral());
+
         var (client, _) = await Connect();
 
         using (client)
@@ -2604,6 +2640,8 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Stop_closes_every_connection_each_raising_its_close_before_it_resolves_and_stops_listening()
     {
+        await Start(new WebSocketTransportServer(), NonEphemeral());
+
         var (first, firstHandle) = await Connect();
         var (second, secondHandle) = await Connect();
 
@@ -2680,7 +2718,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             throw new IOException("stop failed");
         };
 
-        var port = (await server.Start(Loopback with { CancellationToken = Cancelled })).Port;
+        var port = (await server.Start(NonEphemeral())).Port;
 
         Assert.Equal("stop failed", (await Assert.ThrowsAsync<IOException>(() =>
         {
@@ -2841,33 +2879,42 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
-    // RFC 6455 §8.1: .NET fails a text message that is no UTF-8 with 1007 at the first fragment that
-    // breaks it, where `ws` waits for its last, and a close whose reason is no UTF-8 with 1002, where
-    // `ws` and the Rust side send 1007; rows of docs/support.md
+    // RFC 6455 §8.1: .NET fails a text message that is no UTF-8 with 1007, whole or at the first
+    // fragment that breaks it, where `ws` waits for its last, and a close whose reason is no UTF-8
+    // with 1002, where `ws` and the Rust side send 1007; rows of docs/support.md
     [Fact]
-    public async Task Closes_with_1007_a_text_message_in_fragments_that_is_no_UTF_8_at_the_first_fragment_that_breaks_it_and_with_1002_a_close_whose_reason_is_no_UTF_8()
+    public async Task Closes_with_1007_a_text_message_that_is_no_UTF_8_whole_or_at_the_first_fragment_that_breaks_it_and_with_1002_a_close_whose_reason_is_no_UTF_8()
     {
+        await Start(new WebSocketTransportServerOptions { Heartbeat = Timeout.InfiniteTimeSpan, CloseTimeout = TimeSpan.FromMilliseconds(100) });
+
         var codes = new List<int>();
 
-        // a text message's first fragment, no FIN, then a ping, which no pong answers before the close
+        // a text message whole; its first fragment, no FIN, then a ping, which no pong answers before
+        // the close; a close whose reason is no UTF-8
         var sent = new[]
         {
+            FrameOf((0x81, [0xFF, 0xFE])),
             FrameOf((0x01, [0xFF])).Concat(FrameOf((0x89, []))).ToArray(),
             FrameOf((0x88, [0x03, 0xE8, 0xFF, 0xFE])),
         };
 
         foreach (var frames in sent)
         {
-            using var tcp = await OpenTcp();
-            var stream = tcp.GetStream();
+            var (tcp, stream, connectionHandle) = await Raw();
 
-            await stream.WriteAsync(HandshakeOf("GET / HTTP/1.1", $"Host: 127.0.0.1:{_port}"), Cancelled);
-            await ReadHead(stream);
-            await stream.WriteAsync(frames, Cancelled);
-            codes.Add(await FirstCloseCodeOf(stream));
+            using (tcp)
+            {
+                await stream.WriteAsync(frames, Cancelled);
+                codes.Add(await FirstCloseCodeOf(stream));
+
+                // * its close answered, the connection is told unclean, and nothing of it handed on
+                await stream.WriteAsync(FrameOf((0x88, [0x03, 0xE8])), Cancelled);
+                Assert.Equal((false, connectionHandle), await Next(_closes));
+                Assert.True(_messages.Reader.Count == 0);
+            }
         }
 
-        Assert.Equal([1007, 1002], codes);
+        Assert.Equal([1007, 1007, 1002], codes);
     }
 
     [Fact]
@@ -3308,7 +3355,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Drops_a_peer_that_never_answers_its_pings_and_keeps_one_that_does()
+    public async Task Pings_each_connection_silent_for_its_heartbeat_with_data_of_its_own_keeps_one_that_echoes_it_and_drops_one_that_left_it_unanswered_or_could_not_be_sent_one()
     {
         // a beat of a second: the peer that answers has that long for its pong, which a loaded runner
         // may take more than half a second to send
@@ -3316,19 +3363,27 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
         // the first reads nothing, so it answers no ping; the second, always reading, answers each
         var told = Told();
-        var (silent, silentHandle) = await Connect();
+        var (silent, silentStream, silentHandle) = await Raw();
         var (answering, answeringHandle) = await Connect();
+        await using var transport = new WebSocketTransportClient();
+        await transport.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = _port, CancellationToken = Cancelled });
+        var transportHandle = await Next(_connections);
 
         using (silent)
         using (answering)
         {
             var reading = answering.ReceiveAsync(new byte[16], Cancelled);
 
+            var ping = await FrameFrom(silentStream);
+            Assert.Equal(0x9, ping?.Opcode);
+            Assert.Equal([0, 0, 0, 0, 0, 0, 0, 1], ping!.Value.Payload);
+
             Assert.Equal((false, silentHandle), await Next(_closes, Patience));
             // a few beats more, and the one that answers is still there
             await Task.Delay(3_000, Cancelled);
 
-            Assert.Equal([answeringHandle], _server.ConnectionHandles);
+            Assert.Equal(new[] { answeringHandle, transportHandle }.Order(StringComparer.Ordinal), _server.ConnectionHandles.Order(StringComparer.Ordinal));
+            Assert.Equal(ReadyState.Open, transport.ReadyState);
             Assert.True(_closes.Reader.Count == 0);
             Assert.False(reading.IsCompleted);
             // a peer the heartbeat dropped, gone without a word, is no error on its connection
@@ -3510,7 +3565,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     // spec 15.3
     [Fact]
-    public async Task Pings_with_8_bytes_of_a_count_from_1_new_at_each_ping_and_drops_a_peer_that_answers_with_an_empty_pong_or_an_earlier_ping_s_echo()
+    public async Task Takes_only_the_pong_that_echoes_its_ping_8_bytes_of_a_count_from_1_never_an_empty_one_another_s_or_an_earlier_ping_s()
     {
         await Start(new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(200) });
 
@@ -3530,6 +3585,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             Assert.Equal(0x9, ping?.Opcode);
             Assert.Equal([0, 0, 0, 0, 0, 0, 0, 2], ping!.Value.Payload);
             await stream.WriteAsync(PongOf([]), Cancelled);
+            await stream.WriteAsync(PongOf("other"u8.ToArray()), Cancelled);
             await stream.WriteAsync(PongOf(first), Cancelled);
             Assert.Null(await FrameFrom(stream));
             Assert.Equal((false, connectionHandle), await Next(_closes));
@@ -3541,10 +3597,13 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Pings_ahead_of_what_it_holds_unsent_so_a_silent_reader_behind_a_backlog_reads_the_ping_before_the_backlog_s_end_and_is_kept()
     {
-        await Start(new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(1_000), MaximumUnsentBytes = 67_108_864, MinimumSendBytesPerSecond = 0 });
+        var accepted = Channel.CreateUnbounded<WebSocket>();
+
+        await Start(Keeping(accepted, new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(1_000), MaximumUnsentBytes = 67_108_864, MinimumSendBytesPerSecond = 0 }));
 
         var (tcp, _) = await Upgraded(UpgradeRequest());
         var connectionHandle = await Next(_connections);
+        var socket = await Next(accepted);
         var order = new List<int>();
 
         using (tcp)
@@ -3557,9 +3616,15 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
                 _ = _server.Send(new TransportMessage(new byte[65_536], false), connectionHandle);
             }
 
-            // its ping out, a heartbeat and a half past its last read, .NET's keep-alive pinging up to a quarter
-            // of a heartbeat late, it reads all, echoing the ping as it comes
-            await Task.Delay(1_500, Cancelled);
+            // ! its ping asked a heartbeat past its last read, .NET's keep-alive up to a quarter of a
+            // heartbeat late, and its drop a heartbeat after that: no wait on the clock falls between
+            // the two on every run, so the ask itself is waited for. Then it reads all, echoing the
+            // ping as it comes
+            await Until(() =>
+            {
+                return PingsAskedOf(socket) > 0;
+            });
+            Assert.Equal(1, PingsAskedOf(socket));
 
             while (order.Count < 401)
             {
@@ -3576,8 +3641,12 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
             Assert.InRange(order.IndexOf(0x9), 0, 399);
 
-            // its echo read within its heartbeat: kept
-            await Task.Delay(1_200, Cancelled);
+            // its echo read within its heartbeat: kept, and pinged again a heartbeat past it, which no
+            // ping left unanswered allows
+            var next = await FrameFrom(stream);
+
+            Assert.Equal(0x9, next?.Opcode);
+            Assert.Equal([0, 0, 0, 0, 0, 0, 0, 2], next!.Value.Payload);
             Assert.Equal(0, _closes.Reader.Count);
         }
     }
@@ -4249,6 +4318,58 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         var read = await reading.WaitAsync(Patience, Cancelled);
 
         Assert.StartsWith("HTTP/1.1 101 ", Encoding.ASCII.GetString(buffer, 0, read), StringComparison.Ordinal);
+    }
+
+    // spec 15.12: a socket at its address reads its upgrade's head whole within its headers
+    // timeout, from its open, or is closed
+    [Fact]
+    public async Task Closes_a_socket_silent_from_its_open_at_a_WebSocket_s_address_past_headers_timeout()
+    {
+        await Start(new WebSocketTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(1) });
+
+        using var tcp = await OpenTcp();
+        var silent = Stopwatch.StartNew();
+        var buffer = new byte[1024];
+
+        // what comes dropped, a 408 or nothing: its end past its time from its open, and within 5
+        // seconds of it
+        try
+        {
+            while (await tcp.GetStream().ReadAsync(buffer, Cancelled).AsTask().WaitAsync(Patience, Cancelled) > 0)
+            {
+                // a 408 or not, as its platform writes it
+            }
+        }
+        catch (IOException)
+        {
+            // its reset
+        }
+
+        Assert.InRange(silent.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromMilliseconds(5000));
+        Assert.Empty(_server.Clients);
+    }
+
+    // spec 15.12: an upgraded socket is its heartbeat's, never its headers timeout's
+    [Fact]
+    public async Task Keeps_an_upgraded_WebSocket_silent_past_headers_timeout()
+    {
+        var transport = new WebSocketTransportServer(new WebSocketTransportServerOptions { HeadersTimeout = TimeSpan.FromMilliseconds(200), Procedures = [InteropProcedures.Echo.Procedure.Address] });
+        await using var server = new Server<string>(transport);
+        await using var client = new WebSocketClient();
+        var interop = new InteropClient(client);
+
+        InteropHandlers.Offer(server);
+
+        var port = (await transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled })).Port;
+
+        await client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = port, CancellationToken = Cancelled });
+
+        // * nothing written past its 101 for its headers timeout, the 2 seconds its close may take
+        // and a second more, past Kestrel's heartbeat: still open, and a message then echoed by
+        // its router
+        await Task.Delay(TimeSpan.FromMilliseconds(200 + 3000), Cancelled);
+        Assert.Single(transport.Clients);
+        Assert.Equal("\"x\"", (await Called(interop.Echo)).GetRawText());
     }
 
     [Fact]

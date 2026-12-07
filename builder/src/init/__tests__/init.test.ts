@@ -1,0 +1,1753 @@
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test } from '@playwright/test';
+
+import { InputError } from '../../diagnostics.ts';
+import { beadcVersion } from '../../version.ts';
+import { WRAPPERS, wrapperText } from '../../wrappers.ts';
+import { needsProtoc } from '../../__tests__/pinned.ts';
+import { initProject } from '../init.ts';
+import { CSHARP_VERSIONS, RUST_VERSIONS, TYPESCRIPT_VERSIONS } from '../versions.ts';
+
+const CLI = fileURLToPath(new URL('../../cli.ts', import.meta.url));
+const OPTIONS = fileURLToPath(new URL('../../../proto/bead/options.proto', import.meta.url));
+const HELLO = fileURLToPath(new URL('../../../../examples/hello/proto/', import.meta.url));
+const RUNTIME = fileURLToPath(new URL('../../../../implementations/typescript/', import.meta.url));
+const BUILDER = fileURLToPath(new URL('../../../', import.meta.url));
+const TSC = fileURLToPath(new URL('../../../node_modules/typescript-7/bin/tsc', import.meta.url));
+
+const WINDOWS = process.platform === 'win32';
+const LANGUAGES = ['typescript', 'csharp', 'rust'] as const;
+const BOTH = ['--server', 'websocket', '--client', 'websocket'];
+
+// beadc on Node, from `cwd`
+const beadc = (
+  args: readonly string[],
+  cwd: string
+): { status: number | null; stdout: string; stderr: string } => {
+  const run = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8' });
+
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
+};
+
+// an empty folder in the running test's output folder
+const folderOf = (name = 'project'): string => {
+  const folder = test.info().outputPath(name);
+
+  mkdirSync(folder, { recursive: true });
+
+  return folder;
+};
+
+// every file under `folder`, by its path from it with slashes, and its text
+const filesOf = (folder: string): Map<string, string> => {
+  return new Map(
+    readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => {
+        return entry.isFile();
+      })
+      .map((entry) => {
+        const path = join(entry.parentPath, entry.name);
+
+        return [relative(folder, path).split(sep).join('/'), readFileSync(path, 'utf8')] as const;
+      })
+  );
+};
+
+// a service's folder whose contract is hello's, brought in as a team brings one: its .proto under
+// `contract/proto/`, and the contract's beadc.yaml at `version`
+const helloService = (name: string, version = '1.0.0'): string => {
+  const folder = folderOf(name);
+
+  cpSync(HELLO, join(folder, 'contract', 'proto'), { recursive: true });
+  writeFileSync(
+    join(folder, 'contract', 'beadc.yaml'),
+    `version: 1\ninit:\n  beadc: ${beadcVersion()}\n  name: hello\ncontract:\n  version: ${version}\nsource:\n  proto: [proto]\nblueprint: gen/hello.blueprint.json\n`
+  );
+
+  return folder;
+};
+
+// what `tsc --noEmit` says of a TypeScript service, the runtime and `ws`'s types mapped to the
+// TypeScript side's source and install, as the goldens' type-check maps them
+const typeCheck = (folder: string): { status: number | null; stdout: string } => {
+  const config = join(folder, 'tsconfig.check.json');
+  const from = (path: string): string => {
+    return relative(folder, path).split(sep).join('/');
+  };
+  const manifest = JSON.parse(readFileSync(join(RUNTIME, 'package.json'), 'utf8')) as {
+    readonly exports: Readonly<Record<string, string>>;
+  };
+
+  writeFileSync(
+    config,
+    JSON.stringify({
+      extends: './tsconfig.json',
+      compilerOptions: {
+        // ! the side's source names its relative imports without an extension, as a bundler reads
+        // them; the tarball's are Node's own
+        module: 'preserve',
+        moduleResolution: 'bundler',
+        // and its source checks against the DOM's types and its own exact optional members, as
+        // its own configuration does: an AMQP adapter's options are rhea's only so
+        lib: ['ES2024', 'ESNext.Disposable', 'ESNext.Iterator', 'DOM'],
+        exactOptionalPropertyTypes: true,
+        typeRoots: [from(join(BUILDER, 'node_modules', '@types'))],
+        paths: {
+          ...Object.fromEntries(
+            Object.entries(manifest.exports)
+              .filter(([, path]) => {
+                return path.endsWith('.ts');
+              })
+              .map(([name, path]) => {
+                return [`@francisdesjardins/bead/${name.slice(2)}`, [from(join(RUNTIME, path))]];
+              })
+          ),
+          ws: [from(join(BUILDER, 'node_modules', '@types', 'ws', 'index.d.mts'))],
+          mqtt: [from(join(BUILDER, 'node_modules', 'mqtt', 'build', 'index.d.ts'))],
+          rhea: [from(join(BUILDER, 'node_modules', 'rhea', 'typings', 'index.d.ts'))],
+          '@bufbuild/protobuf': [
+            from(
+              join(BUILDER, 'node_modules', '@bufbuild', 'protobuf', 'dist', 'esm', 'index.d.ts')
+            ),
+          ],
+          '@bufbuild/protobuf/*': [
+            from(
+              join(
+                BUILDER,
+                'node_modules',
+                '@bufbuild',
+                'protobuf',
+                'dist',
+                'esm',
+                '*',
+                'index.d.ts'
+              )
+            ),
+          ],
+        },
+      },
+    })
+  );
+
+  const run = spawnSync(process.execPath, [TSC, '-p', config, '--noEmit', '--pretty', 'false'], {
+    encoding: 'utf8',
+  });
+
+  return { status: run.status, stdout: run.stdout };
+};
+
+// ── A contract ────────────────────────────────────────────────────────────────
+
+test('writes a contract alone without --language, which check and blueprint pass', () => {
+  const folder = folderOf();
+  const init = beadc(['init', 'hello_world'], folder);
+
+  expect(init.stderr).toBe('');
+  expect(init.status).toBe(0);
+  expect(init.stdout).toContain('wrote proto/hello_world/v1/hello_world.proto\n');
+  expect(init.stdout).toContain('  ./beadc.sh blueprint\n  ./beadc.ps1 blueprint\n');
+  expect(init.stdout).toContain('  git add --chmod=+x beadc.sh\n');
+  expect(readFileSync(join(folder, '.beadc', 'include', 'bead', 'options.proto'), 'utf8')).toBe(
+    readFileSync(OPTIONS, 'utf8')
+  );
+  expect(
+    readFileSync(join(folder, 'proto', 'hello_world', 'v1', 'hello_world.proto'), 'utf8')
+  ).toContain('service HelloWorldService {');
+
+  const config = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+  // * its choices and its release, no output
+  expect(config).toContain(`init:\n  beadc: ${beadcVersion()} #`);
+  expect(config).toContain('  name: hello_world\n');
+  expect(config).toContain('contract:\n  version: 0.1.0 #');
+  expect(config).not.toContain('outputs:');
+  expect(beadc(['check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
+  expect(beadc(['blueprint'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
+  expect(existsSync(join(folder, 'gen', 'hello_world.blueprint.json'))).toBe(true);
+  expect(beadc(['generate', '--check'], folder).status).toBe(0);
+});
+
+test("adds a service to a contract it wrote, its contract the folder's own", () => {
+  const folder = folderOf();
+
+  expect(beadc(['init', 'demo'], folder).status).toBe(0);
+
+  const added = beadc(
+    ['init', 'demo', '--language', 'typescript', '--server', 'websocket'],
+    folder
+  );
+
+  expect(added.stderr).toBe('');
+  expect(added.status).toBe(0);
+
+  const config = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+  expect(config).toContain('  layout: file\n');
+  expect(config).toContain('contract:\n  version: 0.1.0 #');
+  expect(config).not.toContain('source:\n  proto: [ proto ]\n  contract:');
+  expect(config).toContain('        webSocket: { kind: websocket }\n');
+  expect(config).toContain('    wiring: {}');
+  expect(existsSync(join(folder, 'gen', 'bead_wiring.ts'))).toBe(true);
+  expect(existsSync(join(folder, 'src', 'calls.ts'))).toBe(false);
+  expect(beadc(['generate', '--check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
+});
+
+// ── A service ─────────────────────────────────────────────────────────────────
+
+test('writes a service that compiles and whose generate --check passes, in each language', () => {
+  for (const language of LANGUAGES) {
+    const folder = folderOf(language);
+    const init = beadc(['init', 'demo', '--language', language, ...BOTH], folder);
+
+    expect(init.stderr, language).toBe('');
+    expect(init.status, language).toBe(0);
+    expect(beadc(['generate', '--check'], folder), language).toEqual({
+      status: 0,
+      stdout: '',
+      stderr: '',
+    });
+  }
+
+  // * the TypeScript service against the side's source; the C# and Rust builds are the init job's,
+  // against the release's packages and the commit's crates
+  const checked = typeCheck(join(test.info().outputPath('typescript')));
+
+  expect(checked.stdout).toBe('');
+  expect(checked.status).toBe(0);
+
+  // * and each shape of a TypeScript service: a server alone, a client alone, procedures
+  // selected, every kind with a gateway, and brokers alone, with a gateway and without, on init's
+  // own contract and on hello's
+  for (const [shape, args, hello] of [
+    ['server', ['--server', 'websocket'], false],
+    [
+      'every-kind',
+      ['--server', 'websocket,http,mqtt,amqp', '--client', 'websocket,http,mqtt,amqp', '--gateway'],
+      false,
+    ],
+    ['broker-server', ['--server', 'mqtt', '--gateway'], false],
+    ['broker-alone', ['--server', 'amqp'], false],
+    ['broker-client', ['--client', 'http,amqp', '--procedure', 'Demo/echo'], false],
+    ['client', ['--client', 'websocket', '--procedure', 'Demo/echo'], false],
+    [
+      'hello-client',
+      ['--client', 'websocket', '--procedure', 'Hello/sayHello', '--procedure', 'Hello/askName'],
+      true,
+    ],
+    [
+      'hello-server',
+      ['--server', 'websocket', '--procedure', 'Hello/*', '--layout', 'procedure'],
+      true,
+    ],
+  ] as const) {
+    const folder = hello ? helloService(shape) : folderOf(shape);
+    const init = beadc(
+      [
+        'init',
+        hello ? 'hello' : 'demo',
+        '--language',
+        'typescript',
+        ...args,
+        ...(hello ? ['--contract', 'contract'] : []),
+      ],
+      folder
+    );
+
+    expect(init.stderr, shape).toBe('');
+    expect(init.status, shape).toBe(0);
+
+    const shaped = typeCheck(folder);
+
+    expect(shaped.stdout, shape).toBe('');
+    expect(shaped.status, shape).toBe(0);
+  }
+});
+
+test('writes each client report listener before start', async () => {
+  for (const language of LANGUAGES) {
+    const keys = ['webSocket', 'http', 'mqtt', ...(language === 'rust' ? [] : ['amqp'])];
+    const participants = ['mqtt', ...(language === 'rust' ? [] : ['amqp'])];
+    const kinds = language === 'rust' ? 'websocket,http,mqtt' : 'websocket,http,mqtt,amqp';
+    const upper = (name: string): string => {
+      return `${name[0]?.toUpperCase() ?? ''}${name.slice(1)}`;
+    };
+
+    for (const side of ['client', 'both']) {
+      const folder = folderOf(`${language}-${side}`);
+
+      await initProject('demo', {
+        folder,
+        version: beadcVersion(),
+        flags: {
+          language: [language],
+          client: [kinds],
+          ...(side === 'both' ? { server: [kinds] } : {}),
+        },
+      });
+
+      const path =
+        language === 'csharp' ? 'Program.cs' : `src/main.${language === 'rust' ? 'rs' : 'ts'}`;
+      const main = readFileSync(join(folder, path), 'utf8');
+      const start =
+        language === 'csharp'
+          ? 'await wiring.Start()'
+          : language === 'rust'
+            ? 'wiring.start().await'
+            : 'await wiring.start()';
+      const server =
+        language === 'csharp'
+          ? 'wiring.Server.Router.Error +='
+          : language === 'rust'
+            ? 'wiring.server().router().on_error('
+            : "wiring.server.router.on('error',";
+      // where each subscription is, written once
+      const placeOf = (subscription: string, label: string): number => {
+        expect(main.split(subscription), label).toHaveLength(2);
+
+        return main.indexOf(subscription);
+      };
+      const routers: number[] = [];
+      const transports: number[] = [];
+
+      for (const key of keys) {
+        const label = `${language}-${side}-${key}`;
+        const member = key === 'webSocket' ? 'web_socket' : key;
+        const router =
+          language === 'csharp'
+            ? `wiring.Clients.${upper(key)}.Client.Router.Error += (reason) =>`
+            : language === 'rust'
+              ? `wiring.clients().${member}.client.router().on_error(Arc::new(|error: &RouterError| {`
+              : `wiring.clients.${key}.client.router.on('error', (error) => {`;
+        const transport =
+          language === 'csharp'
+            ? `wiring.Clients.${upper(key)}.Client.Transport.Error += (reason) =>`
+            : language === 'rust'
+              ? `wiring.clients().${member}.client.transport().listen(Arc::new(ClientReports("${key}")));`
+              : `wiring.clients.${key}.client.transport.on('error', (error) => {`;
+        const message =
+          language === 'csharp'
+            ? `Console.Error.Write($"${key}: {Lines.Of(reason)}\\n");`
+            : language === 'rust'
+              ? `eprintln!("${key}: {}", line_of(error));`
+              : `process.stderr.write(\`${key}: \${lineOf(error)}\\n\`);`;
+
+        routers.push(placeOf(router, label));
+        transports.push(placeOf(transport, label));
+        // * the router's line and the transport's are one text, under the key; Rust's transport
+        // writes its key through its listener
+        expect(main.split(message), label).toHaveLength(language === 'rust' ? 2 : 3);
+      }
+
+      const lastRouter = Math.max(...routers);
+      const lastTransport = Math.max(...transports);
+
+      expect(Math.min(...transports)).toBeGreaterThan(lastRouter);
+
+      for (const kind of participants) {
+        const label = `${language}-${side}-${kind}`;
+        const subscription =
+          language === 'csharp'
+            ? `wiring.Participants.${upper(kind)}.Client.Error += (reason) =>`
+            : language === 'rust'
+              ? `wiring.participants().${kind}.client.on_error(`
+              : `wiring.participants.${kind}.client.on('error', (error) => {`;
+        const message =
+          language === 'csharp'
+            ? `Console.Error.Write($"${kind} client participant: {Lines.Of(reason)}\\n");`
+            : language === 'rust'
+              ? `eprintln!("${kind} client participant: {}", line_of(error))`
+              : `process.stderr.write(\`${kind} client participant: \${lineOf(error)}\\n\`);`;
+        const place = placeOf(subscription, label);
+
+        expect(main.split(message), label).toHaveLength(2);
+        expect(place, label).toBeGreaterThan(lastTransport);
+        expect(place, label).toBeLessThan(main.indexOf(start));
+
+        if (side === 'both') {
+          expect(place, label).toBeLessThan(main.indexOf(server));
+        }
+      }
+
+      expect(lastTransport).toBeLessThan(main.indexOf(start));
+
+      if (language === 'rust') {
+        expect(main).toContain(
+          [
+            "struct ClientReports(&'static str);",
+            '',
+            'impl ClientListener for ClientReports {',
+            '    fn on_error(&self, error: &RouterError) {',
+            '        eprintln!("{}: {}", self.0, line_of(error));',
+            '    }',
+            '}',
+          ].join('\n')
+        );
+      }
+
+      if (language === 'rust' && side === 'both') {
+        // * the server transport's refusals, and its errors as the router's
+        expect(main).toContain(
+          [
+            'impl ServerListener for ServerReports {',
+            '    fn on_refusal(&self, refusal: &TransportServerRefusal) {',
+            '        eprintln!("refused {} {}", refusal.status, refusal.reason);',
+            '    }',
+            '',
+            '    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
+            '        report(error, connection_handle);',
+            '    }',
+            '}',
+          ].join('\n')
+        );
+        expect(
+          placeOf('wiring.server().transport().listen(Arc::new(ServerReports));', 'rust')
+        ).toBeLessThan(main.indexOf(start));
+      }
+
+      if (language === 'rust' && side === 'client') {
+        expect(main).toContain('use std::sync::Arc;');
+        expect(main).toContain('RouterError');
+        expect(main).not.toContain('ConnectionHandle');
+        expect(main).not.toContain('ServerReports');
+      }
+    }
+  }
+
+  // * Rust's main imports what its listeners name, and no transport trait its calls resolve
+  // without
+  for (const [name, flags] of [
+    ['rust-mqtt', { client: ['mqtt'] }],
+    ['rust-websocket', { server: ['websocket'], client: ['websocket'] }],
+  ] as const) {
+    const folder = folderOf(name);
+
+    await initProject('demo', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: ['rust'], ...flags },
+    });
+
+    const uses = readFileSync(join(folder, 'src', 'main.rs'), 'utf8')
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('use bead::');
+      });
+
+    expect(uses, name).toEqual([
+      name === 'rust-mqtt'
+        ? 'use bead::{BrokerParticipantOptions, BrokerTransportClientConnectOptions, BrokerTransportClientOptions, ClientListener, ClientOptions, MqttBrokerAdapterOptions, RouterError};'
+        : 'use bead::{ClientListener, ConnectionHandle, RouterClientTransport, RouterError, ServerListener, TransportServerRefusal, TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions, WebSocketTransportServerOptions};',
+    ]);
+  }
+});
+
+test('prints each client report before calls', async () => {
+  const folder = folderOf();
+  const keys = ['webSocket', 'http', 'mqtt', 'amqp'];
+  const kinds = ['mqtt', 'amqp'];
+
+  await initProject('demo', {
+    folder,
+    version: beadcVersion(),
+    flags: { language: ['typescript'], client: ['websocket,http,mqtt,amqp'] },
+  });
+
+  // * each router, each transport and each client participant reports during start, before any
+  // call, without opening a transport
+  writeFileSync(
+    join(folder, 'gen', 'bead_wiring.ts'),
+    [
+      'export const createWiring = () => {',
+      '  const reports = [];',
+      '  const on = (from) => {',
+      '    return (_event, listener) => { reports.push(() => { listener(new Error(`report from ${from}`)); }); };',
+      '  };',
+      '  const clients = Object.fromEntries([',
+      ...keys.map((key) => {
+        return `    ['${key}', { demo: {}, client: { router: { on: on('${key}\\'s router') }, transport: { on: on('${key}\\'s transport') } } }],`;
+      }),
+      '  ]);',
+      '  const participants = Object.fromEntries([',
+      ...kinds.map((kind) => {
+        return `    ['${kind}', { client: { on: on('${kind}\\'s participant') } }],`;
+      }),
+      '  ]);',
+      '  return { clients, participants, start: async () => { for (const report of reports) { report(); } }, stop: async () => {} };',
+      '};',
+      '',
+    ].join('\n')
+  );
+  writeFileSync(join(folder, 'src', 'calls.ts'), 'export const callDemo = async () => {};\n');
+  // * the runtime main takes its line function's pieces from, a stand-in: none is installed here
+  const runtime = join(folder, 'node_modules', '@francisdesjardins', 'bead');
+
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(
+    join(runtime, 'package.json'),
+    `${JSON.stringify({ name: '@francisdesjardins/bead', type: 'module', exports: { './service': './service.js' } })}\n`
+  );
+  writeFileSync(
+    join(runtime, 'service.js'),
+    [
+      'export class FailureError extends Error {}',
+      'export const escapedOf = (text) => { return JSON.stringify(text).slice(1, -1); };',
+      '',
+    ].join('\n')
+  );
+
+  const run = spawnSync(process.execPath, [join(folder, 'src', 'main.ts')], {
+    encoding: 'utf8',
+    env: { ...process.env, BEAD_MQTT_CLIENT_PASSWORD: 'test', BEAD_AMQP_CLIENT_PASSWORD: 'test' },
+  });
+
+  // * in subscription order: each router, each transport, then each participant
+  expect(run.stderr).toBe(
+    [
+      ...keys.map((key) => {
+        return `${key}: report from ${key}'s router\n`;
+      }),
+      ...keys.map((key) => {
+        return `${key}: report from ${key}'s transport\n`;
+      }),
+      ...kinds.map((kind) => {
+        return `${kind} client participant: report from ${kind}'s participant\n`;
+      }),
+    ].join('')
+  );
+  expect(run.status).toBe(0);
+});
+
+test("tells, in BEADC-TODO.md, that a service of both sides calls its own server until its client's host and port point elsewhere", () => {
+  needsProtoc();
+
+  const sentence =
+    "Its client connects to this service's own server by default, so that it runs alone. To call\nanother service, point `BEAD_WEB_SOCKET_HOST` and `BEAD_WEB_SOCKET_PORT` at it.";
+
+  for (const language of LANGUAGES) {
+    const both = folderOf(`own-server-${language}`);
+
+    expect(beadc(['init', 'demo', '--language', language, ...BOTH], both).status, language).toBe(0);
+    expect(filesOf(both).get('BEADC-TODO.md'), language).toContain(sentence);
+  }
+
+  // * a side alone calls no server of its own, and a broker's client calls by name, not by port
+  for (const [shape, args] of [
+    ['server', ['--server', 'websocket']],
+    ['client', ['--client', 'websocket']],
+    ['broker', ['--server', 'mqtt', '--client', 'mqtt']],
+  ] as const) {
+    const folder = folderOf(`own-server-${shape}`);
+
+    expect(beadc(['init', 'demo', '--language', 'typescript', ...args], folder).status, shape).toBe(
+      0
+    );
+    expect(filesOf(folder).get('BEADC-TODO.md'), shape).not.toContain('own server by default');
+  }
+});
+
+test("writes each resolver failing until it is written, but its own contract's Echo", () => {
+  needsProtoc();
+
+  for (const language of LANGUAGES) {
+    const own = folderOf(`own-${language}`);
+
+    expect(
+      beadc(['init', 'demo', '--language', language, ...BOTH, '--layout', 'procedure'], own).status,
+      language
+    ).toBe(0);
+
+    const files = filesOf(own);
+    const echo = [...files].find(([path]) => {
+      return /(?:^|\/)echo\.(?:ts|cs|rs)$/iu.test(path);
+    });
+
+    // * init's own contract answers its request's text
+    expect(echo?.[1], language).toMatch(
+      /response(?:\.Answer|\.result)?\(request\.(?:payload|Payload)\)/u
+    );
+    expect(echo?.[1], language).not.toContain('TODO: answer echo');
+
+    // * its calls send Echo the text bead, which its answer shows crossed both ways
+    const calls = [...files].find(([path]) => {
+      return /(?:^|\/)calls\.(?:ts|rs)$|^Calls\.cs$/u.test(path);
+    });
+
+    expect(calls?.[1], language).toMatch(
+      /\.echo\('bead'\)|\.Echo\("bead"\)|String::from\("bead"\)/u
+    );
+
+    const hello = helloService(`hello-${language}`);
+
+    expect(
+      beadc(['init', 'hello', '--language', language, ...BOTH, '--contract', 'contract'], hello)
+        .status,
+      language
+    ).toBe(0);
+
+    const text = [...filesOf(hello)]
+      .filter(([path]) => {
+        return (
+          !path.startsWith('gen/') &&
+          !path.startsWith('src/generated/') &&
+          !path.startsWith('contract/')
+        );
+      })
+      .map(([, each]) => {
+        return each;
+      })
+      .join('\n');
+    const failing = {
+      typescript: "throw new Error('TODO: answer sayHello');",
+      csharp: 'throw new NotImplementedException("TODO: answer sayHello");',
+      rust: 'Err(ResolverError::other("TODO: answer sayHello"))',
+    }[language];
+
+    expect(text, language).toContain(failing);
+    expect(text, language).toContain(failing.replace('sayHello', 'countDown'));
+    expect(text, language).toContain(failing.replace('sayHello', 'askName'));
+    expect(text, language).toContain(
+      {
+        typescript: 'by hello.notify.countDown',
+        csharp: 'by @hello.Notify.CountDown',
+        rust: 'by hello.notify().count_down',
+      }[language]
+    );
+    expect(text, language).not.toContain('todo!(');
+  }
+});
+
+test('writes each hook refusing until it is written', () => {
+  needsProtoc();
+
+  for (const language of LANGUAGES) {
+    const hello = helloService(`hello-${language}`);
+
+    expect(
+      beadc(
+        [
+          'init',
+          'hello',
+          '--language',
+          language,
+          '--server',
+          'websocket',
+          '--contract',
+          'contract',
+        ],
+        hello
+      ).status,
+      language
+    ).toBe(0);
+
+    const text = [...filesOf(hello).values()].join('\n');
+
+    expect(text, language).toContain(
+      'TODO: write the hook greeted: it refuses every call until it is written'
+    );
+    expect(text, language).toMatch(/the hook greeted is not written yet/u);
+    expect(text, language).toMatch(/return false;|\|_request\| false/u);
+  }
+});
+
+test("writes no toolchain pin and each dependency at its side's floor", () => {
+  const version = beadcVersion();
+  const typescript = folderOf('typescript');
+  const csharp = folderOf('csharp');
+  const rust = folderOf('rust');
+
+  for (const [language, folder] of [
+    ['typescript', typescript],
+    ['csharp', csharp],
+    ['rust', rust],
+  ] as const) {
+    expect(beadc(['init', 'demo', '--language', language, ...BOTH], folder).status).toBe(0);
+
+    for (const pin of ['global.json', 'rust-toolchain.toml', '.nvmrc', '.node-version']) {
+      expect(existsSync(join(folder, pin)), `${language} ${pin}`).toBe(false);
+    }
+  }
+
+  const manifest = JSON.parse(readFileSync(join(typescript, 'package.json'), 'utf8')) as {
+    readonly scripts: Readonly<Record<string, string>>;
+    readonly dependencies: Readonly<Record<string, string>>;
+    readonly devDependencies: Readonly<Record<string, string>>;
+    readonly engines: Readonly<Record<string, string>>;
+  };
+
+  expect(manifest.scripts).toEqual({
+    start: 'node --env-file-if-exists=.env src/main.ts',
+    check: 'tsc --noEmit',
+  });
+  expect(manifest.dependencies).toEqual({
+    '@francisdesjardins/bead': `file:bead-release/francisdesjardins-bead-${version}.tgz`,
+    ws: TYPESCRIPT_VERSIONS.ws,
+  });
+  expect(manifest.devDependencies).toEqual({
+    '@types/node': TYPESCRIPT_VERSIONS.nodeTypes,
+    '@types/ws': TYPESCRIPT_VERSIONS.wsTypes,
+    typescript: TYPESCRIPT_VERSIONS.typescript,
+  });
+  expect(manifest.engines).toEqual({ node: TYPESCRIPT_VERSIONS.node });
+
+  const project = readFileSync(join(csharp, 'Demo.csproj'), 'utf8');
+
+  expect(project).toContain(`<TargetFramework>${CSHARP_VERSIONS.framework}</TargetFramework>`);
+  expect(project).toContain('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>');
+  expect(project).toContain(
+    `<PackageReference Include="Bead.Transport.WebSockets" Version="${version}" />`
+  );
+  expect(project).not.toContain('Google.Protobuf');
+  expect(readFileSync(join(csharp, 'nuget.config'), 'utf8')).toContain(
+    '<package pattern="Bead.*" />'
+  );
+
+  const cargo = readFileSync(join(rust, 'Cargo.toml'), 'utf8');
+
+  expect(cargo).toContain(`edition = "${RUST_VERSIONS.edition}"`);
+  expect(cargo).toContain(`rust-version = "${RUST_VERSIONS.rustVersion}"`);
+  expect(cargo).toContain(`tag = "v${version}", features = ["websocket"] }`);
+  expect(cargo).toContain(
+    `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["rt-multi-thread", "signal"] }`
+  );
+  expect(cargo).not.toContain('[lints]');
+});
+
+// ── The contract ──────────────────────────────────────────────────────────────
+
+test('builds TypeScript services whose names are keywords or wiring locals in each layout', async () => {
+  test.setTimeout(120_000);
+
+  for (const layout of ['file', 'procedure']) {
+    for (const name of [
+      'class',
+      'client',
+      'options',
+      'async',
+      'default',
+      'server',
+      'transports',
+      'memory',
+      'gateway',
+    ]) {
+      const folder = folderOf(`${layout}-${name}`);
+
+      await initProject(name, {
+        folder,
+        version: beadcVersion(),
+        flags: {
+          language: ['typescript'],
+          server: ['websocket'],
+          client: ['websocket'],
+          gateway: true,
+          layout,
+        },
+      });
+
+      const checked = typeCheck(folder);
+
+      expect(checked.stdout, `${layout}: ${name}`).toBe('');
+      expect(checked.status, `${layout}: ${name}`).toBe(0);
+    }
+  }
+});
+
+test('builds a TypeScript procedure layout with a reserved procedure name', async () => {
+  const folder = folderOf();
+
+  await initProject('keyword', { folder, version: beadcVersion(), flags: {} });
+
+  const proto = join(folder, 'proto', 'keyword', 'v1', 'keyword.proto');
+
+  writeFileSync(proto, readFileSync(proto, 'utf8').replace('rpc Echo', 'rpc Delete'));
+  await initProject('keyword', {
+    folder,
+    version: beadcVersion(),
+    flags: {
+      language: ['typescript'],
+      server: ['websocket'],
+      client: ['websocket'],
+      layout: 'procedure',
+    },
+  });
+
+  const checked = typeCheck(folder);
+
+  expect(checked.stdout).toBe('');
+  expect(checked.status).toBe(0);
+});
+
+test('writes Rust procedure modules at the paths their identifiers name', async () => {
+  for (const name of ['self', 'crate', 'type', 'async']) {
+    const folder = folderOf(name);
+
+    await initProject(name, { folder, version: beadcVersion(), flags: {} });
+
+    const proto = join(folder, 'proto', name, 'v1', `${name}.proto`);
+
+    writeFileSync(proto, readFileSync(proto, 'utf8').replace('rpc Echo', 'rpc Self'));
+    await initProject(name, {
+      folder,
+      version: beadcVersion(),
+      flags: { language: ['rust'], server: ['websocket'], layout: 'procedure' },
+    });
+
+    for (const [path, text] of filesOf(folder)) {
+      if (!path.startsWith('src/resolvers') || !path.endsWith('.rs')) {
+        continue;
+      }
+
+      for (const match of text.matchAll(/^(?:pub )?mod (?:r#)?(\w+);$/gmu)) {
+        expect(existsSync(join(folder, path.slice(0, -3), `${String(match[1])}.rs`)), path).toBe(
+          true
+        );
+      }
+    }
+  }
+});
+
+test('normalizes a contract path before writing it and comparing a second init', async () => {
+  const folder = helloService('normalized');
+  const flags = {
+    language: ['typescript'],
+    server: ['websocket'],
+    contract: 'contract/',
+  };
+
+  await initProject('hello', { folder, version: beadcVersion(), flags });
+  expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toContain(
+    'contract: { path: contract, version: 1.0.0 }'
+  );
+
+  const before = filesOf(folder);
+
+  for (const contract of [
+    'contract/',
+    './contract',
+    join(folder, 'contract'),
+    ...(WINDOWS ? ['contract\\'] : []),
+  ]) {
+    expect(
+      (
+        await initProject('hello', {
+          folder,
+          version: beadcVersion(),
+          flags: { ...flags, contract },
+        })
+      ).nothing
+    ).toBe(true);
+    expect(filesOf(folder)).toEqual(before);
+  }
+});
+
+test('refuses a contract whose version differs from the one beadc.yaml names', () => {
+  const folder = helloService('service');
+
+  expect(
+    beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--server',
+        'websocket',
+        '--contract',
+        'contract',
+      ],
+      folder
+    ).status
+  ).toBe(0);
+  expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toContain(
+    '  contract: { path: contract, version: 1.0.0 }'
+  );
+  expect(beadc(['generate', '--check'], folder).status).toBe(0);
+
+  // * the contract's owner moves its release: every command refuses the service until it names it
+  writeFileSync(
+    join(folder, 'contract', 'beadc.yaml'),
+    readFileSync(join(folder, 'contract', 'beadc.yaml'), 'utf8').replace(
+      'version: 1.0.0',
+      'version: 1.1.0'
+    )
+  );
+
+  for (const command of [['check'], ['blueprint', '--check'], ['generate', '--check']]) {
+    const run = beadc(command, folder);
+
+    expect(run.status, command.join(' ')).toBe(2);
+    expect(run.stderr, command.join(' ')).toContain('(CONTRACT_VERSION_DIFFERS)');
+  }
+});
+
+// ── A second init ─────────────────────────────────────────────────────────────
+
+test('writes nothing and says nothing to add on the same choices', () => {
+  const folder = folderOf();
+
+  expect(beadc(['init', 'demo', '--language', 'typescript', ...BOTH], folder).status).toBe(0);
+
+  const before = filesOf(folder);
+
+  for (const args of [
+    ['init', 'demo', '--language', 'typescript', ...BOTH],
+    ['init', 'demo', '--language', 'typescript', '--server', 'websocket'],
+    ['init', 'demo'],
+  ]) {
+    expect(beadc(args, folder), args.join(' ')).toEqual({
+      status: 0,
+      stdout: 'nothing to add\n',
+      stderr: '',
+    });
+  }
+
+  expect(filesOf(folder)).toEqual(before);
+});
+
+test('refuses a contrary name, language, layout or contract, naming each difference', () => {
+  const folder = folderOf();
+
+  expect(beadc(['init', 'demo', '--language', 'typescript', ...BOTH], folder).status).toBe(0);
+
+  const before = filesOf(folder);
+
+  for (const [args, difference] of [
+    [['init', 'other', '--language', 'typescript', ...BOTH], 'init.name is demo; other differs'],
+    [
+      ['init', 'demo', '--language', 'csharp', ...BOTH],
+      "outputs' language is typescript; --language csharp differs",
+    ],
+    [
+      ['init', 'demo', '--language', 'typescript', ...BOTH, '--layout', 'procedure'],
+      'init.layout is file; --layout procedure differs',
+    ],
+    [
+      ['init', 'demo', '--language', 'typescript', ...BOTH, '--contract', 'proto'],
+      "this folder's contract is its own; --contract proto differs",
+    ],
+  ] as const) {
+    const run = beadc(args, folder);
+
+    expect(run.status, args.join(' ')).toBe(2);
+    expect(run.stderr, args.join(' ')).toContain(difference);
+  }
+
+  // * two at once, each named
+  const both = beadc(['init', 'other', '--language', 'rust', ...BOTH], folder);
+
+  expect(both.stderr).toContain('init.name is demo; other differs');
+  expect(both.stderr).toContain("outputs' language is typescript; --language rust differs");
+  expect(filesOf(folder)).toEqual(before);
+});
+
+test("refuses before any write when a planned file is there and is not beadc's own", () => {
+  const folder = folderOf();
+
+  mkdirSync(join(folder, 'src'), { recursive: true });
+  writeFileSync(join(folder, 'src', 'main.ts'), '// mine\n');
+
+  const run = beadc(['init', 'demo', '--language', 'typescript', ...BOTH], folder);
+
+  expect(run.status).toBe(2);
+  expect(run.stderr).toBe(
+    "beadc: init writes src/main.ts, which is there and is not beadc's own: init writes over no file\n"
+  );
+  expect(readFileSync(join(folder, 'src', 'main.ts'), 'utf8')).toBe('// mine\n');
+  expect([...filesOf(folder).keys()]).toEqual(['src/main.ts']);
+  expect(existsSync(join(folder, '.beadc'))).toBe(false);
+
+  // * a contract's .proto alike
+  const other = folderOf('other');
+
+  mkdirSync(join(other, 'proto', 'hello', 'v1'), { recursive: true });
+  writeFileSync(join(other, 'proto', 'hello', 'v1', 'hello.proto'), '// mine\n');
+  expect(beadc(['init', 'hello'], other).stderr).toBe(
+    "beadc: init writes proto/hello/v1/hello.proto, which is there and is not beadc's own: init writes over no file\n"
+  );
+
+  for (const path of ['beadc.yaml', 'buf.yaml', 'beadc.sh', 'beadc.ps1', '.beadc', '.gitignore']) {
+    expect(existsSync(join(other, path)), path).toBe(false);
+  }
+});
+
+test("replaces beadc's own files and puts every one back when a move fails", async () => {
+  const version = beadcVersion();
+  const donor = folderOf('donor');
+
+  // * a contract's folder holding an output's file under beadc's header, an earlier run's
+  await initProject('demo', {
+    folder: donor,
+    version,
+    flags: { language: ['typescript'], server: ['websocket'] },
+  });
+
+  const earlier = `${readFileSync(join(donor, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')}// an earlier run's\n`;
+  const folder = folderOf();
+
+  await initProject('demo', { folder, version });
+  mkdirSync(join(folder, 'gen', 'demo', 'v1'), { recursive: true });
+  writeFileSync(join(folder, 'gen', 'demo', 'v1', 'demo_bead.ts'), earlier);
+
+  const before = filesOf(folder);
+  const flags = { language: ['typescript'], server: ['websocket'] };
+
+  // * beadc.yaml moves last: failing it puts back every file moved before
+  await expect(
+    initProject('demo', {
+      folder,
+      version,
+      flags,
+      rename: (from, to) => {
+        if (to.endsWith('beadc.yaml')) {
+          throw Object.assign(new Error('EACCES: no right'), { code: 'EACCES' });
+        }
+
+        renameSync(from, to);
+      },
+    })
+  ).rejects.toThrow('EACCES');
+  expect(filesOf(folder)).toEqual(before);
+
+  // * without a failure, beadc's own file is replaced
+  await initProject('demo', { folder, version, flags });
+  expect(readFileSync(join(folder, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')).toBe(
+    readFileSync(join(donor, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')
+  );
+  expect(existsSync(join(folder, 'src', 'main.ts'))).toBe(true);
+  expect(readdirSync(join(folder, '.beadc'))).toEqual(['include']);
+});
+
+test("refuses Rust with AMQP, naming WIRING_UNGENERATED and the support matrix's row, a gateway with no server and a name past 57 characters", () => {
+  const folder = folderOf();
+
+  for (const flags of [
+    ['--server', 'websocket,amqp'],
+    ['--client', 'amqp'],
+  ]) {
+    const run = beadc(['init', 'demo', '--language', 'rust', ...flags], folder);
+
+    expect(run.status, flags.join(' ')).toBe(2);
+    expect(run.stderr, flags.join(' ')).toContain(
+      "--language rust takes no amqp: the rust target wires no amqp (WIRING_UNGENERATED; docs/support.md, Rust's AMQP 1.0 binding)"
+    );
+  }
+
+  expect(readdirSync(folder)).toEqual([]);
+
+  // * its bound: 57 characters, so `<name>-server` and `<name>-client` fit spec 15.16's 64
+  const long = beadc(
+    ['init', 'a'.repeat(58), '--language', 'typescript', '--server', 'websocket'],
+    folder
+  );
+
+  expect(long.status).toBe(2);
+  expect(long.stderr).toContain('at most 57 characters');
+
+  for (const [args, refusal] of [
+    [['--language', 'typescript'], 'a service has a --server, a --client or both'],
+    [
+      ['--language', 'typescript', '--client', 'websocket', '--gateway'],
+      '--gateway serves a server',
+    ],
+    [
+      ['--language', 'typescript', '--language', 'rust', '--server', 'websocket'],
+      'a service has one language; init the other in a folder of its own',
+    ],
+    [['--server', 'websocket'], "--server is a service's"],
+    [
+      ['--language', 'typescript', '--server', 'smoke'],
+      '--server smoke: websocket, http, mqtt or amqp',
+    ],
+    [
+      ['--language', 'typescript', '--server', 'websocket', '--contract', '../elsewhere'],
+      'outside the folder init runs in',
+    ],
+  ] as const) {
+    const run = beadc(['init', 'demo', ...args], folder);
+
+    expect(run.status, args.join(' ')).toBe(2);
+    expect(run.stderr, args.join(' ')).toContain(refusal);
+  }
+
+  expect(readdirSync(folder)).toEqual([]);
+});
+
+test('refuses a folder whose beadc.yaml holds no init choices', () => {
+  const folder = folderOf();
+
+  writeFileSync(join(folder, 'beadc.yaml'), 'version: 1\nsource:\n  proto: [proto]\n');
+
+  const run = beadc(['init', 'demo', '--language', 'typescript', '--server', 'websocket'], folder);
+
+  expect(run.status).toBe(2);
+  expect(run.stderr).toBe(
+    'beadc: beadc.yaml holds no init choices: init writes into a folder it made\n'
+  );
+  expect(readdirSync(folder)).toEqual(['beadc.yaml']);
+});
+
+test("keeps beadc.yaml's comments and order as it adds a choice", () => {
+  const folder = folderOf();
+
+  expect(beadc(['init', 'demo'], folder).status).toBe(0);
+  writeFileSync(
+    join(folder, 'beadc.yaml'),
+    readFileSync(join(folder, 'beadc.yaml'), 'utf8').replace('source:', '# our own words\nsource:')
+  );
+  expect(
+    beadc(['init', 'demo', '--language', 'rust', '--server', 'websocket'], folder).status
+  ).toBe(0);
+
+  const config = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+  const keys = config
+    .split('\n')
+    .filter((line) => {
+      return /^[a-z]+:/u.test(line);
+    })
+    .map((line) => {
+      return line.slice(0, line.indexOf(':'));
+    });
+
+  expect(config).toContain('# our own words\nsource:');
+  expect(config).toContain('  beadc: 0.');
+  expect(config).toContain(" # the beadc whose templates wrote this folder's files");
+  expect(keys).toEqual(['version', 'init', 'contract', 'source', 'blueprint', 'outputs', 'clean']);
+});
+
+// ── The wrappers and the git files ────────────────────────────────────────────
+
+test('keeps a wrapper that is byte for byte its own, and makes beadc.sh executable', async () => {
+  const version = beadcVersion();
+  const folder = folderOf();
+
+  writeFileSync(join(folder, 'beadc.sh'), wrapperText('beadc.sh', { version }));
+
+  const initialized = await initProject('hello', { folder, version });
+
+  expect(initialized.kept).toEqual(['beadc.sh']);
+  expect(initialized.written).toContain('beadc.ps1');
+  expect(initialized.written).not.toContain('beadc.sh');
+
+  if (!WINDOWS) {
+    expect(statSync(join(folder, 'beadc.sh')).mode & 0o777).toBe(0o755);
+  }
+
+  // a wrapper of its own, or of another version, is the user's
+  const other = folderOf('other');
+
+  writeFileSync(join(other, 'beadc.ps1'), wrapperText('beadc.ps1', { version: '0.0.1' }));
+
+  await expect(initProject('hello', { folder: other, version })).rejects.toThrow(InputError);
+  expect(existsSync(join(other, 'beadc.yaml'))).toBe(false);
+});
+
+test('appends its .gitattributes and .gitignore lines once', async () => {
+  const version = beadcVersion();
+  const folder = folderOf();
+
+  writeFileSync(join(folder, '.gitignore'), 'node_modules/');
+  writeFileSync(join(folder, '.gitattributes'), '* text=auto\nbeadc.sh text eol=lf\n');
+
+  expect((await initProject('hello', { folder, version })).appended).toEqual([
+    '.gitignore',
+    '.gitattributes',
+  ]);
+  expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toBe('node_modules/\n.beadc/\n');
+  expect(readFileSync(join(folder, '.gitattributes'), 'utf8')).toBe(
+    [
+      '* text=auto',
+      'beadc.sh text eol=lf',
+      'beadc.ps1 text eol=lf',
+      'gen/** text eol=lf linguist-generated=true',
+      '',
+    ].join('\n')
+  );
+
+  // a second project beside the same git files appends nothing
+  const again = folderOf('again');
+
+  for (const file of ['.gitignore', '.gitattributes']) {
+    writeFileSync(join(again, file), readFileSync(join(folder, file)));
+  }
+
+  expect((await initProject('hello', { folder: again, version })).appended).toEqual([]);
+  expect(readFileSync(join(again, '.gitignore'), 'utf8')).toBe('node_modules/\n.beadc/\n');
+
+  // * a service's own lines beside the contract's
+  const service = folderOf('service');
+
+  await initProject('demo', {
+    folder: service,
+    version,
+    flags: { language: ['csharp'], server: ['websocket'] },
+  });
+  expect(readFileSync(join(service, '.gitignore'), 'utf8')).toBe(
+    ['.beadc/', 'bin/', 'obj/', 'bead-release/', '.env', 'BEADC-TODO.md', ''].join('\n')
+  );
+});
+
+test("refuses a name that is no proto package's part, in buf's lower snake case, and a missing one", async () => {
+  const folder = folderOf();
+
+  for (const args of [
+    ['init'],
+    ['init', 'Hello'],
+    ['init', '1hello'],
+    ['init', 'hello-world'],
+    ['init', 'hello.v1'],
+    ['init', 'hello__world'],
+    ['init', 'hello_'],
+    ['init', '_hello'],
+    ['init', 'hello', '--language', 'go'],
+    ['check', '--language', 'typescript'],
+    ['check', '--server', 'websocket'],
+  ]) {
+    const run = beadc(args, folder);
+
+    expect(run.status, args.join(' ')).toBe(2);
+    expect(run.stderr, args.join(' ')).toMatch(/^beadc: /u);
+  }
+
+  expect(existsSync(join(folder, 'beadc.yaml'))).toBe(false);
+
+  // * a word of digits, or one a digit ends, is buf's lower snake case
+  for (const name of ['hello_2', 'ab_1c', 'a_b']) {
+    expect(
+      (await initProject(name, { folder: folderOf(name), version: beadcVersion() })).written,
+      name
+    ).toContain('beadc.yaml');
+  }
+});
+
+test("names the cause of a wrapper's other bytes where Windows PowerShell's > wrote it", async () => {
+  const version = beadcVersion();
+  const text = wrapperText('beadc.sh', { version });
+
+  for (const [cause, bytes] of [
+    [
+      'a UTF-16 byte order mark',
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]),
+    ],
+    [
+      'a UTF-8 byte order mark',
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]),
+    ],
+    ['CRLF', Buffer.from(text.replaceAll('\n', '\r\n'))],
+  ] as const) {
+    const folder = folderOf(cause.replaceAll(' ', '-'));
+
+    writeFileSync(join(folder, 'beadc.sh'), bytes);
+    await expect(initProject('hello', { folder, version }), cause).rejects.toThrow(
+      `init writes beadc.sh, which is there and differs from beadc ${version}'s, by ${cause}: Windows PowerShell's > wrote it; run the line in PowerShell 7.6 (pwsh): init writes over no file`
+    );
+  }
+});
+
+test('writes beadc.sh executable, both wrappers filled and in LF', async () => {
+  const version = beadcVersion();
+  const folder = folderOf();
+
+  await initProject('hello', { folder, version });
+
+  for (const name of WRAPPERS) {
+    const text = readFileSync(join(folder, name), 'utf8');
+
+    expect(text).toBe(wrapperText(name, { version }));
+    expect(text).not.toContain('\r');
+    expect(text).toContain(`ghcr.io/francisdesjardins/beadc:${version}`);
+  }
+
+  if (!WINDOWS) {
+    expect(statSync(join(folder, 'beadc.sh')).mode & 0o777).toBe(0o755);
+  }
+});
+
+// ── The brokers ───────────────────────────────────────────────────────────────
+
+test('comments every environment example value so a copy keeps main and compose defaults', async () => {
+  for (const language of LANGUAGES) {
+    const folder = folderOf(language);
+
+    await initProject('demo', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: [language], server: ['mqtt'], client: ['mqtt'] },
+    });
+
+    const example = readFileSync(join(folder, '.env.example'), 'utf8');
+
+    expect(example, language).not.toMatch(/^BEAD_/mu);
+    expect(example, language).toContain('# BEAD_MQTT_SERVER_USER=');
+    expect(example, language).toContain('# BEAD_MQTT_SERVER_PASSWORD=');
+    expect(example, language).toContain('# BEAD_MQTT_CLIENT_USER=');
+  }
+});
+
+test('writes broker passwords readable by their owner alone on each init', async () => {
+  test.skip(WINDOWS, 'Windows does not expose POSIX permission bits');
+
+  const folder = folderOf();
+  const version = beadcVersion();
+  const mask = process.umask(0o022);
+
+  try {
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: ['typescript'], server: ['mqtt'] },
+    });
+    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+
+    const password = readFileSync(join(folder, '.env'), 'utf8');
+
+    chmodSync(join(folder, '.env'), 0o600);
+    await initProject('demo', {
+      folder,
+      version,
+      flags: { language: ['typescript'], server: ['mqtt'], client: ['mqtt'] },
+    });
+    expect(statSync(join(folder, '.env')).mode & 0o777).toBe(0o600);
+    expect(readFileSync(join(folder, '.env'), 'utf8')).toContain(password);
+    expect(readFileSync(join(folder, '.env'), 'utf8')).toContain('BEAD_MQTT_CLIENT_PASSWORD=');
+  } finally {
+    process.umask(mask);
+  }
+});
+
+test("writes a broker's compose.yaml, its scripts LF, .env drawing each password and .env.example naming each variable, for the sides a service holds", () => {
+  needsProtoc();
+
+  const folder = folderOf();
+
+  expect(
+    beadc(
+      ['init', 'demo', '--language', 'typescript', '--server', 'mqtt,amqp', '--client', 'mqtt'],
+      folder
+    ).status
+  ).toBe(0);
+
+  const compose = readFileSync(join(folder, 'compose.yaml'), 'utf8');
+  const env = readFileSync(join(folder, '.env'), 'utf8');
+  const example = readFileSync(join(folder, '.env.example'), 'utf8');
+
+  // * one broker a kind, its users from main's variables with main's defaults; a side the service
+  // holds no link of takes another process's users alone
+  expect(compose).toContain(
+    "BEAD_BROKER_SERVERS: ${BEAD_MQTT_SERVER_USER:-demo-server}:${BEAD_MQTT_SERVER_PASSWORD:?the server's password, in .env} ${BEAD_MQTT_MORE_SERVERS:-}"
+  );
+  expect(compose).toContain(
+    "BEAD_BROKER_CLIENTS: ${BEAD_MQTT_CLIENT_USER:-demo-client}:${BEAD_MQTT_CLIENT_PASSWORD:?the client's password, in .env} ${BEAD_MQTT_MORE_CLIENTS:-}"
+  );
+  expect(compose).toContain('BEAD_BROKER_CLIENTS: ${BEAD_AMQP_MORE_CLIENTS:-}');
+  expect(compose).toContain('BEAD_BROKER_NAMES: ${BEAD_MQTT_NAME:-demo}');
+  expect(compose).toContain('ports: ["127.0.0.1:1883:1883"]');
+  expect(compose).toContain('ports: ["127.0.0.1:5672:5672"]');
+  expect(compose).toContain('entrypoint: ["sh", "/bead/start.sh"]');
+
+  // * each password the service's sides need, 18 random bytes in base64url
+  expect(
+    env
+      .split('\n')
+      .filter((line) => {
+        return line.startsWith('BEAD_');
+      })
+      .map((line) => {
+        return line.replace(/=[A-Za-z0-9_-]{24}$/u, '=');
+      })
+  ).toEqual([
+    'BEAD_MQTT_SERVER_PASSWORD=',
+    'BEAD_MQTT_CLIENT_PASSWORD=',
+    'BEAD_AMQP_SERVER_PASSWORD=',
+  ]);
+  expect(example).toContain('BEAD_MQTT_SERVER_USER=\n');
+  expect(example).toContain('# BEAD_AMQP_MORE_CLIENTS=\n');
+  expect(readFileSync(join(folder, '.gitattributes'), 'utf8')).toContain('broker/*.sh text eol=lf');
+  expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toContain('.env');
+
+  for (const script of ['broker/mosquitto-start.sh', 'broker/rabbitmq-start.sh']) {
+    expect(readFileSync(join(folder, script), 'utf8'), script).not.toContain('\r');
+  }
+});
+
+test("the broker scripts grant what the tools' brokers grant", async () => {
+  const tools = new URL('../../../../tools/', import.meta.url);
+  const mqtt = (await import(new URL('mqtt-broker.mjs', tools).href)) as {
+    readonly IMAGE: string;
+    readonly dynamicSecurityOf: (broker: unknown, encoded: string) => string;
+  };
+  const amqp = (await import(new URL('amqp-broker.mjs', tools).href)) as {
+    readonly IMAGE: string;
+    readonly grantsOf: (broker: unknown) => readonly {
+      readonly user: string;
+      readonly configure: string;
+      readonly write: string;
+      readonly read: string;
+      readonly topic?: { readonly write: string; readonly read: string };
+    }[];
+  };
+  const { BROKER_IMAGES, MOSQUITTO_START, RABBITMQ_START } = await import('../broker.ts');
+
+  // * each image by the digest the tools pin
+  expect(BROKER_IMAGES).toEqual({ mqtt: mqtt.IMAGE, amqp: amqp.IMAGE });
+
+  // * Mosquitto's participant role, ACL by ACL, as the fixture's dynamic security file grants it
+  const fixture = JSON.parse(mqtt.dynamicSecurityOf({ users: [], strangers: [] }, 'encoded')) as {
+    readonly roles: readonly {
+      readonly rolename: string;
+      readonly acls: readonly { readonly acltype: string; readonly topic: string }[];
+    }[];
+  };
+  const aclsOf = (rolename: string): readonly string[] => {
+    return (
+      fixture.roles
+        .find((role) => {
+          return role.rolename === rolename;
+        })
+        ?.acls.map((acl) => {
+          return `${acl.acltype} ${acl.topic}`;
+        }) ?? []
+    );
+  };
+  const participant = /\{"rolename": "participant", "acls": \[(.*)\]\},\n/u.exec(MOSQUITTO_START);
+
+  expect(
+    [...(participant?.[1] ?? '').matchAll(/\$\(acl (?:''|,) (\w+) '([^']+)'\)/gu)].map((match) => {
+      return `${match[1]} ${match[2]}`;
+    })
+  ).toEqual(aclsOf('participant'));
+
+  // * a server user subscribes each name by its topic and by its shared subscription, a client
+  // user writes each name, as the interop's do
+  for (const acl of [...aclsOf('ts-server').slice(0, 2), ...aclsOf('client').slice(0, 1)]) {
+    const [acltype, topic] = acl.split(' ');
+    const written = (topic ?? '')
+      .replaceAll('interop-ts', '$name')
+      .replace(/^\$share/u, '\\$share');
+
+    expect(MOSQUITTO_START, acl).toContain(`$(acl , ${acltype} "${written}")`);
+  }
+
+  // * RabbitMQ's patterns: grantsOf's for a server user and a client user, each dot written [.],
+  // each list the script builds in its place
+  const formOf = (pattern: string, user: string): string => {
+    return pattern
+      .replaceAll('$', '\\$')
+      .replace(/bead\\\.s\\\.[\w-]+(?:\|bead\\\.s\\\.[\w-]+)*/u, () => {
+        return '$queues';
+      })
+      .replaceAll(`bead\\.i\\.${user}`, () => {
+        return 'bead\\.i\\.$user';
+      })
+      .replaceAll('\\.', '[.]');
+  };
+  const grants = amqp.grantsOf({
+    exchange: 'bead',
+    users: [],
+    names: [],
+    maximumMessageSize: 4096,
+  });
+
+  for (const user of ['ts-server', 'ts-client']) {
+    const grant = grants.find((each) => {
+      return each.user === user;
+    });
+
+    for (const pattern of [
+      grant?.configure,
+      grant?.write,
+      grant?.read,
+      grant?.topic?.write,
+      grant?.topic?.read,
+    ]) {
+      expect(RABBITMQ_START, `${user}: ${String(pattern)}`).toContain(
+        formOf(pattern ?? 'none', user)
+      );
+    }
+  }
+
+  // * any token's inbox by one pattern, never a list of users: a write the grant refuses ends the
+  // session that sent it (spec 15.38)
+  expect(
+    [...RABBITMQ_START.matchAll(/\\"exchange\\": \\"bead\\", \\"write\\": \\"(.+?)\\"/gu)].map(
+      (match) => {
+        return match[1];
+      }
+    )
+  ).toEqual(['^bead[.]i[.][A-Za-z0-9_-]+\\$', '^bead[.]i[.][A-Za-z0-9_-]+\\$|^($queues)\\$']);
+  expect(RABBITMQ_START).not.toContain('inboxes');
+});
+
+test("Mosquitto's start script writes the dynamic security file its plugin loads before it starts, with no admin, its four default accesses written out, and no read granted by delivery", async () => {
+  const { MOSQUITTO_CONF, MOSQUITTO_START } = await import('../broker.ts');
+  const lines = MOSQUITTO_CONF.split('\n');
+
+  expect(lines).toContain('global_plugin /usr/lib/mosquitto_dynamic_security.so');
+  expect(lines).toContain('plugin_opt_config_file /mosquitto/config/dynamic-security.json');
+  expect(MOSQUITTO_CONF).not.toMatch(/^(?:acl_file|password_file) /mu);
+
+  // ! a key left out takes a default no check read: each of the four is written
+  expect(MOSQUITTO_START).toContain(
+    '"defaultACLAccess": {"publishClientSend": false, "publishClientReceive": true, "subscribe": false, "unsubscribe": true},'
+  );
+
+  // * every read judged at the SUBSCRIBE: no role grants a receive, which a delivery would judge
+  expect(MOSQUITTO_START.match(/publishClientReceive/gu)).toHaveLength(1);
+  expect(MOSQUITTO_START).not.toContain('allowwildcardsubs');
+
+  // * no admin, nothing granted on $CONTROL, so no grant changes while the broker runs
+  expect(MOSQUITTO_START).not.toMatch(/\$CONTROL|mosquitto_ctrl|"admin"/u);
+
+  // * the file written and owned before the broker takes the script's place
+  const written = MOSQUITTO_START.indexOf('cat > /mosquitto/config/dynamic-security.json');
+
+  expect(written).toBeGreaterThan(0);
+  expect(
+    MOSQUITTO_START.indexOf('chmod 0600 /mosquitto/config/dynamic-security.json')
+  ).toBeGreaterThan(written);
+  expect(MOSQUITTO_START.indexOf('exec mosquitto -c')).toBeGreaterThan(written);
+});
+
+test('the broker scripts stop the container with exit 2 on a user or a name that is no token or is longer than 64 characters', async () => {
+  const { MOSQUITTO_START, RABBITMQ_START } = await import('../broker.ts');
+
+  for (const [script, text] of [
+    ['mosquitto-start.sh', MOSQUITTO_START],
+    ['rabbitmq-start.sh', RABBITMQ_START],
+  ] as const) {
+    const body = /\ntoken\(\) \{\n([\s\S]*?)\n\}\n/u.exec(text)?.[1] ?? '';
+
+    expect(body, script).toContain(
+      `) echo "${script}: '$1' is no token (spec 15.16)" >&2; exit 2 ;;`
+    );
+    // ! a bare test exits 1 in silence under set -eu: the length is refused by its own message
+    expect(body.split('\n').at(-1), script).toBe(
+      `  [ \${#1} -le 64 ] || { echo "${script}: '$1' is longer than 64 characters (spec 15.16)" >&2; exit 2; }`
+    );
+
+    // * run under sh as the script runs it: the longest token kept, one more character refused
+    const tokenOf = (argument: string) => {
+      return spawnSync(
+        'sh',
+        ['-c', `set -eu\ntoken() {\n${body}\n}\ntoken "$1"\necho kept`, 'sh', argument],
+        { encoding: 'utf8' }
+      );
+    };
+    const longest = 'A'.repeat(64);
+
+    test.skip(tokenOf(longest).error !== undefined, 'no sh on the path');
+    expect(tokenOf(longest), script).toMatchObject({ status: 0, stdout: 'kept\n', stderr: '' });
+    expect(tokenOf(`${longest}A`), script).toMatchObject({
+      status: 2,
+      stdout: '',
+      stderr: `${script}: '${longest}A' is longer than 64 characters (spec 15.16)\n`,
+    });
+    expect(tokenOf('a.b'), script).toMatchObject({
+      status: 2,
+      stdout: '',
+      stderr: `${script}: 'a.b' is no token (spec 15.16)\n`,
+    });
+  }
+});
+
+// ── A second init ─────────────────────────────────────────────────────────────
+
+test('the TypeScript todo checks types before starting on the first and second init', async () => {
+  const folder = folderOf();
+  const version = beadcVersion();
+
+  for (const server of [['websocket'], ['websocket', 'mqtt']]) {
+    await initProject('demo', { folder, version, flags: { language: ['typescript'], server } });
+
+    const todo = readFileSync(join(folder, 'BEADC-TODO.md'), 'utf8');
+
+    expect(todo).toContain('```sh\nnpm run check\nnpm start\n```');
+
+    if (server.length > 1) {
+      expect(todo).toContain('`npm run check` names each option main still lacks.');
+    }
+  }
+});
+
+test("a second init adds a choice's files alone, to beadc.yaml and .env, and gives in BEADC-TODO.md each line it adds to a file the first wrote", () => {
+  needsProtoc();
+
+  const folder = folderOf();
+
+  expect(
+    beadc(['init', 'demo', '--language', 'typescript', '--server', 'websocket'], folder).status
+  ).toBe(0);
+  writeFileSync(join(folder, 'src', 'main.ts'), '// main, as its team wrote it\n');
+
+  const before = filesOf(folder);
+  const added = beadc(
+    ['init', 'demo', '--language', 'typescript', '--server', 'mqtt', '--gateway'],
+    folder
+  );
+
+  expect(added.stderr).toBe('');
+  expect(added.status).toBe(0);
+
+  const after = filesOf(folder);
+
+  // * main and the manifest are the project's now: no second init writes over them
+  expect(after.get('src/main.ts')).toBe('// main, as its team wrote it\n');
+  expect(after.get('package.json')).toBe(before.get('package.json'));
+
+  // * its choices' own files, written: the broker's, its passwords, the gateway's route table
+  for (const path of [
+    'compose.yaml',
+    'broker/mosquitto-start.sh',
+    '.env',
+    '.env.example',
+    'gen/bead_http.ts',
+  ]) {
+    expect(before.has(path), path).toBe(false);
+    expect(after.has(path), path).toBe(true);
+  }
+
+  // * beadc.yaml holds both, every line it held kept
+  const record = after.get('beadc.yaml') ?? '';
+
+  expect(record).toContain('        webSocket: { kind: websocket }');
+  expect(record).toContain('        mqtt: { kind: mqtt }');
+  expect(record).toContain('    gateway: {}');
+
+  for (const line of (before.get('beadc.yaml') ?? '').split('\n')) {
+    expect(record, line).toContain(line);
+  }
+
+  // * BEADC-TODO.md gives what the choices add to main and to the manifest
+  const todo = after.get('BEADC-TODO.md') ?? '';
+
+  expect(todo).toContain('## What this init adds to the files the first one wrote');
+  expect(todo).toContain('`src/main.ts`:');
+  expect(todo).toContain("      mqtt: { name: env['BEAD_MQTT_NAME'] ?? 'demo' },");
+  expect(todo).toContain('`package.json`:');
+  expect(todo).toContain('"mqtt": "^5.16.1"');
+
+  // * the same choices again: nothing to add
+  expect(
+    beadc(
+      ['init', 'demo', '--language', 'typescript', '--server', 'websocket,mqtt', '--gateway'],
+      folder
+    )
+  ).toEqual({ status: 0, stdout: 'nothing to add\n', stderr: '' });
+});
+
+test('a second init that names no --procedure keeps the selectors it held, and one that names more adds them', () => {
+  needsProtoc();
+
+  const folder = helloService('selected');
+  const contract = ['--contract', 'contract'];
+
+  expect(
+    beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--server',
+        'websocket',
+        '--procedure',
+        'Hello/sayHello',
+        ...contract,
+      ],
+      folder
+    ).status
+  ).toBe(0);
+
+  // * a transport added, no --procedure: the selector held stays
+  expect(
+    beadc(['init', 'hello', '--language', 'typescript', '--server', 'http', ...contract], folder)
+      .status
+  ).toBe(0);
+
+  const held = readFileSync(join(folder, 'beadc.yaml'), 'utf8');
+
+  expect(held).toContain('      procedures: { include: [Hello/sayHello] } # --procedure');
+  expect(held).toContain('        http: { kind: http }');
+
+  // * one more selector: both held
+  expect(
+    beadc(
+      [
+        'init',
+        'hello',
+        '--language',
+        'typescript',
+        '--server',
+        'http',
+        '--procedure',
+        'Hello/countDown',
+        ...contract,
+      ],
+      folder
+    ).status
+  ).toBe(0);
+  expect(readFileSync(join(folder, 'beadc.yaml'), 'utf8')).toContain(
+    '      procedures: { include: [Hello/sayHello, Hello/countDown] } # --procedure'
+  );
+});
+
+test('a second init keeps a key renamed by hand and a selection init does not write, adding a kind its side lacks', () => {
+  needsProtoc();
+
+  const folder = helloService('hand');
+  const contract = ['--contract', 'contract'];
+
+  expect(
+    beadc(
+      ['init', 'hello', '--language', 'typescript', '--server', 'websocket', ...contract],
+      folder
+    ).status
+  ).toBe(0);
+
+  // * its team renames the key and selects by exclude
+  const path = join(folder, 'beadc.yaml');
+
+  writeFileSync(
+    path,
+    readFileSync(path, 'utf8')
+      .replace('        webSocket: { kind: websocket }', '        socket: { kind: websocket }')
+      .replace('    server:\n', '    server:\n      procedures: { exclude: [Hello/countDown] }\n')
+  );
+
+  const added = beadc(
+    [
+      'init',
+      'hello',
+      '--language',
+      'typescript',
+      '--server',
+      'websocket,http',
+      '--procedure',
+      'Hello/sayHello',
+      ...contract,
+    ],
+    folder
+  );
+
+  expect(added.stderr).toBe('');
+  expect(added.status).toBe(0);
+
+  const record = readFileSync(path, 'utf8');
+
+  expect(record).toContain('        socket: { kind: websocket }');
+  expect(record).toContain('        http: { kind: http }');
+  expect(record).not.toContain('webSocket:');
+  expect(record).toContain('      procedures: { exclude: [Hello/countDown] }');
+});

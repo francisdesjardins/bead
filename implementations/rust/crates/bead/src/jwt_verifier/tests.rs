@@ -15,6 +15,18 @@ use crate::base64url;
 
 mod twins;
 
+#[test]
+fn prints_a_verification_key_s_issuer_and_algorithm_without_its_key_material() {
+    let key = key_of(&json!({
+        "kty": "oct", "k": "private-key-material", "kid": "private-key-id"
+    }));
+
+    assert_eq!(
+        format!("{key:?}"),
+        "JwtKey { issuer: \"https://issuer.example\", algorithm: Hs256, .. }"
+    );
+}
+
 fn part_of(value: &Value) -> String {
     base64url::encode(value.to_string().as_bytes())
 }
@@ -657,4 +669,19 @@ fn gives_each_jwt_its_verdict_name() {
 #[test]
 fn gives_each_jwt_its_verdict() {
     all_verdicts();
+}
+
+#[test]
+fn jwt_verification_diagnostics_name_the_audiences_and_key_count_without_reading_the_clock() {
+    let audiences = vec!["a client".to_owned(), "a relay".to_owned()];
+    let keys = vec![key_of(&json!({"kty":"oct", "k":"private key"}))];
+    let against = JwtAgainst {
+        audiences: &audiences,
+        keys: &keys,
+        now: &|| panic!("formatting reads no clock"),
+    };
+    assert_eq!(
+        format!("{against:?}"),
+        "JwtAgainst { audiences: [\"a client\", \"a relay\"], keys: 1, .. }"
+    );
 }

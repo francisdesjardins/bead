@@ -24,6 +24,54 @@ use crate::service::{
 use crate::testing::patience;
 use crate::transcoding::routes::{HttpRouteInit, HttpRouteTemplate, route_of};
 
+#[tokio::test]
+async fn refuses_a_subscription_credential_with_boundary_whitespace_before_sending() {
+    let service = Service::new();
+    let routes = service.routes();
+    let listener = TcpListener::bind((HOST, 0)).await.expect("bound");
+    let url = format!(
+        "http://{HOST}:{}",
+        listener.local_addr().expect("its address").port()
+    );
+    let caller = caller_of(&url, &HttpCallerOptions::default());
+    let subscriber = caller
+        .subscriber_of(&routes[3], &service.news)
+        .expect("news' subscriber");
+    for authorization in [
+        " Bearer good",
+        "Bearer good ",
+        "\tBearer good",
+        "Bearer good\t",
+    ] {
+        let options = HttpCallOptions {
+            authorization: Some(authorization.to_owned()),
+            ..HttpCallOptions::default()
+        };
+        let mut subscription = subscriber.call(&String::new(), &options);
+        let refused = patience(PATIENCE, subscription.next())
+            .await
+            .expect("the refusal")
+            .expect("one error")
+            .expect_err("invalid field");
+        assert!(matches!(&refused, CallError::Refused(_)));
+        assert_eq!(refused.to_string(), NO_FIELD_VALUE);
+        assert!(
+            patience(PATIENCE, subscription.next())
+                .await
+                .expect("the end")
+                .is_none()
+        );
+    }
+    assert!(
+        listener
+            .into_std()
+            .expect("a standard listener")
+            .accept()
+            .is_err(),
+        "no request reaches the listener"
+    );
+}
+
 fn procedure(name: &str, (procedure_id, kind): (u16, Option<ProcedureKind>)) -> Procedure {
     Procedure {
         service_id: 7,
@@ -957,6 +1005,9 @@ async fn reads_raw_event_data_in_standard_padded_base64_alone_and_bounds_each_ev
     let scripted = Scripted::new(vec![
         stream_answer_of("event: result\ndata: \"AAE=\"\n\ndata: \"AAE\"\n\n"),
         stream_answer_of("event: result\ndata: \"%%\"\n\n"),
+        stream_answer_of("event: result\ndata: \"AAF=\"\n\n"),
+        stream_answer_of("event: result\ndata: \"A AE=\"\n\n"),
+        stream_answer_of("event: result\ndata: \"AA-_\"\n\n"),
         stream_answer_of(
             "event: result\ndata: \"AAE=\"\n\ndata: \"0123456789012345678901234567\"\n\n",
         ),
@@ -991,13 +1042,18 @@ async fn reads_raw_event_data_in_standard_padded_base64_alone_and_bounds_each_ev
         "base64 not in its standard padded form"
     );
 
-    let malformed = read(subscriber.call(&Bytes::new(), &options)).await;
+    // * what is no base64, base64 of nonzero unused bits, of a space, or of the URL's alphabet:
+    // none in its standard padded form
+    for refused in ["%%", "AAF=", "A AE=", "AA-_"] {
+        let malformed = read(subscriber.call(&Bytes::new(), &options)).await;
 
-    assert_eq!(
-        failure_of_error(malformed[0].clone().expect_err("no base64")).detail(),
-        UNDECODABLE,
-        "what is no base64"
-    );
+        assert_eq!(malformed.len(), 1, "{refused}: its failure alone");
+        assert_eq!(
+            failure_of_error(malformed[0].clone().expect_err("no padded base64")).detail(),
+            "an HTTP raw event holds standard padded base64",
+            "{refused}"
+        );
+    }
 
     let large = read(subscriber.call(&Bytes::new(), &options)).await;
 
@@ -1180,7 +1236,7 @@ fn chain_of(error: &CallError) -> String {
     words
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolver_answers() {
     let service = Service::new();
@@ -1207,7 +1263,7 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no_resolver_asked() {
     let service = Service::new();
@@ -1231,7 +1287,7 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
  {

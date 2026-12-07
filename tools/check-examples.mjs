@@ -5,8 +5,10 @@
 //
 // - its name is one `beadc init` takes, a proto package's part;
 // - `beadc.sh` and `beadc.ps1` are what `beadc wrapper` prints, byte for byte;
-// - its `buf.yaml` is the one `beadc init` writes, byte for byte, and each line init writes to
-//   `.gitignore` and `.gitattributes` is among the example's;
+// - its `buf.yaml` is the one `beadc init` writes, byte for byte, and each line the contract's init
+//   writes to `.gitignore` and `.gitattributes` is among the example's; for each language half, the
+//   line a service's init in that language writes for its generated code is among the example's
+//   `.gitattributes`, under the half's folder;
 // - where it has a `dotnet/`, its `global.json`, `nuget.config` and `.editorconfig` are the C#
 //   side's, byte for byte: none has an include, and the tools that read them walk up from the
 //   project;
@@ -15,15 +17,21 @@
 //   `package.json` shares by name with the side's is the side's, `typescript` read against the
 //   side's `typescript-7` alias.
 //
+// It also holds the dependencies a service's init writes, `builder/src/init/versions.ts`, to the
+// floors the sides state: the TypeScript side's `peerDependencies`, devDependency ranges and
+// `engines.node`, `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, the C# side's
+// target framework, and the Rust workspace's edition, `rust-version` and tokio's major.
+//
 //   node tools/check-examples.mjs
 //
 // From the repository's root, once builder/ is installed: beadc runs on Node from builder/src.
 // Exit 1 on a problem, one a line, naming its file and what differs.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // ── Rules ─────────────────────────────────────────────────────────────────────
 
@@ -43,6 +51,16 @@ const OWN_OPTIONS = new Set(['$schema', 'ignorePatterns']);
 
 // the side's descriptor of `typescript`, under the alias it keeps beside its own
 const ALIASES = new Map([['typescript', 'typescript-7']]);
+
+// each language half an example may hold, by its folder, and the language its service's init takes
+export const HALVES = new Map([
+  ['typescript', 'typescript'],
+  ['dotnet', 'csharp'],
+  ['rust', 'rust'],
+]);
+
+// the dependencies' table a service's init writes
+const VERSIONS = 'builder/src/init/versions.ts';
 
 // ── Texts ─────────────────────────────────────────────────────────────────────
 
@@ -149,7 +167,8 @@ export const descriptorDifferences = (example, side) => {
 // the problems of one example, `folder` its path from the root and `paths` its files' paths from
 // it: `read(path)` gives the text of one of its files, by its path from the folder, or undefined;
 // `expected` holds what beadc prints and writes (`wrappers`, `init`: maps of a file's name to its
-// text) and what the sides hold (`dotnet`: a map of a copy's name to its text; `oxfmt` and
+// text; `generated`: a map of a half's folder to the lines its service's init writes for its
+// generated code) and what the sides hold (`dotnet`: a map of a copy's name to its text; `oxfmt` and
 // `packageJson`, the TypeScript side's texts)
 export const judgeExample = ({ folder, paths, read, expected }) => {
   const problems = [];
@@ -178,6 +197,17 @@ export const judgeExample = ({ folder, paths, read, expected }) => {
   for (const file of GIT_FILES) {
     for (const line of missingLines(expected.init.get(file) ?? '', read(file))) {
       problem(file, `no line ${line}, which beadc init writes`);
+    }
+  }
+  for (const [half, language] of HALVES) {
+    if (!has(half)) {
+      continue;
+    }
+    const wanted = (expected.generated.get(half) ?? []).map((line) => {
+      return `${half}/${line}`;
+    });
+    for (const line of missingLines(wanted.join('\n'), read('.gitattributes'))) {
+      problem('.gitattributes', `no line ${line}, which a ${language} service's init writes`);
     }
   }
   if (has('dotnet')) {
@@ -213,6 +243,69 @@ export const judgeExample = ({ folder, paths, read, expected }) => {
     }
   }
   return problems;
+};
+
+// ── Versions ──────────────────────────────────────────────────────────────────
+
+// the problems of the dependencies' table a service's init writes, held to the sides' floors:
+// `versions` the table's three records, `sources` the texts of the TypeScript side's
+// `package.json` (`packageJson`), `protoc.json` (`protoc`), `protoc-gen-buffa.json` (`buffa`), the
+// C# side's `Directory.Build.props` (`dotnetProps`) and the Rust workspace's `Cargo.toml` (`cargo`)
+export const versionDifferences = (versions, sources) => {
+  const side = JSON.parse(sources.packageJson);
+  const protoc = JSON.parse(sources.protoc);
+  const buffa = JSON.parse(sources.buffa);
+  const framework = /<TargetFramework>([^<]+)<\/TargetFramework>/.exec(sources.dotnetProps)?.[1];
+  const workspace = (key) => {
+    return new RegExp(`^${key} = "([^"]+)"`, 'm').exec(sources.cargo)?.[1];
+  };
+  const tokio = /^tokio = \{ version = "(\d+)\./m.exec(sources.cargo)?.[1];
+  const alias = side.devDependencies?.['typescript-7'];
+  const typescript = alias?.startsWith('npm:typescript@')
+    ? `^${alias.slice('npm:typescript@'.length)}`
+    : alias;
+  const { TYPESCRIPT_VERSIONS: ts, CSHARP_VERSIONS: cs, RUST_VERSIONS: rs } = versions;
+  const manifest = 'implementations/typescript/package.json';
+  const held = [
+    ['typescript', ts.typescript, typescript, `${manifest}'s typescript-7, as a caret range`],
+    ['nodeTypes', ts.nodeTypes, side.devDependencies?.['@types/node'], `${manifest}'s @types/node`],
+    [
+      'protobuf',
+      ts.protobuf,
+      side.peerDependencies?.['@bufbuild/protobuf'],
+      `${manifest}'s peer @bufbuild/protobuf`,
+    ],
+    ['ws', ts.ws, side.peerDependencies?.ws, `${manifest}'s peer ws`],
+    ['wsTypes', ts.wsTypes, side.devDependencies?.['@types/ws'], `${manifest}'s @types/ws`],
+    ['undici', ts.undici, side.peerDependencies?.undici, `${manifest}'s peer undici`],
+    ['mqtt', ts.mqtt, side.peerDependencies?.mqtt, `${manifest}'s peer mqtt`],
+    ['rhea', ts.rhea, side.peerDependencies?.rhea, `${manifest}'s peer rhea`],
+    ['node', ts.node, side.engines?.node, `${manifest}'s engines.node`],
+    [
+      'framework',
+      cs.framework,
+      framework,
+      "implementations/dotnet/Directory.Build.props's TargetFramework",
+    ],
+    [
+      'googleProtobuf',
+      cs.googleProtobuf,
+      protoc.googleProtobuf,
+      "builder/protoc.json's googleProtobuf",
+    ],
+    [
+      'rustVersion',
+      rs.rustVersion,
+      workspace('rust-version'),
+      "implementations/rust/Cargo.toml's rust-version",
+    ],
+    ['edition', rs.edition, workspace('edition'), "implementations/rust/Cargo.toml's edition"],
+    ['tokio', rs.tokio, tokio, "implementations/rust/Cargo.toml's tokio, its major"],
+    ['buffa', rs.buffa, buffa.buffa, "builder/protoc-gen-buffa.json's buffa"],
+  ];
+  return held.flatMap(([key, mine, theirs, source]) => {
+    return mine === theirs ? [] : [`${VERSIONS}: ${key} ${mine}, ${source} ${theirs}`];
+  });
 };
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -280,6 +373,7 @@ export const checkExamples = (root) => {
     // init writes into the folder it runs in: a fresh one, removed after
     const scratch = mkdtempSync(join(tmpdir(), 'bead-examples-'));
     let init;
+    const generated = new Map();
     try {
       if (NAME.test(name)) {
         beadc(root, ['init', name], scratch);
@@ -290,6 +384,26 @@ export const checkExamples = (root) => {
           return [file, existsSync(path) ? readFileSync(path, 'utf8') : undefined];
         })
       );
+      // * each half's service, its init in a folder of its own: the line of its generated code
+      for (const [half, language] of HALVES) {
+        const held = listed.some((path) => {
+          return path.startsWith(`${folder}/${half}/`);
+        });
+        if (!NAME.test(name) || !held) {
+          continue;
+        }
+        const service = join(scratch, half);
+        mkdirSync(service);
+        beadc(root, ['init', name, '--language', language, '--server', 'websocket'], service);
+        const config = readFileSync(join(service, 'beadc.yaml'), 'utf8');
+        const out = /^\s+out: (\S+)$/m.exec(config)?.[1];
+        generated.set(
+          half,
+          linesOf(readFileSync(join(service, '.gitattributes'), 'utf8')).filter((line) => {
+            return out !== undefined && line.startsWith(`${out}/`);
+          })
+        );
+      }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -308,6 +422,7 @@ export const checkExamples = (root) => {
       expected: {
         wrappers,
         init,
+        generated,
         dotnet,
         oxfmt: readAt('implementations/typescript/.oxfmtrc.json'),
         packageJson: readAt('implementations/typescript/package.json'),
@@ -317,9 +432,26 @@ export const checkExamples = (root) => {
   return { folders, problems };
 };
 
+// the problems of the dependencies' table of the tree at `root`, read as Node strips its types
+export const checkVersions = async (root) => {
+  const versions = await import(pathToFileURL(join(root, VERSIONS)).href);
+  const text = (path) => {
+    return readFileSync(join(root, path), 'utf8');
+  };
+  return versionDifferences(versions, {
+    packageJson: text('implementations/typescript/package.json'),
+    protoc: text('builder/protoc.json'),
+    buffa: text('builder/protoc-gen-buffa.json'),
+    dotnetProps: text('implementations/dotnet/Directory.Build.props'),
+    cargo: text('implementations/rust/Cargo.toml'),
+  });
+};
+
 if (import.meta.main) {
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-  const { folders, problems } = checkExamples(root);
+  const examples = checkExamples(root);
+  const { folders } = examples;
+  const problems = [...examples.problems, ...(await checkVersions(root))];
   for (const problem of problems) {
     console.error(`examples: ${problem}`);
   }

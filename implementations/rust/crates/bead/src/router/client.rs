@@ -42,7 +42,8 @@ use crate::router::types::{
 };
 use crate::session_token::SessionToken;
 use crate::transport::{
-    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent, caught,
+    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent,
+    TransportClientDisconnectOptions, caught,
 };
 
 /// A notification a client's router hears: its procedure, its window, and what hears each payload
@@ -91,7 +92,8 @@ pub type WithdrawnListener = Arc<dyn Fn(CredentialScheme) + Send + Sync>;
 pub struct RouterClientOptions {
     /// The clock it runs on: its transport's, which one given must be.
     pub clock: Option<SharedClock>,
-    /// The runtime its owner runs on: the current one when none.
+    /// The runtime its owner runs on: the current one when none. Its timers run on its clock, its
+    /// transport's, so on the runtime that clock arms on.
     pub runtime: Option<Handle>,
     /// The credential every call presents but one that gives its own: a `JWT` or an `ELSEWHERE`.
     pub credential: Option<RequestCredential>,
@@ -544,7 +546,10 @@ impl Side for ClientState {
             return;
         };
 
-        if let Err(panicked) = caught(("a transport", || transport.disconnect())) {
+        // * its close starts as it is called, the future only waiting for its end; not open, nothing
+        if let Err(panicked) = caught(("a transport", || {
+            drop(transport.disconnect(&TransportClientDisconnectOptions::default()));
+        })) {
             self.report_error(&panicked.into());
         }
     }
@@ -793,16 +798,11 @@ impl RouterClient {
         )?;
         let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
         let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
-            beneath: transport.clock().as_ref(),
+            beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a client's router",
             below: "its transport",
-        })?
-        .unwrap_or_else(|| {
-            let platform: SharedClock = Arc::new(crate::clock::SystemClock::on(runtime.clone()));
-
-            platform
-        });
+        })?;
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
         let intake = Intake::new(intake_limits_of(
             &options.intake.clone().unwrap_or_default(),
@@ -1647,3 +1647,6 @@ impl RelayRouter for Through {
         self.0.shared.transport.is_secure()
     }
 }
+
+#[cfg(test)]
+mod tests;

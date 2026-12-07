@@ -41,9 +41,20 @@ export interface ISide {
   readonly procedures?: Selections;
 }
 
+/** The kind of a transport, which the wiring makes it by (decision 0058). */
+export type TransportKind = 'websocket' | 'http' | 'mqtt' | 'amqp';
+
+/** A transport of a client, by its key: its kind alone (decision 0058). */
+export interface IClientTransport {
+  readonly key: string;
+  readonly kind?: TransportKind;
+}
+
 /** A transport of a server, by the key the application hands its procedures to it under. */
 export interface ITransportSide extends ISide {
   readonly key: string;
+  /** Its kind, which the wiring makes it by; optional, but required under `wiring`. */
+  readonly kind?: TransportKind;
 }
 
 /** An output's server: the procedures its class holds, and those each of its transports takes. */
@@ -52,11 +63,35 @@ export interface IServerSide extends ISide {
   readonly transports?: readonly ITransportSide[];
 }
 
+/** An output's client: the procedures its class holds, and its transports, each a kind. */
+export interface IClientSide extends ISide {
+  /** In the order `beadc.yaml` writes them. */
+  readonly transports?: readonly IClientTransport[];
+}
+
 /** What an output names of its sides: none of `server` and `client` writes both whole. */
 export interface ISides {
   readonly server?: IServerSide;
-  readonly client?: ISide;
+  readonly client?: IClientSide;
   readonly gateway?: ISide;
+  /** Whether generate writes the wiring of its transports, server and clients (decision 0058). */
+  readonly wiring?: boolean;
+}
+
+/** A transport the wiring makes: its key, and its kind. */
+export interface IWiredTransport {
+  readonly key: string;
+  readonly kind: TransportKind;
+}
+
+/** What an output's wiring makes: its server's transports and its client's, in their order. */
+export interface IWiringCut {
+  /** Its server's transports; none where it writes no server. */
+  readonly server?: readonly IWiredTransport[];
+  /** Its client's transports; none where it writes no client. */
+  readonly client?: readonly IWiredTransport[];
+  /** Whether it holds a gateway: an output with a gateway and a server (decision 0058). */
+  readonly gateway?: boolean;
 }
 
 /** A procedure's address: its service id and its id (spec 16.7). */
@@ -88,6 +123,8 @@ export interface ICut {
   readonly gateway?: IBlueprint;
   /** Each transport of its server, in their order; none where `server.transports` is not given. */
   readonly transports?: readonly ITransportCut[];
+  /** What its wiring makes; none where it names no `wiring`. */
+  readonly wiring?: IWiringCut;
 }
 
 /** What `generate` refuses of an output's selections, a rule and its message. */
@@ -260,12 +297,30 @@ const heldOf = (blueprint: IBlueprint, sides: ISides) => {
   return { every, server, client, gateway, transports };
 };
 
+// the transports a side's wiring makes, each with its kind, which config holds given under `wiring`
+const wiredOf = (
+  transports: readonly { readonly key: string; readonly kind?: TransportKind }[] | undefined
+): readonly IWiredTransport[] => {
+  return (transports ?? []).flatMap(({ key, kind }) => {
+    return kind === undefined ? [] : [{ key, kind }];
+  });
+};
+
 /** What `sides` holds of `blueprint`, as the targets print it. */
 export const cutOf = (blueprint: IBlueprint, sides: ISides): ICut => {
   const { server, client, gateway, transports } = heldOf(blueprint, sides);
   const union = [...(server ?? []), ...(client ?? []), ...(gateway ?? [])];
 
   return {
+    ...(sides.wiring === true
+      ? {
+          wiring: {
+            ...(sides.server === undefined ? {} : { server: wiredOf(sides.server.transports) }),
+            ...(sides.client === undefined ? {} : { client: wiredOf(sides.client.transports) }),
+            ...(sides.gateway !== undefined && sides.server !== undefined ? { gateway: true } : {}),
+          },
+        }
+      : {}),
     blueprint: viewOf(blueprint, union),
     ...(server === undefined ? {} : { served: picksOf(server) }),
     ...(client === undefined ? {} : { called: picksOf(client) }),
@@ -384,4 +439,68 @@ export const selectionFindingsOf = (
   }
 
   return findings;
+};
+
+/** A broker's kind: several keys of one are one broker transport, each key one of its names. */
+export type BrokerKind = Extract<TransportKind, 'mqtt' | 'amqp'>;
+
+/** A broker kind as a side of the wiring holds it: its keys, in their order. */
+export interface IWiredBroker {
+  readonly kind: BrokerKind;
+  readonly keys: readonly string[];
+}
+
+/** What a wiring makes, in the order a start takes them (decision 0058). */
+export interface IWiringPlan {
+  /** The server's transports that listen, `websocket` and `http`, in key order. */
+  readonly sockets: readonly IWiredTransport[];
+  /** Each broker kind of the server, in kind order, `mqtt` then `amqp`. */
+  readonly brokerServers: readonly IWiredBroker[];
+  /** Each broker kind of the client, in kind order. */
+  readonly brokerClients: readonly IWiredBroker[];
+  /** Each broker kind of either side, in kind order. */
+  readonly brokers: readonly BrokerKind[];
+  /** Whether it holds a gateway, over the in-memory transport. */
+  readonly gateway: boolean;
+}
+
+/** The broker kinds, in the order a start takes them. */
+export const BROKER_KINDS: readonly BrokerKind[] = Object.freeze(['mqtt', 'amqp']);
+
+/** Whether `kind` is a broker's. */
+export const isBrokerKind = (kind: TransportKind): kind is BrokerKind => {
+  return kind === 'mqtt' || kind === 'amqp';
+};
+
+/** What `wiring` makes, each part in the order a start takes it. */
+export const wiringPlanOf = (wiring: IWiringCut): IWiringPlan => {
+  const brokersOf = (transports: readonly IWiredTransport[] | undefined): IWiredBroker[] => {
+    return BROKER_KINDS.flatMap((kind) => {
+      const keys = (transports ?? [])
+        .filter((transport) => {
+          return transport.kind === kind;
+        })
+        .map((transport) => {
+          return transport.key;
+        });
+
+      return keys.length === 0 ? [] : [{ kind, keys }];
+    });
+  };
+  const brokerServers = brokersOf(wiring.server);
+  const brokerClients = brokersOf(wiring.client);
+
+  return {
+    sockets: (wiring.server ?? []).filter((transport) => {
+      return !isBrokerKind(transport.kind);
+    }),
+    brokerServers,
+    brokerClients,
+    brokers: BROKER_KINDS.filter((kind) => {
+      return [...brokerServers, ...brokerClients].some((broker) => {
+        return broker.kind === kind;
+      });
+    }),
+    gateway: wiring.gateway === true,
+  };
 };

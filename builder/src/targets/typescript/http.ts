@@ -17,7 +17,7 @@ import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.
 import { messagesOf, routesOf } from '../../model/routes.ts';
 import { upperFirst } from '../names.ts';
 import type { IHttpInput } from '../target.ts';
-import { deprecatedOf, literalOf } from './templates.ts';
+import { CONTRACT_DIRECTIVE, deprecatedOf, literalOf } from './templates.ts';
 
 // types
 
@@ -180,15 +180,12 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
       f.import('IHTTPCallerOptions', runtime, true),
       ' = {}) {'
     );
+    // * with no procedure answered, the caller is made for its checks of the URL and the options alone
     f.print(
-      '    const caller = ',
+      answered.length === 0 ? '    ' : '    const caller = ',
       f.import('createHTTPCaller', runtime),
       '(HTTP_ROUTES, url, options);'
     );
-
-    if (answered.length === 0) {
-      f.print('    void caller;');
-    }
 
     for (const [offset, procedure] of answered.entries()) {
       f.print(
@@ -241,5 +238,6 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
   f.print(
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
+  f.print(CONTRACT_DIRECTIVE);
   f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_5', runtime), ';');
 };

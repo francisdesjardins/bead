@@ -65,6 +65,13 @@ public sealed class RegistryNotifiers
 {
 }
 
+/// <summary>Each procedure's resolver the server side of <c>bead.messages.v1.RegistryService</c> answers, by its rpc's name: every one is required.</summary>
+public sealed class RegistryResolvers
+{
+    /// <summary>The resolver of <c>register</c>.</summary>
+    public required global::Bead.ServiceResolverCallback<global::Bead.Messages.V1.Member, global::Bead.Messages.V1.Member.Types.Receipt, global::Bead.NoFailure> Register { get; init; }
+}
+
 /// <summary>The window each procedure of <c>bead.messages.v1.RegistryService</c> that notifies is asked for; none, unpaced.</summary>
 public sealed class RegistryWindows : global::Bead.IServiceWindows<RegistryProcedures>
 {

@@ -623,6 +623,53 @@ pub struct InteropNotifiers {
     pub ticks: ::bead::Notifier<::bead::JsonCodec>,
 }
 
+/// Each procedure's resolver the server side of `Interop` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct InteropResolvers {
+    /// The resolver of `type`.
+    pub r#type: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `self`.
+    pub self_: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `getHTTPStatus2`.
+    pub get_http_status2: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `cancellations`.
+    pub cancellations: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `denied`.
+    pub denied: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `broken`.
+    pub broken: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `bytes`.
+    pub bytes: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `ask`.
+    pub ask: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `ticks`, which notifies.
+    pub ticks: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `tick`.
+    pub tick: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `login`.
+    pub login: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `logout`.
+    pub logout: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `whoami`.
+    pub whoami: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `register`.
+    pub register: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `unregister`.
+    pub unregister: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `endSession`.
+    pub end_session: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `endSessionsOf`.
+    pub end_sessions_of: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `checked`.
+    pub checked: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for InteropResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("InteropResolvers").finish_non_exhaustive()
+    }
+}
+
 /// The window each procedure of `Interop` that notifies is asked for; none, unpaced.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -727,6 +774,19 @@ pub struct InteropRequesters {
 pub struct InteropNotifications {
     /// The notification of `ticks`.
     pub ticks: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// Each command's resolver a client side of `Interop` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct InteropCommandResolvers {
+    /// The resolver of `clock`.
+    pub clock: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for InteropCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("InteropCommandResolvers").finish_non_exhaustive()
+    }
 }
 
 /// The server side of `Interop`, offered on one Bead server: only its resolvers are written.

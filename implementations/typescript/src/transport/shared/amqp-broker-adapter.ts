@@ -28,14 +28,24 @@ import {
   MAXIMUM_MESSAGE_SIZE,
   messageBytes,
   queueAddressOf,
+  SECTION,
   topicOf,
 } from './amqp-messages';
-import { assertHeldFinite, assertHeldWithin, LONGEST_TIMER, PLATFORM_CLOCK } from './clock';
+import {
+  assertHeldFinite,
+  assertHeldWithin,
+  type IClock,
+  LONGEST_TIMER,
+  PLATFORM,
+  PLATFORM_CLOCK,
+  type TimeoutId,
+} from './clock';
+import { isOfTokens } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
 import { isConnectFailure, isLocalhostName, loopbackSentenceOf, raceLoopback } from './loopback';
-import { isSecureUrl, urlHostOf } from './secure';
+import { holdsUserInformation, isSecureUrl, urlHostOf } from './secure';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
   BrokerDelivery,
@@ -62,6 +72,13 @@ export type {
 // interfaces
 
 export interface IAmqpBrokerAdapterOptions {
+  /**
+   * The clock its own bounds of its platform run on, its waits and a localhost name's race: the
+   * platform's, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
   /**
    * How long its start waits for its password, where it asks its provider, its broker's OPEN and its
    * sessions, its inbox's subscription for its declaration, its binding and its receiver, and its
@@ -95,7 +112,8 @@ export interface IAmqpBrokerAdapterOptions {
    * (spec 15.33, RFC 4616 §2). Refused with a {@link ProgrammerError} as it is built when it is not,
    * beside a `passwordProvider`, and beside a `tls` that names a `certificate`, taken beside one
    * that names `authorities` alone; and so is its adapter given neither it, its provider nor a
-   * client certificate, since its link never authenticates as ANONYMOUS.
+   * client certificate, since its link never authenticates as ANONYMOUS. Refused too over `amqp` to
+   * a host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere.
    */
   password?: string | undefined;
   /**
@@ -108,6 +126,17 @@ export interface IAmqpBrokerAdapterOptions {
    * {@link ProgrammerError} (spec 15.33).
    */
   passwordProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
+  /**
+   * Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated before
+   * its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT 5.0
+   * §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec 15.26,
+   * 15.33). Its leg's security, `isSecure`, stays as its URL says, so a bearer credential still
+   * crosses it only where a server's application says so with its transport's `secure`. A broker
+   * reached by a container's or a service's name is off the loopback (spec 13.4): its application
+   * says its leg is secured elsewhere only where it knows that the network between them keeps what
+   * crosses it confidential.
+   */
+  securedElsewhere?: boolean | undefined;
   /**
    * Its TLS, over `amqps` (spec 15.39): its client certificate and key, which its broker maps to its
    * id by SASL EXTERNAL; and the authorities its broker's own certificate is judged by, in place of
@@ -139,6 +168,8 @@ interface IReceiving {
   isDeleting: boolean;
   /** A name let go as asked: none handed on or credited after, and its loss no loss. */
   isLeaving: boolean;
+  /** A name attached again, its ATTACH not answered yet: given no credit, and let go at once (spec 15.33). */
+  isReattaching: boolean;
   receiver: Receiver | undefined;
   session: Session | undefined;
   readonly topic: BrokerTopic;
@@ -220,15 +251,14 @@ const LONGEST_IDLE_TIMEOUT = 1_073_741_823;
 // the sessions beside its names: its inbox's, its two sending ones, and one for its management
 const SESSIONS_BESIDE_NAMES = 4;
 
-// a Data section's described type, the one body a parcel is (AMQP 1.0 Messaging §3.2.6)
-const DATA_SECTION = 0x75;
-
 const ALL_CAPABILITIES = Object.freeze({ expiry: true, groups: true, will: false });
 
 const encoder = new TextEncoder();
 
 // the constructor rhea decodes each body section as, so that a value that merely looks like one is none
-const SECTION = Object.getPrototypeOf(rhea.message.data_section(Buffer.alloc(0))) as object;
+const SECTION_PROTOTYPE = Object.getPrototypeOf(
+  rhea.message.data_section(Buffer.alloc(0))
+) as object;
 
 // helpers
 
@@ -261,8 +291,9 @@ const payloadOf = (message: unknown): Uint8Array | undefined => {
   if (
     body === null ||
     typeof body !== 'object' ||
-    Object.getPrototypeOf(body) !== SECTION ||
-    (body as { typecode?: unknown }).typecode !== DATA_SECTION ||
+    Object.getPrototypeOf(body) !== SECTION_PROTOTYPE ||
+    // a Data section's described type, the one body a parcel is (AMQP 1.0 Messaging §3.2.6)
+    (body as { typecode?: unknown }).typecode !== SECTION.DATA ||
     (body as { multiple?: unknown }).multiple === true
   ) {
     return undefined;
@@ -352,6 +383,11 @@ const loopbackConnectOf = (raced: unknown): RheaConnect => {
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD = 'a password is a non-empty string holding no NUL';
+// ! nor what its URL holds: its user information may be a secret
+const USER_INFORMATION =
+  "a broker's URL holds no user information: its id is its user, and its password its own";
+const IN_THE_CLEAR =
+  'a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere';
 
 /** Whether `password` is one: UTF-8 text, never empty and holding no NUL (RFC 4616 §2). */
 const isPassword = (password: unknown): password is string => {
@@ -411,12 +447,18 @@ const assertAuthentication = ({
  * ones waiting in their order; `accepted` is taken, `released` no
  * subscriber, any other outcome refuses it. The end of its connection, of its inbox's session or
  * receiver, is its link lost; a name's receiver its broker ends is attached again once, on a
- * session of its own. Its stop, within its connectTimeout, takes no publication, sends what waits on
- * a sender's credit and awaits each outcome, fails what has not gone by then, deletes its inbox
- * through its broker's management, detaches each receiver, ends each session and closes its
- * connection with no error: once it settled, its broker hands it nothing, a name's queue holding
- * what comes to the name. No link of an id takes another over. Its leg is secure under TLS or to
- * the loopback; it runs in Node alone.
+ * session of its own, within `connectTimeout`, past which its link is lost. While it attaches
+ * again, the name is held: subscribed again, held at once; let go, or stopped, let go at once, its
+ * session ended and its receiver never given credit (spec 15.33). A name's first receiver an
+ * unsubscription met as it attached is given no credit. Its stop, within its connectTimeout, takes
+ * no publication, sends what waits on a sender's credit and awaits each outcome, fails what has not
+ * gone by then, deletes its inbox through its broker's management, detaches each receiver, ends
+ * each session and closes its connection with no error: once it settled, its broker hands it
+ * nothing, a name's queue holding what comes to the name. No link of an id takes another over. Its
+ * leg is secure under TLS or to the loopback; it runs in Node alone. It is refused as it is built
+ * given a URL that holds user information, before its scheme is judged and naming nothing of it;
+ * and given a password or its provider over `amqp` to a host off the loopback, unless
+ * `securedElsewhere` says its leg is secured elsewhere (spec 15.33).
  *
  * @example
  * const adapter = createAmqpBrokerAdapter({ id: 'server', password, url: 'amqps://broker:5671' });
@@ -431,6 +473,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     url,
     virtualHost,
   } = options;
+  // * its own bounds of its platform run on its platform's clock
+  const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
   // * a tls of no member is none
   const tls = tlsOf(options.tls);
   const idleTimeout = assertHeldWithin('idleTimeout', options.idleTimeout ?? IDLE_TIMEOUT, {
@@ -453,6 +497,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     throw new ProgrammerError(
       `an AMQP 1.0 adapter's id is the user its broker authenticates, not ${JSON.stringify(id)}`
     );
+  }
+
+  // * read from its text before any parser, so that no parser's reading of it is ever named
+  if (holdsUserInformation(url)) {
+    throw new ProgrammerError(USER_INFORMATION);
   }
 
   let parsed: URL;
@@ -496,6 +545,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   if (read === undefined) {
     throw new ProgrammerError(`${parsed.hostname} is no host a URL can name`);
+  }
+
+  // * PLAIN's password crosses off the machine under TLS, or over a leg its application says is
+  // secured elsewhere (RFC 4616 §5); its leg's security stays as its URL says
+  if (
+    (password !== undefined || passwordProvider !== undefined) &&
+    !(parsed.protocol === 'amqps:' || isSecureUrl(url)) &&
+    options.securedElsewhere !== true
+  ) {
+    throw new ProgrammerError(IN_THE_CLEAR);
   }
 
   const isAtMostOnce = delivery === BROKER_DELIVERIES.AT_MOST_ONCE;
@@ -589,13 +648,18 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     incarnation.isLinked = false;
     incarnation.isUp = false;
 
+    // * each name attached again, given no credit yet, let go at once, its session ended
+    for (const receiving of incarnation.names.values()) {
+      if (receiving.isReattaching) {
+        receiving.isLeaving = true;
+        endSession(receiving.session);
+      }
+    }
+
     const { connection } = incarnation;
     // * one bounded shutdown: what does not come within it is not waited for
     const bounded = Promise.withResolvers<void>();
-    const timer = PLATFORM_CLOCK.setTimeout(
-      bounded.resolve,
-      Math.min(connectTimeout, LONGEST_TIMER)
-    );
+    const timer = platform.setTimeout(bounded.resolve, Math.min(connectTimeout, LONGEST_TIMER));
     const gone = new Promise<void>((resolve) => {
       connection.once('connection_close', () => {
         resolve();
@@ -696,7 +760,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       await Promise.race([bounded.promise, gone]);
     }
 
-    PLATFORM_CLOCK.clearTimeout(timer);
+    platform.clearTimeout(timer);
     abandon(connection);
   };
 
@@ -1076,10 +1140,24 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           return;
         }
 
-        // * its inbox's receiver `linkCredit`; a name's 1, so that its queue hands a member one
-        // OPEN at a time, the others waiting there for whichever member reads next (AMQP 1.0
-        // §2.6.7)
-        receiver.add_credit(receiving.topic[1] === 'i' ? linkCredit : 1);
+        // ! an ATTACH answered on a session whose END went, as a name let go as it attached again
+        // ends it: that session still reads but sends nothing, no credit among it (AMQP 1.0
+        // §2.5.5), and its end settles what waits on it
+        if (!session.is_open()) {
+          return;
+        }
+
+        // ! none to a name's first receiver an unsubscription met as it attached, so that its
+        // broker sends it nothing before its DETACH: under at most once, a message sent settled
+        // and not handed on would be lost
+        if (!receiving.isLeaving) {
+          // * its inbox's receiver `linkCredit`; a name's 1, so that its queue hands a member one
+          // OPEN at a time, the others waiting there for whichever member reads next (AMQP 1.0
+          // §2.6.7)
+          receiver.add_credit(receiving.topic[1] === 'i' ? linkCredit : 1);
+        }
+
+        receiving.isReattaching = false;
         isHeld = true;
         resolve();
       });
@@ -1103,7 +1181,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       endSession(receiving.session);
 
-      if (receiving.isLeaving || incarnation.isRetired) {
+      // ! nor attached again during a stop, which lets each name go
+      if (receiving.isLeaving || incarnation.isRetired || incarnation.stopping !== undefined) {
         return;
       }
 
@@ -1117,14 +1196,45 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       }
 
       incarnation.reattached.add(key);
+      receiving.isReattaching = true;
 
       const session = incarnation.connection.create_session();
+      // * within one connectTimeout, past which its link is lost
+      const timer = platform.setTimeout(
+        () => {
+          if (
+            receiving.isReattaching &&
+            receiving.session === session &&
+            !receiving.isLeaving &&
+            !incarnation.isRetired &&
+            incarnation.stopping === undefined
+          ) {
+            endSession(session);
+            retire(
+              incarnation,
+              new GenericError(
+                `the link of ${id} could not attach the name ${key} again within ${String(connectTimeout)} ms, its connectTimeout`
+              )
+            );
+          }
+        },
+        Math.min(connectTimeout, LONGEST_TIMER)
+      );
+      // its bound cleared as the link ends, which no answer follows
+      const cleared = (): void => {
+        platform.clearTimeout(timer);
+        incarnation.failures.delete(cleared);
+      };
 
+      incarnation.failures.add(cleared);
       session.begin();
       // ! a name let go meanwhile is never attached again: its let-go ended this session, which is
       // no loss
-      attach(incarnation, { onLost: lostName(incarnation, receiving), receiving, session }).catch(
+      attach(incarnation, { onLost: lostName(incarnation, receiving), receiving, session }).then(
+        cleared,
         (reason: unknown) => {
+          cleared();
+
           if (!receiving.isLeaving) {
             retire(
               incarnation,
@@ -1151,6 +1261,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       handedOn: 0,
       isDeleting: false,
       isLeaving: false,
+      isReattaching: false,
       receiver: undefined,
       session: undefined,
       topic,
@@ -1159,11 +1270,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const retiring = (error: Error): void => {
       retire(incarnation, new GenericError(`the link of ${id} was retired: ${error.message}`));
     };
-    let timer: ReturnType<typeof PLATFORM_CLOCK.setTimeout> | undefined;
+    let timer: TimeoutId | undefined;
 
     return awaited<void>(incarnation, {
       begin: ({ reject, resolve }) => {
-        timer = PLATFORM_CLOCK.setTimeout(
+        timer = platform.setTimeout(
           () => {
             const error = new GenericError(
               `the inbox of ${id} was not held within ${String(connectTimeout)} ms`
@@ -1220,7 +1331,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       onAbort: retiring,
       signal,
     }).finally(() => {
-      PLATFORM_CLOCK.clearTimeout(timer);
+      platform.clearTimeout(timer);
     });
   };
 
@@ -1287,6 +1398,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       handedOn: 0,
       isDeleting: false,
       isLeaving: false,
+      isReattaching: false,
       receiver: undefined,
       session: undefined,
       topic,
@@ -1345,7 +1457,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     { losing, receiving }: { losing: { lost?: Error | undefined }; receiving: IReceiving }
   ): Promise<void> => {
     const key = topicOf(receiving.topic);
-    let timer: ReturnType<typeof PLATFORM_CLOCK.setTimeout> | undefined;
+    let timer: TimeoutId | undefined;
 
     return awaited<void>(incarnation, {
       begin: ({ reject, resolve }) => {
@@ -1371,7 +1483,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // ! what it handed on is settled before its DETACH goes: one detached unsettled goes back
         // to its queue, and an OPEN whose connection its server took and has since closed would be
         // answered anew, its pair gone
-        timer = PLATFORM_CLOCK.setTimeout(
+        timer = platform.setTimeout(
           () => {
             losing.lost = new GenericError(
               `the link of ${id} was lost: it let the name ${key} go within no ${String(connectTimeout)} ms, its connectTimeout`
@@ -1390,7 +1502,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         receiving.drained = detach;
       },
     }).finally(() => {
-      PLATFORM_CLOCK.clearTimeout(timer);
+      platform.clearTimeout(timer);
     });
   };
 
@@ -1431,7 +1543,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         }
 
         isSettled = true;
-        PLATFORM_CLOCK.clearTimeout(timer);
+        platform.clearTimeout(timer);
         signal?.removeEventListener('abort', cancel);
         ask.signal.removeEventListener('abort', giveUp);
 
@@ -1445,7 +1557,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       const cancel = (): void => {
         ask.abort(toCancelError(signal as AbortSignal));
       };
-      const timer = PLATFORM_CLOCK.setTimeout(
+      const timer = platform.setTimeout(
         () => {
           ask.abort(
             new GenericError(
@@ -1500,7 +1612,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   }): Promise<void> => {
     const asked = starts;
     // * one connectTimeout from its start's call: its password's ask, then its OPEN and sessions
-    const deadline = PLATFORM_CLOCK.performance.now() + connectTimeout;
+    const deadline = platform.performance.now() + connectTimeout;
     const secret =
       passwordProvider === undefined
         ? password
@@ -1511,7 +1623,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     const leftOf = (): number => {
-      return Math.max(0, Math.min(deadline - PLATFORM_CLOCK.performance.now(), LONGEST_TIMER));
+      return Math.max(0, Math.min(deadline - platform.performance.now(), LONGEST_TIMER));
     };
     // * a localhost name raced on the loopback before its connection is built, within its start's
     // connectTimeout, given up by its start's signal or its stop
@@ -1520,6 +1632,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     if (isLocalhostName(host)) {
       try {
         raced = await raceLoopback(port, {
+          clock: platform,
           signal: signal === undefined ? ask.signal : AbortSignal.any([ask.signal, signal]),
           timeout: leftOf(),
         });
@@ -1607,7 +1720,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const timer = PLATFORM_CLOCK.setTimeout(() => {
+        const timer = platform.setTimeout(() => {
           fail(
             new GenericError(
               `the link of ${id} had no OPEN and no sessions within ${String(connectTimeout)} ms, its connectTimeout`
@@ -1621,7 +1734,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           }
 
           isSettled = true;
-          PLATFORM_CLOCK.clearTimeout(timer);
+          platform.clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
           held.failures.delete(fail);
           reject(error);
@@ -1701,7 +1814,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
               }
 
               isSettled = true;
-              PLATFORM_CLOCK.clearTimeout(timer);
+              platform.clearTimeout(timer);
               signal?.removeEventListener('abort', abort);
               held.failures.delete(fail);
               resolve();
@@ -1756,6 +1869,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     },
     publish: (publication: IBrokerPublication) => {
       const { expiresAfter, payload, signal, topic } = publication;
+
+      // * its caller's misuse, refused as it is asked, naming no topic and sending nothing (spec
+      // 15.24)
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a publication to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {
@@ -1774,7 +1894,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // ! counted before it goes: its broker ends the sending session on one past its bound
         return counted > bound
           ? new GenericError(
-              `a message of ${byteCountOf(counted)} to ${address}, past its sender's max-message-size, ${byteCountOf(bound)}`
+              `a message of ${byteCountOf(counted)}, past its sender's max-message-size, ${byteCountOf(bound)}`
             )
           : undefined;
       };
@@ -1893,7 +2013,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         // ! its provider's signal aborted once its start ended, linked or not, in a later turn,
         // so that its listeners run outside the start's own stack
         if (passwordProvider !== undefined) {
-          PLATFORM_CLOCK.setTimeout(() => {
+          // oxlint-disable-next-line no-restricted-properties -- a deferral to the next turn, which no clock times
+          globalThis.setTimeout(() => {
             ask.abort();
           }, 0);
         }
@@ -1920,6 +2041,10 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       await incarnation.stopping;
     },
     subscribe: (topic, subscription?: IBrokerSubscription) => {
+      if (!isOfTokens(topic)) {
+        return Promise.reject(new GenericError('a subscription to a topic that is not of tokens'));
+      }
+
       const incarnation = live();
 
       if (incarnation === undefined) {
@@ -1953,7 +2078,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       if (topic[1] === 'i') {
         const inbox = incarnation.inbox;
         const given = new AbortController();
-        let timer: ReturnType<typeof PLATFORM_CLOCK.setTimeout> | undefined;
+        let timer: TimeoutId | undefined;
 
         if (inbox !== undefined) {
           inbox.isDeleting = true;
@@ -1961,7 +2086,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
         return awaited<void>(incarnation, {
           begin: ({ reject, resolve }) => {
-            timer = PLATFORM_CLOCK.setTimeout(
+            timer = platform.setTimeout(
               () => {
                 reject(
                   new GenericError(
@@ -1993,7 +2118,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
             );
           },
         }).finally(() => {
-          PLATFORM_CLOCK.clearTimeout(timer);
+          platform.clearTimeout(timer);
         });
       }
 

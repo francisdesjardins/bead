@@ -4,17 +4,22 @@ use core::fmt;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
+use tokio::sync::oneshot;
 
-use crate::clock::SharedClock;
 use crate::credentials::Credentials;
-use crate::errors::ProgrammerError;
+use crate::errors::{ProgrammerError, TransportError};
+use crate::life::ClientLife;
 use crate::managers::service::{ServiceManagerClient, ServiceManagerOptions};
 use crate::metrics::MetricsRegistry;
+use crate::platform;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{
-    BoxFuture, IntakeLimitsOptions, RequestCredential, RouterLimitsOptions,
+    BoxFuture, IntakeLimitsOptions, RequestCredential, RouterError, RouterLimitsOptions,
 };
-use crate::transport::RouterClientTransport;
+use crate::transport::{
+    ClientTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions, caught,
+    caught_future,
+};
 
 #[cfg(test)]
 mod tests;
@@ -23,7 +28,8 @@ mod tests;
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct ClientOptions {
-    /// The runtime its owner runs on: the current one when none.
+    /// The runtime its owner runs on: the current one when none. Its timers run on its clock, its
+    /// transport's, so on the runtime that clock arms on.
     pub runtime: Option<Handle>,
     /// The credential every call presents but one that gives its own.
     pub credential: Option<RequestCredential>,
@@ -47,12 +53,17 @@ impl fmt::Debug for ClientOptions {
     }
 }
 
-/// A client: its transport, its router and its services, on its transport's clock.
+/// A client: its transport, its router and its services, on its transport's clock. It owns its
+/// transport's lifetime: its dispose disposes its transport once its router's own dispose ran.
 #[derive(Clone)]
 pub struct Client {
     router: RouterClient,
     services: ServiceManagerClient,
-    transport: Arc<dyn RouterClientTransport>,
+    transport: Arc<dyn ClientTransport>,
+    runtime: Handle,
+    // * cancelled by its dispose, which ends a reconnection it started; its first dispose's outcome,
+    // which every later one shares
+    life: Arc<ClientLife>,
 }
 
 impl fmt::Debug for Client {
@@ -66,15 +77,16 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] as its router or its services refuse their options.
+    /// A [`ProgrammerError`] outside a tokio runtime, given none, or on one without its time
+    /// driver, and as its router or its services refuse their options.
     pub fn new(
-        transport: Arc<dyn RouterClientTransport>,
+        transport: Arc<dyn ClientTransport>,
         options: &ClientOptions,
     ) -> Result<Self, ProgrammerError> {
-        let clock: Option<SharedClock> = transport.clock();
+        let runtime = platform::runtime_of(options.runtime.as_ref(), "a client")?;
         let router_options = RouterClientOptions {
             last_call_id: None,
-            clock,
+            clock: Some(transport.clock()),
             runtime: options.runtime.clone(),
             credential: options.credential.clone(),
             credentials: options.credentials.clone(),
@@ -82,15 +94,26 @@ impl Client {
             metrics_registry: options.metrics_registry.clone(),
             intake: options.intake.clone(),
         };
-
-        let router = RouterClient::new(Arc::clone(&transport), &router_options)?;
+        let router = RouterClient::new(
+            Arc::<dyn ClientTransport>::clone(&transport),
+            &router_options,
+        )?;
         let services =
             ServiceManagerClient::new(router.clone(), &ServiceManagerOptions::default())?;
+        let life = {
+            let runtime = runtime.clone();
+
+            ClientLife::new(Box::new(move |future| {
+                drop(platform::spawn(&runtime, future));
+            }))
+        };
 
         Ok(Self {
             router,
             services,
             transport,
+            runtime,
+            life: Arc::new(life),
         })
     }
 
@@ -108,13 +131,90 @@ impl Client {
 
     /// Its transport.
     #[must_use]
-    pub fn transport(&self) -> Arc<dyn RouterClientTransport> {
+    pub fn transport(&self) -> Arc<dyn ClientTransport> {
         Arc::clone(&self.transport)
     }
 
-    /// Disposes of its router: every call ends, and nothing more goes out; its transport is the
-    /// application's to close.
-    pub fn dispose(&self) -> BoxFuture<()> {
-        self.router.dispose()
+    /// Closes its transport's connection, as [`RouterClientTransport::disconnect`](crate::RouterClientTransport::disconnect)
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// A [`TransportError::ReadyState`] when it is not open, refused as it is called.
+    pub fn disconnect(
+        &self,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        self.transport.disconnect(options)
+    }
+
+    /// Reconnects its transport, as [`ClientTransport::reconnect`] does; its dispose cancels it, as
+    /// the signal given does. It starts as it is called, the future only waiting for its end.
+    ///
+    /// # Errors
+    ///
+    /// What its transport refuses the reconnection with, as it is called.
+    pub fn reconnect(
+        &self,
+        options: &TransportClientReconnectOptions,
+    ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
+        // * its own signal joined with its dispose
+        let signal = self.life.signal_of(options.signal.as_ref());
+        let linked = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
+        // ! cancelled once the reconnection settled, or as it is refused, which lets its life
+        // forget it
+        let ended = signal.drop_guard();
+        let reconnecting = self.transport.reconnect(&linked)?;
+        // * settled by a task of its own, as it is called: its future only waits, and dropping it
+        // leaves its signal to end with the reconnection
+        let (done, settled) = oneshot::channel();
+
+        drop(platform::spawn(&self.runtime, async move {
+            let reconnected = reconnecting.await;
+
+            drop(ended);
+            done.send(reconnected).ok();
+        }));
+
+        Ok(Box::pin(async move {
+            settled.await.unwrap_or_else(|_gone| {
+                Err(TransportError::cancelled(
+                    "the reconnection ended with its runtime",
+                ))
+            })
+        }))
+    }
+
+    /// Takes its layers apart in the reverse of the order they were built in. It cancels a
+    /// reconnection it started, so none reopens a connection nothing owns; disposes of its router,
+    /// which fails a call made after it unsent and rejects what still waits, as disposed; then, once
+    /// that dispose ran, behind a call made before it (spec 9.0, 9.1), disposes of its transport,
+    /// which closes it for good. It starts as it is called, its work on a task of its own, so
+    /// dropping the future cancels nothing; a later dispose settles with the first.
+    ///
+    /// # Errors
+    ///
+    /// What its transport's dispose failed with, or panicked with, its router disposed all the
+    /// same.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let router = &self.router;
+        let transport = Arc::clone(&self.transport);
+
+        self.life.dispose(move || {
+            // * its router's mark set at the call, its job behind what came before it
+            let disposed = router.dispose();
+
+            Box::pin(async move {
+                disposed.await;
+
+                // ! the transport is the application's: what its dispose panics is its failure
+                let disposing = caught(("a transport", || transport.dispose()))?;
+
+                caught_future(("a transport", disposing)).await?
+            })
+        })
     }
 }

@@ -7,6 +7,40 @@ namespace Bead.Tests;
 /// </summary>
 public sealed partial class RouterClientTests
 {
+    [Fact]
+    public async Task Disposing_a_client_router_resumes_its_paused_transport_and_never_pauses_it_again()
+    {
+        using var scripted = new ScriptedRouter(new RouterClientOptions { Intake = new IntakeLimits { MaximumUntakenEnvelopes = 2 } });
+        using var released = new ManualResetEventSlim(false);
+        var disposing = Task.CompletedTask;
+
+        scripted.Router.Core.Loop.Post(() =>
+        {
+            released.Wait(Patience, Cancelled);
+        });
+        try
+        {
+            foreach (var callId in new uint[] { 2, 4 })
+            {
+                scripted.Transport.Deliver(new Envelope { Header = new CancelHeader { CallId = callId } });
+            }
+
+            Assert.True(scripted.Transport.Hold.IsPaused);
+            disposing = scripted.Router.DisposeAsync().AsTask();
+            scripted.Transport.Deliver(new Envelope { Header = new CancelHeader { CallId = 6 } });
+        }
+        finally
+        {
+            released.Set();
+        }
+
+        await disposing.WaitAsync(Patience, Cancelled);
+        await scripted.Settle();
+        Assert.False(scripted.Transport.Hold.IsPaused);
+        Assert.Equal([true, false], scripted.Transport.Pauses);
+        Assert.Equal(0, scripted.Transport.Hold.Count);
+    }
+
     // spec 15.12.17, 15.12.18
     [Fact]
     public async Task A_client_pauses_its_transport_while_what_its_server_sent_is_untaken_past_a_bound()

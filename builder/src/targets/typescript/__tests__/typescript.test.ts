@@ -10,6 +10,7 @@ import { hasError } from '../../../diagnostics.ts';
 import { documentOf } from '../../../openapi/document.ts';
 import { generateMessages } from '../../../messages.ts';
 import { checkValue, type IBlueprint } from '../../../model/blueprint.ts';
+import { cutOf } from '../../../model/selection.ts';
 import { applyPatch, blueprintCases } from '../../../model/__tests__/patch.ts';
 import { RULES, Severity } from '../../../rules.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../../version.ts';
@@ -22,6 +23,7 @@ import {
 } from '../options.ts';
 import { typescriptTarget } from '../typescript.ts';
 import { SUBSETS_GOLDEN, subsetsOf } from '../../__tests__/subsets.ts';
+import { keywordWiredOf, WIRING_GOLDEN, wiredOf } from '../../__tests__/wired.ts';
 
 const BUILDER = fileURLToPath(new URL('../../../../', import.meta.url));
 const INTEROP = new URL('../../../../../spec/interop-blueprint.json', import.meta.url);
@@ -42,6 +44,10 @@ const CONSUMER = fileURLToPath(
 // a consumer of the split output's server and client, which `yarn type-check` compiles
 const SUBSETS_CONSUMER = fileURLToPath(
   new URL('../../../../test/consumer/use-subsets.ts', import.meta.url)
+);
+// a consumer of the wired output's records and options, which `yarn type-check` compiles
+const WIRING_CONSUMER = fileURLToPath(
+  new URL('../../../../test/consumer/use-wiring.ts', import.meta.url)
 );
 const CONSUMER_CONFIG = fileURLToPath(
   new URL('../../../../test/consumer/tsconfig.json', import.meta.url)
@@ -188,7 +194,9 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
         return (
           !GOLDEN_CONFIGS.has(name) &&
           !name.startsWith(HTTP_GOLDEN) &&
-          !name.startsWith(SUBSETS_GOLDEN)
+          !name.startsWith(SUBSETS_GOLDEN) &&
+          !name.startsWith('keyword-wiring/') &&
+          !name.startsWith(WIRING_GOLDEN)
         );
       })
       .sort()
@@ -298,6 +306,90 @@ test("writes the split output of the subsets' blueprint as its goldens byte for 
   }
 });
 
+test('writes keyword and collision services with wiring as their compiled goldens', () => {
+  const input = keywordWiredOf();
+  const written = typescriptTarget.generate(input, { ...DEFAULTS });
+  const folder = join(GOLDEN, 'keyword-wiring');
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(folder, file.name)), { recursive: true });
+      writeFileSync(join(folder, file.name), file.content);
+    }
+  }
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(readFileSync(join(folder, file.name), 'utf8'), input.blueprint.specVersion)
+    );
+  }
+});
+
+test("writes the wired output of the wiring's blueprint as its goldens byte for byte: createWiring over every kind it wires and a gateway, the procedures each takes and the service's records", () => {
+  const { input, http } = wiredOf(typescriptTarget.wiring);
+  const written = typescriptTarget.generate(input, {
+    ...DEFAULTS,
+    http: { ...http, runtime: DEFAULT_HTTP_RUNTIME },
+  });
+
+  if (process.env['BEADC_WRITE_GOLDEN'] === '1') {
+    for (const file of written) {
+      mkdirSync(dirname(join(GOLDEN, WIRING_GOLDEN, file.name)), { recursive: true });
+      writeFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), file.content);
+    }
+  }
+
+  expect(
+    written
+      .map((file) => {
+        return file.name;
+      })
+      .sort()
+  ).toEqual(['bead_http.ts', 'bead_served.ts', 'bead_wiring.ts', 'station_bead.ts']);
+  expect(filesUnder(join(GOLDEN, WIRING_GOLDEN)).sort()).toEqual([
+    'bead_http.ts',
+    'bead_served.ts',
+    'bead_wiring.ts',
+    'station_bead.ts',
+  ]);
+
+  for (const file of written) {
+    expect(file.content, file.name).toBe(
+      today(
+        readFileSync(join(GOLDEN, WIRING_GOLDEN, file.name), 'utf8'),
+        input.blueprint.specVersion
+      )
+    );
+  }
+
+  // * the wiring and a file that prints a command's record name the runtime's contract 9
+  expect(contentOf(written, 'bead_wiring.ts')).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  expect(contentOf(written, 'station_bead.ts')).toContain(
+    'void GENERATED_CODE_SUPPORTS_VERSION_9;'
+  );
+});
+
+test("a client-only wiring declares no server member and imports no server's options", () => {
+  const { input } = wiredOf(typescriptTarget.wiring);
+  const wiring = contentOf(
+    typescriptTarget.generate(
+      {
+        ...input,
+        cut: cutOf(input.blueprint, {
+          client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+          wiring: true,
+        }),
+      },
+      DEFAULTS
+    ),
+    'bead_wiring.ts'
+  );
+
+  expect(wiring).toContain('export interface IWiringOptions {');
+  expect(wiring).not.toContain('server?:');
+  expect(wiring).not.toContain('IServerOptions');
+});
+
 test('a server class refuses a resolver of a procedure it does not serve', () => {
   const tsc = fileURLToPath(
     new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
@@ -347,6 +439,65 @@ test('a server class refuses a resolver of a procedure it does not serve', () =>
   expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(1);
   expect(refused.stdout).toMatch(
     /use-subsets\.ts\(\d+,\d+\): error TS2345: Argument of type '"listOrders"' is not assignable/u
+  );
+});
+
+test('a wiring refuses a record missing a resolver, options missing a transport, and a server given a clock or sessions', () => {
+  const tsc = fileURLToPath(
+    new URL('../../../../node_modules/typescript-7/bin/tsc', import.meta.url)
+  );
+  const consumer = readFileSync(WIRING_CONSUMER, 'utf8');
+  const directives = [
+    "    // @ts-expect-error watch's resolver is missing\n",
+    "    // @ts-expect-error the client's transports are missing\n",
+    "        // @ts-expect-error the server's clock is its transports'\n",
+    "        // @ts-expect-error the server's sessions are its layers' on this side\n",
+  ];
+
+  for (const directive of directives) {
+    expect(consumer).toContain(directive);
+  }
+
+  // * the same uses without their directives, beside them: each is refused, by its missing member
+  // or its excess one
+  const folder = test.info().outputPath('consumer');
+  const probe = join(folder, 'use-wiring.ts');
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    probe,
+    directives
+      .reduce((text, directive) => {
+        return text.replace(directive, '');
+      }, consumer)
+      .replaceAll(
+        "'../golden/typescript/wiring/",
+        `'${relative(folder, join(GOLDEN, WIRING_GOLDEN)).split(sep).join('/')}/`
+      )
+  );
+  writeFileSync(
+    join(folder, 'tsconfig.json'),
+    JSON.stringify({
+      extends: relative(folder, CONSUMER_CONFIG).split(sep).join('/'),
+      include: ['use-wiring.ts'],
+    })
+  );
+
+  const refused = spawnSync(
+    process.execPath,
+    [tsc, '-p', join(folder, 'tsconfig.json'), '--noEmit', '--pretty', 'false'],
+    { encoding: 'utf8' }
+  );
+
+  expect(refused.status).not.toBe(0);
+  expect(refused.stdout.match(/error TS\d+/gu)).toHaveLength(4);
+  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'watch'/u);
+  expect(refused.stdout).toMatch(/use-wiring\.ts\(\d+,\d+\): error TS2741: Property 'client'/u);
+  expect(refused.stdout).toMatch(
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'clock'/u
+  );
+  expect(refused.stdout).toMatch(
+    /use-wiring\.ts\(\d+,\d+\): error TS2353: Object literal may only specify known properties, and 'sessions'/u
   );
 });
 
@@ -558,7 +709,7 @@ test('puts the header above the imports', () => {
     `// Messages: protoc-gen-es ${protocGenEsVersion()}, for @bufbuild/protobuf ${PROTOBUF_FLOOR} or later.`,
     '/* eslint-disable */',
     '',
-    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
+    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
   ]);
   expect(content.split('eslint-disable')).toHaveLength(2);
 });
@@ -576,7 +727,10 @@ test('aliases a runtime type a class of the service takes the name of', () => {
   );
 
   expect(content).toContain(
-    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+  );
+  expect(content).toContain(
+    'export type ServiceCommandResolvers = ServiceCommandResolvers$1<typeof ServiceProcedures>;'
   );
   expect(content).toContain(
     'export type ServiceResolvers = ServiceResolvers$1<typeof ServiceProcedures>;'

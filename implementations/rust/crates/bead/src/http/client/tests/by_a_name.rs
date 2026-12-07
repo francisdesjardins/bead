@@ -5,8 +5,10 @@ use std::net::Ipv6Addr;
 
 use super::*;
 use crate::http::server::HttpTransportServer;
+use crate::testing::closed_port::started_alone_on;
+use crate::testing::platform_clock;
 use crate::testing::tls::{PkiLeaf, PkiServerOptions, pki, pki_server_config};
-use crate::transport::{ServerTransport, TransportServerStartOptions};
+use crate::transport::ServerTransport;
 
 // a client of `options` whose resolver answers 192.0.2.7 and records each name it is asked
 fn resolving_client(
@@ -14,7 +16,7 @@ fn resolving_client(
     options: &HttpTransportClientOptions,
 ) -> HttpTransportClient {
     let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
-    let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
+    let platform: SharedClock = Arc::new(platform_clock().unwrap());
 
     HttpTransportClient::resolving(
         (runtime, platform),
@@ -35,20 +37,18 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
 
     for address in addresses {
         let server = HttpTransportServer::new(&HttpTransportServerOptions::default()).unwrap();
-        let port = within(server.start(&TransportServerStartOptions {
-            address: Some(address.to_owned()),
-            find_open_port: Some(true),
-            ..TransportServerStartOptions::default()
-        }))
-        .await
-        .unwrap()
-        .port;
+        let held = within(started_alone_on(|options| server.start(options), address))
+            .await
+            .unwrap();
         let client = client_of(&not_listening());
         let began = crate::testing::Instant::now();
 
-        settled(client.connect(&HttpTransportClientConnectOptions::new("localhost", port)))
-            .await
-            .unwrap();
+        settled(client.connect(&HttpTransportClientConnectOptions::new(
+            "localhost",
+            held.port(),
+        )))
+        .await
+        .unwrap();
 
         // the families raced, as RFC 8305 asks: no wait on the one that is refused
         assert_eq!(
@@ -65,7 +65,7 @@ async fn connects_by_a_name_to_a_server_that_listens_on_one_loopback_family_alon
     }
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolver_answers() {
     let fake = fake().await;
@@ -85,10 +85,10 @@ async fn reaches_a_localhost_name_on_the_loopback_whatever_the_platforms_resolve
         "its name kept"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
-// spec 13.4, 15.39
+// spec 13.4.2, 15.39
 #[tokio::test]
 async fn keeps_a_localhost_name_in_its_host_and_its_tls_server_name_while_it_connects_the_loopback()
 {
@@ -131,10 +131,10 @@ async fn keeps_a_localhost_name_in_its_host_and_its_tls_server_name_while_it_con
         "its Host"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no_resolver_asked() {
     let closed = crate::testing::closed_port::closed_port().unwrap();
@@ -151,10 +151,10 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
         "{failed:?}"
     );
     assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
-    client.dispose();
+    client.inner.drop_all();
 }
 
-// spec 13.4
+// spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
  {
@@ -173,7 +173,7 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
             "{host}: named 127.0.0.1"
         );
         assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
-        client.dispose();
+        client.inner.drop_all();
     }
 }
 
@@ -194,7 +194,7 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
             "{host}: {failed:?}"
         );
         assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert!(
@@ -203,7 +203,7 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
     );
 }
 
-// spec 13.4; RFC 7301: its socket raced, the TLS and ALPN laid over it are what an IP literal's are
+// spec 13.4.2; RFC 7301: its socket raced, the TLS and ALPN laid over it are what an IP literal's are
 #[tokio::test]
 async fn negotiates_the_http_version_with_a_localhost_name_that_it_negotiates_with_127_0_0_1() {
     // * a server that offers HTTP/2 first by ALPN, then HTTP/1.1
@@ -246,7 +246,7 @@ async fn negotiates_the_http_version_with_a_localhost_name_that_it_negotiates_wi
         drop(secured);
         drop(listener);
         drop(settled(connecting).await);
-        client.dispose();
+        client.inner.drop_all();
     }
 
     assert_eq!(

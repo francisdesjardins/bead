@@ -3,8 +3,8 @@
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 /* eslint-disable */
 
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_9, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 import { protoCodecOf } from "@francisdesjardins/bead/proto";
 import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "./messages_pb.ts";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
@@ -92,6 +92,11 @@ export type GreeterClientOptions = IServiceClientOptions<typeof GreeterProcedure
  * The window each procedure of `bead.messages.v1.GreeterService` that notifies is asked for; none, unpaced.
  */
 export type GreeterWindows = NonNullable<GreeterClientOptions['windows']>;
+
+/**
+ * Each command's resolver a client side of `bead.messages.v1.GreeterService` answers, by its name: for resolvers written in a module of their own.
+ */
+export type GreeterCommandResolvers = ServiceCommandResolvers<typeof GreeterProcedures>;
 
 /**
  * The server side of `bead.messages.v1.GreeterService`, offered on one Bead server: only its resolvers are written.
@@ -188,4 +193,7 @@ export class GreeterClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
+// oxlint-disable-next-line typescript/no-meaningless-void-operator
 void GENERATED_CODE_SUPPORTS_VERSION_7;
+// oxlint-disable-next-line typescript/no-meaningless-void-operator
+void GENERATED_CODE_SUPPORTS_VERSION_9;

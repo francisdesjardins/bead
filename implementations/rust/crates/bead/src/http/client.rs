@@ -41,15 +41,16 @@ use crate::http::server::{EXCHANGE_TIMEOUT, INACTIVITY_TIMEOUT, MAXIMUM_BODY_BYT
 use crate::http::wire::Spawner;
 use crate::judgement::items::{BareItem, parse_item};
 use crate::judgement::security::is_secure;
+use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
 use crate::net::racing::{RacingOptions, Resolve, connect_racing, host_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, connect_tls, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
-    Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting,
-    hold_reconnection, is_field_value, refused_unless_open,
+    ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
+    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
+    attempting, hold_reconnection, is_field_value, refused_unless_open,
 };
 
 #[cfg(test)]
@@ -72,8 +73,10 @@ const WAIT: Duration = Duration::from_secs(25);
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const RETRY_CEILING: Duration = Duration::from_secs(30);
 
-// how long a pooled connection goes unused before its pool closes it: under Node's 5 s
-// `keepAliveTimeout`, as undici keeps 4 s
+// how long a pooled connection goes unused before its pool closes it, as undici keeps 4 s: under
+// Node's 5 s `keepAliveTimeout` and every Bead server's `headersTimeout` at its default (spec
+// 15.12); a server's `headersTimeout` under 5 s races it, as hyper and Kestrel send no
+// `Keep-Alive` hint to read
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
 // what a `Retry-After` that says nothing readable asks: the server's own second
@@ -702,15 +705,16 @@ pub(crate) struct ClientInner {
     runtime: Handle,
     // the platform's clock, which its disconnect's bound runs on
     platform: SharedClock,
-    // the clock its timers run on, and the one it was given
+    // the clock its timers run on: the one given, or the platform's
     clock: SharedClock,
-    given: Option<SharedClock>,
     settings: Settings,
     client: Client<Connector, Sending>,
     state: Mutex<ClientState>,
     // told each time what it holds is let go, or its pause lifted
     intake: Notify,
     listeners: Listeners<dyn ClientListener>,
+    // its dispose, final (spec 15.15)
+    life: ClientLife,
 }
 
 /// A transport client over HTTP, on a connection its server draws for it (spec 15.6).
@@ -1517,6 +1521,10 @@ impl HttpTransportClient {
     pub fn new(options: &HttpTransportClientOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "an HTTP transport client")?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
         let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
 
         Self::on_platform((runtime, platform), options)
@@ -1582,13 +1590,21 @@ impl HttpTransportClient {
             .set_host(true)
             .build(connector);
 
+        let life = {
+            let runtime = runtime.clone();
+
+            ClientLife::new(Box::new(move |future| {
+                drop(platform::spawn(&runtime, future));
+            }))
+        };
+
         Ok(Self {
             inner: Arc::new_cyclic(|me| ClientInner {
                 me: Weak::clone(me),
+                life,
                 runtime,
                 platform,
                 clock,
-                given: options.clock.clone(),
                 settings,
                 client,
                 state: Mutex::new(ClientState {
@@ -1620,12 +1636,19 @@ impl HttpTransportClient {
         options: &HttpTransportClientConnectOptions,
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
+
+        // * its dispose refuses first, before anything moves
+        inner.life.admit(locked(&inner.state).is_attempting)?;
         let timeout = hold(
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
         let attempt = {
             let mut state = locked(&inner.state);
+
+            // ! again under its lock: what a connect let through after its dispose opens, nothing
+            // would let go of
+            inner.life.admit(state.is_attempting)?;
 
             if !state.is_attempting
                 && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
@@ -1678,6 +1701,91 @@ impl HttpTransportClient {
         Ok(outcome)
     }
 
+    async fn reconnecting(
+        &self,
+        (target, options): (
+            HttpTransportClientConnectOptions,
+            TransportClientReconnectOptions,
+        ),
+    ) -> Result<(), TransportError> {
+        let inner = &self.inner;
+
+        attempting((&inner.clock, &options), |signal| {
+            locked(&inner.state).is_attempting = true;
+
+            let connecting = self.connect(&HttpTransportClientConnectOptions {
+                signal,
+                ..target.clone()
+            });
+
+            locked(&inner.state).is_attempting = false;
+
+            connecting
+        })
+        .await?;
+
+        // the last attempt opened as its signal was cancelled: what it opened goes with it
+        if options
+            .signal
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
+
+            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+        }
+
+        Ok(())
+    }
+}
+
+impl RouterClientTransport for HttpTransportClient {
+    // each envelope an exchange of its own, settled on the head of its answer
+    fn send(&self, message: TransportMessage) -> Result<Sent, RouterError> {
+        let inner = &self.inner;
+        let drawn = {
+            let state = locked(&inner.state);
+
+            match (&state.drawn, state.ready) {
+                (Some(drawn), ReadyState::Open) => Arc::clone(drawn),
+                (_, ready) => {
+                    return Err(refused_unless_open(ready));
+                }
+            }
+        };
+
+        // refused before it goes, the connection kept: a field could not carry it as it is, and
+        // one with a space or a tab first or last the server would read trimmed
+        if message
+            .credential
+            .as_deref()
+            .is_some_and(|credential| !is_field_value(credential))
+        {
+            return Err(RouterError::Other(Arc::new(ProgrammerError::new(
+                NO_FIELD_VALUE,
+            ))));
+        }
+
+        let (settled, outcome) = oneshot::channel();
+
+        drop(platform::spawn(
+            &inner.runtime,
+            Arc::clone(inner).exchanging((drawn, message), settled),
+        ));
+
+        Ok(Sent::Later(Box::pin(async move {
+            outcome.await.unwrap_or(Ok(()))
+        })))
+    }
+
+    fn listen(&self, listener: Arc<dyn ClientListener>) {
+        self.inner.listeners.add(listener);
+    }
+
+    fn unlisten(&self, listener: &Arc<dyn ClientListener>) {
+        self.inner.listeners.remove(listener);
+    }
+
     /// Deletes its connection and tells its close, which says it was clean and quick as its
     /// options say: the server ends it first, so what waits there learns it, its `DELETE` waited on
     /// 5 seconds at most on the platform's clock; or, quick, at once, its `DELETE`
@@ -1688,11 +1796,7 @@ impl HttpTransportClient {
     ///
     /// A [`TransportError::ReadyState`] when it is not open, refused as it is called, nothing
     /// changed.
-    #[expect(
-        clippy::same_name_method,
-        reason = "the router's disconnect, of its own accord, is this one with its default options, named as on the other sides"
-    )]
-    pub fn disconnect(
+    fn disconnect(
         &self,
         options: &TransportClientDisconnectOptions,
     ) -> Result<BoxFuture<()>, TransportError> {
@@ -1784,36 +1888,54 @@ impl HttpTransportClient {
         }))
     }
 
-    /// Lets go of its connection at once, told by a `DELETE` nobody waits on, and of a connect
-    /// under way, which fails; nothing is told. A reconnection under way is not stopped by it, only
-    /// the attempt it is making: cancel its signal.
-    pub fn dispose(&self) {
-        self.inner.drop_all();
+    // ! no listen asked while paused: what an answer or a batch already read brought is held, in
+    // order
+    fn pause(&self) {
+        locked(&self.inner.state).hold.is_paused = true;
     }
 
-    /// Disconnects cleanly when it is open, as its disconnect does, telling its close, then lets go
-    /// of everything, as its dispose does; not open, it lets go at once. It starts as it is called,
-    /// the future only waiting for its end.
-    pub fn close(&self) -> BoxFuture<()> {
-        let Ok(closing) = self.disconnect(&TransportClientDisconnectOptions::default()) else {
-            self.inner.drop_all();
+    // what it held handed on from a step of its own, its listen asked again once nothing is held
+    fn resume(&self) {
+        let inner = &self.inner;
+        let is_handing = {
+            let hold = &mut locked(&inner.state).hold;
 
-            return Box::pin(async {});
+            hold.is_paused = false;
+
+            let is_handing = !hold.is_handing && !hold.held.is_empty();
+
+            hold.is_handing = hold.is_handing || is_handing;
+
+            is_handing
         };
-        let inner = Arc::clone(&self.inner);
-        let (done, ended) = oneshot::channel();
 
-        drop(platform::spawn(&self.inner.runtime, async move {
-            closing.await;
-            inner.drop_all();
-            done.send(()).ok();
-        }));
-
-        Box::pin(async move {
-            ended.await.ok();
-        })
+        if is_handing {
+            drop(platform::spawn(&inner.runtime, Arc::clone(inner).handing()));
+        } else {
+            inner.intake.notify_waiters();
+        }
     }
 
+    fn clock(&self) -> SharedClock {
+        Arc::clone(&self.inner.clock)
+    }
+
+    // by the URL its last connect named: under `https`, or to a host on the loopback
+    fn is_secure(&self) -> bool {
+        locked(&self.inner.state).is_secure
+    }
+
+    // * any field value, in each `POST`'s `Authorization`
+    fn carries(&self, credential: &str) -> bool {
+        is_field_value(credential)
+    }
+
+    fn ready_state(&self) -> ReadyState {
+        locked(&self.inner.state).ready
+    }
+}
+
+impl ClientTransport for HttpTransportClient {
     /// Connects again with the options of the last connect its guard let through, replacing an
     /// open connection without a close, its server told by a `DELETE` nobody waits on, and tells
     /// `on_reconnect` as it starts. The first attempt goes at once, each next one after its delay;
@@ -1822,16 +1944,21 @@ impl HttpTransportClient {
     ///
     /// # Errors
     ///
-    /// A [`TransportError`] for a reconnection under way, a client never connected, one connecting
-    /// or closing, a fixed delay out of bounds (spec 1.4), or a signal cancelled already: each
-    /// refused before anything moves, in that order.
-    pub fn reconnect(
+    /// A [`TransportError`] refused before anything moves, in this order: once disposed, a
+    /// reconnection under way, a client never connected, one connecting or closing, a fixed delay
+    /// out of bounds (spec 1.4), or a signal cancelled already. Its dispose cancels it, as its
+    /// signal does.
+    fn reconnect(
         &self,
         options: &TransportClientReconnectOptions,
     ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
         let (target, replaced) = {
             let mut state = locked(&inner.state);
+
+            if inner.life.is_disposed() {
+                return Err(ClientLife::refused());
+            }
 
             if state.ready == ReadyState::Reconnecting {
                 return Err(TransportError::Refused(ProgrammerError::new(
@@ -1885,9 +2012,16 @@ impl HttpTransportClient {
 
         let (reply, outcome) = oneshot::channel();
         let client = self.clone();
-        let options = options.clone();
+        // * its own signal joined with its dispose, which ends it as that signal does
+        let signal = inner.life.signal_of(options.signal.as_ref());
+        let options = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
 
         drop(platform::spawn(&inner.runtime, async move {
+            // ! cancelled as it ends, which lets its life forget it
+            let _ended = signal.drop_guard();
             let reconnected = client.reconnecting((target, options)).await;
 
             if reconnected.is_err() {
@@ -1904,142 +2038,28 @@ impl HttpTransportClient {
         }))
     }
 
-    async fn reconnecting(
-        &self,
-        (target, options): (
-            HttpTransportClientConnectOptions,
-            TransportClientReconnectOptions,
-        ),
-    ) -> Result<(), TransportError> {
-        let inner = &self.inner;
+    // * its connection deleted cleanly when open, as its disconnect does, telling its close, then
+    // everything let go, as its drop does; not open, let go at once: its `DELETE` waited on as
+    // its disconnect waits on it
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let client = self.clone();
 
-        attempting((&inner.clock, &options), |signal| {
-            locked(&inner.state).is_attempting = true;
+        self.inner.life.dispose(move || {
+            let Ok(closing) = RouterClientTransport::disconnect(
+                &client,
+                &TransportClientDisconnectOptions::default(),
+            ) else {
+                client.inner.drop_all();
 
-            let connecting = self.connect(&HttpTransportClientConnectOptions {
-                signal,
-                ..target.clone()
-            });
+                return Box::pin(async { Ok(()) });
+            };
 
-            locked(&inner.state).is_attempting = false;
+            Box::pin(async move {
+                closing.await;
+                client.inner.drop_all();
 
-            connecting
+                Ok(())
+            })
         })
-        .await?;
-
-        // the last attempt opened as its signal was cancelled: what it opened goes with it
-        if options
-            .signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
-
-            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-        }
-
-        Ok(())
-    }
-}
-
-impl RouterClientTransport for HttpTransportClient {
-    // each envelope an exchange of its own, settled on the head of its answer
-    fn send(&self, message: TransportMessage) -> Result<Sent, RouterError> {
-        let inner = &self.inner;
-        let drawn = {
-            let state = locked(&inner.state);
-
-            match (&state.drawn, state.ready) {
-                (Some(drawn), ReadyState::Open) => Arc::clone(drawn),
-                (_, ready) => {
-                    return Err(refused_unless_open(ready));
-                }
-            }
-        };
-
-        // refused before it goes, the connection kept: a field could not carry it as it is, and
-        // one with a space or a tab first or last the server would read trimmed
-        if message
-            .credential
-            .as_deref()
-            .is_some_and(|credential| !is_field_value(credential))
-        {
-            return Err(RouterError::Other(Arc::new(ProgrammerError::new(
-                NO_FIELD_VALUE,
-            ))));
-        }
-
-        let (settled, outcome) = oneshot::channel();
-
-        drop(platform::spawn(
-            &inner.runtime,
-            Arc::clone(inner).exchanging((drawn, message), settled),
-        ));
-
-        Ok(Sent::Later(Box::pin(async move {
-            outcome.await.unwrap_or(Ok(()))
-        })))
-    }
-
-    fn listen(&self, listener: Arc<dyn ClientListener>) {
-        self.inner.listeners.add(listener);
-    }
-
-    fn unlisten(&self, listener: &Arc<dyn ClientListener>) {
-        self.inner.listeners.remove(listener);
-    }
-
-    // * its close starts as it is called, the future only waiting for its end; not open, nothing
-    fn disconnect(&self) {
-        drop(Self::disconnect(
-            self,
-            &TransportClientDisconnectOptions::default(),
-        ));
-    }
-
-    // ! no listen asked while paused: what an answer or a batch already read brought is held, in
-    // order
-    fn pause(&self) {
-        locked(&self.inner.state).hold.is_paused = true;
-    }
-
-    // what it held handed on from a step of its own, its listen asked again once nothing is held
-    fn resume(&self) {
-        let inner = &self.inner;
-        let is_handing = {
-            let hold = &mut locked(&inner.state).hold;
-
-            hold.is_paused = false;
-
-            let is_handing = !hold.is_handing && !hold.held.is_empty();
-
-            hold.is_handing = hold.is_handing || is_handing;
-
-            is_handing
-        };
-
-        if is_handing {
-            drop(platform::spawn(&inner.runtime, Arc::clone(inner).handing()));
-        } else {
-            inner.intake.notify_waiters();
-        }
-    }
-
-    fn clock(&self) -> Option<SharedClock> {
-        self.inner.given.clone()
-    }
-
-    // by the URL its last connect named: under `https`, or to a host on the loopback
-    fn is_secure(&self) -> bool {
-        locked(&self.inner.state).is_secure
-    }
-
-    // * any field value, in each `POST`'s `Authorization`
-    fn carries(&self, credential: &str) -> bool {
-        is_field_value(credential)
-    }
-
-    fn ready_state(&self) -> ReadyState {
-        locked(&self.inner.state).ready
     }
 }

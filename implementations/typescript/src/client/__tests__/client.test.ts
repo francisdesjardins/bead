@@ -7,12 +7,15 @@ import { createRouterClient } from '../../router/client/router-client';
 import { EnvelopeKind } from '../../router/shared/constants';
 import { bytesOf, readEnvelope, writeEnvelope } from '../../router/shared/envelope';
 import { createServiceManager } from '../../router/shared/service-manager';
+import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
+import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import {
   createClient,
   DisconnectError,
   PLATFORM_CLOCK,
   ProgrammerError,
   SERVER_FAILURES,
+  type IClient,
   type IClientTransportLike,
   type IClock,
 } from '../client';
@@ -43,8 +46,11 @@ interface IEchoTransport extends IClientTransportLike {
   }): Promise<void>;
 }
 
-/** A transport that records its calls, and answers each request with its own payload. */
-const createEchoTransport = () => {
+/**
+ * A transport that records its calls, and answers each request with its own payload, on the clock
+ * it is given: the platform's by default.
+ */
+const createEchoTransport = ({ clock = PLATFORM_CLOCK }: { clock?: IClock | undefined } = {}) => {
   const emitter = createEmitter<{
     close: [wasClean: boolean, wasQuick: boolean];
     message: [message: ITransportMessage];
@@ -52,6 +58,7 @@ const createEchoTransport = () => {
   const calls: unknown[][] = [];
 
   const transport: IEchoTransport = {
+    clock,
     off: emitter.off,
     on: emitter.on,
     connect: (options) => {
@@ -115,6 +122,76 @@ const createEchoTransport = () => {
   return { calls, transport };
 };
 
+/** A turn of the event loop, past what each memory end handed on in a later one. */
+const turn = (): Promise<void> => {
+  return new Promise(setImmediate);
+};
+
+/** How `settling` settled: `'resolved'`, or what it rejected with. */
+const outcomeOf = (settling: Promise<unknown>): Promise<unknown> => {
+  return settling.then(
+    () => {
+      return 'resolved';
+    },
+    (reason: unknown) => {
+      return reason;
+    }
+  );
+};
+
+/** A client's call of the echo procedure, which nothing on a memory server answers. */
+const echoOf = (client: IClient) => {
+  return client.services.getRequest(
+    { procedureId: 1, procedureName: 'echo', serviceId: 2, serviceRevision: 3 },
+    { serializer }
+  );
+};
+
+/**
+ * A memory server, and a client connected to it over a memory transport on `clock`: what the
+ * server heard of it, in order, each envelope's kind, then its close.
+ */
+const createServed = async ({ clock }: { clock?: IClock | undefined } = {}) => {
+  const server = createMemoryTransportServer();
+  const heard: string[] = [];
+
+  server.on('message', ({ data }) => {
+    const envelope = readEnvelope(bytesOf(data), {
+      failures: SERVER_FAILURES,
+      maximumEnvelopeBytes: Number.MAX_SAFE_INTEGER,
+    });
+
+    heard.push(
+      envelope?.kind === EnvelopeKind.REQUEST ? 'request' : `kind ${String(envelope?.kind)}`
+    );
+  });
+  server.on('close', () => {
+    heard.push('close');
+  });
+  await server.start();
+
+  const client = createClient({ transport: createMemoryTransportClient({ clock }) });
+
+  await client.connect({ server });
+
+  const [{ connectionHandle } = { connectionHandle: undefined }] = server.clients;
+
+  if (connectionHandle === undefined) {
+    throw new Error('the server holds no connection');
+  }
+
+  return {
+    client,
+    connectionHandle,
+    heard,
+    server,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await server.stop();
+    },
+  };
+};
+
 // definition
 
 test.describe('createClient', () => {
@@ -154,21 +231,14 @@ test.describe('createClient', () => {
       createWebSocketClient({ transport: { clock } }),
       createHTTPClient({ transport: { clock } }),
       createWorkerClient({ transport: { clock, worker } }),
-      createClient({ transport: { ...createEchoTransport().transport, clock } }),
+      createClient({ transport: createEchoTransport({ clock }).transport }),
     ]) {
       expect([client.transport.clock, client.router.clock]).toEqual([clock, clock]);
       await client[Symbol.asyncDispose]();
     }
 
-    // a transport with no clock leaves its router its own
-    expect(createClient({ transport: createEchoTransport().transport }).router.clock).toBe(
-      PLATFORM_CLOCK
-    );
     // a router a builder made on another clock is refused
-    const clocked: IEchoTransport & { clock: IClock } = {
-      ...createEchoTransport().transport,
-      clock,
-    };
+    const clocked = createEchoTransport({ clock }).transport;
 
     expect(() => {
       return createClient({
@@ -184,7 +254,7 @@ test.describe('createClient', () => {
     );
   });
 
-  test('"await using" takes the layers apart in reverse: the router lets go, then the transport closes', async () => {
+  test('a dispose takes the layers apart in reverse: the router lets go, then the transport closes', async () => {
     const { calls, transport } = createEchoTransport();
     const errors: Error[] = [];
 
@@ -199,6 +269,95 @@ test.describe('createClient', () => {
     // the transport's dispose sends a message nobody may hear any more
     expect(calls).toEqual([['asyncDispose']]);
     expect(errors).toEqual([]);
+  });
+
+  // spec 9.1
+  test('a call made just before a client’s dispose goes, then its transport closes', async () => {
+    await using served = await createServed();
+    const { client, heard } = served;
+    const calling = outcomeOf(echoOf(client)('made')());
+
+    await client[Symbol.asyncDispose]();
+    await turn();
+
+    expect(heard).toEqual(['request', 'close']);
+    expect(await calling).toEqual(new DisconnectError('the router was disposed before the answer'));
+  });
+
+  // spec 9.0, 9.1: what its router's error listener makes is taken in a later turn, the call
+  // before the dispose, whose transport closes once the call went
+  test('a call made just before a client’s dispose within a telling goes, then its transport closes', async () => {
+    await using served = await createServed();
+    const { client, connectionHandle, heard, server } = served;
+    const made: { calling: Promise<unknown>; disposing: Promise<void> }[] = [];
+
+    client.router.on('error', () => {
+      if (made.length === 0) {
+        made.push({
+          calling: outcomeOf(echoOf(client)('made')()),
+          disposing: client[Symbol.asyncDispose](),
+        });
+      }
+    });
+
+    // * bytes that are no envelope, which its router reports within a telling
+    await server.send({ data: new Uint8Array([0xff, 0xff, 0xff]) }, connectionHandle);
+    await turn();
+
+    const [{ calling, disposing } = { calling: undefined, disposing: undefined }] = made;
+
+    await disposing;
+    await turn();
+
+    expect(made).toHaveLength(1);
+    expect(heard).toEqual(['request', 'close']);
+    expect(await calling).toEqual(new DisconnectError('the router was disposed before the answer'));
+  });
+
+  // spec 15.15: the second in the turn of the first, before any await, its memory transport's
+  // close waiting on nothing
+  test('a client’s second dispose settles with the first, its transport closing once', async () => {
+    const clock = createTestClock();
+    await using served = await createServed({ clock });
+    const { client, heard } = served;
+    const closes: unknown[][] = [];
+
+    client.transport.on('close', (...params) => {
+      closes.push(params);
+    });
+
+    const first = outcomeOf(client[Symbol.asyncDispose]());
+    const second = outcomeOf(client[Symbol.asyncDispose]());
+
+    expect(await Promise.all([first, second])).toEqual(['resolved', 'resolved']);
+
+    // past 1 s on the test's clock, then a turn for what the server is handed
+    await clock.tickAsync(1_001);
+    await turn();
+
+    expect([heard, closes]).toEqual([['close'], [[true, false]]]);
+  });
+
+  test('a client’s dispose gives what its transport’s dispose failed with, its router disposed all the same', async () => {
+    const { transport } = createEchoTransport();
+    const failed = new Error('its transport failed to close');
+    const client = createClient({ transport });
+    const echo = echoOf(client);
+    let disposals = 0;
+
+    transport[Symbol.asyncDispose] = () => {
+      disposals += 1;
+
+      return Promise.reject(failed);
+    };
+
+    expect(await outcomeOf(client[Symbol.asyncDispose]())).toBe(failed);
+    // * a later dispose settles with the first, its transport's not called again
+    expect(await outcomeOf(client[Symbol.asyncDispose]())).toBe(failed);
+    expect(disposals).toBe(1);
+    expect(await outcomeOf(echo('after')())).toEqual(
+      new DisconnectError('the router was disposed')
+    );
   });
 
   test('builds each layer with the factory given for it', async () => {
@@ -258,7 +417,7 @@ test.describe('createClient', () => {
       );
     };
 
-    expect(given).toEqual([{ limits }]);
+    expect(given).toEqual([{ clock: PLATFORM_CLOCK, limits }]);
     await expect(echoOf(limited)('much too long')()).rejects.toMatchObject({
       detail: 'a payload is 8 bytes at most, not 13',
     });

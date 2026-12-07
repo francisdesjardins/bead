@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -9,6 +11,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Bead.Tests;
 using Bead.Transcoding.Http;
 using Bead.Transcoding.V1;
 using Bead.Transport.Http.Tests;
@@ -36,6 +39,484 @@ namespace Bead.Transcoding.Tests;
 /// </summary>
 public sealed class HttpGatewayTests
 {
+
+    [Fact]
+    public async Task Answers_a_route_on_its_own_listener_with_its_result_one_connection_an_exchange()
+    {
+        var fixture = await Started();
+        var handles = new List<string>();
+        fixture.Service.Memory.Connection += (handle) => { lock (handles) { handles.Add(handle); } };
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/Transcoding/text") { Content = new StringContent("hi", Encoding.UTF8, "text/plain") };
+            using var answered = await fixture.Client.SendAsync(request, Cancelled);
+            Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+            Assert.Equal("hi", await answered.Content.ReadAsStringAsync(Cancelled));
+            Assert.Equal("text/plain;charset=utf-8", answered.Content.Headers.ContentType!.ToString().Replace(" ", "", StringComparison.Ordinal));
+            Assert.Equal("no-store", answered.Headers.CacheControl!.ToString());
+            Assert.Equal("Origin", Assert.Single(answered.Headers.Vary));
+            Assert.Equal("nosniff", Assert.Single(answered.Headers.GetValues("x-content-type-options")));
+            Assert.StartsWith("type=MEMORY;ip=127.0.0.1;", Assert.Single(handles), StringComparison.Ordinal);
+            await Until(() => { return fixture.Service.Memory.ConnectionHandles.Count == 0; });
+        }
+        finally { await Stopped(fixture); }
+    }
+
+    [Fact]
+    public async Task Refuses_by_its_gates_in_their_order_each_marked()
+    {
+        var fixture = await Started();
+        var calls = 0;
+        fixture.Service.Memory.Connection += (_) => { Interlocked.Increment(ref calls); };
+        try
+        {
+            foreach (var (method, path, host, body, type, status, refusal, allow) in new[]
+            {
+                ("GET", "/v1/watch", "elsewhere.test", (string?)null, (string?)null, 403, "host-refused", (string?)null),
+                ("GET", "/missing", "", null, null, 404, "path-unknown", null),
+                ("GET", "/api/Transcoding/text", "", null, null, 405, "method-refused", "POST"),
+                ("POST", "/openapi.json", "", null, null, 405, "method-refused", "GET, HEAD"),
+                ("POST", "/api/Transcoding/text", "", "{}", "application/json", 415, "type-refused", null),
+                ("GET", "/v1/watch", "", "{}", "application/json", 400, "malformed", null),
+            })
+            {
+                using var request = new HttpRequestMessage(new HttpMethod(method), path);
+                if (host.Length > 0) { request.Headers.Host = host; }
+                if (body is not null) { request.Content = new StringContent(body, Encoding.UTF8, type!); }
+                using var answered = await fixture.Client.SendAsync(request, Cancelled);
+                Assert.Equal(status, (int)answered.StatusCode);
+                Assert.Equal(refusal, Assert.Single(answered.Headers.GetValues("bead-refusal")));
+                Assert.Equal(allow, answered.Content.Headers.Allow.Count == 0 ? null : string.Join(", ", answered.Content.Headers.Allow));
+                Assert.Equal("application/problem+json", answered.Content.Headers.ContentType!.MediaType);
+            }
+            Assert.Equal(0, Volatile.Read(ref calls));
+        }
+        finally { await Stopped(fixture); }
+    }
+
+    [Fact]
+    public async Task Serves_its_document_with_its_tag_a_304_to_a_request_that_holds_it_and_its_head_to_a_HEAD()
+    {
+        var fixture = await Started();
+        try
+        {
+            using var served = await fixture.Client.GetAsync(new Uri("/openapi.json", UriKind.Relative), Cancelled);
+            var tag = $"\"{Convert.ToHexStringLower(SHA256.HashData(Document))}\"";
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+            Assert.Equal(Document, await served.Content.ReadAsByteArrayAsync(Cancelled));
+            Assert.Equal(tag, served.Headers.ETag!.ToString());
+            Assert.Equal("no-cache", served.Headers.CacheControl!.ToString());
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/openapi.json");
+            request.Headers.TryAddWithoutValidation("if-none-match", "\"other\", W/" + tag);
+            using var matched = await fixture.Client.SendAsync(request, Cancelled);
+            Assert.Equal(HttpStatusCode.NotModified, matched.StatusCode);
+            Assert.Empty(await matched.Content.ReadAsByteArrayAsync(Cancelled));
+            using var headRequest = new HttpRequestMessage(HttpMethod.Head, "/openapi.json");
+            using var head = await fixture.Client.SendAsync(headRequest, Cancelled);
+            Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+            Assert.Equal(Document.Length, head.Content.Headers.ContentLength);
+            Assert.Empty(await head.Content.ReadAsByteArrayAsync(Cancelled));
+        }
+        finally { await Stopped(fixture); }
+    }
+
+    [Fact]
+    public async Task Refuses_a_window_of_0_a_member_given_in_its_policy_and_beside_it_and_two_routes_that_tie()
+    {
+        await using var service = await TranscodingService.Start();
+        var options = Exchanges.OptionsOf(service.Memory, null);
+        Assert.Throws<ArgumentOutOfRangeException>(() => { return new HttpGateway(options with { Window = 0 }); });
+        var policy = HttpPolicy.Of(new HttpPolicyOptions { Hosts = ["a.test"] });
+        var duplicate = Assert.Throws<ArgumentException>(() => { return new HttpGateway(options with { Policy = policy, Hosts = ["b.test"] }); });
+        Assert.Equal("Hosts is given in the policy and beside it: give it once (Parameter 'Hosts')", duplicate.Message);
+        var tie = Assert.Throws<ArgumentException>(() => { return new HttpGateway(options with { Routes = [.. options.Routes, options.Routes[0]] }); });
+        Assert.Equal("echo's route POST /api/Transcoding/echo ties echo's route POST /api/Transcoding/echo (Parameter 'options')", tie.Message);
+    }
+
+    [Fact]
+    public async Task Listens_once_until_it_stops_and_never_once_disposed()
+    {
+        var fixture = await Started();
+        var options = new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled };
+        try
+        {
+            var twice = await Assert.ThrowsAsync<InvalidOperationException>(() => { return fixture.Gateway.Start(options); });
+            Assert.Equal("a gateway listens once", twice.Message);
+            await fixture.Gateway.Stop();
+            var address = await fixture.Gateway.Start(options);
+            using var client = new HttpClient();
+            using var served = await client.GetAsync(new Uri($"http://127.0.0.1:{address.Port}/openapi.json"), Cancelled);
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+            await fixture.Gateway.DisposeAsync();
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => { return fixture.Gateway.Start(options); });
+        }
+        finally { await Stopped(fixture); }
+    }
+
+    [Fact]
+    public async Task Settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_listens_on_none_once_that_settles()
+    {
+        await using var service = await TranscodingService.Start();
+
+        foreach (var overtaking in new[] { "stop", "dispose" })
+        {
+            var (gateway, held) = HeldGatewayOf(service);
+            var settled = new ConcurrentQueue<string>();
+
+            async Task Noted(Task settling, string name)
+            {
+                await settling;
+                settled.Enqueue(name);
+            }
+
+            // ! its port probed once it let it go: one below the ephemeral range, which no other test's
+            // bind of port 0 takes meanwhile
+            var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = NonEphemeralPorts.Drawn(), CancellationToken = Cancelled });
+            var started = Noted(starting, "start");
+
+            await held.Binding.Task.WaitAsync(Patience, Cancelled);
+
+            var ending = Noted(overtaking == "stop" ? gateway.Stop() : gateway.DisposeAsync().AsTask(), overtaking);
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+
+            // * the stop waits for the start that binds
+            Assert.Empty(settled);
+            held.Bound.SetResult();
+            await Task.WhenAll(started, ending).WaitAsync(Patience, Cancelled);
+
+            var address = await starting;
+
+            Assert.True(address.Port > 0, overtaking);
+            Assert.Equal(["start", overtaking], settled);
+
+            // * nothing listens on it once that settles
+            using var tcp = new TcpClient();
+
+            await Assert.ThrowsAnyAsync<SocketException>(() =>
+            {
+                return tcp.ConnectAsync(IPAddress.Loopback, address.Port, Cancelled).AsTask();
+            });
+            await gateway.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_a_second_start_while_its_first_binds_a_gateway_listens_once()
+    {
+        await using var service = await TranscodingService.Start();
+        var (gateway, held) = HeldGatewayOf(service);
+        var options = new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled };
+        var starting = gateway.Start(options);
+
+        await held.Binding.Task.WaitAsync(Patience, Cancelled);
+
+        var twice = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return gateway.Start(options).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("a gateway listens once", twice.Message);
+        held.Bound.SetResult();
+
+        var address = await starting.WaitAsync(Patience, Cancelled);
+        using var client = new HttpClient();
+        using var served = await client.GetAsync(new Uri($"http://127.0.0.1:{address.Port}/openapi.json"), Cancelled);
+
+        Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        Assert.Equal(1, held.Bindings);
+        await gateway.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Judges_a_start_s_disposal_then_its_address_then_whether_it_listens()
+    {
+        await using var service = await TranscodingService.Start();
+        var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var options = new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled };
+        var elsewhere = options with { Address = "example.test" };
+        const string AddressRefusal = "a server listens on an IP address, or on localhost, both loopbacks, not \"example.test\" (Parameter 'Address')";
+
+        await gateway.Start(options);
+
+        // listening: its address judged first
+        Assert.Equal(AddressRefusal, (await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return gateway.Start(elsewhere);
+        })).Message);
+        Assert.Equal("a gateway listens once", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return gateway.Start(options);
+        })).Message);
+        await gateway.DisposeAsync();
+
+        // disposed: its disposal judged first
+        Assert.Equal("the gateway is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return gateway.Start(elsewhere);
+        })).Message);
+    }
+
+    [Fact]
+    public async Task Reads_a_body_whole_its_charge_given_back()
+    {
+        var fixture = await Started((options) => { return options with { MaximumBodyBytes = 16, BodyBytesBudget = 4, MinimumBodyBytesPerSecond = 240 }; });
+        try
+        {
+            for (var index = 0; index < 2; index++)
+            {
+                var answered = await Exchanged(fixture.Port, OctetsOf(fixture.Port, new OwnCase(["POST /api/Transcoding/raw HTTP/1.1", "content-type: application/octet-stream", "transfer-encoding: chunked"], 200, "") { Body = "2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n" }));
+                Assert.Equal((200, "abcd"), (answered.Status, answered.Body));
+            }
+        }
+        finally { await Stopped(fixture); }
+    }
+
+
+    [Fact]
+    public async Task Refuses_a_body_past_its_bound_past_the_budget_behind_its_rate_or_failed()
+    {
+        foreach (var (maximum, budget, rate, status, refusal) in new[] { (3, 1024, 240, 413, "too-large"), (16, 3, 240, 503, "busy"), (16, 1024, 240, 408, "too-slow") })
+        {
+            var fixture = await Started((options) => { return options with { MaximumBodyBytes = maximum, BodyBytesBudget = budget, MinimumBodyBytesPerSecond = rate, BodyGracePeriod = TimeSpan.FromMilliseconds(50) }; });
+            try
+            {
+                var slow = status == 408;
+                var octets = OctetsOf(fixture.Port, new OwnCase(["POST /api/Transcoding/raw HTTP/1.1", "content-type: application/octet-stream", slow ? "content-length: 10" : "transfer-encoding: chunked"], status, "") { Body = slow ? "" : "2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n" });
+                if (slow) { octets = [.. octets, (byte)'a']; }
+                var answered = await Exchanged(fixture.Port, octets);
+                Assert.Equal((status, refusal), (answered.Status, answered.Fields.GetValueOrDefault("bead-refusal")));
+                using var request = new HttpRequestMessage(HttpMethod.Post, "/api/Transcoding/raw") { Content = new ByteArrayContent("ab"u8.ToArray()) };
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                using var next = await fixture.Client.SendAsync(request, Cancelled);
+                Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+                Assert.Equal("ab", await next.Content.ReadAsStringAsync(Cancelled));
+            }
+            finally { await Stopped(fixture); }
+        }
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { BodyBytesBudget = 3 });
+        var failed = PaceContext("answer", Cancelled);
+        failed.Features.Get<IHttpRequestFeature>()!.RawTarget = "/api/Transcoding/raw";
+        failed.Request.ContentType = "application/octet-stream";
+        failed.Request.ContentLength = 4;
+        using var broken = new FailedGatewayBody();
+        failed.Request.Body = broken;
+        using var failedResponse = new MemoryStream();
+        failed.Response.Body = failedResponse;
+        await gateway.Answer(failed).WaitAsync(Patience, Cancelled);
+        Assert.Equal(1, broken.BytesRead);
+        Assert.True(broken.HasFailed);
+        Assert.Empty(service.Memory.ConnectionHandles);
+        var whole = PaceContext("answer", Cancelled);
+        whole.Features.Get<IHttpRequestFeature>()!.RawTarget = "/api/Transcoding/raw";
+        whole.Request.ContentType = "application/octet-stream";
+        whole.Request.ContentLength = 3;
+        using var input = new MemoryStream("abc"u8.ToArray());
+        using var output = new MemoryStream();
+        whole.Request.Body = input;
+        whole.Response.Body = output;
+        await gateway.Answer(whole).WaitAsync(Patience, Cancelled);
+        Assert.Equal(200, whole.Response.StatusCode);
+        Assert.Equal("abc", Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    private sealed class FailedGatewayBody() : MemoryStream("abcd"u8.ToArray())
+    {
+        private bool _read;
+        public int BytesRead { get; private set; }
+        public bool HasFailed { get; private set; }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty) { return base.ReadAsync(buffer, cancellationToken); }
+            if (_read)
+            {
+                HasFailed = true;
+                throw new IOException("the request body failed");
+            }
+            _read = true;
+            var count = base.Read(buffer.Span[..1]);
+            BytesRead += count;
+            return ValueTask.FromResult(count);
+        }
+    }
+
+    private sealed class HeldAfterOneByte() : MemoryStream("abcd"u8.ToArray())
+    {
+        private bool _read;
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty) { return await base.ReadAsync(buffer, cancellationToken); }
+            if (!_read)
+            {
+                _read = true;
+                return await base.ReadAsync(buffer[..1], cancellationToken);
+            }
+            Reading.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task Reads_a_held_body_past_its_grace_when_its_rate_is_0_until_its_exchange_ends()
+    {
+        await using var service = await TranscodingService.Start();
+        var clock = new FakeTimeProvider();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16, BodyBytesBudget = 1024, MinimumBodyBytesPerSecond = 0, BodyGracePeriod = TimeSpan.FromMilliseconds(50), Clock = clock });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        using var body = new HeldAfterOneByte();
+        using var response = new MemoryStream();
+        var context = PaceContext("answer", cancelling.Token);
+        context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/api/Transcoding/raw";
+        context.Request.ContentType = "application/octet-stream";
+        context.Request.ContentLength = 4;
+        context.Request.Body = body;
+        context.Response.Body = response;
+        var reported = ReportedBy(gateway);
+        var serving = gateway.Answer(context);
+        try
+        {
+            await body.Reading.Task.WaitAsync(Patience, Cancelled);
+            clock.Advance(TimeSpan.FromMilliseconds(200));
+            Assert.False(serving.IsCompleted);
+            Assert.True(response.Length == 0, $"status {context.Response.StatusCode}: {Encoding.UTF8.GetString(response.ToArray())}; {string.Join(';', reported)}");
+            Assert.Empty(service.Memory.ConnectionHandles);
+            await cancelling.CancelAsync();
+            await serving.WaitAsync(Patience, Cancelled);
+            Assert.Empty(reported);
+        }
+        finally
+        {
+            await cancelling.CancelAsync();
+            await serving.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+
+    [Fact]
+    public async Task Answers_a_mounted_HEAD_that_asks_a_stream_with_an_ended_body_and_frees_its_place()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumConnectionsPerAddress = 1, Heartbeat = Timeout.InfiniteTimeSpan });
+        static DefaultHttpContext Asking(string method, CancellationToken token)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Method = method;
+            context.Request.Protocol = "HTTP/1.1";
+            context.Request.Host = new HostString("127.0.0.1");
+            context.Request.Headers.Accept = "text/event-stream";
+            context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/v1/watch";
+            context.RequestAborted = token;
+            return context;
+        }
+        var head = Asking("HEAD", Cancelled);
+        using var headBody = new MemoryStream();
+        head.Response.Body = headBody;
+        await gateway.Answer(head).WaitAsync(Patience, Cancelled);
+        Assert.Equal(200, head.Response.StatusCode);
+        Assert.Equal("text/event-stream", head.Response.ContentType);
+        Assert.Null(head.Response.ContentLength);
+        Assert.Empty(headBody.ToArray());
+        await Until(() => { return service.Memory.ConnectionHandles.Count == 0; });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        using var body = new HeldResponseBody();
+        var stream = Asking("GET", cancelling.Token);
+        stream.Response.Body = body;
+        var serving = gateway.Answer(stream);
+        try
+        {
+            await body.Writing.Task.WaitAsync(Patience, Cancelled);
+            Assert.Equal(200, stream.Response.StatusCode);
+            Assert.Equal("text/event-stream", stream.Response.ContentType);
+            Assert.Single(service.Memory.ConnectionHandles);
+        }
+        finally
+        {
+            body.Released.TrySetResult();
+            await cancelling.CancelAsync();
+            await serving.WaitAsync(Patience, Cancelled);
+        }
+        await Until(() => { return service.Memory.ConnectionHandles.Count == 0; });
+    }
+
+    [Fact]
+    public async Task Answers_a_refused_HEAD_subscription_with_an_empty_problem_response_and_frees_its_place()
+    {
+        await using var memory = new MemoryTransportServer();
+        await memory.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(memory, null) with
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            MaximumExchanges = 1,
+            MaximumConnectionsPerAddress = 1,
+        });
+        var reported = ReportedBy(gateway);
+        var requests = 0;
+        memory.Message += (message, connectionHandle) =>
+        {
+            var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Server });
+            if (envelope?.Header is RequestHeader header)
+            {
+                Interlocked.Increment(ref requests);
+                var failure = new Envelope { Header = new FailureHeader { CallId = header.CallId }, Failure = Failure.OfProtocol(ProtocolCode.SessionRequired) };
+                _ = memory.Send(new TransportMessage(EnvelopeCodec.WriteEnvelope(failure), false), connectionHandle);
+            }
+        };
+        var address = await gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{address.Port}") };
+        const string Problem = "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}";
+
+        foreach (var method in new[] { HttpMethod.Head, HttpMethod.Head, HttpMethod.Get })
+        {
+            using var request = new HttpRequestMessage(method, "/v1/watch");
+            request.Headers.Accept.ParseAdd("text/event-stream");
+            using var answered = await client.SendAsync(request, Cancelled);
+            Assert.Equal(HttpStatusCode.Unauthorized, answered.StatusCode);
+            Assert.Equal("application/problem+json", answered.Content.Headers.ContentType?.MediaType);
+            Assert.False(answered.Headers.Contains("bead-refusal"));
+            Assert.Equal(Encoding.UTF8.GetByteCount(Problem), answered.Content.Headers.ContentLength);
+            Assert.Equal(method == HttpMethod.Head ? "" : Problem, await answered.Content.ReadAsStringAsync(Cancelled));
+        }
+        Assert.Equal(3, requests);
+        Assert.Empty(reported);
+        await Until(() => { return memory.ConnectionHandles.Count == 0; });
+    }
+
+
+    [Fact]
+    public async Task Drops_on_its_own_listener_a_response_its_reader_stalls_past_its_deadline_reported()
+    {
+        var document = Enumerable.Repeat((byte)' ', 16 * 1_048_576).ToArray();
+        var fixture = await Started((options) => { return options with { Document = document, MinimumSendBytesPerSecond = 100_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(1) }; });
+        var reported = ReportedBy(fixture.Gateway);
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { ReceiveBufferSize = 1024 };
+        try
+        {
+            await socket.ConnectAsync(IPAddress.Loopback, fixture.Port, Cancelled);
+            await socket.SendAsync(Encoding.ASCII.GetBytes($"GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:{fixture.Port}\r\n\r\n"), Cancelled);
+            await Until(() => { lock (reported) { return reported.Count != 0; } });
+            Assert.Equal(["the response is dropped: minimumSendBytesPerSecond 100000000 after sendGracePeriod 1ms"], reported);
+            var received = 0;
+            var buffer = new byte[65536];
+            try
+            {
+                for (; ; )
+                {
+                    var count = await socket.ReceiveAsync(buffer, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
+                    if (count == 0) { break; }
+                    received += count;
+                }
+            }
+            catch (SocketException) { }
+            Assert.True(received < document.Length, $"{received} bytes of {document.Length}");
+        }
+        finally { await Stopped(fixture); }
+    }
+
     private const string Origin = "https://app.example";
 
     [Fact]
@@ -231,6 +712,24 @@ public sealed class HttpGatewayTests
         var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{address.Port}") };
 
         return new Fixture(service, gateway, client, address.Port);
+    }
+
+    // a gateway of the service whose starts bind only once the test lets them: each start tells it
+    // binds, then waits
+    private static (HttpGateway Gateway, HeldBinding Held) HeldGatewayOf(TranscodingService service)
+    {
+        var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var held = new HeldBinding();
+
+        gateway.Binding = () =>
+        {
+            held.Bindings += 1;
+            held.Binding.TrySetResult();
+
+            return held.Bound.Task;
+        };
+
+        return (gateway, held);
     }
 
     private static async Task Stopped(Fixture started)
@@ -774,7 +1273,7 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Answers_a_HEAD_that_asks_a_stream_as_its_GET_begins_and_ends_at_its_head_its_subscription_with_it()
+    public async Task Answers_a_HEAD_that_asks_a_stream_at_its_head_frees_its_place_and_answers_its_socket_on()
     {
         // * on its own listener, and mounted on an application's server: each holds one stream an address
         static HttpGatewayOptions OneStream(HttpGatewayOptions options)
@@ -1907,6 +2406,31 @@ public sealed class HttpGatewayTests
         await gateway.Stop();
     }
 
+    // transcoding 3.9
+    [Fact]
+    public async Task Refuses_a_gateway_s_routes_for_each_route_s_own_rules_before_a_tie_between_two()
+    {
+        await using var service = await TranscodingService.Start();
+        var options = Exchanges.OptionsOf(service.Memory, null);
+        var p = RouteOf("echo") with { Routes = [new HttpRouteTemplate { Method = "GET", Template = "/a" }] };
+        var q = RouteOf("echo") with { Routes = [new HttpRouteTemplate { Method = "GET", Template = "/a" }] };
+        var r = RouteOf("getBook") with { Routes = [new HttpRouteTemplate { Method = "GET", Template = "/a/**/b" }] };
+
+        string RefusalOf(IReadOnlyList<HttpRoute> routes)
+        {
+            return Assert.Throws<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(options with { Routes = routes });
+            }).Message;
+        }
+
+        // * the template off its grammar is refused, though the tie comes before it
+        Assert.Equal("getBook's route GET /a/**/b: a ** that is not its last segment (Parameter 'options')", RefusalOf([p, q, r]));
+
+        // and the tie alone is refused for the tie
+        Assert.Equal("echo's route GET /a ties echo's route GET /a (Parameter 'options')", RefusalOf([p, q]));
+    }
+
     [Fact]
     public async Task Refuses_a_payload_of_no_schema_nor_encoding_a_notification_only_one_side_has_and_a_route_of_no_method_or_no_template()
     {
@@ -2248,6 +2772,38 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12: a socket of its own listener with no answer under way reads a head whole
+    // within its headers timeout, or is closed
+    [Fact]
+    public async Task Closes_a_kept_alive_socket_idle_past_headers_timeout_at_its_own_listener_without_another_response()
+    {
+        var started = await Started((options) =>
+        {
+            return options with { HeadersTimeout = TimeSpan.FromSeconds(1) };
+        });
+
+        try
+        {
+            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes(
+                $"GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n"));
+            var reader = new Exchanges.Reader(socket);
+            var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+            var idle = Stopwatch.StartNew();
+
+            Assert.Equal(200, head.Status);
+
+            // nothing more read: its end past its time from its answer, and within 5 seconds of it
+            Assert.Empty(await reader.UntilEnd().WaitAsync(Patience, Cancelled));
+            Assert.InRange(idle.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromMilliseconds(5000));
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     // spec 15.12; transcoding 10.1: the row "A signed `Content-Length`" of docs/support.md
     [Fact]
     public async Task Serves_a_body_under_a_signed_Content_Length_plus_2_as_Kestrel_does()
@@ -2262,6 +2818,28 @@ public sealed class HttpGatewayTests
                 $"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\ncontent-type: application/json\r\ncontent-length: +2\r\nconnection: close\r\n\r\n{{}}"));
 
             Assert.Equal((200, "{}"), (answered.Status, answered.Body));
+
+            // * -0 frames an empty JSON body; its problem leaves the socket available for a canary
+            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes(
+                $"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\ncontent-type: application/json\r\ncontent-length: -0\r\n\r\n"));
+            var reader = new Exchanges.Reader(socket);
+            var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+            var body = await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+
+            Assert.Equal(400, head.Status);
+            Assert.Equal("application/problem+json", head.Fields["content-type"]);
+            Assert.Equal(157, body.Length);
+            Assert.DoesNotContain("close", head.Fields.GetValueOrDefault("connection", ""), StringComparison.OrdinalIgnoreCase);
+            using var problem = JsonDocument.Parse(body);
+
+            Assert.Equal("PAYLOAD_UNDECODABLE", problem.RootElement.GetProperty("title").GetString());
+            Assert.Equal(400, problem.RootElement.GetProperty("status").GetInt32());
+            await socket.SendAsync(Encoding.ASCII.GetBytes(
+                $"GET /v1/books/2 HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\n\r\n"), Cancelled);
+            var canary = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal(200, canary.Status);
+            Assert.Equal("{\"name\":\"2\",\"title\":\"A tale\"}", Encoding.UTF8.GetString(await reader.ReadBody(canary).WaitAsync(Patience, Cancelled)));
         }
         finally
         {
@@ -2739,6 +3317,61 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12; the row "A `Content-Length` HTTP refuses, over HTTP/2" of docs/support.md
+    [Fact]
+    public async Task Ends_over_HTTP_2_the_session_of_a_request_whose_Content_Length_names_one_number_twice_GOAWAY_PROTOCOL_ERROR_as_Kestrel_does()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var (application, port) = await MountedOverTls(gateway);
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        await using (application)
+        {
+            foreach (var lengths in (string[][])[["0", "0"], ["0", "00"]])
+            {
+                (string, string)[] fields = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}"), .. lengths.Select((length) =>
+                {
+                    return ("content-length", length);
+                })];
+
+                Assert.Equal(new TlsAnswer(null, null, null, 0x1), await Http2Over(port, fields));
+            }
+
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            Assert.Equal(new TlsAnswer(200, null, null), await Http2Over(port, [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}"), ("content-length", "0")]));
+            await application.StopAsync(Cancelled);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9110 §8.6
+    [Fact]
+    public async Task Ends_over_HTTP_2_the_session_of_a_request_whose_Content_Length_passes_2_63_1_GOAWAY_PROTOCOL_ERROR_as_Kestrel_does()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var (application, port) = await MountedOverTls(gateway);
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        await using (application)
+        {
+            foreach (var length in (string[])["9223372036854775808", "9999999999999999999", "00009223372036854775808"])
+            {
+                await using var wire = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+                // * its body never comes: Kestrel refuses the length with no END_STREAM mismatch
+                Assert.Equal(new TlsAnswer(null, null, null, 0x1), await wire.AskOpen([(":method", "POST"), (":path", "/api/Transcoding/echo"), (":authority", $"127.0.0.1:{port}"), ("content-type", "application/json"), ("content-length", length)]));
+            }
+
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            await application.StopAsync(Cancelled);
+        }
+    }
+
     // what the gateway answers an echo of the version, the authority and the Transfer-Encoding given,
     // on a socket it asks kept alive, a GET pipelined behind its chunked body: everything that came,
     // to the socket's close
@@ -3053,7 +3686,7 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Writes_a_text_or_a_raw_stream_s_data_as_a_JSON_string_and_a_result_it_cannot_read_as_a_call_s_failure()
+    public async Task Writes_a_stream_its_result_then_each_notification_each_event_an_id()
     {
         // * ticks served thrice more, its result and its notifications told they are raw, text, or an Edges
         HttpRoute Streamed(string template, (HttpPayload Result, HttpPayload Notification) told)
@@ -3897,7 +4530,7 @@ public sealed class HttpGatewayTests
 
     // transcoding 10.2
     [Fact]
-    public async Task Paces_every_response_body_and_reports_its_send_bound()
+    public async Task Drops_a_response_its_reader_leaves_unread_past_its_deadline_reported()
     {
         foreach (var kind in new[] { "answer", "problem", "document", "event" })
         {
@@ -3947,7 +4580,7 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Counts_pending_bytes_with_the_write_at_the_maximumUnsentBytes_edge()
+    public async Task Counts_the_slices_its_body_has_not_taken_with_the_one_it_would_add()
     {
         foreach (var bound in new[] { 5, 6 })
         {
@@ -3983,7 +4616,7 @@ public sealed class HttpGatewayTests
 
     // transcoding 10.2
     [Fact]
-    public async Task Bounds_every_response_body_by_maximumUnsentBytes_before_writing()
+    public async Task Drops_a_response_past_maximum_unsent_bytes_before_its_head_reported()
     {
         foreach (var kind in new[] { "answer", "problem", "document", "event" })
         {
@@ -5093,6 +5726,16 @@ public sealed class HttpGatewayTests
 
     // a gateway of the service started, its client, and the port it listens on
     private sealed record Fixture(TranscodingService Service, HttpGateway Gateway, HttpClient Client, int Port);
+
+    // a start held as it binds: told once it binds, and let bind once the test says
+    private sealed class HeldBinding
+    {
+        public TaskCompletionSource Binding { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Bound { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Bindings { get; set; }
+    }
 
     // a refusal or a failure of the gateway's own, as a request meets it: its request's line and
     // fields, its status, its words; its body, and its mark, none for a failure of its own

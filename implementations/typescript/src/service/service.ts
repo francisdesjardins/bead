@@ -28,9 +28,15 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_6,
   GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
+  GENERATED_CODE_SUPPORTS_VERSION_9,
+  GENERATED_CODE_SUPPORTS_VERSION_10,
 } from './generated-code';
 export { createServiceClient } from './service-client';
-export type { IServiceClient, IServiceClientOptions } from './service-client';
+export type {
+  IServiceClient,
+  IServiceClientOptions,
+  ServiceCommandResolvers,
+} from './service-client';
 export { createServiceServer } from './service-server';
 export type {
   IJudgingOptions,
@@ -56,7 +62,7 @@ export type {
 } from '../router/shared/violations';
 export type { IPayloadCodec, JsonValue } from '../router/shared/payloads';
 export { ProcedureKind } from '../router/shared/constants';
-export { FailureError } from '../router/shared/errors';
+export { escapedOf, FailureError } from '../router/shared/errors';
 export { ProgrammerError } from '../transport/shared/errors';
 export type {
   AdmissionFailure,

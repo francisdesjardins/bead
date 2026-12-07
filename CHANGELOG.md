@@ -7,6 +7,391 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07
+
+### Added
+
+- Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
+  except the two whose header runs past its message without a `CREDENTIAL` block. The details
+  pinned here are for a call id, a destination or a procedure of 0, a flag its kind does not
+  take, a value of 2⁵³ or more, and a header length that is not its blocks'. A side writes those
+  words (spec 7.6). The generator stops on any other step-7 refusal that has no detail.
+- Bead has a mascot: its mark, the Moon's disc and three of Baily's beads, with a face engraved in
+  the beads' colour. On the page, it stands still beside the text, its face following the section
+  read, and a click plays an eclipse; where the page leaves no room, the bar's own mark takes the
+  face, and its link to the top plays the eclipse. The demo's mascot shows each call's end, and the
+  DevTools panel's waits, listening, until a client announces itself. One module, `implementations/typescript/skin/mascot.js`, serves all three.
+- Each GitHub Release carries the TypeScript tarball and the eight C# packages, with SHA-256
+  sums and build-provenance attestations. Rust libraries are consumed by Git tag.
+- `beadc init` writes a contract, or one service that compiles, starts and answers: its language,
+  its server, its client or both over WebSocket, HTTP, MQTT 5 or AMQP 1.0, a gateway beside its
+  server, its resolvers in one file or a file each, each failing until it is written, and its
+  contract its own or a folder under it at a version `beadc.yaml` names. A service of both sides
+  calls its own server until its client is pointed elsewhere, which `BEADC-TODO.md` says. `beadc generate` writes
+  the wiring the choices give, `createWiring`, and each service's record of resolvers, whose every
+  member the compiler requires. The wiring takes the server's options as `server`, less their
+  clock on the TypeScript side; each transport's bounds and the gateway's limits and body bound
+  stay their own options. `main` prints each router's reports, each transport's errors, the server
+  transport's refusals, each client participant's reports and the gateway's, a client's line naming
+  its key. The Rust side's wiring over AMQP 1.0 is ahead: generate reports a
+  key of a kind its target does not wire as `WIRING_UNGENERATED`, and init refuses it.
+- In the wiring, the keys of one broker kind are one broker transport, each key one of its names,
+  and the gateway runs on the in-memory transport. A shaping function of the C# and Rust sides
+  shapes a broker's server transport and the gateway, and the wiring sets its own members again
+  over what it gives.
+- A service over MQTT 5 or AMQP 1.0 gets a `compose.yaml` that starts its broker on the loopback,
+  Mosquitto or RabbitMQ. Each start derives the broker's users, names and grants from the variables
+  the service's `main` reads, and `.env`, which init writes and git ignores, is the one source of
+  their passwords. `init.name` is at most 57 characters, so each token derived from it fits.
+  Mosquitto runs under its dynamic security plugin, which refuses a subscription that matches a
+  name's topic, its shared form and any wildcard among it, to a user it does not let read every
+  name the filter matches, SUBACK 0x87.
+- A second `beadc init` in a service's folder adds a side, a transport, a gateway or a selector:
+  its files alone, the choice in `beadc.yaml`, and each password `.env` lacks. It writes over no
+  file the first init wrote, and `BEADC-TODO.md` gives, as a diff, the lines the choice adds to
+  each, `main` and the manifest among them.
+- The C# side's `Client<TTransport>`, a client over any transport, with `ClientOptions`.
+- CI's `init` job writes each project of `tools/init-rows.json` whose choices init writes, from an
+  empty folder, with Bead's libraries packed from the commit as a release gives them. It builds
+  each under its language's gates, then runs each client against each server, on Linux, on Windows
+  and on Node 24.9: on init's own contract, the client sends `Echo` the text `bead`, and checks it
+  comes back. A broker row runs against one broker a kind, the server row's where it holds that
+  kind, each other process a user of its own. The rows are a 2-way covering set, which
+  `tools/check-init.mjs --rows` holds. beadc's image job inits a project through each wrapper, with
+  no network.
+- `node tools/ci-scope.mjs --run --quiet` holds what each command prints: a line for one that
+  passes, with its time, and the last 150 lines of one that fails.
+
+### Changed
+
+- The spec moves to 0.19.0 (`spec-v0.19.0`), its companion, `spec/debugging.md`, to 0.12.0
+  (`debugging-v0.12.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.9.0
+  (`transcoding-v0.9.0`).
+
+- The documents are brought to 0.18.0: the records and the root README state the libraries
+  attached to each release, a failure's escaped detail and init's wiring as what holds, and the
+  records' open items as ahead in the index.
+
+- Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
+  subscription that matches a name's topic, its shared subscription among it, from a link it does
+  not let read every name the filter matches, as record 0038 places who may accept on subscribing a
+  name. A check made only at delivery lets such a link join the name's group and drop its share of
+  the OPENs. Init's servers serve each name ungrouped; a name served in a group relies on the
+  refusal. `tools/mqtt-broker.mjs` runs Mosquitto under its dynamic security plugin.
+- A broker's server transport refuses a name its names give twice, as it refuses a name another
+  server transport of its participant serves (spec 15.16).
+- A parcel its broker or its adapter refuses is reported, naming the refusal (spec 15.21). Over
+  AMQP 1.0, a sending session its broker ends reads alike on every side:
+  `the broker of {id} ended the session that sends to {inboxes|names}: {condition}`.
+- An adapter's refusal of a publication names no topic, and reads alike on every side: an MQTT 5
+  PUBACK's, `the broker of {id} refused a publication, PUBACK 0x87`, where the C# side named the
+  topic in words of its own; a PUBLISH or a message past its bound; an AMQP 1.0 `modified` outcome.
+  An adapter tells its link's loss before it fails what that link held, so a loss is never reported
+  as a refusal.
+- The wiring's `stop` disposes every part, whatever an earlier one did, and gives the first error
+  once all were asked; its addresses nest under `server`, beside `gateway`.
+- On the TypeScript side, a gateway's `start` is typed `ITransportServerAddress`, the shape it
+  gives, as the other sides give a `TransportServerAddress`.
+- `beadc init <name>` writes a contract alone; with `--language`, one service in one language. It
+  no longer writes an output for every language.
+- `beadc check`, `blueprint` and `generate` refuse a `source.contract` whose version differs from
+  its contract's `contract.version`.
+- `beadc check` refuses, in a C# namespace, a message or an enum named as a service's
+  `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring`.
+- beadc's TypeScript target writes an `oxlint-disable-next-line` line for tsgolint's
+  `no-meaningless-void-operator` before each runtime contract's `void`. An HTTP client with no
+  procedure to answer calls `createHTTPCaller` for its checks alone, with no unused `caller`.
+- The Rust test kit's compiler-backed surface checks find the core's libraries from Cargo's JSON
+  messages, so they hold under the build-directory layout Cargo 1.100 makes its default.
+- beadc's image is distroless, on `gcr.io/distroless/nodejs26-debian13`: the same Node 26.13.1, with
+  no shell, no package manager, no npm and no Corepack.
+- The page's bar, where its contents are a sheet, holds the mark alone at its left, then the
+  section being read, a button that opens the contents, then the demo and the theme. The language
+  moves to the contents' foot, English and Français written out, the page's own marked; on a
+  desktop, the bar's language reads EN or FR.
+- CI runs the jobs a change reaches. `tools/ci-scope.mjs` maps each path a feature branch or a pull
+  request into `develop` changes to the jobs that read it, a path no rule names reaching every job;
+  `develop`, `main`, a release, a hotfix and a run by hand run every job, and `CI ok` holds each
+  job to its scope. `node tools/ci-scope.mjs --local` prints the same jobs' commands before a push,
+  and the root's format check moves to the `commits` job, which every change runs.
+- The page, the demo and the DevTools panel take their skin from one folder,
+  `implementations/typescript/skin/`: the two base sheets, Bead's skin over them, the top bar, the
+  theme's script and the mascot. The DevTools extension's package holds the panel's two sheets
+  under `skin/`.
+- The Node tools that download a pinned file try again on a network error, a 408, a 429 and a 5xx, and
+  hold the bytes to their pin. One module, `tools/fetch-pinned.mjs`, makes each download.
+- CI's TypeScript job runs in parallel: its tests in two shards on each Node line, the DevTools
+  extension's tests and the demo's, with the page's accessibility, in legs of their own beside
+  them, and the shards' coverage, which c8 reports as one run's, held to the same floor after them.
+- CI's slowest jobs run in parallel. The Rust job's lints and documentation, its tests under
+  coverage, its fuzz targets' build and its tests on Windows each run in a job of its own, beside
+  its format, its build, the interop's binaries and cargo-deny, which the interop with the Rust
+  side alone waits for. The Rust side's cases and interop over MQTT 5 run beside the other sides',
+  against a broker of their own, and beadc's tests on its image beside its wrappers' tests.
+- The guides for teams pin 0.17.0 and its image, their scenario built and run again against its
+  runtimes: getting started says how a client in Node connects by `localhost` and what the
+  WebSocket server bounds, and the recipes tell the closes those bounds make and read the
+  transport's `messageBytes` gauge.
+- The spec says what every side already does where its words fell short. A request's answer and a
+  gateway call's are among the writes by which a server learns its client went. A server holds a
+  fixed bound of what it reads ahead on an HTTP/1 socket, never what its memory allows, and the
+  two ways a socket is not kept are named. A transfer coding's name is compared in any ASCII
+  case. Three platforms' answers to a `Content-Length` past 2⁶³ − 1 are named, and 13.4's connect
+  rule is an item of its own. The conformance files hold:
+  - a coding named in any case;
+  - a `Content-Length` of 2⁶⁴ − 2 and 2⁶⁴ − 1;
+  - a name under `.localhost.` at every server;
+  - a field with no auth-scheme at the gateway;
+  - what a WebSocket server reports as it fails a connection.
+- The spec and its companions say more of what every side does. A requester reserves a
+  subscription's call id once its server's failure ends it, and a field path's `true` and `false`
+  are lower case alone. The spec states how its version moves, `idleTimeout`'s ceiling and
+  record 0059. `spec/check.py` refuses a reference to a section its document does not have, from
+  either companion or from `spec.md`, and a companion's reference to `spec.md` in any form but its
+  own. A participant's stop tells each name it lets go after its CLOSEs, one its adapter lets go at
+  once included, unless it heard its link lost first. A server transport's stop that its
+  participant stays linked through does the same. Twin tests hold `linkCredit`'s default and
+  debugging 2.1.
+- On the TypeScript side, a resolver's synchronous throw is reported as a later failure is, so the
+  failures of resolvers are reported in the order they come, as on the other sides.
+- The TypeScript and C# WebSocket servers fail a 64-bit length with its top bit set at that length's
+  first byte, with 1002.
+- The C# WebSocket client, and the C# MQTT 5 and AMQP 1.0 adapters, ask their provider outside the
+  call to `Connect` or `Start`.
+- An HTTP caller gives one detail for raw event data that is not standard padded base64, on every
+  side: `an HTTP raw event holds standard padded base64`.
+- Each side's tests may replace the platform's clock that Bead's own bounds of a platform run on: a
+  heartbeat, a close timeout, a disconnect's `DELETE`, a socket's pace. Each stack holds it where it
+  starts, the real clock unless a test replaces it (decision 0011).
+- The Rust side's transports expose the clock they run on, their platform's when given none, as
+  the other sides' do. A server or a router given another clock over one of them is now refused,
+  where it ran on the clock it was given: give that clock to the transport instead. Two platform
+  clocks on one runtime are one clock, read from one monotonic origin, so two transports given none
+  still join. `Clock` is now `Any`.
+- The Rust side's HTTP and WebSocket server facades refuse a server given a clock over a transport
+  given none in the words every side's server writes: "a server runs on the clock of its
+  transport, the platform's, and was given another, one of its own".
+- A list held to rules is refused for the first rule any item breaks, in the order the rules are
+  stated. Spec 15.14 states a join's: none given, an element that is no transport, a join among
+  them, two of one type, then two clocks; transcoding 3.9 judges every route's own rules before a
+  tie between two. On each side:
+  - the TypeScript side judges a join's rules one at a time over every transport, and refuses an
+    element that is none or no object in its own words, `a join takes transports, not …`, and a
+    transport that names no clock as a router does, `which names none`;
+  - the C# and Rust sides judge a join's clock after every rule of its types;
+  - the Rust side judges a gateway's ties after every route's own rules, as the other sides do.
+- Each number a wire format's standard defines is a named constant, after its standard and section,
+  under one name on every side. That covers RFC 6455's frame head and close codes, MQTT 5's fixed
+  header, Variable Byte Integer and Reason Codes, AMQP 1.0's format codes, protobuf's wire types and
+  varint, UTF-8's and UTF-16's ranges, and RFC 8259's characters. `tools/wire-names.tsv` holds the
+  names, and each side's lint holds its modules to them.
+- **Breaking:** a router's transport names the clock it runs on, on every side. On the
+  TypeScript side, `clock` is required on `IRouterServerTransportLike`,
+  `IRouterClientTransportLike` and `IJoinableTransportServer`, and a join's `clock` is always
+  one. On the Rust side, `ServerTransport::clock` and `RouterClientTransport::clock` return a
+  `SharedClock` and have no default. A router, a server or a client over a transport of the
+  application's own that names none no longer runs on the clock it is given, or on the
+  platform's. Give the transport that clock, or the platform's: `PLATFORM_CLOCK` on the
+  TypeScript side, and on the Rust side a `SystemClock` built with the transport by
+  `SystemClock::new`, which refuses outside a runtime. A transport that names none at run time,
+  from a JavaScript caller or past C#'s nullable annotations, is refused as the layer is built.
+  The C# side's `Clock` was already required.
+- **Breaking:** an idle HTTP socket or HTTP/2 session closes past `headersTimeout`, 30 s by
+  default, on every side, its gateway's own listener and a WebSocket server's address before its
+  upgrade among them; a PING keeps no HTTP/2 session, and one whose answer is under way is kept.
+  The C# side's idle socket closed at 130 s, and the TypeScript side's transport now sets its
+  server's `keepAliveTimeout`, which an application's `createServer` no longer sets. Under TLS, a
+  handshake not done within `headersTimeout` closes on every side. The C# HTTP client and
+  gateway let an idle pooled socket go after 4 s, as the other sides do, under every server's
+  bound at its default; a `headersTimeout` under 5 s races a pool that no `Keep-Alive` hint tells,
+  as Kestrel and hyper send none.
+- **Breaking:** a broker adapter is refused as it is built given a password or a password provider
+  over a leg in the clear to a host off the loopback: `mqtt` or `ws` over MQTT 5, `amqp` over AMQP
+  1.0. Its new `securedElsewhere` lifts that refusal where TLS terminates before the broker, or a
+  tunnel or a network keeps the leg confidential, and leaves the adapter's `isSecure` as its URL
+  says. An AMQP 1.0 adapter over `amqp` to a host off the loopback is built only where its
+  application sets `securedElsewhere`. A broker URL that holds user information is refused as it is
+  built on every side, the C# side's user-only URL among them, which it used to drop (spec 15.26,
+  15.33).
+- A client transport's dispose is final on every side. It cancels a reconnection under way, and a
+  connect or a reconnect after it is refused, `the transport client is disposed`. A later dispose
+  settles with the first (spec 15.15). A client's later dispose settles with its first too, and
+  gives its outcome.
+- A client's router has an awaited dispose: TypeScript's `[Symbol.asyncDispose]`, which a router a
+  client's layers build must have, and C#'s `RouterClient.DisposeAsync`.
+- The Rust side has `ClientTransport`, and `Client` owns its transport's lifetime: `disconnect`,
+  `reconnect`, and a `dispose` that closes its transport after its router and gives its failure as
+  a `RouterError`.
+  - Each transport client's `dispose` is its clean close, then the drop; `close` goes. Its
+    `disconnect`, `reconnect` and `dispose` are reached through `RouterClientTransport` and
+    `ClientTransport`.
+  - `RouterClientTransport::disconnect` takes the disconnect's options and gives its end.
+  - The Rust wiring's `stop` gives a client's failure, under the generated-code contract 10.
+- Each runtime holds the generated-code contract 10, `GENERATED_CODE_SUPPORTS_VERSION_10` and
+  `GeneratedCode.SupportsVersion10`: a client's dispose disposes its transport once its router's own
+  dispose ran. The Rust wiring names it; the TypeScript and C# wirings keep naming 9.
+- A broker client's connect whose OPEN its broker refuses fails with a connect error,
+  `its broker refused an OPEN: …`, whose cause is the adapter's error, on every side. The C# side
+  threw the adapter's `IOException`, the TypeScript side its `GenericError`, and the Rust side a
+  connect error in the adapter's words.
+- `docs/support.md` states six more open differences of a broker's server transport: the order of
+  `names` and `up` at a start that links its participant, and its let-go after a link loss, on two
+  overlapping stops, on a refusal after a relink, at a connection's end and on a name a rejoin asked.
+  `UNTESTED_OPEN` is 62.
+- `spec/transports.json`'s case of a frame that breaks RFC 6455 also sends a 64-bit length with
+  its top bit set, which fails its connection with 1002 ahead of the 1009 its length would draw
+  (spec 15.3). The C# player reads a frame's announced length as unsigned.
+
+### Fixed
+
+- Each MQTT 5 adapter fails its start on a CONNACK whose Session Present is 1, which a broker
+  must not answer to Bead's Clean Start 1, and closes its network connection, as MQTT-3.2.2-4
+  asks, reading nothing past that CONNACK; as at any failed start, it sends no DISCONNECT. A
+  broker that answers so no longer links. Behind a CONNACK of Maximum QoS 0, the TypeScript and
+  C# adapters no longer hand on or acknowledge what came after it (spec 15.26).
+- The local accessibility sweep passes its page URLs through Git Bash on Windows without path
+  conversion, while other scoped commands keep Git Bash's path handling.
+- `check-init` gives each run a fresh NuGet cache under its work folder, so a reused `--work`
+  reads the packages that run packs, including a repack of the same version.
+- `check-init` refuses a Windows server that does not exit within 15 s of its kill.
+- `check-init` and a native MQTT fixture draw fresh ports when a competing listener takes one
+  between its probe and its bind. Each start tries at most three times, after the failed child
+  ends; other startup failures are reported at once.
+- beadc's wiring and init templates escape each language's reserved identifiers and keep service
+  bindings clear of the wiring's own names, including `Class`, `Client`, `Options` and `Async`.
+- `beadc` refuses a `blueprint` or `openapi.out` destination that overwrites a source or a project's
+  own file, or whose name does not end in `.json`, before writing.
+- `beadc generate` checks real output paths before writing, refusing a junction or symbolic link
+  that leads outside its project, including below an output folder.
+- A TypeScript service's `BEADC-TODO.md` runs `npm run check` before `npm start`, and names the
+  check that reports missing options after a second init.
+- Init's `.env.example` comments every variable, so copying it leaves the defaults of `main` and
+  Compose in effect; a setting is uncommented with its value filled in.
+- `beadc init` writes `.env` with owner-only permissions, including when a second init adds a
+  broker password.
+- `beadc init` writes a contract's path relative to its project, with slashes, and accepts its
+  equivalent forms on a second init.
+
+- The joined server transport's tests check each type and clock is read once, in order, and that
+  a failed read throws the same exception, on the TypeScript, C# and Rust sides.
+
+- The Rust metrics registry copies its series under its lock and formats the exposition outside
+  it, so writing an exposition holds no count behind it.
+
+- The Rust side provides `filter_envelope_debug` over an envelope listener, with the same filters
+  as `filter_debug` and the other sides' wrappers.
+
+- The whole-filter twins hold parentheses and separators as literal patterns, and a lone surrogate
+  on the TypeScript and C# sides.
+
+- The credential twins hold an HS256 verification key's string to its issuer and algorithm, with
+  no secret in it on the C# side.
+
+- The MQTT and AMQP broker tools remove their containers' anonymous Docker volumes at stop and
+  when a published port cannot be read.
+- A C# HTTP server sends a request's head once it waited 40 ms unanswered, even when the answer
+  comes before the exchange's flow runs again. That answer used to go whole, with its length.
+- A C# joined transport keeps the first transport's clock as read and validated at construction,
+  even when a custom transport exposes another clock on a later read.
+- A C# client router refuses a default JWT credential with no token as it is built, as the other
+  sides do, in their words: `a call that presents a JWT gives its token, a string`.
+- The C# side's WebSocket connection grew a new writer for each message of several reads, so a
+  message of 64 KiB allocated about two-thirds more than in 0.16.0. It now gathers such a message
+  in a buffer rented from the shared pool, given back once the message is whole, and copies a
+  message of one read straight.
+- A hook that throws as it is told a call's hand-off fails that call alone, on every side. The call
+  is cancelled once its request went, and its hook is told nothing more. On the TypeScript side the
+  throw is no longer left unhandled. On the C# side the call no longer waits out its timeout, and a
+  call-id hook's throw no longer holds the call's id.
+- On the C# side, a session timer that a touch replaced no longer ends the session.
+- A C# in-memory connect hands on what its server sent as it drew the connection before the connect
+  settles, so a reconnection that its message listener cancels is cancelled, as on the other sides.
+- A TypeScript HTTP server no longer hands on a request it held for a paused connection once an
+  answer ended its exchange. A C# HTTP server writes that answer as it comes, not once the
+  connection resumes.
+- The HTTP gateway refuses a start after its dispose (`the gateway is disposed`) on every side. A stop
+  or a dispose that overtakes a start leaves nothing listening. On the C# side, two starts at once no
+  longer both listen.
+- The C# MQTT 5 adapter lets a subscription go only once it handed on each message its broker sent
+  before the UNSUBACK, and its participant reads the let-go behind them. MQTTnet hands a PUBLISH on
+  later than the acknowledgements read after it, so a group member that stopped could see its name
+  let go before an OPEN that came first. It then refused that OPEN 503 once its link was stopping,
+  the REFUSE never went, and the client waited out its connect.
+- `beadc init`'s broker start scripts refuse a token past 64 characters, as spec 15.16 bounds one.
+- The C# AMQP 1.0 adapter holds a name while it attaches the name's receiver again, after its
+  broker ended it. A subscription meanwhile is held at once, with no second receiver. An
+  unsubscription or a stop meanwhile lets the name go at once and ends that receiver's session,
+  which gets no credit, even when its ATTACH is answered later. Once that receiver has its credit,
+  an unsubscription waits for what it handed on to be settled. A name whose receiver its broker
+  ended just as it attached is held by that reattach alone, so the next unsubscription lets it go.
+  A second receiver took credit and outlived the let-go, an unsubscription could settle while a
+  message was on its way to its participant, and a stop let the reattach take credit.
+- The TypeScript AMQP 1.0 adapter gives up attaching a name's receiver again past
+  `connectTimeout`, its link lost, and attaches none again during a stop. Its stop ends at once the
+  session of a receiver it attaches again. It gives no credit to a receiver whose session it ended:
+  it sent a FLOW after that session's END, which AMQP 1.0 §2.5.5 forbids.
+- On the TypeScript and C# sides, an AMQP 1.0 adapter gives a name's first receiver no credit when
+  an unsubscription met it as it attached. Its broker could send it messages before its DETACH, and
+  under at most once such a message was lost.
+- A call made just before a client's dispose, or within a telling of its router, goes before its
+  transport closes (spec 9.1). TypeScript's `createClient` and C#'s `Client<TTransport>`,
+  `WebSocketClient` and `BeadHttpClient` await their router's own dispose. Such a call failed
+  `the transport client is closed, not open`, or rejected as answered after a dispose though it
+  never went.
+- A C# broker client's connect given up as its ACCEPT comes resets the connection that ACCEPT drew.
+  That connection was left open at both ends.
+- A broker client's connect whose connection ends as it opens fails naming what ended it, on every
+  side: its broker's refusal, or a loss of its own, in its words, as the cause; its link's loss or
+  takeover in the words a connect awaiting its answer gets; and
+  `the server closed the connection as it opened` stays for its server's CLOSE, RESET or departure.
+  Nothing of it is reported. Before, every such end failed in the server's words.
+- A broker client reports a refusal only for the connection its connect returned open last, held or
+  let go, on every side (spec 15.21). One of a connection whose connect did not open, or that a
+  later connection's opening replaced, is reported nowhere. The C# and Rust sides told a refusal
+  that came while a connect was under way, and dropped a refusal of a let-go connection while a
+  later connect was under way behind its ACCEPT. Every side told a refusal of a let-go connection
+  once a later connection had opened and been let go too.
+- A Rust broker client's connect is decided in its opening turn. A timeout or a cancel that comes
+  once the connection opened fails nothing. Before, it could fail a connect that had opened, tell a
+  close and report its RESET's refusal.
+- A broker client whose participant's stop began as its connect linked or opened fails that
+  connect, stopped as it connected, with no cause, on every side. The C# and Rust sides could open
+  the connection the stop then closed, and the C# side's failure carried a cancellation as its
+  cause.
+- A C# or Rust broker client's connect fails at once as its link goes down while its OPEN's word is
+  out. It awaited that word, then called the link's loss a refusal of its OPEN.
+- A broker participant traces a `report` only for what it or one of its transports tells on its
+  `error` (debugging 13.6). A refusal a client drops, and the end that fails a connect, traced one.
+- The C# side's participant tells a name its adapter lets go at once, as an AMQP 1.0 adapter does
+  for a name whose receiver is attached again, after its stop's CLOSEs, on its own stop and on a
+  server transport's, in the order the TypeScript and Rust sides tell it.
+
+### Security
+
+- An OPEN whose id is no token does not read, at every layout: its acceptor drops and reports it,
+  answering nothing, so no client of a name makes a server publish to a topic MQTT 5 forbids and
+  lose its broker link with every connection it held. The id no longer reaches a refusal's listener
+  raw. Every adapter refuses a topic that is not of tokens (spec 15.17, 15.24).
+- Over AMQP 1.0, a deployment grants write on every token's inbox by one pattern, never a list,
+  since a refused write ends the server's sending session with each publication it held. `beadc
+  init`'s RabbitMQ script and the fixture write it (spec 15.38).
+- Past `maximumConnections` or `maximumConnectionsPerAddress`, an OPEN takes the place of the
+  oldest half-open connection, which is RESET, rather than being refused while forged OPENs hold
+  every place. A group lets its name go for its open connections alone (spec 15.18, RFC 4987
+  §3.4).
+- A broker link's CONNECT and its SASL PLAIN carry a password off the machine under TLS alone,
+  unless its application says the leg is secured elsewhere (RFC 4616 §5). The TypeScript side no
+  longer sends a URL's password in its CONNECT, which passed none of Bead's password checks, and the
+  refusal of a URL's user information names nothing of it.
+- The message of the error that is a failure writes its detail escaped on every side, as a JSON
+  string holds it, with DEL, the C1 controls, the line and paragraph separators and the explicit
+  bidi characters written `\u` too: a peer's detail no longer breaks that message's line or drives
+  a terminal (spec 7.7; CWE-117, CWE-150). The error keeps the detail as it came, and `escapedOf`,
+  `Escaped.Of` and `escaped_of` escape any text alike. `beadc init`'s mains and `examples/hello`
+  escape once each piece of a peer's text they print (an answer, a notification, a detail, a
+  violation's words, an error's message, a failure's as the library wrote it), and write their
+  run's last error as one line before they exit 1.
+
 ## [0.17.0] - 2026-11-24
 
 ### Added
@@ -3643,7 +4028,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.17.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.0...develop
+[0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/francisdesjardins/bead/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/francisdesjardins/bead/compare/v0.14.0...v0.15.0

@@ -10,6 +10,7 @@ import type { ITransportMessage } from '../../../transport/shared/types';
 import { bytesOf, readEnvelope } from '../../shared/envelope';
 import { toSessionToken } from '../../shared/identifiers';
 import { createServiceManager } from '../../shared/service-manager';
+import { PAYLOAD_CODECS } from '../../shared/payloads';
 import type {
   Announcement,
   CallId,
@@ -40,6 +41,7 @@ import {
   EnvelopeKind,
   FailureError,
   FailureScope,
+  filterEnvelopeDebug,
   LIMIT_DEFAULTS,
   PLATFORM_CLOCK,
   ProgrammerError,
@@ -60,6 +62,43 @@ const service: IProcedure = {
   serviceRevision: 3,
 };
 const options = { timeout: 1_000 };
+
+test('reports an application error without sending anything', () => {
+  const { sent, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  const reason = new Error('application error');
+  const heard: Error[] = [];
+  router.on('error', (error) => {
+    heard.push(error);
+  });
+
+  router.report(reason);
+
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toBe(reason);
+  expect(sent).toEqual([]);
+});
+
+test('refuses an empty JWT default credential as a client router is built', () => {
+  const { sent, transport } = createScriptedTransport();
+  expect(() => {
+    return createRouterClient(transport, {
+      credential: { scheme: CredentialScheme.JWT, token: '' },
+    });
+  }).toThrow(new ProgrammerError('a call that presents a JWT gives its token, a string'));
+  expect(sent).toEqual([]);
+});
+
+test('refuses a client router notification before sending anything', async () => {
+  const { sent, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  for (const payload of [new Uint8Array(0), new Error('unwritten')]) {
+    await expect(router.notify(payload, { procedure: service })).rejects.toThrow(
+      new ProgrammerError('only a server notifies; a client hears notifications')
+    );
+  }
+  expect(sent).toEqual([]);
+});
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -138,7 +177,7 @@ const notificationEnvelopeOf = (callId: number, payload = Uint8Array.of(5)): Out
 /**
  * A transport that records what is sent, read as the server reads it, and the credential carried
  * beside it, delivers what a test gives, and carries a credential, securely, unless told otherwise.
- * Paused by its router, it holds what the test delivers, in order, until resumed; `pauses` holds
+ * It runs on the clock it is given, the platform's by default. Paused by its router, it holds what the test delivers, in order, until resumed; `pauses` holds
  * each pause, `true`, and resume. Its `control.readyState` other than open refuses a send as every
  * client transport refuses one while not open.
  */
@@ -146,8 +185,13 @@ const createScriptedTransport = ({
   carries = () => {
     return true;
   },
+  clock = PLATFORM_CLOCK,
   isSecure = true,
-}: { carries?: (credential: string) => boolean; isSecure?: boolean } = {}) => {
+}: {
+  carries?: (credential: string) => boolean;
+  clock?: IClock | undefined;
+  isSecure?: boolean;
+} = {}) => {
   const emitter = createEmitter<{
     close: [wasClean: boolean, wasQuick: boolean];
     message: [message: ITransportMessage];
@@ -168,6 +212,7 @@ const createScriptedTransport = ({
 
   const transport: IRouterClientTransportLike = {
     carries,
+    clock,
     isSecure,
     off: emitter.off,
     on: emitter.on,
@@ -282,6 +327,55 @@ const notificationOf = (
 };
 
 // definition
+
+test('holds for its manager the failure it answered in a resolver’s place, and none its resolver answered', async () => {
+  const { deliver, sent, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  const targets: IRequestResolverProps<'server'>[] = [];
+  const own = { code: 21, detail: 'nothing to echo', scope: FailureScope.APPLICATION };
+
+  recordErrors(router);
+  router.registerResolver(
+    Object.assign(async (props: IRequestResolverProps<'server'>) => {
+      targets.push(props);
+      expect(router.answeredOf(props)).toBeUndefined();
+      if (props.payload[0] === 1) {
+        throw new Error('the resolver failed');
+      }
+
+      await router.respond(
+        props.payload[0] === 2 ? { failure: own } : { payload: Uint8Array.of(1) },
+        props
+      );
+    }, service)
+  );
+
+  for (const value of [1, 2, 3]) {
+    deliver({
+      header: requestHeaderOf(value * 2),
+      kind: EnvelopeKind.REQUEST,
+      payload: Uint8Array.of(value),
+    });
+    await sleep(0);
+  }
+  await sleep(0);
+  expect(targets).toHaveLength(3);
+  expect(
+    targets.map((target) => {
+      return router.answeredOf(target);
+    })
+  ).toEqual([CLIENT_FAILURES.procedureFailed, undefined, undefined]);
+  expect(
+    sent.map((envelope) => {
+      return envelope?.kind === EnvelopeKind.FAILURE ? envelope.failure : undefined;
+    })
+  ).toMatchObject([
+    { code: ProtocolCode.PROCEDURE_FAILED, scope: FailureScope.PROTOCOL, detail: '' },
+    own,
+    undefined,
+  ]);
+  expect(sent[2]?.kind === EnvelopeKind.RESULT && sent[2].payload).toEqual(Uint8Array.of(1));
+});
 
 test('a command its transport tells once its router is disposed reaches no resolver', async () => {
   const { deliver, sent, transport } = createScriptedTransport();
@@ -454,18 +548,14 @@ test.describe('createRouterClient', () => {
     expect(router.failures.side).toBe('client');
   });
 
-  test("runs on its transport's clock, or on the one it is given when its transport has none, and refuses one that differs", () => {
+  test('runs on its transport’s clock and refuses another', () => {
     const clock = createTestClock();
-    const { transport } = createScriptedTransport();
     using onItsTransport = createRouterClient(createWebSocketTransportClient({ clock }));
-    using onItsOwn = createRouterClient(transport, { clock });
-    using alone = createRouterClient(transport);
+    using same = createRouterClient(createWebSocketTransportClient({ clock }), { clock });
+    // a transport given no clock runs on the platform's
+    using alone = createRouterClient(createScriptedTransport().transport);
 
-    expect([onItsTransport.clock, onItsOwn.clock, alone.clock]).toEqual([
-      clock,
-      clock,
-      PLATFORM_CLOCK,
-    ]);
+    expect([onItsTransport.clock, same.clock, alone.clock]).toEqual([clock, clock, PLATFORM_CLOCK]);
     expect(() => {
       createRouterClient(createWebSocketTransportClient({ clock }), { clock: PLATFORM_CLOCK });
     }).toThrow(
@@ -473,6 +563,21 @@ test.describe('createRouterClient', () => {
         "a client's router runs on the clock of its transport, one of its own, and was given another, the platform's"
       )
     );
+  });
+
+  test('refuses a transport that names no clock, which only a caller past its types can give', () => {
+    const { transport } = createScriptedTransport();
+    const clockless = { ...transport, clock: undefined } as unknown as IRouterClientTransportLike;
+    const refusal = new ProgrammerError(
+      "a client's router runs on the clock of its transport, which names none"
+    );
+
+    expect(() => {
+      createRouterClient(clockless);
+    }).toThrow(refusal);
+    expect(() => {
+      createRouterClient(clockless, { clock: PLATFORM_CLOCK });
+    }).toThrow(refusal);
   });
 
   test.describe('requests', () => {
@@ -559,8 +664,8 @@ test.describe('createRouterClient', () => {
     });
 
     test('times out and cancels its call; a result too late says nothing while its call id is reserved', async () => {
-      const { deliver, sent, transport } = createScriptedTransport();
       const clock = createTestClock();
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
       using router = createRouterClient(transport, { clock });
       const errors = recordErrors(router);
       const failing = router
@@ -840,21 +945,39 @@ test.describe('createRouterClient', () => {
       expect(router.sessionToken).toBeUndefined();
     });
 
-    test('rejects every request still waiting when the connection closes', async () => {
-      const { close, deliver, transport } = createScriptedTransport();
-      using router = createRouterClient(transport);
+    test('rejects what waits once its connection closed, and forgets its session', async () => {
+      for (const usesServices of [false, true]) {
+        const { close, deliver, sent, transport } = createScriptedTransport();
+        using router = createRouterClient(transport);
+        const reported = recordErrors(router);
 
-      deliver(resultOf(9, { credential: OPAQUE }));
+        deliver(resultOf(9, { credential: OPAQUE }));
 
-      const waiting = router.request(new Uint8Array(0), { options, procedure: service });
+        const waiting = usesServices
+          ? createServiceManager(router).getRequest(
+              {
+                serviceId: 1,
+                procedureId: 3,
+                procedureName: 'slow',
+                serviceRevision: 2,
+              },
+              { serializer: PAYLOAD_CODECS.json }
+            )({ milliseconds: 3_600_000 })(options)
+          : router.request(new Uint8Array(0), { options, procedure: service });
 
-      await Promise.resolve();
-      expect(router.sessionToken).toBe(TOKEN);
-      close();
-
-      // and the session it learned is forgotten with its connection
-      await expect(waiting).rejects.toBeInstanceOf(DisconnectError);
-      expect(router.sessionToken).toBeUndefined();
+        await Promise.resolve();
+        expect(router.sessionToken).toBe(TOKEN);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]).toMatchObject({ kind: EnvelopeKind.REQUEST, header: { callId: 1 } });
+        expect(sent[0]?.kind === EnvelopeKind.REQUEST && sent[0].payload).toEqual(
+          usesServices ? encoder.encode('{"milliseconds":3600000}') : new Uint8Array(0)
+        );
+        close();
+        await expect(waiting).rejects.toBeInstanceOf(DisconnectError);
+        expect(router.sessionToken).toBeUndefined();
+        expect(reported).toHaveLength(1);
+        expect(reported[0]).toMatchObject({ code: ProtocolCode.CALL_UNKNOWN });
+      }
     });
 
     test('rejects when the transport cannot send, and when the payload is too large', async () => {
@@ -1581,8 +1704,8 @@ test.describe('createRouterClient', () => {
     });
 
     test('a subscription refused lets go of its call id; one that times out is cancelled, its call id reserved a while', async () => {
-      const { deliver, sent, transport } = createScriptedTransport();
       const clock = createTestClock();
+      const { deliver, sent, transport } = createScriptedTransport({ clock });
       using router = createRouterClient(transport, { clock });
       const errors = recordErrors(router);
       const triggered: Uint8Array[] = [];
@@ -1678,8 +1801,8 @@ test.describe('createRouterClient', () => {
 
     // spec 11.7, 12.9.2 and 12.9.3
     test('keeps the call id of a subscription let go of a while, silent on what comes under it, then reports it', async () => {
-      const { deliver, transport } = createScriptedTransport();
       const clock = createTestClock();
+      const { deliver, transport } = createScriptedTransport({ clock });
       using router = createRouterClient(transport, { clock });
       const errors = recordErrors(router);
       const notification = notificationOf([]);
@@ -1722,8 +1845,8 @@ test.describe('createRouterClient', () => {
     });
 
     test('a subscription that waits without end, let go of, is cancelled and its call id reserved 5 s, or until the connection closes', async () => {
-      const { close, deliver, sent, transport } = createScriptedTransport();
       const clock = createTestClock();
+      const { close, deliver, sent, transport } = createScriptedTransport({ clock });
       using router = createRouterClient(transport, { clock });
       const errors = recordErrors(router);
       const notification = notificationOf([]);
@@ -1904,7 +2027,7 @@ test.describe('createRouterClient', () => {
       expect(activity).not.toContain('notification');
     });
 
-    // spec 12.9.2
+    // spec 10.3, 12.9.2
     test('a failure after its result ends the subscription: no call unknown, the notification told, the next registration asks anew', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
@@ -2089,8 +2212,8 @@ test.describe('createRouterClient', () => {
     });
 
     test('clears the timers of its reservations with the connection', async () => {
-      const { close, deliver, transport } = createScriptedTransport();
       const clock = createTestClock();
+      const { close, deliver, transport } = createScriptedTransport({ clock });
       using router = createRouterClient(transport, { clock });
       const notification = notificationOf([]);
 
@@ -3026,6 +3149,50 @@ test.describe('createRouterClient', () => {
       expect(JSON.stringify(seen)).not.toContain(TOKEN);
     });
 
+    // debugging 2.1
+    test('sends the same bytes for a call whether it is traced, filtered and counted or nobody listens', async () => {
+      // the bytes a router hands its transport for a request and its result, traced, filtered
+      // and counted or not
+      const play = async (isWatched: boolean) => {
+        const { deliver, raw, transport } = createScriptedTransport();
+        const metricsRegistry = createMetricsRegistry();
+        using router = createRouterClient(transport, isWatched ? { metricsRegistry } : undefined);
+        const heard: string[] = [];
+
+        if (isWatched) {
+          // * an empty filter keeps every envelope
+          router.on(
+            'debug',
+            filterEnvelopeDebug(({ direction }) => {
+              heard.push(direction);
+            }, '')
+          );
+        }
+
+        const series = isWatched ? router.declareRequester(service) : undefined;
+        const answering = router.request(Uint8Array.of(1, 2, 3), {
+          options,
+          procedure: service,
+          series,
+        });
+
+        deliver(resultOf(1, { payload: Uint8Array.of(4) }));
+        await expect(answering).resolves.toMatchObject({ header: { callId: 1 } });
+
+        return { counted: countedOf(metricsRegistry), heard, raw };
+      };
+
+      const plain = await play(false);
+      const watched = await play(true);
+
+      expect(watched.heard).toEqual(['tx', 'rx']);
+      expect(watched.counted).toContain(
+        'bead_client_call_started_total{service="2",procedure="echo",type="request"} 1'
+      );
+      expect(plain.raw).toHaveLength(1);
+      expect(watched.raw).toEqual(plain.raw);
+    });
+
     // debugging 2.2 and 2.3
     test('a debug listener that throws on an envelope is reported, and the envelope and its call go on, every listener told', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
@@ -3129,8 +3296,9 @@ test.describe('createRouterClient', () => {
     // debugging 4.4
     test('two calls to one procedure started in one millisecond and answered in one batch name each its own call id', async () => {
       const start = Date.UTC(2026, 0, 1);
-      const { deliver, transport } = createScriptedTransport();
-      using router = createRouterClient(transport, { clock: createTestClock(start) });
+      const clock = createTestClock(start);
+      const { deliver, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock });
       const services = createServiceManager(router);
       const asking = services.getRequest(service, { serializer: text });
       const steps: [
@@ -3326,8 +3494,9 @@ test.describe('createRouterClient', () => {
     // debugging 9.3, 9.6.1 and 9.6.2
     test('counts a call refused before it goes, SESSION_REQUIRED or DESTINATION_UNREACHABLE, as started and ended in the turn it started, and a programmer’s error or an aborted signal as nothing', async () => {
       const metricsRegistry = createMetricsRegistry();
-      const { transport } = createScriptedTransport({ carries: CARRIES_NONE });
-      using router = createRouterClient(transport, { clock: createTestClock(), metricsRegistry });
+      const clock = createTestClock();
+      const { transport } = createScriptedTransport({ carries: CARRIES_NONE, clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
       const series = router.declareRequester(service);
       const ask = (
         asked: {
@@ -3393,8 +3562,9 @@ test.describe('createRouterClient', () => {
     // debugging 9.6, 9.7
     test('counts a call to a client not open by its transport state, error before the open and closed after it', async () => {
       const metricsRegistry = createMetricsRegistry();
-      const { control, sent, transport } = createScriptedTransport();
-      using router = createRouterClient(transport, { clock: createTestClock(), metricsRegistry });
+      const clock = createTestClock();
+      const { control, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
       const series = router.declareRequester(service);
       const failures: [string, number | undefined][] = [];
 
@@ -3442,9 +3612,10 @@ test.describe('createRouterClient', () => {
     // debugging 9.3, spec 13.4
     test('counts a call that would present a withdrawn default as started and ended in the turn it started, SESSION_REQUIRED', async () => {
       const metricsRegistry = createMetricsRegistry();
-      const scripted = createScriptedTransport();
+      const clock = createTestClock();
+      const scripted = createScriptedTransport({ clock });
       using router = createRouterClient(scripted.transport, {
-        clock: createTestClock(),
+        clock,
         credential: JWT,
         metricsRegistry,
       });
@@ -3472,8 +3643,9 @@ test.describe('createRouterClient', () => {
     // debugging 9.6.12
     test('counts a call its caller cancels as cancelled, and one its transport refuses as an error', async () => {
       const metricsRegistry = createMetricsRegistry();
-      const { control, transport } = createScriptedTransport();
-      using router = createRouterClient(transport, { clock: createTestClock(), metricsRegistry });
+      const clock = createTestClock();
+      const { control, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
       const series = router.declareRequester(service);
       const controller = new AbortController();
       const cancelled = router.request(new Uint8Array(0), {
@@ -3502,8 +3674,9 @@ test.describe('createRouterClient', () => {
     // debugging 9.1.6, 10.2 and 10.3.3
     test('counts a notification heard under a subscription it holds, and a subscription dropped at this end by the failure that ends it or with its connection, never by its own cancel', async () => {
       const metricsRegistry = createMetricsRegistry();
-      const { close, deliver, sent, transport } = createScriptedTransport();
-      using router = createRouterClient(transport, { clock: createTestClock(), metricsRegistry });
+      const clock = createTestClock();
+      const { close, deliver, sent, transport } = createScriptedTransport({ clock });
+      using router = createRouterClient(transport, { clock, metricsRegistry });
       const errors = recordErrors(router);
       const news = notificationOf([]);
       // subscribed under `callId`, once its answer came
@@ -3568,7 +3741,7 @@ test.describe('createRouterClient', () => {
       const clock = createTestClock();
       const read: Pick<IClock, 'performance'> = clock;
       const fine = read.performance.now.bind(read.performance);
-      const { deliver, transport } = createScriptedTransport();
+      const { deliver, transport } = createScriptedTransport({ clock });
 
       // coarsened as W3C High Resolution Time coarsens a browser's reading
       read.performance.now = () => {
@@ -3622,6 +3795,23 @@ test.describe('createRouterClient', () => {
         bucketOf('0.0003', 2),
       ]);
     });
+  });
+
+  test('disposing a client router resumes its paused transport and never pauses it again', async () => {
+    const { deliver, hold, pauses, transport } = createScriptedTransport();
+    using router = createRouterClient(transport, { intake: { maximumUntakenEnvelopes: 2 } });
+
+    for (const callId of [2, 4]) {
+      deliver({ header: { callId, kind: EnvelopeKind.CANCEL }, kind: EnvelopeKind.CANCEL });
+    }
+
+    expect(hold.isPaused).toBe(true);
+    router[Symbol.dispose]();
+    deliver({ header: { callId: 6, kind: EnvelopeKind.CANCEL }, kind: EnvelopeKind.CANCEL });
+    await nextTask();
+    expect(hold.isPaused).toBe(false);
+    expect(pauses).toEqual([true, false]);
+    expect(hold.size).toBe(0);
   });
 
   // spec 15.12.17
@@ -3835,4 +4025,200 @@ test.describe('createRouterClient, within a telling', () => {
       return undefined;
     });
   });
+
+  // spec 9.1; decision 0045, rule 4: its handle's mark at the call, its awaited dispose settled
+  // once its own job ran, behind a call made before it
+  test('an awaited dispose settles once a call made before it went', async () => {
+    const outcomeOf = (settling: Promise<unknown>): Promise<unknown> => {
+      return settling.then(
+        () => {
+          return 'resolved';
+        },
+        (reason: unknown) => {
+          return reason;
+        }
+      );
+    };
+    const payloadsOf = (sent: (Envelope | undefined)[]) => {
+      return sent.flatMap((envelope) => {
+        return envelope?.kind === EnvelopeKind.REQUEST ? [[...envelope.payload]] : [];
+      });
+    };
+
+    // outside a telling: the call goes at once
+    {
+      const { sent, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const calling = outcomeOf(router.request(Uint8Array.of(1), { options, procedure: service }));
+
+      await router[Symbol.asyncDispose]();
+
+      expect(payloadsOf(sent)).toEqual([[1]]);
+      expect(await calling).toEqual(
+        new DisconnectError('the router was disposed before the answer')
+      );
+    }
+
+    // * within a telling: the call and the dispose its listener makes both deferred, the call first
+    {
+      const { deliver, sent, transport } = createScriptedTransport();
+      const router = createRouterClient(transport);
+      const made: { calling: Promise<unknown>; disposing: Promise<void>; within: number }[] = [];
+
+      router.on('debug', ({ direction, header }) => {
+        if (direction !== 'rx' || header.callId !== 1 || made.length > 0) {
+          return;
+        }
+
+        made.push({
+          calling: outcomeOf(router.request(Uint8Array.of(2), { options, procedure: service })),
+          disposing: router[Symbol.asyncDispose](),
+          within: payloadsOf(sent).length,
+        });
+      });
+
+      const first = router.request(Uint8Array.of(1), { options, procedure: service });
+
+      deliver(resultOf(1));
+      await first;
+
+      const [{ calling, disposing, within } = { calling: undefined, disposing: undefined }] = made;
+
+      await disposing;
+
+      // sent by the time its dispose settled, none of it within the listener
+      expect([within, payloadsOf(sent)]).toEqual([1, [[1], [2]]]);
+      // a second settles with the first
+      expect(router[Symbol.asyncDispose]()).toBe(disposing);
+      expect(await calling).toEqual(
+        new DisconnectError('the router was disposed before the answer')
+      );
+    }
+  });
+});
+
+test('calls a procedure with a payload then options, and gives its result decoded', async () => {
+  const { deliver, sent, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  const reported = recordErrors(router);
+  const request = createServiceManager(router).getRequest(service, {
+    serializer: PAYLOAD_CODECS.json,
+  });
+  const calling = request({ a: [1, 'two'] })(options);
+
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    kind: EnvelopeKind.REQUEST,
+    header: { callId: 1, serviceId: 2, procedureId: 1 },
+  });
+  expect(sent[0]?.kind === EnvelopeKind.REQUEST && sent[0].payload).toEqual(
+    encoder.encode('{"a":[1,"two"]}')
+  );
+  deliver(resultOf(1, { payload: encoder.encode('{"a":[1,"two"]}') }));
+  await expect(calling).resolves.toEqual({ a: [1, 'two'] });
+  expect(reported).toEqual([]);
+});
+
+test('fails a result that does not decode here as undecodable', async () => {
+  const { deliver, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  const reported = recordErrors(router);
+  const calling = createServiceManager(router).getRequest(service, {
+    serializer: {
+      encode: PAYLOAD_CODECS.json.encode,
+      decode: () => {
+        throw new SyntaxError('this result does not decode here');
+      },
+    },
+  })(1)(options);
+
+  deliver(resultOf(1, { payload: encoder.encode('1') }));
+  await expect(calling).rejects.toMatchObject({
+    code: ProtocolCode.PAYLOAD_UNDECODABLE,
+    origin: 'local',
+    side: 'client',
+    procedureAddress: { serviceId: 2, procedureId: 1 },
+  });
+  expect(reported).toEqual([]);
+});
+
+test('answers the command its server asks it on an even call id', async () => {
+  const { deliver, sent, transport } = createScriptedTransport();
+  using router = createRouterClient(transport);
+  const seen: unknown[] = [];
+
+  router.registerResolver(
+    Object.assign(async (props: IRequestResolverProps<'server'>) => {
+      seen.push({ connectionHandle: props.connectionHandle, payload: props.payload });
+
+      await router.respond({ payload: Uint8Array.of(7) }, props);
+    }, service)
+  );
+
+  deliver({
+    header: requestHeaderOf(30),
+    kind: EnvelopeKind.REQUEST,
+    payload: Uint8Array.of(3),
+  });
+  await sleep(0);
+
+  expect(seen).toEqual([{ connectionHandle: 'server', payload: Uint8Array.of(3) }]);
+  expect(sent).toEqual([
+    {
+      header: { callId: 30, kind: EnvelopeKind.RESULT },
+      kind: EnvelopeKind.RESULT,
+      payload: Uint8Array.of(7),
+    },
+  ]);
+
+  const pipe = createPipedTransports({ connectionHandle: 'type=MEMORY;ip=local;ordinal=1' });
+  using server = createRouterServer(pipe.server);
+  using client = createRouterClient(pipe.client);
+  const json = PAYLOAD_CODECS.json;
+  const ask: IProcedure = {
+    serviceId: 1,
+    procedureId: 8,
+    procedureName: 'ask',
+    serviceRevision: 1,
+  };
+  const clockOf: IProcedure = {
+    serviceId: 1,
+    procedureId: 9,
+    procedureName: 'clock',
+    serviceRevision: 1,
+  };
+  const serverServices = createServiceManager(server);
+  const clientServices = createServiceManager(client);
+  const command = serverServices.getCommand(clockOf, { serializer: json });
+  const received: number[] = [];
+  const reports: unknown[] = [];
+
+  server.on('error', (error) => {
+    reports.push(error);
+  });
+  client.on('error', (error) => {
+    reports.push(error);
+  });
+  serverServices.getRequestResolver(ask, { serializer: json })(
+    async ({ connectionHandle }, response) => {
+      return response(
+        await command('What time is it where you are?')({ connectionHandle, timeout: 1_000 })
+      );
+    }
+  );
+  clientServices.getCommandResolver(clockOf, { serializer: json })((request, response) => {
+    expect(request.payload).toBe('What time is it where you are?');
+    return response('noon');
+  });
+  client.on('debug', ({ direction, header }) => {
+    if (direction === 'rx' && header.kind === EnvelopeKind.REQUEST) {
+      received.push(header.callId);
+    }
+  });
+  pipe.open();
+  await expect(clientServices.getRequest(ask, { serializer: json })(null)(options)).resolves.toBe(
+    'noon'
+  );
+  expect(received).toEqual([2]);
+  expect(reports).toEqual([]);
 });

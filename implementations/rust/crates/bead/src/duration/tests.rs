@@ -399,3 +399,17 @@ fn a_duration_that_is_not_a_number_is_refused_on_the_typescript_side_and_no_time
  {
     a_non_number_has_no_duration();
 }
+
+#[test]
+fn duration_refusal_diagnostics_use_the_shared_reason_words() {
+    use super::DurationRefusal;
+    for (refusal, written) in [
+        (DurationRefusal::UnderTheFloor, "under the floor"),
+        (DurationRefusal::PastTheCeiling, "past the ceiling"),
+        (DurationRefusal::ZeroRefused, "0 refused"),
+        (DurationRefusal::NeverRefused, "never refused"),
+        (DurationRefusal::NotANumber, "not a number"),
+    ] {
+        assert_eq!(refusal.to_string(), written);
+    }
+}

@@ -8,18 +8,19 @@
     "A refusal names the protocol code a reader answers with; its detail, where given, is the detail every side writes, compared (spec 7.6).",
     "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
     "side is the side that reads: a failure says which side raised it.",
+    "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
     "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
     "A parcel is a broker's message, read to its fields and written back to its bytes (section 15.17): its layout, 177 for 0xB1; its kind, OPEN 1, ACCEPT 2, REFUSE 3, DATA 4, PING 5, PONG 6, CLOSE 7, RESET 8, GONE 9, 128 to 255 advisory; its flags, MORE 1, CREDENTIAL 2 and SECURE 4 together; its opener's half and its acceptor's, 8 bytes each in hexadecimal; its sequence; then its body's fields: an OPEN's and an ACCEPT's id, a character a byte, incarnation, in hexadecimal, and bound, its receive bound; a REFUSE's status, and layouts, those it reads, on a 426; a DATA's credential, a character a byte, where it carries one, and carried, the envelope or the part it carries, in hexadecimal; a PONG's answers, the sequence of the PING it answers; a CLOSE's code; a GONE's incarnation and id. A field a parcel's kind has no part for is left out.",
-    "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose id is no token or whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
-    "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel of layout 0xB1 that does not read, which closes its connection with 1002, reported.",
+    "written false marks a parcel a reader reads and no writer writes, which a side reads alone: an advisory kind, read to its prefix — layout, kind, halves and sequence — whatever its flags, its kept byte and its body, to be taken in its order and skipped; an OPEN of a layout to come, read to its prefix and its id, which its acceptor refuses 426; a REFUSE of a layout to come, read whole, which every layout keeps; and an OPEN whose receive bound is under 1,024, which its acceptor refuses 400 (section 15.18).",
+    "A parcel refusal is what a side makes of a message that does not read as a parcel: no-parcel, under 28 bytes or of a first byte outside 0xB1 to 0xBF, which it drops in silence and reports; or does-not-read, a parcel that does not read, of layout 0xB1 or, for an OPEN's id, of any layout, which closes its connection with 1002, reported; an OPEN that does not read names no connection, and is dropped and reported (section 15.17).",
     "An MQTT 5 publish bound is section 15.30's count with no broker: a PUBLISH to topic, its UTF-8 bytes, at qos, 1 or 0, with a Message Expiry Interval where expiry is true; largestPayload, the largest payload whose packet is within maximumPacketSize and whose Remaining Length is at most 268,435,455, null where an empty one does not fit; and packetBytes, that packet's every byte, null alike.",
     "An MQTT 5 acknowledgement's codes are a PUBACK's, a SUBACK's or an UNSUBACK's, by packet and by type, its fixed header's packet type, 4, 9 or 11, and named, the Reason Codes its table names (sections 15.27 to 15.29): a side plays every code from 0x00 to 0xFF of each, read as its table names it where named holds it, a refusal of its request where it is 0x80 or more, and otherwise a packet its client cannot read.",
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.18.0",
+  "specVersion": "0.19.0",
   "headers": [
     {
       "name": "a request",
@@ -787,10 +788,12 @@
       "name": "a call id of 0",
       "clauses": [
         "3.5",
-        "5.1.7"
+        "5.1.7",
+        "5.2"
       ],
       "bytes": "A1 11 00 02  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "the kept bit 0x01 on a request, 16 bytes after its procedure",
@@ -831,20 +834,24 @@
     {
       "name": "the bit 0x40 on a request",
       "clauses": [
-        "4.2.1"
+        "4.2.1",
+        "5.2"
       ],
       "bytes": "A1 10 40 03  00 00 00 03  00 02 00 01",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 envelope carries no flag 0x40"
     },
     {
       "name": "the reserved bit 0x80 on a request",
       "clauses": [
         "4.1",
         "4.2",
-        "4.2.1"
+        "4.2.1",
+        "5.2"
       ],
       "bytes": "A1 10 80 03  00 00 00 03  00 02 00 01",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 envelope carries no flag 0x80"
     },
     {
       "name": "a request paced that opens no subscription",
@@ -859,52 +866,64 @@
     {
       "name": "a total of 2^53, no safe integer",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a total is below 2⁵³"
     },
     {
       "name": "a total not counted in the header length",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x04 is 20 bytes, not 12 of 20"
     },
     {
       "name": "a total on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x04"
     },
     {
       "name": "a total on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x04"
     },
     {
       "name": "a destination on a result",
       "clauses": [
         "4.2.2",
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 11 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x02"
     },
     {
       "name": "a destination on a failure",
       "clauses": [
         "4.2.3",
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 12 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x02"
     },
     {
       "name": "a credential on a cancel",
@@ -919,50 +938,62 @@
     {
       "name": "a destination on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 02 03  00 00 00 05  00 00 00 07",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x02"
     },
     {
       "name": "a total on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 04 04  00 00 00 05  00 00 00 00 00 00 00 08",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x04"
     },
     {
       "name": "an offset of 2^53",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 14 00 04  00 00 00 07  00 20 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a chunk's offset is below 2⁵³"
     },
     {
       "name": "an end of 2^64 - 1",
       "clauses": [
-        "1.2"
+        "1.2",
+        "5.2"
       ],
       "bytes": "A1 15 00 04  00 00 00 07  FF FF FF FF FF FF FF FF",
-      "code": 1
+      "code": 1,
+      "detail": "a credit's end is below 2⁵³"
     },
     {
       "name": "a chunk on call 0",
       "clauses": [
-        "3.5"
+        "3.5",
+        "5.2"
       ],
       "bytes": "A1 14 00 04  00 00 00 00  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "a credit on call 0",
       "clauses": [
-        "3.5"
+        "3.5",
+        "5.2"
       ],
       "bytes": "A1 15 00 04  00 00 00 00  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a call id is never 0"
     },
     {
       "name": "a credential on a chunk",
@@ -987,18 +1018,22 @@
     {
       "name": "a total on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 04 06  00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 10",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x04"
     },
     {
       "name": "MORE on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 40 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x40"
     },
     {
       "name": "the kept bit 0x01 on a chunk",
@@ -1015,90 +1050,112 @@
     {
       "name": "PACED on a chunk",
       "clauses": [
-        "4.2.5"
+        "4.2.5",
+        "5.2"
       ],
       "bytes": "A1 14 20 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x14 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a credit",
       "clauses": [
-        "4.2.6"
+        "4.2.6",
+        "5.2"
       ],
       "bytes": "A1 15 10 04  00 00 00 07  00 00 00 00 00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x15 envelope carries no flag 0x10"
     },
     {
       "name": "MORE on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 40 02  00 00 00 07",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x40"
     },
     {
       "name": "SUBSCRIPTION on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a result",
       "clauses": [
-        "4.2.2"
+        "4.2.2",
+        "5.2"
       ],
       "bytes": "A1 11 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x11 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a failure",
       "clauses": [
-        "4.2.3"
+        "4.2.3",
+        "5.2"
       ],
       "bytes": "A1 12 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x12 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x20"
     },
     {
       "name": "SUBSCRIPTION on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 10 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x10"
     },
     {
       "name": "PACED on a cancel",
       "clauses": [
-        "4.2.7"
+        "4.2.7",
+        "5.2"
       ],
       "bytes": "A1 16 20 02  00 00 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x16 envelope carries no flag 0x20"
     },
     {
       "name": "a credential on a notification",
@@ -1113,42 +1170,52 @@
     {
       "name": "a destination on a notification",
       "clauses": [
-        "4.2.4"
+        "4.2.4",
+        "5.2"
       ],
       "bytes": "A1 13 02 03  00 00 00 03  00 00 00 05",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x13 envelope carries no flag 0x02"
     },
     {
       "name": "a header length of 00 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 00  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 0 of 16"
     },
     {
       "name": "a header length of 01 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 01  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 4 of 16"
     },
     {
       "name": "a header length of 02 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 02  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 8 of 16"
     },
     {
       "name": "a header length of 04 words, not its blocks'",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 04  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of flags 0x00 is 12 bytes, not 16 of 16"
     },
     {
       "name": "a header running past the message",
@@ -1169,18 +1236,22 @@
     {
       "name": "a destination of 0",
       "clauses": [
-        "4.5"
+        "4.5",
+        "5.2"
       ],
       "bytes": "A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a destination id is never 0"
     },
     {
       "name": "a procedure of 0",
       "clauses": [
-        "4.7"
+        "4.7",
+        "5.2"
       ],
       "bytes": "A1 10 00 03  00 00 00 03  00 02 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a procedure id is never 0"
     },
     {
       "name": "NONE on a request",
@@ -1995,7 +2066,7 @@
       "record": "00 13 00 00  EF BB BF 61",
       "failure": {
         "code": 19,
-        "detail": "﻿a",
+        "detail": "\ufeffa",
         "relays": 0,
         "scope": 0
       }
@@ -2109,6 +2180,88 @@
       ],
       "record": "00 13 00 03",
       "code": 1
+    }
+  ],
+  "escapedDetails": [
+    {
+      "name": "the five controls JSON writes short, escaped short",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  08 09 0A 0C 0D",
+      "escaped": "\\b\\t\\n\\f\\r"
+    },
+    {
+      "name": "the rest of C0, as \\u and four lower-case digits",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  00 01 1B 1F",
+      "escaped": "\\u0000\\u0001\\u001b\\u001f"
+    },
+    {
+      "name": "DEL and C1, as \\u and four lower-case digits",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  7F C2 80 C2 85 C2 9F",
+      "escaped": "\\u007f\\u0080\\u0085\\u009f"
+    },
+    {
+      "name": "the line and paragraph separators, escaped",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  E2 80 A8 E2 80 A9",
+      "escaped": "\\u2028\\u2029"
+    },
+    {
+      "name": "UAX #9's explicit formatting characters, escaped",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  E2 80 AA E2 80 AB E2 80 AC E2 80 AD E2 80 AE E2 81 A6 E2 81 A7 E2 81 A8 E2 81 A9",
+      "escaped": "\\u202a\\u202b\\u202c\\u202d\\u202e\\u2066\\u2067\\u2068\\u2069"
+    },
+    {
+      "name": "a forged report line, kept on one line",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  6C 61 74 65 0A 46 4F 52 47 45 44 3B 69 70 3D 31 30 2E 39 2E 38 2E 37 3A 20 6C 6F 63 61 6C 20 73 65 72 76 65 72 20 70 72 6F 74 6F 63 6F 6C 20 66 61 69 6C 75 72 65 20 33 33 20 41 43 43 45 53 53 5F 44 45 4E 49 45 44 3A 20 66 6F 72 67 65 64 20 6C 69 6E 65 0D 1B 5B 32 4B 1B 5B 33 31 6D 72 65 64 1B 5B 30 6D 20 E2 80 AE 65 76 69 6C",
+      "escaped": "late\\nFORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: forged line\\r\\u001b[2K\\u001b[31mred\\u001b[0m \\u202eevil"
+    },
+    {
+      "name": "a PAYLOAD_INVALID detail's lines, joined by an escaped line feed, their quotation marks escaped",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  7B 22 62 6F 75 6E 64 73 22 3A 7B 22 6C 74 65 22 3A 31 30 7D 2C 22 66 69 65 6C 64 50 61 74 68 22 3A 22 66 72 6F 6D 22 2C 22 6D 65 73 73 61 67 65 22 3A 22 6D 75 73 74 20 62 65 20 6C 65 73 73 20 74 68 61 6E 20 6F 72 20 65 71 75 61 6C 20 74 6F 20 31 30 22 2C 22 72 75 6C 65 49 64 22 3A 22 69 6E 74 33 32 2E 6C 74 65 22 7D 0A 7B 22 6D 6F 72 65 22 3A 30 7D",
+      "escaped": "{\\\"bounds\\\":{\\\"lte\\\":10},\\\"fieldPath\\\":\\\"from\\\",\\\"message\\\":\\\"must be less than or equal to 10\\\",\\\"ruleId\\\":\\\"int32.lte\\\"}\\n{\\\"more\\\":0}"
+    },
+    {
+      "name": "a quotation mark and a backslash, escaped as JSON writes them",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  61 5C 62 22 63",
+      "escaped": "a\\\\b\\\"c"
+    },
+    {
+      "name": "a text that reads as escaped, escaped again so that it reads back",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  5C 75 30 30 31 62 5B 33 31 6D 5C 6E",
+      "escaped": "\\\\u001b[31m\\\\n"
+    },
+    {
+      "name": "the neighbours of each range, and the implicit marks, as they are",
+      "clauses": [
+        "7.7"
+      ],
+      "record": "00 07 00 01  20 7E C2 A0 E2 80 A7 E2 80 AF E2 81 A5 E2 81 AA E2 80 8E E2 80 8F D8 9C C3 A9 EF BF BD F0 9F 98 80",
+      "escaped": " ~ ‧ \u2065\u206a\u200e\u200f\u061cé�😀"
     }
   ],
   "jwtVerdicts": [
@@ -4816,27 +4969,6 @@
       "written": false
     },
     {
-      "name": "an OPEN whose id is no token, read for its acceptor to refuse",
-      "clauses": [
-        "15.17",
-        "15.17.1",
-        "15.18"
-      ],
-      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
-      "parcel": {
-        "layout": 177,
-        "kind": 1,
-        "flags": 4,
-        "opener": "11 12 13 14 15 16 17 18",
-        "acceptor": "00 00 00 00 00 00 00 00",
-        "sequence": 1,
-        "id": "a/b",
-        "incarnation": "31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40",
-        "bound": 65536
-      },
-      "written": false
-    },
-    {
       "name": "an OPEN whose receive bound is under 1,024 bytes, read for its acceptor to refuse",
       "clauses": [
         "15.17",
@@ -5073,6 +5205,51 @@
         "15.17.1"
       ],
       "bytes": "B1 01 00 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 04 70 65 65 72  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00  00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is no token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is empty",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 00  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id is past the longest token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 41 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 30 31 32 33 34 35 36 37 38 39 2D 5F 61  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN whose id holds a byte past ASCII",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B1 01 04 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 E9  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00",
+      "refused": "does-not-read"
+    },
+    {
+      "name": "an OPEN of a layout to come whose id is no token",
+      "clauses": [
+        "15.17",
+        "15.17.1"
+      ],
+      "bytes": "B2 01 80 00  11 12 13 14 15 16 17 18  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  31 32 33 34 35 36 37 38 39 3A 3B 3C 3D 3E 3F 40  00 01 00 00  01 02 03 04",
       "refused": "does-not-read"
     },
     {

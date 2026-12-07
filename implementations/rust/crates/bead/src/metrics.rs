@@ -432,7 +432,7 @@ const DROPPED_SLOTS: usize = ProtocolCode::NAMED.len().saturating_add(3);
 
 // a procedure's notification series: its subscriptions dropped, none first, then under every code;
 // its notifications heard, at the side that hears; its sent and failed, at the side that notifies
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Notified {
     dropped: [u64; DROPPED_SLOTS],
     heard: Option<u64>,
@@ -441,12 +441,22 @@ struct Notified {
 
 // a procedure the registry holds: its one name, and its series in each family, by their place in
 // the registry's arenas
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Entry {
     name: String,
     made: BTreeMap<CallType, usize>,
     answered: BTreeMap<CallType, usize>,
     notified: Option<usize>,
+}
+
+// the series and counts one exposition reads, copied before it formats a line
+#[derive(Debug)]
+struct ExpositionSnapshot {
+    entries: BTreeMap<(u16, u16), Entry>,
+    calls: Vec<CallData>,
+    notifications: Vec<Notified>,
+    other_made: BTreeMap<CallType, usize>,
+    other_answered: BTreeMap<CallType, usize>,
 }
 
 #[derive(Debug, Default)]
@@ -957,12 +967,33 @@ impl MetricsRegistry {
 
     /// Every series it holds, written as Prometheus scrapes 0.0.4, with its media type.
     #[must_use]
+    pub fn exposition(&self) -> MetricsExposition {
+        MetricsExposition {
+            content_type: METRICS_CONTENT_TYPE,
+            text: self.snapshot().to_string(),
+        }
+    }
+
+    fn snapshot(&self) -> ExpositionSnapshot {
+        let state = locked(&self.state);
+
+        ExpositionSnapshot {
+            entries: state.entries.clone(),
+            calls: state.calls.clone(),
+            notifications: state.notifications.clone(),
+            other_made: state.other_made.clone(),
+            other_answered: state.other_answered.clone(),
+        }
+    }
+}
+
+impl fmt::Display for ExpositionSnapshot {
     #[expect(
         clippy::too_many_lines,
         reason = "one exposition, its families in the order the text format writes them"
     )]
-    pub fn exposition(&self) -> MetricsExposition {
-        let state = locked(&self.state);
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self;
         let mut lines: Vec<String> = Vec::new();
         let notified_of = |entry: &Entry| entry.notified.and_then(|at| state.notifications.get(at));
         let labels_of = |key: Option<&(u16, u16)>| -> String {
@@ -1050,9 +1081,7 @@ impl MetricsRegistry {
                         .into_iter()
                         .enumerate()
                         .map(|(slot, Slot { outcome, code })| {
-                            let coded = code
-                                .map(|code| format!(",code=\"{code}\""))
-                                .unwrap_or_default();
+                            let coded = code.map_or_default(|code| format!(",code=\"{code}\""));
 
                             format!(
                                 "{}{{{labels},outcome=\"{outcome}\"{coded}}} {}",
@@ -1154,15 +1183,10 @@ impl MetricsRegistry {
                 .collect(),
         );
 
-        drop(state);
-
-        MetricsExposition {
-            content_type: METRICS_CONTENT_TYPE,
-            text: if lines.is_empty() {
-                String::new()
-            } else {
-                format!("{}\n", lines.join("\n"))
-            },
+        if lines.is_empty() {
+            Ok(())
+        } else {
+            writeln!(formatter, "{}", lines.join("\n"))
         }
     }
 }

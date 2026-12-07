@@ -225,7 +225,7 @@ async fn stand() -> Result<Stand, String> {
     offer_interop(&server).map_err(|error| error.to_string())?;
     memory.start().await.map_err(|error| error.to_string())?;
 
-    let (client, _) = connected(&memory).await?;
+    let client = connected(&memory).await?;
     let echo = InteropProcedures::get()
         .map_err(|error| error.to_string())?
         .echo
@@ -240,10 +240,8 @@ async fn stand() -> Result<Stand, String> {
     })
 }
 
-// a client of `memory`, connected, and its transport
-async fn connected(
-    memory: &MemoryTransportServer,
-) -> Result<(Client, MemoryTransportClient), String> {
+// a client of `memory`, connected, which owns its transport
+async fn connected(memory: &MemoryTransportServer) -> Result<Client, String> {
     let transport = MemoryTransportClient::new(&MemoryTransportClientOptions::default())
         .map_err(|error| error.to_string())?;
     let client = Client::new(Arc::new(transport.clone()), &ClientOptions::default())
@@ -254,7 +252,7 @@ async fn connected(
         .await
         .map_err(|error| error.to_string())?;
 
-    Ok((client, transport))
+    Ok(client)
 }
 
 async fn echo_on(client: &Client, (echo, body): (&Procedure, &str)) -> Result<(), String> {
@@ -279,13 +277,12 @@ async fn once(stand: &Stand, (body, is_exchange): (&str, bool)) -> Result<(), St
         return echo_on(&stand.client, (&stand.echo, body)).await;
     }
 
-    let (client, transport) = connected(&stand.memory).await?;
+    let client = connected(&stand.memory).await?;
     let called = echo_on(&client, (&stand.echo, body)).await;
+    // * its transport closed once its router's own dispose ran
+    let disposed = client.dispose().await.map_err(|error| error.to_string());
 
-    client.dispose().await;
-    transport.close();
-
-    called
+    called.and(disposed)
 }
 
 // ns a round of `once` takes, timed in batches over `seconds` after its warm-up, as the other
@@ -727,7 +724,11 @@ async fn main() -> Result<(), String> {
         }
     }
 
-    stand.client.dispose().await;
+    stand
+        .client
+        .dispose()
+        .await
+        .map_err(|error| error.to_string())?;
     stand
         .server
         .dispose()

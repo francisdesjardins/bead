@@ -48,11 +48,14 @@ This repository holds the protocol and its implementations, side by side:
   HTTP and MQTT 5, and the TypeScript and C# sides' over AMQP 1.0 too, beside a gateway whose routes
   each other side's generated HTTP client calls.
 
-**beadc's image is published; the packages are not.** At each release, beadc's image goes to
+**Each release publishes its libraries through Git and its GitHub Release.** The TypeScript tarball
+and the C# packages are attached with SHA-256 sums and build provenance; Rust is consumed by its
+Git tag ([Install](#install)). No library goes to a package registry. beadc's image goes to
 GitHub's container registry, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and
-a team pins it by its digest ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)). No package goes to npm, NuGet or crates.io: the runtimes come
-from a clone at the release's tag, and their publication is ahead. Bead has not run in production,
-and before 1.0.0 a minor may break.
+a team pins it by its digest ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+Before 1.0.0, the wire, the names and the API change freely, and a minor may break. The libraries
+are published per release so that a team pins the version it builds against. Bead has not run in
+production.
 
 ## At a glance
 
@@ -168,8 +171,9 @@ envelopes.
   `tools/protobuf-conformance.mjs differential` holds a `proto` payload; the transports' client part
   of the conformance over HTTP and a WebSocket, a relay across languages in the interop, the core in
   a page and in a worker, the DevTools extension on Firefox, a counted call's cost measured against
-  an uncounted one, a constrained C side and publication, each bound by the records that
-  [the index](docs/decisions/README.md#where-bead-goes) names, with what else is ahead.
+  an uncounted one, a constrained C side and publication on npm, NuGet and crates.io, each bound
+  by the records that [the index](docs/decisions/README.md#where-bead-goes) names, with what else
+  is ahead.
 
 ## Layout
 
@@ -220,9 +224,9 @@ procedures, each under a version of its own. Beside them:
 
 | File                                                            | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`vectors.json`](spec/vectors.json)                             | 474 named vectors in 17 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, and an AMQP 1.0 message written and counted to its every byte |
+| [`vectors.json`](spec/vectors.json)                             | 488 named vectors in 18 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, and an AMQP 1.0 message written and counted to its every byte |
 | [`conversations.json`](spec/conversations.json)                 | The conversations: envelopes in and out of a server, step by step, over one connection or several, under the limits and pacing each one sets                                                                                                                                                                                                                                                                                                   |
-| [`transports.json`](spec/transports.json)                       | 315 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                      |
+| [`transports.json`](spec/transports.json)                       | 332 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                      |
 | [`clocks.json`](spec/clocks.json)                               | 9 clock cases: what every side's test clock does when a case advances it                                                                                                                                                                                                                                                                                                                                                                       |
 | [`durations.json`](spec/durations.json)                         | 36 places that take a duration an application gives a side, by 58 ways, and what each makes of each of 19 inputs: held, at once, never, its default, or refused and why                                                                                                                                                                                                                                                                        |
 | [`identities.json`](spec/identities.json)                       | 31 procedure names, 28 ids and revisions and 6 procedure kinds, each declared the six ways a side declares, and 8 pairs of names: what a router takes, or refuses and why, as a procedure is declared                                                                                                                                                                                                                                          |
@@ -232,7 +236,7 @@ procedures, each under a version of its own. Beside them:
 | [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                         |
 | [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                             |
 | [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 104 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 107 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
 | [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                      |
 | [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                               |
 | [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                             |
@@ -285,6 +289,91 @@ The interop's blueprint is written by hand and laid out by `python spec/check.py
 members sorted as RFC 8785 sorts them, arrays by identity, integers alone, two spaces and a final
 newline.
 
+## Install
+
+Choose a version from [GitHub Releases](https://github.com/francisdesjardins/bead/releases) whose
+assets contain the libraries and `SHA256SUMS`. Replace `X.Y.Z` below with that version. Each
+project pins its release; a library's dependencies come from their own ecosystem's sources.
+
+### Check the release's archives
+
+With GitHub CLI, download the TypeScript tarball, all eight C# packages and their sums, then check
+every sum and GitHub build-provenance attestation before installing. The attestation must name this
+repository, its packages workflow and the chosen tag, on a GitHub-hosted runner:
+
+```sh
+set -eu
+gh release download vX.Y.Z --repo francisdesjardins/bead \
+  --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
+(
+  cd bead-release-X.Y.Z
+  sha256sum --check SHA256SUMS
+  for archive in *.tgz *.nupkg SHA256SUMS; do
+    gh attestation verify "$archive" --repo francisdesjardins/bead \
+      --signer-workflow francisdesjardins/bead/.github/workflows/packages.yml \
+      --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+  done
+)
+```
+
+`sha256sum` detects a changed archive against the manifest. The attestation binds its bytes to the
+workflow and source. Add `--source-digest <commit>` to pin verification to a commit trusted by the
+team as well as the tag. In PowerShell, `Get-FileHash <archive> -Algorithm SHA256` gives the sum to
+compare with its line in `SHA256SUMS`; the `gh attestation verify` command is the same.
+
+### TypeScript, from a tarball
+
+Node 24.9 or later. Install the checked tarball by path from the application's folder:
+
+```sh
+npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
+```
+
+The release's URL also serves as an npm dependency:
+
+```sh
+npm install --save-exact https://github.com/francisdesjardins/bead/releases/download/vX.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
+```
+
+The package is `@francisdesjardins/bead`; import a subpath such as
+`@francisdesjardins/bead/service`. It carries JavaScript and TypeScript declarations. Install the
+optional peer needed by the chosen features: `@bufbuild/protobuf` for protobuf and transcoding,
+`ws` for Node's WebSocket transport, `undici` for its HTTP client, `mqtt` for MQTT 5 and `rhea` for
+AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@types/ws`; include
+`"node"` in its `tsconfig.json`'s `compilerOptions.types`.
+
+### C#, from a folder feed
+
+The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
+to one another at that version. From the application's folder, create a local NuGet configuration
+and add the checked archives' folder as a feed, alongside nuget.org for third-party dependencies:
+
+```sh
+dotnet new nugetconfig
+dotnet nuget add source "$PWD/bead-release-X.Y.Z" --name bead-release --configfile NuGet.Config
+dotnet add package Bead.Core --version X.Y.Z
+dotnet build
+```
+
+The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
+`Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
+Add the ones the application calls; NuGet restores the others they need from the same folder.
+No Bead package is fetched from a registry.
+
+### Rust, from Git
+
+Cargo finds the named package in the repository's workspace. In the application's `Cargo.toml`:
+
+```toml
+[dependencies]
+bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "vX.Y.Z" }
+```
+
+Choose features such as `websocket`, `http`, `mqtt`, `transcoding` or `gateway` on this dependency
+as needed. `francisdesjardins-bead-protobuf` and `francisdesjardins-bead-protobuf-build` use the
+same Git URL and tag. Commit `Cargo.lock` to pin the resolved commit. Rust 1.99.1 or later and
+edition 2024 are required; no Rust archive is attached to the release.
+
 ## TypeScript
 
 In `implementations/typescript`. Node 24.9 or later. Yarn 4 is vendored under `.yarn/releases/`, and
@@ -298,7 +387,8 @@ yarn check        # types, lint and its plugin's cases, format, comment budget, 
 yarn test         # the unit tests, and the interop against the C# server
 ```
 
-The package is `@francisdesjardins/bead`, private; its `exports` point at the sources. What they
+The package is `@francisdesjardins/bead`; its checkout keeps `private: true` and its `exports`
+point at the sources. `yarn pack` builds JavaScript and declarations under `dist/` for the tarball. What they
 export, each declaration with its members, is pinned to `surface.txt`, and an options parameter is
 required exactly when a member of its options is: `yarn check` holds both, through TypeScript 7's
 checker, and `yarn surface:write` writes the list anew, its diff the change's to review. Its
@@ -452,14 +542,14 @@ extension's icons, and records the sha256 of the mark and of each in `src/icons.
 three faces, Geist, Geist Mono and Newsreader, are in `src/fonts/`, with their licence, the SIL Open
 Font License.
 
-The page, the demo and the not-found page stand on one skin, Bead's `tokens.skin.css`, over
-penumbra's two sheets and Bead's overrides of them, and share one top bar, `chrome.css`, all five in
-`implementations/typescript/devtools/penumbra/`. The bar holds Bead's name and its navigation alone:
-the mark and the name, a link to the other surface, the language where there are two, the theme. It
-keeps 56 px at every width, on one line. The demo's own state, its transport, its connection, who
-it calls as and the wire, is a strip under it. The demo links the sheets; the build inlines them
-into the page, under `src/styles.css`, and into the not-found page, under the styles of
-`src/404.html`.
+The page, the demo and the not-found page stand on one skin, Bead's `tokens.skin.css`, over two
+base sheets, the scale and the neutrals, and Bead's overrides of them, and share one top bar,
+`chrome.css`, all five in `implementations/typescript/skin/`. The bar holds Bead's name and its
+navigation alone: the mark and the name, a link to the other surface, the language where there are
+two, the theme. It keeps 56 px at every width, on one line. The demo's own state, its transport,
+its connection, who it calls as and the wire, is a strip under it. The demo links the sheets; the
+build inlines them into the page, under `src/styles.css`, and into the not-found page, under the
+styles of `src/404.html`.
 
 The DevTools extension's privacy policy is a second page of both languages, at `/privacy/`: its
 content is `src/privacy.en.html` and `src/privacy.fr.html`, in the page's shell, its bar and its
@@ -704,7 +794,10 @@ floor, when it measured nothing, or on a measure the floor names and no report m
 rises with `--raise`, never down but by a decision
 ([0006](docs/decisions/0006-a-rule-has-its-gate.md)). A run that fails keeps its reports 14 days,
 among its artifacts: `coverage-typescript`, c8's HTML to browse and its lcov, `coverage-csharp`,
-the cobertura files, and `coverage-rust`, the LLVM export; a green run's figures are its summary's. Locally, the same commands as CI's:
+the cobertura files, and `coverage-rust`, the LLVM export; a green run's figures are its summary's.
+CI runs the TypeScript side's tests in shards, each under c8, and c8 reports the raw coverage of
+every shard as one run's, so the floor counts the lines and branches one run counts. Locally, the
+same commands as CI's, the TypeScript side's tests in one run:
 
 ```sh
 cd implementations/typescript
@@ -896,7 +989,7 @@ requires review. At N=5, simulations on the transcoding measurements give roughl
 per unchanged measure and 70–90% detection at a +35% change. These rates depend on the
 measurement's distribution; 112 measures can give about one false flag per side, with noisier
 tails. The threshold and p test screen findings, each read and judged. CI's `dotnet` job builds the
-C# bench in Release on every push, so that a release's measure finds it whole, and measures
+C# bench in Release whenever it runs, so that a release's measure finds it whole, and measures
 nothing; `bench.yml` measures, and no regression fails it.
 
 `--tree` builds and runs a checkout of the baseline, alternating the trees process by process in
@@ -1025,6 +1118,9 @@ against each server.
 
 ## Repository checks
 
+A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet this floor.
+`tools/git-floor.mjs` holds that floor; `flow.mjs` checks it first.
+
 - `node tools/check-commits.mjs <range>`: every commit subject in the range is a Conventional
   Commit; merges are left out. With `--message <file>`, the message git is about to record, which
   must also be UTF-8 without a byte order mark.
@@ -1047,6 +1143,12 @@ against each server.
   `byte_count_of`, which writes "1 byte" at 1; a count interpolated right before `bytes` fails but
   for a constant above 1 the tool names. What another generator writes is left unread. Given
   files, those alone.
+- `node tools/check-wire-names.mjs`: each number a wire format's standard defines that a side reads
+  — RFC 6455's, MQTT 5's, AMQP 1.0's, protobuf's encoding, UTF-8's and UTF-16's, RFC 8259's — is a
+  row of `tools/wire-names.tsv`, and each name a row gives is defined exactly once in its module,
+  in its side's case and with the row's value, or the row says why the side reads no such number.
+  `--self` runs its own cases. Each side's lint holds the modules the table names: a hex or binary
+  literal stands only in a definition there.
 - `node tools/check-names.mjs`: each side's public names, read from its surface list — the
   TypeScript side's `surface.txt`, each C# project's `PublicAPI.Shipped.txt` with its Unshipped
   applied, the Rust side's `surfaces/` — are one on every side, or a row of `tools/names.tsv` says
@@ -1105,9 +1207,10 @@ against each server.
   document of `spec/transcoding.proto`, committed beside its gateway's tests, are what beadc writes
   for it; `--write` writes them. It needs the builder installed.
 - `node tools/mqtt-broker.mjs start|stop|run -- <command…>`: a Mosquitto 2.1.2 of the run's own,
-  by its digest under Docker or natively with `--native <folder>`, that `spec/transports.json`'s
-  `brokers.mqtt` describes, its access control spec 15.31's, under a container name, loopback ports
-  and a password drawn for the run; `start` prints `BEAD_MQTT_URL`, `BEAD_MQTT_WS_URL`,
+  by its digest under Docker or natively with `--native <folder>` and its plugin's `--plugin
+  <file>` off Windows, that `spec/transports.json`'s `brokers.mqtt` describes, under its dynamic
+  security plugin, its access control spec 15.31's, under a container name, loopback ports and a
+  password drawn for the run; `start` prints `BEAD_MQTT_URL`, `BEAD_MQTT_WS_URL`,
   `BEAD_MQTT_PASSWORD` and `BEAD_MQTT_BROKER` as PowerShell's `$env:` lines, or to `$GITHUB_ENV`
   with `--github-env`; `run` starts one, runs the command under those variables and stops it
   whatever the command's end, so that each suite, terminal or worktree plays the cases over MQTT 5
@@ -1130,6 +1233,25 @@ against each server.
 - `node tools/check-a11y.mjs [--serve <folder>] <address…>`: those pages held to WCAG 2.2 AA, by
   axe and by the checks axe cannot make ([The page](#the-page)). It needs the TypeScript side
   installed, with Playwright's Chromium.
+- `node tools/ci-scope.mjs --local [<base>]`: the commands of the CI jobs what the branch changes
+  reaches, against its merge base with `origin/develop` by default, the working tree included, the
+  `commits` job's first, each from its folder; `--gates` leaves out the whole suites, and `--all`
+  gives every job's, for a release and a merge into `develop`. `--run` takes the same options and
+  prints and runs each command from its folder, with the caller's environment, stopping at the
+  first failure with its exit code and the command named; it exits 0 when every command passes.
+  `--quiet` holds what each command prints: a line for one that passes, with its time, and the
+  last 150 lines of one that fails.
+  One table maps each path to the jobs that read it, a path no rule names reaching every job; CI's
+  `scope` job applies it.
+- `node tools/caches.mjs [--repo <path>] [--min <size>]`: the ignored folders of the clone and
+  each worktree, largest first, with their regular file bytes and newest modification, and totals
+  per worktree and overall. `--min 500M` filters the rows, with K, M, G and T in powers of 1024;
+  totals include every ignored folder. Links are not followed; an unreadable path is named and
+  its total marked partial. It reads and prints only.
+- `tools/fetch-pinned.mjs`: the download each Node tool of a pinned file makes, through Node's
+  own `fetch`. A network error, a 408, a 429 and a 5xx are tried again, four tries in all, each pause
+  twice the last or the server's `Retry-After`; any other status is refused at once, and the bytes
+  are held to their pin, a sha256 or npm's sha512, before they are returned.
 - `node --test "tools/__tests__/*.test.mjs"`: the root's tools' own tests, in Node's runner, each in
   repositories it makes under the system's temporary folder. Those of `check-a11y.mjs` skip,
   saying why, where the TypeScript side or its Chromium is not installed; `BEAD_A11Y_REQUIRED=1`
@@ -1144,13 +1266,16 @@ checks a clone keeps for itself in `.claude/local/`, when it has them.
 
 A `feature/*` branch is finished by `tools/flow.mjs finish`, from a clone on `develop` or the one
 `--repo` names, each step checked before the next. It holds the branch to being on `origin`,
-`develop` to being clean and at `origin/develop`, a worktree that has the branch checked out to
-being clean, and the branch's head on `origin` to a run of `ci.yml` that passed, awaiting one still
-going. It then merges that head into `develop` with `--no-ff`, git's hooks run, and leaves a
-conflict to whoever resolves it. It pushes `develop` and awaits CI's run of the merge; when a newer
-push cancelled that run, it follows the newest run whose commit contains the merge. On that run's
-success alone, it deletes the branch on `origin`, the worktree, its `node_modules` folders first,
-and the local branch; on its failure, it names the failed jobs and deletes nothing. It never pushes
+`develop` to being clean and at `origin/develop`, with no other worktree holding it, a worktree
+that has the branch checked out to being clean, and the branch's head on `origin` to a run of
+`ci.yml` that passed, awaiting one still going. `git merge-tree --write-tree`
+refuses a conflict without touching the clone's files or index, naming the files and asking to merge
+`develop` into the feature branch, push and let CI pass before finishing again. It then merges that
+head into `develop` with `--no-ff`, git's hooks run. It pushes `develop` and awaits CI's run of the
+merge; when a newer push cancels that run, it follows the newest run whose commit contains the
+merge. On that run's success alone, it deletes the branch on `origin`, the worktree, its
+`node_modules` folders first, and the local branch; on its failure, it names the failed jobs and
+deletes nothing. It never pushes
 `main` or a tag, and refuses a `release/*` or a `hotfix/*` branch, which
 [Releasing](#releasing) finishes. `--dry-run` fetches, makes every check and says what it would do.
 
@@ -1192,14 +1317,33 @@ git commit -m "ci: take out the waivers v0.2.0 makes moot" -- .github/workflows/
 git push --atomic origin main develop v0.2.0 spec-v0.2.0 debugging-v0.1.0 :release/0.2.0
 gh run list --workflow image.yml --limit 1     # beadc's image, published from v0.2.0
 gh workflow run image.yml --ref v0.2.0         # on the tag, only if no run started
+gh run list --workflow packages.yml --branch v0.2.0 --limit 1
+gh workflow run packages.yml --ref v0.2.0 -f tag=v0.2.0   # only if no run started
 ```
 
 The tag `v*` starts [`image.yml`](.github/workflows/image.yml), which publishes beadc's image under
 the release's version, attested and signed ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)); GitHub starts no run when more than three tags
 are pushed at once, and the release then dispatches it on the tag.
 
+The same tag starts [`packages.yml`](.github/workflows/packages.yml). It packs the TypeScript
+tarball and every packable C# project in Release, checks every archive's version against the tag,
+writes `SHA256SUMS`, attests the archives and the manifest, and uploads them to the tag's GitHub
+Release. It creates the Release with generated notes when none is present. Rust is consumed by
+Git tag. This workflow is separate from the image's because the libraries are release attachments
+and need no container registry permissions. Both workflows run on the tag's own commit and refuse
+a tag off `main`.
+
+After the push, check that the packages run succeeds and the release holds all nine archives,
+`SHA256SUMS` and their attestations ([Install](#install)). If no run starts, dispatch it on the tag
+with the matching `tag` input. A rerun replaces its release attachments, including the sums; check
+their proofs again. To try the archives locally, run `yarn pack --out <path>.tgz` from
+`implementations/typescript` and `dotnet pack Bead.slnx -c Release --output <folder>
+-p:RestoreLockedMode=true` from `implementations/dotnet`; each uses the checkout's version and
+publishes nothing.
+
 Before `prepare`, the release moves by hand the pins of beadc's image and its lint: the Dockerfile
-frontend's and the Node base's (`NODE_DIGEST`) digests in `builder/Dockerfile` and shellcheck's
+frontend's and the distroless base's (`BASE_DIGEST` and `DEBUG_DIGEST`) digests in `builder/Dockerfile`, with
+`NODE_VERSION` to the Node the base's digest then holds, and shellcheck's
 image's in `ci.yml`, each to its tag's current digest, on which CI then builds and tests the image;
 and in `image.yml`, buildx's version and BuildKit's image, by its version and its digest, to those
 GitHub's runners hold.
@@ -1232,36 +1376,45 @@ back-merge filed under the released version, it goes back under `[Unreleased]` i
 
 ## CI
 
-[`ci.yml`](.github/workflows/ci.yml) runs every job on every push and pull request, on pinned runner
-images, `ubuntu-26.04`, and `windows-2025` and `ubuntu-26.04-arm` for the builder's: `spec`
+[`ci.yml`](.github/workflows/ci.yml) runs the jobs a change reaches. Its `scope` job maps each path
+a feature branch or a pull request into `develop` changes to the jobs that read it, by the rules of
+`tools/ci-scope.mjs`, a path no rule names reaching every job; a push to `develop`, `main`, a
+release or a hotfix branch, and a run by hand, run every job. The jobs run on pinned runner images,
+`ubuntu-26.04`, and `windows-2025` and `ubuntu-26.04-arm` for the builder's: `spec`
 (regenerate, then diff, then `spec/check.py`); `playwright` (the exact version of `@playwright/test`
 the TypeScript side pins, which names Microsoft's image of it, the one the `typescript` and `dotnet`
 jobs run in, its Chromium already there); `typescript` on Node 26 and on the floor, 24.9 (install,
-the builder's packages too, which the demo's Packages tab reaches, check, the public surface held
-to its list among it, test, under coverage on Node 26, held to the side's floor, the demo's static
-build, the DevTools extension built and, on Node 26, tested in Chromium, the demo's tests on
-Node 26, and the root's files under the same formatter); `dotnet`
+the builder's packages too, which the type-check reaches, check, the public surface held to its
+list among it, the demo's static build and the DevTools extension built, then the tests, in two
+shards by Playwright's `--shard`, each under c8 on Node 26), with `typescript-apps` beside it on
+Node 26 (the DevTools extension tested in Chromium, the demo's tests, and the page and the demo
+held to WCAG 2.2 AA) and `typescript-coverage` after it (the shards' raw coverage reported by c8 as
+one run's, held to the side's floor); `dotnet`
 (every C# package audited by NuGetAudit as it restores, format, build, the builder's C# goldens
 among its projects and each `src` project's public surface held to its `PublicAPI` lists, the C#
 bench built in Release, test under coverage, held to the side's floor, the interop both ways with
 `BEAD_INTEROP_REQUIRED=1`, each side's generated HTTP client against the other's gateway among it,
 and a page of another origin in Chromium against both HTTP servers); `mqtt` (on the runner's host, a
 Mosquitto 2.1.2 by its digest and a password drawn for the run, with `BEAD_MQTT_REQUIRED=1` and
-`BEAD_INTEROP_REQUIRED=1`: the cases over MQTT 5 on every side, each adapter against it over TCP
-and WebSocket, the interop over MQTT 5 both ways, the Rust side's built from the `rust` job's cache,
-the demo's server and its page's client over it, a page's client in Chromium, and the DevTools
-extension following the demo's client over it); `amqp` (on the runner's host, a RabbitMQ 4.4.0 by
+`BEAD_INTEROP_REQUIRED=1`: the cases over MQTT 5 on the TypeScript and C# sides, each adapter
+against it over TCP and WebSocket, the interop over MQTT 5 both ways, the demo's server and its
+page's client over it, a page's client in Chromium, and the DevTools extension following the
+demo's client over it), with `mqtt-rust` beside it, against a broker of its own (the Rust side's
+cases over MQTT 5, its adapter's, and the interop over MQTT 5 both ways with the Rust side);
+`amqp` (on the runner's host, a RabbitMQ 4.4.0 by
 its digest, its heartbeat lowered, and a password and TLS certificates drawn for the run, with
 `BEAD_AMQP_REQUIRED=1` and `BEAD_INTEROP_REQUIRED=1`: the cases over AMQP 1.0 on the TypeScript and
 C# sides, each adapter against it over TCP and over TLS with SASL EXTERNAL, and the interop over
-AMQP 1.0 both ways, with no page leg, since no page reaches an AMQP 1.0 broker); `rust` on Linux and Windows (on Linux, the toolchain its file pins, format, clippy, the
-core's library linted with no feature and with `websocket`, `http`, `mqtt`, `transcoding` and
-`gateway` each alone, `bead-protobuf`'s with `transcoding`, the core's clippy for the browser's
-target with `transcoding`, the documentation, a build on the default features alone,
-the interop's server and its trials' test binary built and handed on, cargo-deny, the tests'
-descriptor set held to what protoc writes at its pin, the tests under coverage, `bead-house`'s
+AMQP 1.0 both ways, with no page leg, since no page reaches an AMQP 1.0 broker); `rust` (on Linux,
+the toolchain its file pins, format, a build on the default features alone, the interop's server
+and its trials' test binary built and handed on, and cargo-deny), with four jobs beside it:
+`rust-windows` (the tests on Windows), `rust-lints` (clippy, the core's library linted
+with no feature and with `websocket`, `http`, `mqtt`, `transcoding` and `gateway` each alone,
+`bead-protobuf`'s with `transcoding`, the core's clippy for the browser's target with
+`transcoding`, and the documentation), `rust-coverage` (the tests under coverage, `bead-house`'s
 holding each library crate's public surface to its list among them, lines and regions held to the
-side's floor, and the fuzz targets built on the nightly pinned by its date; on Windows, the tests); `interop-rust` (in the
+side's floor, and the tests' descriptor set held to what protoc writes at its pin) and `rust-fuzz`
+(the fuzz targets built on the nightly pinned by its date); `interop-rust` (in the
 Playwright image, once `rust` ends, with no Rust toolchain and `BEAD_INTEROP_REQUIRED=1`: the Rust
 client against each side's server, the TypeScript and C# clients against the Rust server, and a page
 of another origin in Chromium against every HTTP server, the Rust one among them); `builder`
@@ -1274,9 +1427,10 @@ side's route table and document of `spec/transcoding.proto` held to what beadc
 writes, on Node 26 on Linux and Windows and on 24.9 on Linux; then `beadc breaking` over the interop's blueprint and
 `examples/hello`, against the last release, which carries both, on Linux; its types, the goldens'
 among them, lint and format, buf's among them, on Linux; and on the image's legs, Linux on Node 26,
-amd64 and arm64, each natively: beadc's image built, its test stage run on the image itself, each
-wrapper run against it with `BEADC_IMAGE_REQUIRED=1`, over the repository and `examples/hello`, and
-the wrappers' lint, each linter at its pin); `examples` on Node 26 and on 24.9, the floor the
+amd64 and arm64, each natively: beadc's image built, each wrapper run against it with
+`BEADC_IMAGE_REQUIRED=1`, over the repository and `examples/hello`, and the wrappers' lint, each
+linter at its pin), with `builder-image` beside it on both architectures (the image's test stage
+run on the image itself); `examples` on Node 26 and on 24.9, the floor the
 TypeScript half declares (what each example copies, or takes from beadc's wrapper and init, held to
 its source; beadc on Node holding `examples/hello`'s generated files; buf's lint and layout over its
 `.proto`; each half's gates and both its builds; then each client against each server, both modes of
@@ -1288,12 +1442,14 @@ codec and its JSON, each held to its failure list and the floor, the C# and Rust
 then one corpus of `Probe` through every side's testee); `protovalidate-differential`
 (protovalidate-es, by its pin's sha512, over the verdicts of `spec/validations.json`, then those
 verdicts and a corpus mutated from them through every side's generated validators and through
-protovalidate-es, the violations compared, and the C# and Rust testees' format); and `commits`
-(the subjects, the links, the cited tests, the details, the page and its deploy's tests, the names,
-the durations' members, the twins, the versions, the root's tools' own tests, then the supply chain:
-every action pinned by its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's
-community rules for TypeScript, C#, GitHub Actions and secrets, each scanner at its digest). `ci-ok`
-needs them all, so one check stands for every job.
+protovalidate-es, the violations compared, and the C# and Rust testees' format); and `commits`, on
+every change (the subjects, the links, the cited tests, the details, the page and its deploy's
+tests, the names, the durations' members, the twins, the versions, the root's tools' own tests, the
+root's files under the TypeScript side's formatter, then the supply chain: every action pinned by
+its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's community rules for
+TypeScript, C#, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
+one check stands for every job: it passes when every job in scope passed and every other was
+skipped.
 
 Dependabot, by [`dependabot.yml`](.github/dependabot.yml), brings the dependency updates each week to
 `develop` as grouped pull requests, which CI judges as any other, each release waiting out its first

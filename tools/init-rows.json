@@ -1,0 +1,222 @@
+{
+  "factors": {
+    "language": ["typescript", "csharp", "rust"],
+    "side": ["both", "server", "client"],
+    "transports": ["websocket", "http", "mqtt", "amqp"],
+    "layout": ["file", "procedure"],
+    "gateway": ["yes", "no", "none"],
+    "contract": ["A", "B"],
+    "subset": ["all", "some"]
+  },
+  "constraints": [
+    {
+      "why": "the Rust side has no AMQP 1.0 binding",
+      "never": {
+        "language": "rust",
+        "transports": "amqp"
+      }
+    },
+    {
+      "why": "a client takes no gateway",
+      "when": {
+        "side": "client"
+      },
+      "only": {
+        "gateway": "none"
+      }
+    },
+    {
+      "why": "a row that holds a server serves a gateway or not",
+      "when": {
+        "side": ["both", "server"]
+      },
+      "only": {
+        "gateway": ["yes", "no"]
+      }
+    },
+    {
+      "why": "a client alone passes --procedure",
+      "when": {
+        "side": "client"
+      },
+      "only": {
+        "subset": "some"
+      }
+    },
+    {
+      "why": "a layout counts only where a resolver file is written: a client alone on A, which has no command, takes file",
+      "never": {
+        "side": "client",
+        "contract": "A",
+        "layout": "procedure"
+      }
+    }
+  ],
+  "seeds": [
+    {
+      "language": "typescript",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "file",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all"
+    },
+    {
+      "language": "csharp",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all"
+    },
+    {
+      "language": "rust",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all"
+    }
+  ],
+  "steps": {
+    "4": [1, 2, 3],
+    "5": [5, 9, 12, 13],
+    "6": [4, 6, 7, 8, 10, 11]
+  },
+  "landed": 6,
+  "rows": [
+    {
+      "language": "typescript",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "file",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all",
+      "step": 4
+    },
+    {
+      "language": "csharp",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all",
+      "step": 4
+    },
+    {
+      "language": "rust",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "procedure",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all",
+      "step": 4
+    },
+    {
+      "language": "typescript",
+      "side": "server",
+      "transports": ["http", "mqtt", "amqp"],
+      "layout": "procedure",
+      "gateway": "yes",
+      "contract": "B",
+      "subset": "some",
+      "step": 6
+    },
+    {
+      "language": "csharp",
+      "side": "client",
+      "transports": ["http"],
+      "layout": "file",
+      "gateway": "none",
+      "contract": "B",
+      "subset": "some",
+      "step": 5
+    },
+    {
+      "language": "csharp",
+      "side": "server",
+      "transports": ["websocket", "mqtt", "amqp"],
+      "layout": "file",
+      "gateway": "yes",
+      "contract": "A",
+      "subset": "all",
+      "step": 6
+    },
+    {
+      "language": "rust",
+      "side": "client",
+      "transports": ["websocket", "mqtt"],
+      "layout": "procedure",
+      "gateway": "none",
+      "contract": "B",
+      "subset": "some",
+      "step": 6
+    },
+    {
+      "language": "rust",
+      "side": "both",
+      "transports": ["http", "mqtt"],
+      "layout": "file",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "some",
+      "step": 6
+    },
+    {
+      "language": "rust",
+      "side": "server",
+      "transports": ["http"],
+      "layout": "file",
+      "gateway": "yes",
+      "contract": "B",
+      "subset": "all",
+      "step": 5
+    },
+    {
+      "language": "typescript",
+      "side": "client",
+      "transports": ["amqp"],
+      "layout": "file",
+      "gateway": "none",
+      "contract": "A",
+      "subset": "some",
+      "step": 6
+    },
+    {
+      "language": "typescript",
+      "side": "both",
+      "transports": ["websocket", "http", "amqp"],
+      "layout": "file",
+      "gateway": "no",
+      "contract": "B",
+      "subset": "all",
+      "step": 6
+    },
+    {
+      "language": "typescript",
+      "side": "both",
+      "transports": ["websocket"],
+      "layout": "file",
+      "gateway": "yes",
+      "contract": "A",
+      "subset": "all",
+      "step": 5
+    },
+    {
+      "language": "typescript",
+      "side": "server",
+      "transports": ["websocket"],
+      "layout": "file",
+      "gateway": "no",
+      "contract": "A",
+      "subset": "all",
+      "step": 5
+    }
+  ]
+}

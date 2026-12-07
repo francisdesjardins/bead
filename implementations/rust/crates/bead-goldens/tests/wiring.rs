@@ -1,0 +1,496 @@
+//! The goldens' wired outputs run as an application mounts them (decision 0058). Over `wiring`, a
+//! stop after a failed start settles and frees each port the start bound, and a shaping function
+//! that sets the wiring's own fields is overridden. Over `keyword-wiring`, the server's options
+//! reach its server: a verifier and a registry, and limits raised with its transport's bound. These
+//! are the twins of the C# side's `WiringTests`, of the TypeScript target's `wiring.test.ts` and of
+//! the TypeScript side's `goldens/wiring.test.ts`.
+
+use std::error::Error;
+use std::net::TcpListener;
+use std::sync::Arc;
+
+use bead::{
+    AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
+    BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+    BrokerTransportServerOptions, CallError, ClientOptions, Credentials, ElsewhereSession,
+    HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
+    HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, ProtocolCode,
+    RequestCredential, RequestOptions, ResolverCallback, RouterLimitsOptions, ServerOptions,
+    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
+    WebSocketTransportServerOptions,
+};
+use bead_goldens::keyword_wiring::bead_wiring::{
+    Wiring as KeywordWiring, WiringAsyncService, WiringClassService, WiringClientService,
+    WiringClientTransports as KeywordClientTransports, WiringObjectService,
+    WiringOptions as KeywordOptions, WiringOptionsService, WiringServerService,
+    WiringServerTransports as KeywordServerTransports, WiringServices as KeywordServices,
+    WiringTransports as KeywordTransports, WiringWebSocketClient as KeywordWebSocketClient,
+    WiringWebSocketServer as KeywordWebSocketServer,
+};
+use bead_goldens::keyword_wiring::services::{
+    AsyncClientOptions, AsyncResolvers, AsyncServerOptions, ClassClientOptions, ClassResolvers,
+    ClassServerOptions, ClientClientOptions, ClientResolvers, ClientServerOptions,
+    ObjectClientOptions, ObjectResolvers, ObjectServerOptions, OptionsClientOptions,
+    OptionsResolvers, OptionsServerOptions, ServerClientOptions, ServerResolvers,
+    ServerServerOptions,
+};
+use bead_goldens::wiring::bead_wiring::{
+    Wiring, WiringBrokerClient, WiringBrokerName, WiringBrokers, WiringClientTransports,
+    WiringGateway, WiringHttpClient, WiringHttpServer, WiringMqtt, WiringMqttClient,
+    WiringMqttServer, WiringOptions, WiringServerTransports, WiringServices, WiringShape,
+    WiringStartError, WiringStationService, WiringTransports, WiringWebSocketClient,
+    WiringWebSocketServer,
+};
+use bead_goldens::wiring::services::{
+    StationAdmissions, StationClientOptions, StationCommandResolvers, StationResolvers,
+    StationServerOptions,
+};
+use serde_json::{Value, json};
+
+// the loopback every listener and every client of a run is on
+const LOOPBACK: &str = "127.0.0.1";
+
+// what a client's upgrade carries as its `ELSEWHERE` credential
+const CARRIED: &str = "Probe sub=ada";
+
+const MIB: u64 = 1_048_576;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+// the ports a run draws: each listener's, and one nothing listens on, which each client and each
+// broker's adapter is pointed at
+struct Ports {
+    web_socket: u16,
+    http: u16,
+    gateway: u16,
+    nothing: u16,
+}
+
+// the shaping functions a run hands its broker kind's transport and its gateway, none by default
+#[derive(Default)]
+struct Shapes {
+    broker: Option<WiringShape<BrokerTransportServerOptions>>,
+    gateway: Option<WiringShape<HttpGatewayOptions>>,
+}
+
+// a port nothing listens on once it settles: drawn by binding port 0, then let go
+fn port() -> std::io::Result<u16> {
+    Ok(TcpListener::bind((LOOPBACK, 0))?.local_addr()?.port())
+}
+
+fn ports() -> std::io::Result<Ports> {
+    Ok(Ports {
+        web_socket: port()?,
+        http: port()?,
+        gateway: port()?,
+        nothing: port()?,
+    })
+}
+
+// whether `port` binds on the loopback now
+fn binds(port: u16) -> bool {
+    TcpListener::bind((LOOPBACK, port)).is_ok()
+}
+
+fn start_of(port: u16) -> TransportServerStartOptions {
+    let mut start = TransportServerStartOptions::default();
+
+    start.address = Some(LOOPBACK.to_owned());
+    start.port = Some(port);
+
+    start
+}
+
+// a broker adapter's link, to a broker that is not there
+fn adapter_of(ports: &Ports, id: &str) -> MqttBrokerAdapterOptions {
+    let mut adapter =
+        MqttBrokerAdapterOptions::new(format!("mqtt://{LOOPBACK}:{}", ports.nothing), id);
+
+    adapter.password = Some("station".to_owned());
+
+    adapter
+}
+
+fn broker_client(name: &str) -> WiringBrokerClient {
+    WiringBrokerClient {
+        client: ClientOptions::default(),
+        transport: BrokerTransportClientOptions::default(),
+        connect: BrokerTransportClientConnectOptions::new(name),
+    }
+}
+
+// the golden's wiring options: every listener on the loopback at its port, each client and each
+// broker's adapter at one nothing listens on, and the shaping functions `shapes` gives
+fn options_of(ports: &Ports, shapes: Shapes) -> WiringOptions {
+    let mut gateway_start = HttpGatewayStartOptions::default();
+
+    gateway_start.address = Some(LOOPBACK.to_owned());
+    gateway_start.port = Some(ports.gateway);
+
+    let services = WiringServices {
+        station: WiringStationService {
+            server: StationServerOptions::new(StationAdmissions {
+                operator: AdmissionHook {
+                    admits: Arc::new(|_request| false),
+                    detail: Some("the hook operator is not written yet".to_owned()),
+                },
+            }),
+            resolvers: Arc::new(|_station| StationResolvers {
+                report: Arc::new(|request, response| {
+                    Box::pin(async move { response.result(request.payload).await })
+                }),
+                watch: Arc::new(|request, response| {
+                    Box::pin(async move { response.result(request.payload).await })
+                }),
+            }),
+            commands: Arc::new(|_station| StationCommandResolvers {
+                ask_name: Arc::new(|_request, response| {
+                    Box::pin(async move { response.result("station".to_owned()).await })
+                }),
+            }),
+            client: StationClientOptions::default(),
+        },
+    };
+    let transports = WiringTransports {
+        server: WiringServerTransports {
+            web_socket: WiringWebSocketServer {
+                transport: WebSocketTransportServerOptions::default(),
+                start: start_of(ports.web_socket),
+            },
+            http: WiringHttpServer {
+                transport: HttpTransportServerOptions::default(),
+                start: start_of(ports.http),
+            },
+            mqtt: WiringBrokerName {
+                name: "station".to_owned(),
+            },
+            mqtt_report: WiringBrokerName {
+                name: "station_report".to_owned(),
+            },
+        },
+        client: WiringClientTransports {
+            web_socket: WiringWebSocketClient {
+                client: WebSocketClientOptions::default(),
+                connect: WebSocketTransportClientConnectOptions::new(LOOPBACK, ports.nothing),
+            },
+            http: WiringHttpClient {
+                client: HttpClientOptions::default(),
+                connect: HttpTransportClientConnectOptions::new(LOOPBACK, ports.nothing),
+            },
+            mqtt: broker_client("station"),
+            mqtt_report: broker_client("station_report"),
+        },
+        brokers: WiringBrokers {
+            mqtt: WiringMqtt {
+                server: WiringMqttServer {
+                    adapter: adapter_of(ports, "station-server"),
+                    participant: BrokerParticipantOptions::default(),
+                    transport: shapes.broker,
+                },
+                client: WiringMqttClient {
+                    adapter: adapter_of(ports, "station-client"),
+                    participant: BrokerParticipantOptions::default(),
+                },
+            },
+        },
+        gateway: WiringGateway {
+            gateway: shapes.gateway,
+            start: gateway_start,
+        },
+    };
+
+    wiring_options(services, transports)
+}
+
+// * a const caller holds the generated constructor's const qualification
+const fn wiring_options(services: WiringServices, transports: WiringTransports) -> WiringOptions {
+    WiringOptions::new(services, transports)
+}
+
+// what a run of the keyword wiring is given beside its defaults: the server's options, its client
+// router's limits, its server transport's message bound and the credential its client's upgrade
+// carries
+#[derive(Default)]
+struct Given {
+    server: Option<ServerOptions>,
+    limits: Option<RouterLimitsOptions>,
+    maximum_message_bytes: Option<u64>,
+    credential: Option<String>,
+}
+
+// a `report` that answers the length of its payload's JSON
+fn measured() -> ResolverCallback<JsonCodec, JsonCodec> {
+    Arc::new(|request, response| {
+        Box::pin(async move {
+            let length = serde_json::to_string(&request.payload).map_or(0, |written| written.len());
+
+            response.result(json!({ "length": length })).await
+        })
+    })
+}
+
+// the keyword wiring's options: its WebSocket transport on the loopback at `port`, its client
+// connected to it, and what `given` sets
+fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
+    let mut transport = WebSocketTransportServerOptions::default();
+    let mut client = WebSocketClientOptions::default();
+    let mut connect = WebSocketTransportClientConnectOptions::new(LOOPBACK, port);
+
+    transport.maximum_message_bytes = given.maximum_message_bytes;
+
+    if let Some(limits) = given.limits {
+        let mut options = ClientOptions::default();
+
+        options.limits = Some(limits);
+        client.client = Some(options);
+    }
+
+    connect.credential = given.credential;
+
+    let services = KeywordServices {
+        class: WiringClassService {
+            server: ClassServerOptions::default(),
+            resolvers: Arc::new(|_class| ClassResolvers { report: measured() }),
+            client: ClassClientOptions::default(),
+        },
+        client: WiringClientService {
+            server: ClientServerOptions::default(),
+            resolvers: Arc::new(|_client| ClientResolvers { report: measured() }),
+            client: ClientClientOptions::default(),
+        },
+        options: WiringOptionsService {
+            server: OptionsServerOptions::default(),
+            resolvers: Arc::new(|_options| OptionsResolvers { report: measured() }),
+            client: OptionsClientOptions::default(),
+        },
+        r#async: WiringAsyncService {
+            server: AsyncServerOptions::default(),
+            resolvers: Arc::new(|_async| AsyncResolvers { report: measured() }),
+            client: AsyncClientOptions::default(),
+        },
+        object: WiringObjectService {
+            server: ObjectServerOptions::default(),
+            resolvers: Arc::new(|_object| ObjectResolvers { report: measured() }),
+            client: ObjectClientOptions::default(),
+        },
+        server: WiringServerService {
+            server: ServerServerOptions::default(),
+            resolvers: Arc::new(|_server| ServerResolvers { report: measured() }),
+            client: ServerClientOptions::default(),
+        },
+    };
+    let transports = KeywordTransports {
+        server: KeywordServerTransports {
+            web_socket: KeywordWebSocketServer {
+                transport,
+                start: start_of(port),
+            },
+        },
+        client: KeywordClientTransports {
+            web_socket: KeywordWebSocketClient { client, connect },
+        },
+    };
+    let mut options = KeywordOptions::new(services, transports);
+
+    options.server = given.server;
+
+    options
+}
+
+// what a run of the keyword wiring settles with: its call's outcome, or what its wiring failed by
+type Run = Result<Result<Value, CallError>, Box<dyn Error + Send + Sync>>;
+
+// the keyword wiring that `given` sets, on a port of its own, started by its own start, `Async`'s
+// `report` called once with `payload`, presenting `ELSEWHERE` where its upgrade carries a
+// credential, then stopped, whatever its start and its call settled with
+async fn report_of(payload: Value, given: Given) -> Run {
+    let mut call = RequestOptions::default();
+
+    if let Some(carried) = &given.credential {
+        call.credential = Some(RequestCredential::Elsewhere(carried.clone()));
+    }
+
+    let wiring = KeywordWiring::new(&keyword_options_of(port()?, given))?;
+    let answer = match wiring.start().await {
+        Ok(_) => Ok(
+            match wiring
+                .clients()
+                .web_socket
+                .r#async
+                .request()
+                .report
+                .call(payload, &call)
+            {
+                Ok(made) => made.await,
+                Err(refused) => Err(CallError::Refused(refused)),
+            },
+        ),
+        Err(error) => Err(error),
+    };
+
+    wiring.stop().await?;
+
+    Ok(answer?)
+}
+
+// ── The wiring ────────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound() {
+    let ports = ports().expect("the ports of a run");
+    let wiring = Wiring::new(&options_of(&ports, Shapes::default())).expect("its wiring");
+
+    // * its broker kind's transport fails its start, after the WebSocket and HTTP transports listen
+    assert!(matches!(
+        wiring.start().await,
+        Err(WiringStartError::Start(_))
+    ));
+    assert!(!binds(ports.web_socket), "the WebSocket transport listens");
+    assert!(!binds(ports.http), "the HTTP transport listens");
+
+    // * the stop asks every part and settles, and each port binds again at once
+    wiring.stop().await.expect("its stop");
+
+    assert!(binds(ports.web_socket), "the WebSocket transport's port");
+    assert!(binds(ports.http), "the HTTP transport's port");
+    assert!(binds(ports.gateway), "the gateway's port");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shaping_function_that_sets_the_wirings_own_members_is_overridden() {
+    let ports = ports().expect("the ports of a run");
+    let broker: WiringShape<BrokerTransportServerOptions> = Arc::new(|made| {
+        let mut options = made.clone();
+
+        options.names = Vec::new();
+        options.procedures_by_name = None;
+
+        options
+    });
+    let gateway: WiringShape<HttpGatewayOptions> = Arc::new(|made| {
+        let mut options = made.clone();
+
+        options.routes = Vec::new();
+
+        options
+    });
+
+    // * what the shaping functions set, the wiring sets again: its broker kind's names among them
+    let wiring = Wiring::new(&options_of(
+        &ports,
+        Shapes {
+            broker: Some(Arc::clone(&broker)),
+            gateway: Some(gateway),
+        },
+    ))
+    .expect("its wiring, whatever the shaping functions set");
+
+    wiring.stop().await.expect("its stop");
+
+    // * what the shaping function would have given, the runtime refuses: a transport with no name
+    let participant = BrokerParticipant::new(
+        Arc::new(MqttBrokerAdapter::new(&adapter_of(&ports, "other")).expect("an adapter")),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+
+    participant
+        .server(&broker(&BrokerTransportServerOptions::new(["station"])))
+        .expect_err("a transport with no name, refused");
+
+    participant.dispose().await;
+}
+
+// ── The server's options ──────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wired_server_given_a_verifier_answers_an_elsewhere_call_and_counts_it_in_its_registry() {
+    // * with no server options, the server has no verifier, and refuses the scheme
+    let refused = report_of(
+        json!({ "at": 1 }),
+        Given {
+            credential: Some(CARRIED.to_owned()),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run");
+
+    match refused {
+        Err(CallError::Failure(failure)) => assert_eq!(
+            failure.protocol_code(),
+            Some(ProtocolCode::CREDENTIAL_UNSUPPORTED),
+            "{failure:?}"
+        ),
+        other => panic!("refused CREDENTIAL_UNSUPPORTED, not {other:?}"),
+    }
+
+    // * given a verifier that accepts what the upgrade carried, and a registry, it answers and counts
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
+    let mut credentials = Credentials::default();
+    let mut server = ServerOptions::default();
+
+    credentials.verify = Some(Arc::new(|carried: String, _signal| {
+        Box::pin(async move {
+            Ok((carried == CARRIED).then(|| ElsewhereSession {
+                id: "ada".to_owned(),
+                data: None,
+                end: None,
+            }))
+        })
+    }));
+    server.credentials = Some(credentials);
+    server.metrics_registry = Some(registry.clone());
+
+    let answered = report_of(
+        json!({ "at": 1 }),
+        Given {
+            server: Some(server),
+            credential: Some(CARRIED.to_owned()),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run")
+    .expect("its answer");
+
+    assert_eq!(answered, json!({ "length": 8 }));
+    assert!(
+        registry.exposition().text.contains(
+            "bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1"
+        ),
+        "{}",
+        registry.exposition().text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wired_server_and_its_websocket_transport_both_raised_carry_an_envelope_past_the_default_bound()
+ {
+    let mut limits = RouterLimitsOptions::default();
+    let mut server = ServerOptions::default();
+
+    // * the envelope and the chunk past the 20,000,000 bytes sent, the budget at its default
+    limits.maximum_envelope_bytes = Some(32 * MIB);
+    limits.chunk_bytes = Some(32 * MIB);
+    limits.window_bytes = Some(64 * MIB);
+    limits.maximum_payload_bytes = Some(24 * MIB);
+    server.limits = Some(limits.clone());
+
+    // * a JSON string of 19,999,998 characters, 20,000,000 bytes with its quotes
+    let answered = report_of(
+        Value::String(core::iter::repeat_n('x', 19_999_998).collect()),
+        Given {
+            server: Some(server),
+            limits: Some(limits),
+            maximum_message_bytes: Some(32 * MIB),
+            ..Given::default()
+        },
+    )
+    .await
+    .expect("its run")
+    .expect("its answer");
+
+    assert_eq!(answered, json!({ "length": 20_000_000 }));
+}

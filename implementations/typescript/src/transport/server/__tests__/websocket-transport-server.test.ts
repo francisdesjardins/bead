@@ -19,6 +19,7 @@ import {
   type WebSocketTransportClient,
 } from '../../client/websocket-transport-client';
 import * as constants from '../../shared/constants';
+import { LONGEST_TIMER, PLATFORM, PLATFORM_CLOCK } from '../../shared/clock';
 import { CancelError, ConnectError } from '../../shared/errors';
 import {
   allClosed,
@@ -26,7 +27,6 @@ import {
   duesOn,
   host,
   IMPLEMENTATIONS,
-  spyTimeouts,
   trapUncaught,
 } from '../../shared/__tests__/fixtures';
 import {
@@ -51,6 +51,7 @@ import {
 } from '../websocket-transport-server';
 import {
   bindError,
+  drawnNonEphemeral,
   hasIPv6Loopback,
   holdIPv6Loopback,
   isFreeOn,
@@ -65,7 +66,7 @@ import {
   type IFakeSocket,
 } from './fake-websocket-server';
 import { frameOf, OPCODES, openExchange } from './http-peer';
-import { closingAnswerOf } from './http-transport-server-fixtures';
+import { closedAfter, closingAnswerOf, expectIdleEnd } from './http-transport-server-fixtures';
 
 type ServerEvents = TransportServerEventMap<IServerSocketLike, IDrawingRequest>;
 
@@ -210,6 +211,91 @@ const FROM = { address: host, port: expect.any(Number) as unknown };
 // where a scripted server's HTTP server listens: for real, on a port the system picked
 const SCRIPTED = { address: host, findOpenPort: true };
 
+test('settles a send after its connection ends without writing or holding bytes', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    heartbeat: Infinity,
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const starting = server.start(SCRIPTED);
+  fake.instances[0]?.emit('listening');
+  await starting;
+  const socket = createFakeSocket();
+  const handle = fake.connect(socket, { server });
+  (socket as { readyState: number }).readyState = 3;
+  socket.hear('close', 1006);
+
+  await server.send({ data: Uint8Array.of(1, 2, 3) }, handle);
+  await server.close(handle);
+  expect(socket.sent).toEqual([]);
+  expect(socket.wasTerminated).toBe(false);
+  expect(server.gauges().counts['unsentBytes']).toBe(0);
+});
+
+test('ends a read without delivering data once the socket is closed or closing', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    heartbeat: Infinity,
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const starting = server.start(SCRIPTED);
+  fake.instances[0]?.emit('listening');
+  await starting;
+  const socket = createFakeSocket({ onClose: 'ignore' });
+  const handle = fake.connect(socket, { server });
+  const messages: unknown[] = [];
+  server.on('message', (message) => {
+    messages.push(message);
+  });
+  const closing = server.close(handle);
+  (socket as { readyState: number }).readyState = 2;
+  socket.hear('message', Uint8Array.of(1, 2), true);
+  (socket as { readyState: number }).readyState = 3;
+  socket.hear('close', 1000);
+  await closing;
+  await server.send({ data: Uint8Array.of(3) }, handle);
+
+  expect(messages).toEqual([]);
+  expect(socket.closeCodes).toEqual([1000]);
+  expect(socket.sent).toEqual([]);
+  expect(socket.wasTerminated).toBe(false);
+  expect(server.gauges().counts['unsentBytes']).toBe(0);
+});
+
+test('settles a send after its queue bound drops the socket without aborting twice', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    heartbeat: Infinity,
+    maximumUnsentBytes: 65_536,
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const starting = server.start(SCRIPTED);
+  fake.instances[0]?.emit('listening');
+  await starting;
+  const socket = createFakeSocket();
+  const terminate = socket.terminate.bind(socket);
+  let drops = 0;
+  socket.terminate = () => {
+    drops += 1;
+    terminate();
+  };
+  const handle = fake.connect(socket, { server });
+  const errors: string[] = [];
+  server.on('error', (error) => {
+    errors.push(error.message);
+  });
+
+  await server.send({ data: new Uint8Array(65_537) }, handle);
+  await server.send({ data: Uint8Array.of(1) }, handle);
+
+  expect(drops).toBe(1);
+  expect(socket.sent).toEqual([]);
+  expect(server.gauges().counts['unsentBytes']).toBe(0);
+  expect(errors).toEqual([
+    `${handle} is dropped: what waits for its socket would pass maximumUnsentBytes, 65536 bytes`,
+  ]);
+});
+
 // the key of RFC 6455 §1.3's handshake
 const KEY = 'dGhlIHNhbXBsZSBub25jZQ==';
 
@@ -349,6 +435,83 @@ test('a WebSocket server transport takes the procedures it is given', async () =
   }
 });
 
+test('refuses a second start while the first is still starting', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const first = server.start(SCRIPTED);
+
+  await expect(server.start(SCRIPTED)).rejects.toThrow(
+    new ProgrammerError('the transport server is already connecting')
+  );
+  expect(fake.instances).toHaveLength(1);
+  fake.instances[0]?.emit('listening');
+  await first;
+  expect(server.isOpen()).toBe(true);
+});
+
+test('names a connection to its listeners by its handle and nothing of its credential', async () => {
+  await using started = await startDated({});
+  await using client = createWebSocketTransportClient({ WebSocket: WsClient });
+  const connection = nextServerEvent(started.server, 'connection');
+
+  await client.connect({ host, port: started.port, credential: 'Bearer secret' });
+  const [, handle] = await connection;
+
+  expect(handle).not.toContain('secret');
+  expect(JSON.stringify(started.server.clients)).not.toContain('secret');
+});
+
+test('refuses a stop while starting and stops once started', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const starting = server.start(SCRIPTED);
+
+  await expect(server.stop()).rejects.toThrow(
+    new ProgrammerError('the transport server is starting')
+  );
+  fake.instances[0]?.emit('listening');
+  await starting;
+  await server.stop();
+  expect(server.isClosed()).toBe(true);
+});
+
+test('a stop reentered from a close listener shares the stop in progress', async () => {
+  const fake = createFakeWebSocketServer();
+  await using server = createWebSocketTransportServer({
+    WebSocketServer: fake.FakeWebSocketServer,
+  });
+  const starting = server.start(SCRIPTED);
+
+  fake.instances[0]?.emit('listening');
+  await starting;
+  fake.connect(createFakeSocket(), { server });
+  const reentered: Promise<void>[] = [];
+
+  server.on('close', () => {
+    reentered.push(server.stop());
+  });
+  await server.stop();
+  expect(reentered).toHaveLength(1);
+  await Promise.all(reentered);
+  expect(server.isClosed()).toBe(true);
+  expect(server.clients).toEqual([]);
+});
+
+test('refuses a close timeout past the longest timer and runs on the clock it is given', () => {
+  expect(() => {
+    createWebSocketTransportServer({ WebSocketServer, closeTimeout: LONGEST_TIMER + 1 });
+  }).toThrow(/a close timeout/u);
+  const clock = createTestClock();
+  const server = createWebSocketTransportServer({ WebSocketServer, clock });
+
+  expect(server.clock).toBe(clock);
+  expect(createWebSocketTransportServer({ WebSocketServer }).clock).toBe(PLATFORM_CLOCK);
+});
+
 for (const [label, Tracked] of IMPLEMENTATIONS) {
   test.describe(`with a client on ${label}`, () => {
     let server: WebSocketTransportServer;
@@ -363,6 +526,9 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
 
     test.beforeEach(async () => {
       server = createWebSocketTransportServer({ WebSocketServer });
+      expect(server.isUninitialized()).toBe(true);
+      await server.stop();
+      expect(server.isUninitialized()).toBe(true);
       ({ port } = await server.start({ address: host, findOpenPort: true }));
       client = createWebSocketTransportClient({ WebSocket: Tracked });
     });
@@ -376,13 +542,13 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
     });
 
     test.describe('WebSocketTransportServer #start', () => {
-      test('listens on a port the system picked', () => {
+      test('starts uninitialized and is open once listening on a port the system picked', () => {
         expect(port).toBeGreaterThan(0);
         expect([server.address, server.port]).toEqual([host, port]);
         expect(server.isOpen()).toBe(true);
       });
 
-      test('rejects with EADDRINUSE on a port taken, ending CLOSED, and starts again on a free one and after a stop', async () => {
+      test('throws on a port taken, ending closed, and starts again on a free one and after a stop', async () => {
         const other = createWebSocketTransportServer({ WebSocketServer });
 
         await expect(other.start({ address: host, port })).rejects.toHaveProperty(
@@ -423,7 +589,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
     });
 
     test.describe('WebSocketTransportServer "connection" event', () => {
-      test('meets a connection already registered and wired', async () => {
+      test('meets a connection already registered and can send to it', async () => {
         const seen = new Promise<{ isRegistered: boolean; connectionHandle: string }>((resolve) => {
           server.once('connection', (...[{ socket }, connectionHandle]) => {
             const isRegistered =
@@ -494,7 +660,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
     });
 
     test.describe('WebSocketTransportServer "message" event', () => {
-      test('delivers text as a string and binary as an ArrayBuffer, stamping the activity', async () => {
+      test('delivers text as text and binary as bytes, stamping the activity', async () => {
         // a server of its own, on the test clock, whose stamps are its readings
         const clock = createTestClock(DATED);
         const dated = createWebSocketTransportServer({ clock, WebSocketServer });
@@ -636,7 +802,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         );
       });
 
-      test('resolves for a handle nobody holds', async () => {
+      test('resolves a send for a handle nobody holds', async () => {
         await connectClient(client);
         await expect(
           server.send({ data: 'hello' }, 'type=WS;ip=0.0.0.0;port=1;ordinal=1')
@@ -669,7 +835,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         expect(codes).toEqual([1000]);
       });
 
-      test('resolves false for a handle nobody holds', async () => {
+      test('resolves false closing a handle nobody holds', async () => {
         const closes: unknown[] = [];
 
         server.on('close', (...args) => {
@@ -683,6 +849,11 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
 
     test.describe('WebSocketTransportServer #stop', () => {
       test('"await using" stops it, closing with 1001 and refusing what comes after', async () => {
+        // ! its port probed once it stopped: one below the ephemeral range, which no other test's
+        // listener takes meanwhile
+        await server.stop();
+        ({ port } = await server.start({ address: host, port: await drawnNonEphemeral() }));
+
         const [{ socket }] = await connectClient(client);
         const clientClosed = nextClientEvent(client, 'close');
         const code = new Promise<number>((resolve) => {
@@ -707,7 +878,12 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         await expect(late.connect({ host, port })).rejects.toBeInstanceOf(ConnectError);
       });
 
-      test('closes every connection, each emitting its close, before it resolves, and stops listening', async () => {
+      test('stop closes every connection, each raising its close before it resolves, and stops listening', async () => {
+        // ! its port probed once it stopped: one below the ephemeral range, which no other test's
+        // listener takes meanwhile
+        await server.stop();
+        ({ port } = await server.start({ address: host, port: await drawnNonEphemeral() }));
+
         const second = createWebSocketTransportClient({ WebSocket: Tracked });
         const closeEvents: [boolean, string][] = [];
         server.on('close', (clean, connectionHandle) => {
@@ -749,15 +925,22 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         await expect(late.connect({ host, port })).rejects.toBeInstanceOf(ConnectError);
       });
 
-      test('stops twice, then starts again on a new port', async () => {
+      test('stops at once when never started, stops twice, then starts again and accepts', async () => {
+        // ! its first port one below the ephemeral range, which no draw of a port gives its restart
+        await server.stop();
+        ({ port } = await server.start({ address: host, port: await drawnNonEphemeral() }));
+
+        const firstPort = port;
         const [, before] = await connectClient(client);
         const clientClosed = nextClientEvent(client, 'close');
 
         await server.stop();
         await server.stop();
-        await clientClosed;
+        expect(await clientClosed).toEqual([false, false]);
+        expect(client.isClosed()).toBe(true);
 
         ({ port } = await server.start({ address: host, findOpenPort: true }));
+        expect(port).not.toBe(firstPort);
         const [, after] = await connectClient(client);
 
         expect(server.clients).toHaveLength(1);
@@ -826,7 +1009,7 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     expect(server.clients).toEqual([]);
   });
 
-  test('emits "error" with the handle, then that connection\'s "close", on a protocol error', async () => {
+  test('raises an error with the handle, then that connection’s close, on a protocol error', async () => {
     const events: unknown[][] = [];
     const closed = nextServerEvent(server, 'close');
     const connection = nextServerEvent(server, 'connection');
@@ -1002,7 +1185,7 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     next.close();
   });
 
-  test('closes with 1009 a message past an envelope’s limit, 16,778,240 bytes, when told no bound', async () => {
+  test('closes with 1009 a message past an envelope’s limit, 16778240 bytes, when told no bound', async () => {
     const connection = nextServerEvent(server, 'connection');
     const delivered: number[] = [];
 
@@ -1182,7 +1365,7 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     socket.destroy();
   });
 
-  test('emits "connection" before a frame that arrived with the upgrade request', async () => {
+  test('raises connection before a frame that arrived with the upgrade request', async () => {
     const events: string[] = [];
     const message = nextServerEvent(server, 'message');
     server.on('connection', () => {
@@ -1550,7 +1733,7 @@ test.describe('WebSocketTransportServer, its hosts and origins', () => {
   });
 
   // spec 15.12
-  test('refuses as it is built a hosts entry with a port, and an origins entry that is * or null', () => {
+  test('refuses as it is built a hosts entry with a port, and an origins entry that is a star or null', () => {
     const built = (options: Partial<IWebSocketTransportServerOptions>) => {
       return () => {
         return createWebSocketTransportServer({ ...options, WebSocketServer });
@@ -2068,7 +2251,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('an abort before listening rejects the start with a CancelError, closes what was opened, and can start again', async () => {
+  test('a cancelled start throws, disposes what it built, and can start again', async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
     const controller = new AbortController();
@@ -2269,7 +2452,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('drops a connection that never answers its close once closeTimeout has passed, telling no error', async () => {
+  test('drops a connection that never answers its close once the timeout passed, telling no error', async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
       closeTimeout: 20,
@@ -2505,8 +2688,11 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
 
 test.describe('WebSocketTransportServer, heartbeat', () => {
   test('pings each connection silent for its heartbeat with data of its own, keeps one that echoes it, and drops one that left it unanswered, or could not be sent one', async () => {
+    // * its heartbeat runs on its platform's clock, here a test's, stepped a heartbeat at a time
+    const platform = createTestClock();
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
       heartbeat: 20,
       WebSocketServer: fake.FakeWebSocketServer,
     });
@@ -2542,11 +2728,9 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     (closing as { readyState: number }).readyState = 2;
 
     // a heartbeat past the ping each left unanswered, its peer dropped
-    await expect
-      .poll(() => {
-        return closes.length;
-      })
-      .toBe(2);
+    await platform.tickAsync(40);
+
+    expect(closes).toHaveLength(2);
     expect(
       closes.map(([, handle]) => {
         return handle;
@@ -2567,12 +2751,9 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     expect(errors).toEqual([]);
 
     // the one that echoes is pinged again once silent, each ping 8 bytes of a count from 1
-    await expect
-      .poll(() => {
-        return answering.pings;
-      })
-      .toBeGreaterThanOrEqual(3);
-    expect(answering.wasTerminated).toBe(false);
+    await platform.tickAsync(20);
+
+    expect([answering.pings, answering.wasTerminated]).toEqual([3, false]);
     expect(pinged.slice(0, 3)).toEqual([
       Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 1),
       Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 2),
@@ -2583,32 +2764,40 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   });
 
   test('pings once silent for HEARTBEAT when told nothing', async () => {
-    using timeouts = spyTimeouts();
+    const platform = createTestClock();
     const fake = createFakeWebSocketServer();
-    const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
+    const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
 
     const starting = server.start(SCRIPTED);
     fake.instances[0]?.emit('listening');
     await starting;
 
-    const before = timeouts.delays.length;
+    const before = platform.armed.length;
 
     fake.connect(createFakeSocket(), { server });
 
-    expect(timeouts.delays.slice(before)).toEqual([HEARTBEAT]);
+    expect(
+      platform.armed.slice(before).map(({ delay }) => {
+        return delay;
+      })
+    ).toEqual([HEARTBEAT]);
 
     await server.stop();
   });
 
-  test('beats nothing with a heartbeat of Infinity', async () => {
+  test('pings nothing with a heartbeat of infinity', async () => {
     // a heartbeat of 200 ms first, which arms its timer, then Infinity, which arms nothing
     for (const [heartbeat, delays] of [
       [200, [200]],
       [Infinity, []],
     ] as const) {
-      using timeouts = spyTimeouts();
+      const platform = createTestClock();
       const fake = createFakeWebSocketServer();
       const server = createWebSocketTransportServer({
+        [PLATFORM]: platform,
         heartbeat,
         WebSocketServer: fake.FakeWebSocketServer,
       });
@@ -2618,11 +2807,16 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
       fake.instances[0]?.emit('listening');
       await starting;
 
-      const before = timeouts.delays.length;
+      const before = platform.armed.length;
       const connectionHandle = fake.connect(socket, { server });
 
       // no timer at all for Infinity: Node would fire one of Infinity at once
-      expect([heartbeat, timeouts.delays.slice(before)]).toEqual([heartbeat, delays]);
+      expect([
+        heartbeat,
+        platform.armed.slice(before).map(({ delay }) => {
+          return delay;
+        }),
+      ]).toEqual([heartbeat, delays]);
       expect([
         heartbeat,
         socket.pings,
@@ -2808,7 +3002,11 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   // spec 15.3: the ping goes behind what its socket holds alone, so the 400 messages of 64 KiB the
   // transport holds pass what any loopback's buffers hold
   test('pings ahead of what it holds unsent, so a silent reader behind a backlog reads the ping before the backlog’s end and is kept', async () => {
+    // * its heartbeat runs on its platform's clock, here a test's, stepped a heartbeat at a time: no
+    // ping nor drop comes due as it reads, however long that takes
+    const platform = createTestClock();
     await using started = await startDated({
+      [PLATFORM]: platform,
       heartbeat: 1_000,
       maximumUnsentBytes: 67_108_864,
       minimumSendBytesPerSecond: 0,
@@ -2833,9 +3031,8 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
         void server.send({ data: new Uint8Array(65_536) }, connectionHandle);
       }
 
-      // its ping out, a heartbeat and a half past its last read, .NET's keep-alive pinging up to a quarter
-      // of a heartbeat late, it reads all, echoing the ping as it comes
-      await sleep(1_500);
+      // its ping out a heartbeat past its last read; then it reads all, echoing the ping as it comes
+      await platform.tickAsync(1_000);
       socket.on('data', (chunk: Buffer) => {
         rest = Buffer.concat([rest, chunk]);
 
@@ -2887,9 +3084,19 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
 
       expect([ping >= 0, ping < 400, order.length]).toEqual([true, true, 401]);
 
-      // its echo read within its heartbeat: kept
-      await sleep(1_200);
-      expect(closes).toEqual([]);
+      // its echo read within its heartbeat: kept, and pinged again a heartbeat past it, which no
+      // ping left unanswered allows. A message after its echo tells it read, and answers no ping
+      const message = nextServerEvent(server, 'message');
+
+      socket.write(maskedFrame(OPCODES.BINARY, new Uint8Array([7])));
+      await message;
+      await platform.tickAsync(1_000);
+      await expect
+        .poll(() => {
+          return order.length;
+        })
+        .toBe(402);
+      expect([order[401], closes]).toEqual(['ping', []]);
     } finally {
       socket.destroy();
     }
@@ -2932,7 +3139,7 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     }
   });
 
-  test('keeps the clients that answer its pings — a browser’s as `ws`’s — and drops one that does not, on the wire', async () => {
+  test('drops a peer that never answers its pings and keeps one that does', async () => {
     // beats wide enough that a pong never misses one on a loaded machine
     const server = createWebSocketTransportServer({ heartbeat: 200, WebSocketServer });
     const { port } = await server.start({ address: host, findOpenPort: true });
@@ -2972,8 +3179,10 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   });
 
   test('ends a connection whose heartbeat’s drop throws, telling what it threw once and its close', async () => {
+    const platform = createTestClock();
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
       heartbeat: 20,
       WebSocketServer: fake.FakeWebSocketServer,
     });
@@ -2995,11 +3204,11 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     const connectionHandle = fake.connect(silent, { server });
 
     // a ping, then its drop a heartbeat past it
-    await expect
-      .poll(() => {
-        return silent.wasTerminated;
-      })
-      .toBe(true);
+    await platform.tickAsync(20);
+
+    expect([silent.pings, silent.wasTerminated]).toEqual([1, false]);
+
+    await platform.tickAsync(20);
 
     expect(silent.wasTerminated).toBe(true);
     expect(server.clients).toHaveLength(0);
@@ -3453,9 +3662,12 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
 
 test.describe('WebSocketTransportServer, the address it listens on', () => {
   test('listens on localhost, port 80, and pings once silent for 30 seconds when told nothing', async () => {
-    using timeouts = spyTimeouts();
+    const platform = createTestClock();
     const fake = createFakeWebSocketServer();
-    const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
+    const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
 
     expect([server.address, server.port, START_DEFAULTS]).toEqual([
       'localhost',
@@ -3469,16 +3681,21 @@ test.describe('WebSocketTransportServer, the address it listens on', () => {
     await fake.listenEach(2);
     await starting;
 
-    const before = timeouts.delays.length;
+    const before = platform.armed.length;
 
     fake.connect(createFakeSocket(), { server });
 
-    expect([server.address, timeouts.delays.slice(before)]).toEqual(['localhost', [30_000]]);
+    expect([
+      server.address,
+      platform.armed.slice(before).map(({ delay }) => {
+        return delay;
+      }),
+    ]).toEqual(['localhost', [30_000]]);
 
     await server.stop();
   });
 
-  test('listens on localhost when given no address, both loopbacks on one port, reached by 127.0.0.1, by [::1] and by localhost, reports localhost, and is secure there', async () => {
+  test('listens on localhost when given no address, both loopbacks on one port, reached by 127.0.0.1, by the IPv6 loopback and by localhost, reports localhost, and is secure there', async () => {
     const server = createWebSocketTransportServer({ WebSocketServer });
     const clients: WebSocketTransportClient[] = [];
 
@@ -4360,6 +4577,50 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
     expect([answer, refusals]).toEqual([[408, null], []]);
   });
 
+  // spec 15.12
+  test('closes a socket silent from its open at a WebSocket’s address past headers timeout', async () => {
+    await using started = await startDated({ headersTimeout: 1_000 });
+    const socket = await openTcp(started.port);
+
+    // read, so its close is heard: whether a 408 comes first is the platform's
+    socket.resume();
+    socket.on('error', () => {});
+
+    try {
+      expectIdleEnd(await closedAfter(socket));
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  // spec 15.12
+  test('keeps an upgraded WebSocket silent past headers timeout', async () => {
+    await using started = await startDated({ headersTimeout: 200 });
+    const { port, server } = started;
+    const socket = new WsClient(`ws://${host}:${String(port)}`);
+
+    socket.on('error', () => {});
+    await once(socket, 'open');
+
+    // its message echoed back to it, as a router answering it would
+    server.on('message', ({ data }, heardOn) => {
+      void server.send({ data }, heardOn);
+    });
+    // * silent past its headers timeout, the 2 seconds its close may take and a second more,
+    // past Node's one-second check
+    await sleep(200 + 3000);
+
+    expect(socket.readyState).toBe(WsClient.OPEN);
+    const echoed = once(socket, 'message');
+
+    socket.send(Uint8Array.of(0xa1, 0x11));
+
+    const [data] = (await echoed) as [Buffer];
+
+    expect([[...data], server.clients.length]).toEqual([[0xa1, 0x11], 1]);
+    socket.close();
+  });
+
   test('refuses 431 a head past 16 KiB, its request line among it, as Node’s maxHeaderSize bounds it, and takes 101 fields', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port } = started;
@@ -4482,6 +4743,146 @@ test.describe('WebSocketTransportServer, a message partway', () => {
     return server.gauges().counts['messageBytes'];
   };
 
+  test('fails a peer’s close of a status no end sends as a protocol error answered 1002', async () => {
+    await using started = await startDated({ heartbeat: Infinity, closeTimeout: 100 });
+    const errors: Error[] = [];
+    started.server.on('error', (error) => {
+      errors.push(error);
+    });
+    for (const status of [1005, 1006, 999, 1002]) {
+      const before = errors.length;
+      const { exchange } = await connectOn(started);
+      const closed = nextServerEvent(started.server, 'close');
+      try {
+        exchange.send([
+          { fin: true, opcode: OPCODES.CLOSE, payload: Uint8Array.of(status >> 8, status & 0xff) },
+        ]);
+        expect(await exchange.next(2_000)).toEqual({ close: 1002 });
+        exchange.end();
+        await closed;
+        expect(errors.length - before).toBe(status === 1002 ? 0 : 1);
+        if (status !== 1002) {
+          expect(errors.at(-1)).toMatchObject({ code: 'WS_ERR_INVALID_CLOSE_CODE' });
+        }
+      } finally {
+        exchange.destroy();
+      }
+    }
+  });
+
+  test('takes whatever its hosts, the hosts every server takes, and any page of its own, and refuses 403 any other host, an empty one and none, before its method and its upgrade', async () => {
+    await using started = await startDated({ hosts: ['bead.test'] });
+    for (const authority of ['bead.test', 'BEAD.test:8080', '127.0.0.1', 'localhost', '[::1]']) {
+      const { text } = await answerOf(
+        started.port,
+        requestOf('GET / HTTP/1.1', [`Host: ${authority}`])
+      );
+      expect(text.split('\r\n')[0]).toBe('HTTP/1.1 101 Switching Protocols');
+    }
+    await expectAnswered(started.port, {
+      answer: refusedWith('403 Forbidden', { refusal: 'host-refused' }),
+      requests: [
+        requestOf('POST / HTTP/1.1', ['Host: elsewhere.test', 'Upgrade']),
+        requestOf('GET / HTTP/1.1', ['Host: ']),
+      ],
+    });
+  });
+
+  test('fails a text message or a close’s reason that is no UTF-8, answered 1007', async () => {
+    await using started = await startDated({ heartbeat: Infinity, closeTimeout: 100 });
+    const heard = heardOf(started.server);
+    const errors: Error[] = [];
+    started.server.on('error', (error) => {
+      errors.push(error);
+    });
+    for (const [opcode, payload] of [
+      [OPCODES.TEXT, [0xff, 0xfe]],
+      [OPCODES.CLOSE, [0x03, 0xe8, 0xff, 0xfe]],
+    ] as const) {
+      const { exchange } = await connectOn(started);
+      const closed = nextServerEvent(started.server, 'close');
+      try {
+        exchange.send([{ fin: true, opcode, payload: Uint8Array.from(payload) }]);
+        expect(await exchange.next(2_000)).toEqual({ close: 1007 });
+        exchange.end();
+        expect((await closed)[0]).toBe(false);
+        expect(errors.at(-1)).toMatchObject({ code: 'WS_ERR_INVALID_UTF8' });
+        expect(heard).toEqual([]);
+      } finally {
+        exchange.destroy();
+      }
+    }
+  });
+
+  test('discards more data after a message passes its bound before the peer answers its close', async () => {
+    await using started = await startDated({
+      heartbeat: Infinity,
+      maxPayload: 64,
+      closeTimeout: 100,
+    });
+    const heard = heardOf(started.server);
+    const errors: Error[] = [];
+    started.server.on('error', (error) => {
+      errors.push(error);
+    });
+    const { exchange } = await connectOn(started);
+    const closed = nextServerEvent(started.server, 'close');
+    try {
+      exchange.write(
+        Buffer.concat([
+          maskedFrame(OPCODES.BINARY, new Uint8Array(65)),
+          maskedFrame(OPCODES.BINARY, Uint8Array.of(1)),
+        ])
+      );
+      expect(await exchange.next(2_000)).toEqual({ close: 1009 });
+      exchange.end();
+      expect((await closed)[0]).toBe(false);
+      expect(heard).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.message).toContain('maximumMessageBytes, 64 bytes');
+    } finally {
+      exchange.destroy();
+    }
+  });
+
+  test('shuts its write side once its failing close went so a peer that answers and waits ends it', async () => {
+    await using started = await startDated({
+      heartbeat: Infinity,
+      maxPayload: 64,
+      closeTimeout: Infinity,
+    });
+    const connection = nextServerEvent(started.server, 'connection');
+    const socket = connectTcp({ allowHalfOpen: true, host, port: started.port });
+    const received: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => {
+      received.push(chunk);
+    });
+    socket.on('error', () => {});
+    const ended = once(socket, 'end');
+    socket.write(upgradeRequest());
+    const [, handle] = await connection;
+    const closed = nextServerEvent(started.server, 'close');
+    const heard = heardOf(started.server);
+    const errors: Error[] = [];
+    started.server.on('error', (error) => {
+      errors.push(error);
+    });
+    try {
+      socket.write(maskedFrame(OPCODES.BINARY, new Uint8Array(65)));
+      await ended;
+      expect(closeCodeOf(Buffer.concat(received))).toBe(1009);
+      socket.end(maskedFrame(OPCODES.CLOSE, Uint8Array.of(0x03, 0xf1)));
+
+      expect(await closed).toEqual([false, handle]);
+      expect(framesOf(Buffer.concat(received))).toEqual([[0x88, [0x03, 0xf1]]]);
+      expect(heard).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.message).toContain('maximumMessageBytes, 64 bytes');
+    } finally {
+      socket.destroy();
+    }
+  });
+
   // a binary frame of `bytes` bytes, whole or a first fragment, a client's, masked
   const binaryOf = (
     bytes: number,
@@ -4534,6 +4935,39 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   });
 
   // spec 15.12, decision 0046
+  test('counts a message’s time only while its connection is not paused', async () => {
+    const clock = createTestClock(DATED);
+    await using started = await startDated({ clock, heartbeat: Infinity, bodyGracePeriod: 3_000 });
+    const { server } = started;
+    const { connectionHandle, exchange } = await connectOn(started);
+
+    try {
+      exchange.write(binaryOf(10, { fin: false, length: 100 }));
+      await expect
+        .poll(() => {
+          return duesOn(clock);
+        })
+        .toEqual([3_000]);
+      await clock.tickAsync(1_000);
+      server.pause(connectionHandle);
+      expect(duesOn(clock)).toEqual([]);
+      await clock.tickAsync(9_000);
+      expect(await exchange.next(100)).toBeUndefined();
+      server.resume(connectionHandle);
+      await expect
+        .poll(() => {
+          return duesOn(clock);
+        })
+        .toEqual([2_000]);
+      await clock.tickAsync(1_999);
+      expect(await exchange.next(100)).toBeUndefined();
+      await clock.tickAsync(1);
+      expect(await exchange.next(2_000)).toEqual({ close: 1008 });
+    } finally {
+      exchange.destroy();
+    }
+  });
+
   test('counts the time of a message partway only while it reads its connection', async () => {
     const clock = createTestClock(DATED);
     await using started = await startDated({ clock, heartbeat: Infinity });

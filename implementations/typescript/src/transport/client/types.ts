@@ -1,6 +1,6 @@
 // dependencies
 
-import type { IClock } from '../shared/clock';
+import type { IClock, PLATFORM } from '../shared/clock';
 import type { CLOSE_EVENT, ERROR_EVENT, MESSAGE_EVENT } from '../shared/constants';
 import type {
   Data,
@@ -167,7 +167,8 @@ export interface ITransportClient<
    * attempt disconnects, which emits one; a misuse, a fixed `delay` out of bounds among them, or an
    * already aborted signal leaves the state as it was, no `reconnect` emitted. Rejects with a
    * {@link ProgrammerError}, a {@link ReconnectError} or a {@link CancelError}, `the reconnection
-   * was cancelled`, its signal's reason its `cause`; an error thrown by `tap` passes through, and so
+   * was cancelled`, its signal's reason its `cause`, or its client's dispose's, a
+   * {@link DisconnectError}; an error thrown by `tap` passes through, and so
    * does a {@link ProgrammerError} an attempt rejects with, which the next would meet again.
    */
   reconnect(options?: ITransportClientReconnectOptions): Promise<void>;
@@ -189,8 +190,10 @@ export interface ITransportClient<
    */
   send(message: ITransportMessage): Promise<void>;
   /**
-   * What `await using` calls: disconnects an open client, and drops a connecting one. A reconnection
-   * in progress is not stopped by it; abort its signal.
+   * What `await using` calls: ends it for good. A reconnection under way is cancelled, as its
+   * signal's abort does. An open client disconnects, and a connecting one is dropped. A connect or a
+   * reconnect after it is a {@link ProgrammerError}, `the transport client is disposed`, its state
+   * kept; a later dispose settles with the first (spec 15.15).
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -205,8 +208,9 @@ export interface ITransportClientInternal<
   ConnectOptions extends ITransportClientConnectOptions = ITransportClientAddressOptions,
 > extends ITransportClient<Socket, ConnectOptions> {
   /**
-   * Drops the socket without a handshake and without a `close`: a connect in flight rejects, a
-   * disconnect in flight resolves.
+   * The drop: the socket let go without a handshake and without a `close`, a connect in flight
+   * rejecting, a disconnect in flight resolving. It is not final: a reconnection replaces a
+   * connection by it, and a connect may follow it.
    */
   [dispose](): void;
 }
@@ -470,6 +474,13 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
 
 export interface IWebSocketTransportClientOptions extends ITransportClientOptions {
   /**
+   * The clock its own bounds of its platform run on, its heartbeat and a localhost name's race, and
+   * its `clock` when none is given: the platform's, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
+  /**
    * Defaults to {@link TRANSPORT_WEBSOCKET_BINARYTYPE}. `ws`'s `'fragments'` is left out: it delivers
    * an array of buffers, which is not a {@link Data}. `'nodebuffer'` needs `ws`; the global
    * WebSocket ignores it and keeps delivering Blobs.
@@ -585,6 +596,13 @@ export interface IHTTPTransportClientConnectOptions extends ITransportClientAddr
 }
 
 export interface IHTTPTransportClientOptions extends ITransportClientOptions {
+  /**
+   * The clock its own bounds of its platform run on, its disconnect's `DELETE` and a localhost
+   * name's race, and its `clock` when none is given: the platform's, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [PLATFORM]?: IClock | undefined;
   /**
    * Milliseconds from its first send a client sends again an envelope that is no request, refused
    * `busy` — 429, or 503 — once its `Retry-After` passed; still refused past them, its exchange is

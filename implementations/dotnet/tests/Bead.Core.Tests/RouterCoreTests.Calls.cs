@@ -9,6 +9,216 @@ namespace Bead.Tests;
 public sealed partial class RouterCoreTests
 {
     [Fact]
+    public async Task Answers_a_resolver_that_panics_PROCEDURE_FAILED_with_no_detail_and_reported()
+    {
+        var peer = new Peer(RouterSide.Server);
+        using var core = peer.Core;
+        var resolver = peer.Resolve();
+        var broken = new InvalidOperationException("this resolver breaks, on purpose");
+
+        resolver.Handling = (_) =>
+        {
+            return Task.FromException(broken);
+        };
+        await peer.Deliver(new Envelope { Header = RequestOf(1), Payload = "hi"u8.ToArray() });
+
+        var failure = Assert.Single(peer.Sent).Failure;
+
+        Assert.NotNull(failure);
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, failure.Code);
+        Assert.Equal("", failure.Detail);
+        Assert.Equal([broken], peer.Reports);
+        Assert.Equal([Handle], peer.ReportedOn);
+    }
+
+    [Fact]
+    public async Task A_hook_that_panics_fails_its_own_call_and_the_router_answers_the_next()
+    {
+        var peer = new Peer(RouterSide.Server);
+        using var core = peer.Core;
+
+        List<(EnvelopeKind Kind, uint CallId)> KindsOf(int from)
+        {
+            return [.. peer.Sent.Skip(from).Select((envelope) =>
+            {
+                return (envelope.Kind, envelope.Header.CallId);
+            })];
+        }
+
+        foreach (var onCallId in new[] { true, false })
+        {
+            var broken = new InvalidOperationException("this hook breaks, on purpose");
+            var told = new List<bool>();
+            var from = peer.Sent.Count;
+            var request = CallOf(Handle, (Echo, TimeSpan.FromSeconds(1))) with
+            {
+                OnCallId = onCallId ? (_) =>
+                {
+                    throw broken;
+                }
+                : null,
+                OnSent = onCallId ? null : (isSent) =>
+                {
+                    told.Add(isSent);
+
+                    throw broken;
+                },
+            };
+            var asking = core.Request("hi"u8.ToArray(), request);
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return asking.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            });
+
+            Assert.Same(broken, refused);
+            if (onCallId)
+            {
+                // nothing went, and nothing of the call is kept
+                Assert.Empty(peer.Sent);
+            }
+            else
+            {
+                var callId = peer.Sent[from].Header.CallId;
+
+                // gone out, then ended by its hook as a timeout ends it: the peer told to cancel it
+                Assert.Equal([(EnvelopeKind.Request, callId), (EnvelopeKind.Cancel, callId)], KindsOf(from));
+                Assert.Equal([true], told);
+            }
+
+            Assert.Equal(0, (await GaugesOf(peer)).Counts["pendingCalls"]);
+        }
+
+        // a hook that throws as its transport then refuses the send: told nothing more, the call failed
+        // by the hook's throw
+        {
+            var broken = new InvalidOperationException("this OnSent breaks, on purpose");
+            var told = new List<bool>();
+            var from = peer.Sent.Count;
+            var held = new List<TaskCompletionSource>();
+
+            peer.OnSend = (_) =>
+            {
+                var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                held.Add(sending);
+
+                return sending.Task;
+            };
+
+            var asking = core.Request("hi"u8.ToArray(), CallOf(Handle, (Echo, TimeSpan.FromSeconds(1))) with
+            {
+                OnSent = (isSent) =>
+                {
+                    told.Add(isSent);
+
+                    throw broken;
+                },
+            });
+
+            Assert.Same(broken, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return asking.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            }));
+
+            var callId = peer.Sent[from].Header.CallId;
+
+            Assert.Equal([(EnvelopeKind.Request, callId), (EnvelopeKind.Cancel, callId)], KindsOf(from));
+
+            // the request's send refused, the cancel's taken
+            peer.OnSend = null;
+            held[0].SetException(new IOException("the transport refuses it"));
+            held[1].SetResult();
+            await peer.Settle();
+
+            Assert.Equal([true], told);
+            Assert.Same(broken, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return asking.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            }));
+        }
+
+        // a hook told its send refused while its call waits, that throws: its throw is the call's failure
+        {
+            var broken = new InvalidOperationException("this OnSent breaks, on purpose");
+            var told = new List<bool>();
+
+            peer.OnSend = (_) =>
+            {
+                return Task.FromException(new IOException("the transport refuses it"));
+            };
+
+            var asking = core.Request("hi"u8.ToArray(), CallOf(Handle, (Echo, TimeSpan.FromSeconds(1))) with
+            {
+                OnSent = (isSent) =>
+                {
+                    told.Add(isSent);
+                    if (!isSent)
+                    {
+                        throw broken;
+                    }
+                },
+            });
+
+            Assert.Same(broken, await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return asking.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            }));
+            Assert.Equal([true, false], told);
+            peer.OnSend = null;
+        }
+
+        var next = peer.Request("hi"u8.ToArray(), TimeSpan.FromSeconds(1));
+        var nextCallId = await peer.CallIdOf(next);
+
+        await peer.Deliver(new Envelope { Header = new ResultHeader { CallId = nextCallId } });
+
+        Assert.Equal(nextCallId, (await next.WaitAsync(Patience, TestContext.Current.CancellationToken)).Header.CallId);
+        Assert.Empty(peer.Reports);
+    }
+
+    [Fact]
+    public async Task A_request_whose_send_panics_fails_as_its_transports_throw_would_and_the_router_answers_the_next()
+    {
+        foreach (var asynchronous in new[] { false, true })
+        {
+            var peer = new Peer(RouterSide.Server);
+            using var core = peer.Core;
+            var broken = new IOException("the transport breaks");
+            var refuses = true;
+
+            peer.OnSend = (_) =>
+            {
+                if (!refuses)
+                {
+                    return Task.CompletedTask;
+                }
+
+                if (asynchronous)
+                {
+                    return Task.FromException(broken);
+                }
+
+                throw broken;
+            };
+            var refused = await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return peer.Request("hi"u8.ToArray(), TimeSpan.FromSeconds(1)).WaitAsync(Patience, TestContext.Current.CancellationToken);
+            });
+
+            Assert.Same(broken, refused);
+            refuses = false;
+
+            var next = peer.Request("hi"u8.ToArray(), TimeSpan.FromSeconds(1));
+            var callId = await peer.CallIdOf(next);
+
+            await peer.Deliver(new Envelope { Header = new ResultHeader { CallId = callId } });
+
+            Assert.Equal(callId, (await next.WaitAsync(Patience, TestContext.Current.CancellationToken)).Header.CallId);
+            Assert.Empty(peer.Reports);
+        }
+    }
+
+    [Fact]
     public void Refuses_a_last_call_id_of_zero_or_its_peer_s_parity_before_a_router_starts()
     {
         foreach (var side in new[] { RouterSide.Client, RouterSide.Server })
@@ -142,6 +352,8 @@ public sealed partial class RouterCoreTests
 
         public List<Exception> Reports { get; } = [];
 
+        public List<Envelope> Sent { get; } = [];
+
         public RouterSide Side
         {
             get
@@ -157,8 +369,155 @@ public sealed partial class RouterCoreTests
 
         public Task Send(TransportMessage message, string connectionHandle)
         {
+            Sent.Add(EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Client })!);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class Quiet : IRouterCorePort
+    {
+        public RouterSide Side { get; } = RouterSide.Server;
+
+        public bool TakesNotifications { get; } = true;
+
+        public bool SendsNotifications { get; } = true;
+
+        public bool TellsAccessRefusals { get; } = true;
+
+        public bool IsTracing { get; } = true;
+
+        public List<Exception> Reports { get; } = [];
+
+        public List<Envelope> Sent { get; } = [];
+
+        public void Report(Exception reason, string? connectionHandle)
+        {
+            Reports.Add(reason);
+        }
+
+        public Task Send(TransportMessage message, string connectionHandle)
+        {
+            Sent.Add(EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Client })!);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_an_ELSEWHERE_when_its_core_port_supplies_no_carriage_policy()
+    {
+        var plain = new Plain();
+        using var core = new RouterCore(plain, new RouterCoreOptions { Scheduler = plain.Loop });
+        var request = RequestOf("echo") with
+        {
+            Options = new ResolvedRequestOptions { Credential = Credential.Elsewhere("private credential"), Timeout = TimeSpan.FromSeconds(1) },
+        };
+        var refused = await Assert.ThrowsAsync<FailureException>(() =>
+        {
+            return core.Request(ReadOnlyMemory<byte>.Empty, request);
+        });
+
+        Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, refused.Code);
+        Assert.Equal("its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another", refused.Detail);
+        Assert.Empty(plain.Sent);
+    }
+
+    [Fact]
+    public async Task A_core_port_without_a_close_policy_keeps_processing_after_its_capacity_refusal_run()
+    {
+        var plain = new Plain();
+        using var core = new RouterCore(plain, new RouterCoreOptions
+        {
+            Limits = RouterLimits.Default with { MaximumAnsweringCalls = 1 },
+            Scheduler = plain.Loop,
+            ResolverScheduler = plain.Loop,
+        });
+        var held = new TaskCompletionSource();
+        var resolver = new Held(core)
+        {
+            Handling = (_) =>
+            {
+                return held.Task;
+            },
+        };
+
+        core.RegisterResolver(resolver);
+        async Task Deliver(Envelope envelope)
+        {
+            core.Receive(EnvelopeCodec.WriteEnvelope(envelope), Handle);
+            for (var round = 0; round < 3; round += 1)
+            {
+                await plain.Loop.WhenIdle();
+            }
+        }
+
+        try
+        {
+            await Deliver(new Envelope { Header = RequestOf(1) });
+            await Deliver(new Envelope { Header = new CancelHeader { CallId = 1 } });
+            await Deliver(new Envelope { Header = RequestOf(3) });
+            await Deliver(new Envelope { Header = RequestOf(5) });
+            await Deliver(new Envelope { Header = RequestOf(7) });
+            Assert.Equal(2, resolver.Requests.Count);
+            Assert.Equal(new uint[] { 5, 7 }, plain.Sent.Select((envelope) =>
+            {
+                Assert.Equal((ushort)ProtocolCode.CapacityExceeded, envelope.Failure!.Code);
+                return envelope.Header.CallId;
+            }));
+            Assert.Contains("the connection is closed", Assert.Single(plain.Reports).Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            held.TrySetResult();
+        }
+
+        await resolver.Answer(1, new byte[] { 1 });
+        await Deliver(new Envelope { Header = RequestOf(9) });
+        Assert.Equal(new uint[] { 1, 3, 9 }, resolver.Requests.Select((request) =>
+        {
+            return request.Header.CallId;
+        }));
+    }
+
+    [Fact]
+    public async Task Default_core_hooks_ignore_notifications_credits_traces_and_access_refusals_without_disrupting_requests()
+    {
+        var quiet = new Quiet();
+        var loop = new SerialScheduler();
+        using var core = new RouterCore(quiet, new RouterCoreOptions { Scheduler = loop, ResolverScheduler = loop });
+        var resolver = new Held(core)
+        {
+            Admission = (request) =>
+            {
+                return new BeforeRequest((_) =>
+                {
+                    return false;
+                }, Failure.OfProtocol(ProtocolCode.AccessDenied, "not admitted")).RefusalOf(request);
+            },
+        };
+
+        core.RegisterResolver(resolver);
+        foreach (var envelope in new[]
+        {
+            new Envelope { Header = new NotificationHeader { CallId = 3 }, Payload = new byte[] { 1 } },
+            new Envelope { Header = new CreditHeader { CallId = 5, CreditEnd = 3, Paced = true } },
+            new Envelope { Header = RequestOf(1), Payload = new byte[] { 1 } },
+        })
+        {
+            core.Receive(EnvelopeCodec.WriteEnvelope(envelope), Handle);
+        }
+
+        for (var round = 0; round < 3; round += 1)
+        {
+            await loop.WhenIdle();
+        }
+
+        var answer = Assert.Single(quiet.Sent);
+
+        Assert.Equal(1u, answer.Header.CallId);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.AccessDenied, "not admitted"), answer.Failure);
+        Assert.Equal(1, resolver.Admitted);
+        Assert.Empty(resolver.Requests);
+        Assert.Empty(quiet.Reports);
     }
 
     private static Envelope ResultOf(uint callId)
@@ -1174,6 +1533,7 @@ public sealed partial class RouterCoreTests
         core.RegisterResolver(resolver);
         core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = RequestOf(1) with { OpensSubscription = true }, Payload = new byte[] { 1 } }), Handle);
         core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new NotificationHeader { CallId = 3 }, Payload = new byte[] { 1 } }), Handle);
+        core.Receive(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new CreditHeader { CallId = 5, CreditEnd = 3, Paced = true } }), Handle);
 
         for (var round = 0; round < 3; round += 1)
         {
@@ -1181,7 +1541,8 @@ public sealed partial class RouterCoreTests
         }
 
         Assert.Single(resolver.Requests);
-        Assert.Equal((ushort)ProtocolCode.KindUnsupported, CodeOf(Assert.Single(plain.Reports)));
+        Assert.Equal(new[] { (ushort)ProtocolCode.KindUnsupported, (ushort)ProtocolCode.KindUnsupported }, plain.Reports.Select(CodeOf));
+        Assert.Contains("this side sends no notification", plain.Reports[1].Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1242,7 +1603,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Its_answers_name_their_call_alone_a_result_with_its_payload_a_failure_with_its_record()
+    public async Task Name_their_call_alone_a_result_with_its_payload_a_failure_with_its_record()
     {
         var server = new Peer(RouterSide.Server);
         var handler = new Held(server.Core);
@@ -1266,7 +1627,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Keeps_a_call_open_when_its_answer_cannot_go_out_so_a_fallback_answers_it()
+    public async Task Keep_a_call_open_when_its_answer_cannot_go_out_so_a_fallback_answers_it()
     {
         var server = new Peer(RouterSide.Server, RouterLimits.Default);
         var resolver = server.Resolve();
@@ -1325,7 +1686,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Tells_the_side_of_each_answer_before_it_goes_out_and_undoes_it_when_it_does_not_go_out()
+    public async Task Tell_the_side_of_each_answer_before_it_goes_out_and_undo_it_when_it_does_not_go_out()
     {
         var ordered = new Peer(RouterSide.Server);
         using var orderedCore = ordered.Core;
@@ -1383,7 +1744,7 @@ public sealed partial class RouterCoreTests
 
     // debugging 5.1
     [Fact]
-    public async Task Traces_what_goes_out_and_what_comes_in_without_its_credential_its_scheme_alone()
+    public async Task Trace_what_goes_out_and_what_comes_in_without_its_credential_its_scheme_alone()
     {
         var token = SessionToken.FromBytes(Enumerable.Repeat((byte)1, 16).ToArray());
         var server = new Peer(RouterSide.Server) { Session = token };
@@ -1464,7 +1825,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Takes_a_cancel_of_no_call_in_silence_offered_to_the_side_and_reports_one_of_its_own_parity()
+    public async Task Take_a_cancel_of_no_call_in_silence_offered_to_the_side_and_report_one_of_its_own_parity()
     {
         var server = new Peer(RouterSide.Server);
 
@@ -1481,7 +1842,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Cancels_the_signal_of_each_call_a_closing_connection_opened_and_of_no_other_once_nothing_can_answer_it()
+    public async Task Abort_the_signal_of_each_call_a_closing_connection_opened_and_of_no_other_once_nothing_can_answer_it()
     {
         var server = new Peer(RouterSide.Server);
         var resolver = server.Resolve();
@@ -1635,7 +1996,7 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Reports_a_chunk_no_transfer_takes_on_a_call_open_without_one_or_on_none_and_drops_one_on_a_call_id_reserved_and_a_credit_in_silence()
+    public async Task Report_a_chunk_no_transfer_takes_on_a_call_open_without_one_or_on_none_and_drop_one_on_a_call_id_reserved_and_a_credit_in_silence()
     {
         var server = new Peer(RouterSide.Server);
         var asking = server.Request(ReadOnlyMemory<byte>.Empty, TimeSpan.FromSeconds(1));
@@ -1674,9 +2035,9 @@ public sealed partial class RouterCoreTests
     }
 
     [Fact]
-    public async Task Frees_the_call_of_an_answer_that_could_not_go_out_so_its_call_id_opens_again()
+    public async Task An_answer_whose_send_panics_fails_as_its_transports_throw_would_and_its_call_id_opens_again()
     {
-        foreach (var message in new[] { "the transport is closing", "the transport refused the result" })
+        foreach (var message in new[] { "the transport is closing", "the transport refused the result", "the transport breaks" })
         {
             var server = new Peer(RouterSide.Server);
             var resolver = server.Resolve();
@@ -1693,7 +2054,10 @@ public sealed partial class RouterCoreTests
             });
             Assert.Equal(message, refused.Message);
             await server.Deliver(new Envelope { Header = RequestOf(1), Payload = message == "the transport is closing" ? Array.Empty<byte>() : new byte[] { 2 } });
-            Assert.Equal(2, resolver.Requests.Count);
+            Assert.Equal([1u, 1u], resolver.Requests.Select((request) => { return request.Header.CallId; }));
+            await resolver.Answer(1, new byte[] { 2 }).WaitAsync(Patience, TestContext.Current.CancellationToken);
+            Assert.Equal(new ResultHeader { CallId = 1 }, server.Sent[^1].Header);
+            Assert.Equal(new byte[] { 2 }, server.Sent[^1].Payload.ToArray());
             Assert.Empty(server.Reports);
         }
     }
@@ -1773,4 +2137,48 @@ public sealed partial class RouterCoreTests
 
         Assert.Equal((1L, 0L), (counts["answeringCalls"], counts["receivingTransfers"]));
     }
+    private sealed class RefusingCallClock : TimeProvider
+    {
+        private readonly Exception _reason;
+
+        public RefusingCallClock(Exception reason)
+        {
+            _reason = reason;
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            throw _reason;
+        }
+    }
+
+    [Fact]
+    public async Task Sends_nothing_of_a_call_whose_timer_its_clock_cannot_arm_no_request_and_no_cancel()
+    {
+        foreach (var size in new[] { 8, 200 })
+        {
+            var broken = new InvalidOperationException("the call timer broke");
+            var port = new Sessionless();
+            using var core = new RouterCore(port, new RouterCoreOptions
+            {
+                Clock = new RefusingCallClock(broken),
+                Limits = Chunked with { TransferInactivityTimeout = TimeSpan.FromSeconds(30) },
+            });
+            var call = core.Request(Enumerable.Repeat((byte)7, size).ToArray(), new CoreRequest
+            {
+                ConnectionHandle = Handle,
+                Procedure = Echo,
+                Options = new ResolvedRequestOptions { Timeout = TimeSpan.FromMinutes(1) },
+            });
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return call.WaitAsync(Patience, TestContext.Current.CancellationToken);
+            });
+
+            Assert.Same(broken, refused);
+            await core.Loop.WhenIdle().WaitAsync(Patience, TestContext.Current.CancellationToken);
+            Assert.Empty(port.Sent);
+        }
+    }
+
 }

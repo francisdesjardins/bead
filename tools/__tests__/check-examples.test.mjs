@@ -8,6 +8,7 @@ import {
   missingLines,
   optionDifferences,
   parseJsonc,
+  versionDifferences,
 } from '../check-examples.mjs';
 
 // ── Fixture ───────────────────────────────────────────────────────────────────
@@ -36,6 +37,10 @@ const EXPECTED = {
     ['.gitignore', '.beadc/\n'],
     ['.gitattributes', 'beadc.sh text eol=lf\ngen/** text eol=lf linguist-generated=true\n'],
   ]),
+  generated: new Map([
+    ['typescript', ['gen/** text eol=lf linguist-generated=true']],
+    ['dotnet', ['gen/** text eol=lf linguist-generated=true']],
+  ]),
   dotnet: new Map([
     ['global.json', '{ "sdk": {} }\n'],
     ['nuget.config', '<configuration />\n'],
@@ -53,7 +58,16 @@ const exampleOf = (changes = {}) => {
     ['beadc.ps1', '#Requires -Version 7.6\n'],
     ['buf.yaml', 'version: v2\n'],
     ['.gitignore', '.beadc/\ntypescript/gen/messages/\n'],
-    ['.gitattributes', 'beadc.sh text eol=lf\ngen/** text eol=lf linguist-generated=true\n'],
+    [
+      '.gitattributes',
+      [
+        'beadc.sh text eol=lf',
+        'gen/** text eol=lf linguist-generated=true',
+        'typescript/gen/** text eol=lf linguist-generated=true',
+        'dotnet/gen/** text eol=lf linguist-generated=true',
+        '',
+      ].join('\n'),
+    ],
     ['dotnet/Hello.csproj', '<Project />\n'],
     ['dotnet/global.json', '{ "sdk": {} }\n'],
     ['dotnet/nuget.config', '<configuration />\n'],
@@ -187,6 +201,8 @@ describe('judgeExample', () => {
       [
         'examples/hello/buf.yaml: not the buf.yaml beadc init writes',
         'examples/hello/.gitattributes: no line gen/** text eol=lf linguist-generated=true, which beadc init writes',
+        "examples/hello/.gitattributes: no line typescript/gen/** text eol=lf linguist-generated=true, which a typescript service's init writes",
+        "examples/hello/.gitattributes: no line dotnet/gen/** text eol=lf linguist-generated=true, which a csharp service's init writes",
       ]
     );
   });
@@ -231,5 +247,75 @@ describe('judgeExample', () => {
     assert.deepEqual(judgeExample({ ...exampleOf(), folder: 'examples/Hello-World' }).slice(0, 1), [
       'examples/Hello-World: Hello-World is no name beadc init takes, a lower-case letter, then lower-case letters, digits and _',
     ]);
+  });
+});
+
+// ── Versions ──────────────────────────────────────────────────────────────────
+
+const VERSIONS = {
+  TYPESCRIPT_VERSIONS: {
+    typescript: '^7.0.2',
+    nodeTypes: '^24.19.2',
+    protobuf: '^2.17.0',
+    ws: '^8.23.0',
+    wsTypes: '^8.18.2',
+    undici: '^8',
+    mqtt: '^5.16.1',
+    rhea: '^3.0.5',
+    node: '>=24.9',
+  },
+  CSHARP_VERSIONS: { framework: 'net10.0', googleProtobuf: '3.36.2' },
+  RUST_VERSIONS: { rustVersion: '1.99.1', edition: '2024', tokio: '1', buffa: '=0.9.2' },
+};
+
+const SOURCES = {
+  packageJson: JSON.stringify({
+    peerDependencies: {
+      '@bufbuild/protobuf': '^2.17.0',
+      mqtt: '^5.16.1',
+      rhea: '^3.0.5',
+      undici: '^8',
+      ws: '^8.23.0',
+    },
+    devDependencies: {
+      '@types/node': '^24.19.2',
+      '@types/ws': '^8.18.2',
+      'typescript-7': 'npm:typescript@7.0.2',
+    },
+    engines: { node: '>=24.9' },
+  }),
+  protoc: JSON.stringify({ googleProtobuf: '3.36.2' }),
+  buffa: JSON.stringify({ buffa: '=0.9.2' }),
+  dotnetProps:
+    '<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+  cargo: [
+    '[workspace.package]',
+    'edition = "2024"',
+    'rust-version = "1.99.1"',
+    '',
+    '[workspace.dependencies]',
+    'tokio = { version = "1.54.1", default-features = false }',
+    '',
+  ].join('\n'),
+};
+
+describe('versionDifferences', () => {
+  test("finds no difference where each dependency init writes is its side's floor", () => {
+    assert.deepEqual(versionDifferences(VERSIONS, SOURCES), []);
+  });
+
+  test("names each dependency init writes off its side's floor, and the source it differs from", () => {
+    assert.deepEqual(
+      versionDifferences(VERSIONS, {
+        ...SOURCES,
+        packageJson: SOURCES.packageJson.replace('"ws":"^8.23.0"', '"ws":"^8.24.0"'),
+        cargo: SOURCES.cargo.replace('1.54.1', '2.0.0').replace('1.99.1', '1.100.0'),
+      }),
+      [
+        "builder/src/init/versions.ts: ws ^8.23.0, implementations/typescript/package.json's peer ws ^8.24.0",
+        "builder/src/init/versions.ts: rustVersion 1.99.1, implementations/rust/Cargo.toml's rust-version 1.100.0",
+        "builder/src/init/versions.ts: tokio 1, implementations/rust/Cargo.toml's tokio, its major 2",
+      ]
+    );
   });
 });

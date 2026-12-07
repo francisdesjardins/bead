@@ -2,16 +2,16 @@
   "$schema": "schemas/transports.schema.json",
   "$comment": [
     "Bead's transports' cases: what a server of the interop service (its blueprint, interop-blueprint.json, and what it does, interop-service.json) does at its transport's edge, over HTTP, over WebSocket and over a broker, in memory, over MQTT 5 or over AMQP 1.0, with what a peer of the test's own sends it, played by every implementation's tests against its own server; and, over a broker, what a client's transport does with what the peers that play its acceptors send it.",
-    "A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server's host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host's socket takes, since a case holds a server's outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.",
+    "A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report, reported. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server's host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host's socket takes, since a case holds a server's outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.",
     "expect reads the next response on the exchange it names, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {\"shape\"} for a value of that shape, {\"capture\", \"shape\"} to keep it under that name; its body, exactly, in hexadecimal; or envelope, the one envelope it holds, as conversations.json expects one; or batch, the envelopes of a batch in order. told, on a marked refusal, is what the server's transport tells of it (spec 15.1): its status, its reason, the request's authority and origin as they came, or null, the client's address and the port it sent from, {port}, the local port of the socket the exchange was sent on, {host} put in as in a head; null where it tells nothing, as of the 404 that ends an exchange or a listen already taken as its connection closes (spec 15.7). On an exchange a behind wrote on, each told is the next refusal told on it, in order. A response is read by its content-length, or de-chunked, as responses checks every reader, several on one socket among them, each read whole after the one before. orLost true lets the exchange be lost instead, its socket ending before any status, as a request handed on may be when its connection closes (spec 15.7). No expect of an exchange a behind wrote on is orLost or told null: a refusal told names its socket, not its request, so neither could be matched to one response. An expect of end, once its responses were read, reads that its server ended its side of the socket, as an answer written before its body is whole has it (spec 15.12), and that nothing came past those responses. The cut that follows a head is no step's to read: an exchange of that connection after its close, refused 404 connection-unknown, stands for it.",
     "Over WebSocket, an exchange answered 101 keeps its socket as a WebSocket. send then writes a message: binary, in hexadecimal; text; frames, each with its opcode, its fin and its payload, and, where given, its length, the one its head announces, past the payload, which alone follows the head; or close and its code; every frame masked, as a client's is, and the frames of one send written in one write. expect then reads the next thing the server sends on it: envelope, one binary message holding that envelope; binary, its bytes; close, a close frame and its code; ping, a ping; end, the socket ended. The peer answers every ping with a pong, unless its case says answersPings false. within bounds an expect's wait, and after is the soonest what it reads may come, each in milliseconds from its step's start. stop stops the server under test. wait waits that many milliseconds on the real clock, in a case marked realTime. A case marked realTime plays on the real clock what no clock given reaches.",
-    "until waits, on the real clock and within a patience, for a gauge of the transport, which both sides name alike, to reach its value: over WebSocket, messageBytes is what its server holds of messages partway against messageBytesBudget, what their frames bring from a message's first head to the end of its last frame, each byte of payload as it is read, control frames' between them among it, and each frame's head once whole, its bytes and 128 more, a charge of n deciding as n charges of one (spec 15.12). report is the next thing the server reports to its application, as in conversations.json.",
-    "Before each send, behind and close, and at the end, the server reported nothing, and told no refusal, that a case does not expect.",
+    "until waits, on the real clock and within a patience, for a gauge of the transport, which both sides name alike, to reach its value: over WebSocket, messageBytes is what its server holds of messages partway against messageBytesBudget, what their frames bring from a message's first head to the end of its last frame, each byte of payload as it is read, control frames' between them among it, and each frame's head once whole, its bytes and 128 more, a charge of n deciding as n charges of one (spec 15.12). report is the next thing the server reports to its application, as in conversations.json. reported, over WebSocket, reads an error its transport reported of its own (spec 15.1), as over a broker, its message holding each of the words given: the first one it reported of the connection of the exchange on names, or, where on is absent, the next of any connection.",
+    "Before each send, behind and close, and at the end, the server reported nothing, over WebSocket its transport's own errors among it, and told no refusal, that a case does not expect.",
     "A step may move time, on the clock the server is given (decision 0011): until timer waits, on the real clock and within a patience, for a timer armed on it, due exactly that many milliseconds from now; advance steps it that many milliseconds from due to due, as spec/clocks.json states and holds the test clocks of both sides to, and follows an until timer since the last send, behind, expect or advance; wall moves the wall clock alone, forward or back. wallClock is where the wall clock starts.",
     "Here an advance goes no further than the due its until timer named, and one meant to fire that timer ends on it: what a timer fired leads to, on the platform's threads, reads the clock, which must not have run past it. Here an until timer waits for the earliest timer armed to be due as it names, and the only one so due: one armed before it and not yet cleared, on the platform's threads, would fire first.",
     "options, where given, are the server's bounds by the names sections 15.3 and 15.12 give them, and its hosts, * among them, its origins, its trustedProxies and its unnamedProxies, for either transport; any other is its default, as defaults states them, in milliseconds for a time. connectionInactivityTimeout is the HTTP server's own connection timeout (spec 13.7), which its server layer holds, not its transport. limits, where given, are its router's, as in conversations.json.",
     "Shapes: token, 16 bytes in base64url without padding; delay-seconds, a number of seconds in ASCII digits; http-date, an IMF-fixdate (RFC 9110, section 5.6.7).",
-    "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others: an id that is no token among them, which the in-memory broker takes as a broker takes any name. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
+    "Over a broker (transport broker), the broker is the in-memory one of the side under test (spec 15.24), its messages bounded by none, so a participant over it announces the largest receive bound its field holds, 4294967295. role is server unless a case says client. In the server role, the server under test is the interop service's on a broker server transport over a participant whose id is server, serving its options' names, interop unless they name others, in a group when group is true; in the client role, the side under test is a broker client transport alone, built with no reconnection, over a participant whose id is client. peers are the test's own participants, adapters of the same broker, by their ids, peer unless the case names others. Each subscribes its inbox before the first step, and in the client role the server's name, interop, alone, so that each reads every OPEN, and the departure of client, so that each reads its GONE; a peer answers nothing of its own.",
     "Over MQTT 5 (transport mqtt), the broker is a Mosquitto 2.1.2 as brokers.mqtt describes it, which tools/mqtt-broker.mjs starts for a run, its access control spec 15.31's for its users. Every participant is a link of the side's MQTT adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumPacketSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777188 (spec 15.30). Each peer subscribes as over a broker, and answers nothing of its own. The cases are played one at a time on a side, every participant of a case, its peers, its twin and a takeover's link among them, stopped clean before the next, since every case's participant under test has the same id, and a link left up would take the next case's over. Where no broker is given, BEAD_MQTT_URL unset, each case over MQTT 5 is skipped, saying so; BEAD_MQTT_REQUIRED=1 fails it instead.",
     "Over AMQP 1.0 (transport amqp), the broker is a RabbitMQ 4.4.0 as brokers.amqp describes it, which tools/amqp-broker.mjs starts for a run, its permissions spec 15.38's for its users. Every participant is a link of the side's AMQP 1.0 adapter to it, through a relay of the player's own that a lose cuts, authenticated by its id and the run's password; the participant under test is server or client, as over a broker, its adapter's maximumMessageSize its default, so that it announces the receive bound of its inbox within 16,777,216 bytes, 16777156 (spec 15.37). Each peer subscribes as over a broker, but that in the client role it reads the server's name through a queue of its own, exclusive to its link and bound to the exchange by the name, so that each reads every OPEN, as each subscriber does over MQTT 5; it answers nothing of its own. Each case begins with every name's queue empty, the player purging what an earlier case left in one, an OPEN that waited among it. The cases are played one at a time on a side, every participant of a case, its peers and its twin among them, stopped clean before the next, its inbox ending with its connection, since every case's participant under test has the same id, and a link left up would hold the inbox of the next case's. Where no broker is given, BEAD_AMQP_URL unset, each case over AMQP 1.0 is skipped, saying so; BEAD_AMQP_REQUIRED=1 fails it instead.",
     "publish is what a peer, from, publishes in one turn, each in its order, none awaited before the next: to the server's name, to the inbox of the participant under test, or to its own departure, as its broker publishes its will; each a parcel by its fields, which its peer's codec writes, or bytes, for what no writer writes, in hexadecimal, a captured half put in by its {name}. retained true hands it on marked retained, as a broker hands a message it kept; refused no-subscriber is the broker's word on it, no subscriber taking it, the in-memory broker's refusal, MQTT 5's PUBACK of 0x10 or AMQP 1.0's released, where every other publication is taken. A case copies a parcel by publishing it twice, and reorders by publishing out of its sequence. A parcel's fields are vectors.json's, its envelope or its part what a DATA carries: envelope, as a send of conversations.json writes one, or, read, as conversations.json expects one; part, in hexadecimal. A half is its 8 bytes, a captured half's {name}, or, read, {\"capture\", \"shape\"}; an incarnation alike. A field a parcel is read without is one it does not have: a DATA read without credential carries none.",
@@ -22,7 +22,7 @@
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language's platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from."
   ],
-  "specVersion": "0.18.0",
+  "specVersion": "0.19.0",
   "wallClock": "2026-01-01T00:00:00Z",
   "defaults": {
     "maximumConnections": 10000,
@@ -2225,6 +2225,7 @@
     {
       "name": "a server given no hosts takes localhost, a name under .localhost and an IP literal, on any port or none, and refuses any other host 403, marked, a page that rebinds its name among them",
       "clauses": [
+        "13.4.1",
         "15.6.5",
         "15.12"
       ],
@@ -2349,6 +2350,30 @@
             }
           },
           "on": "final"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: a.localhost.\r\ncontent-type: application/prs.bead\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "dotted"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "a.localhost.",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "dotted"
         },
         {
           "send": {
@@ -3717,6 +3742,202 @@
             "end": true
           },
           "on": "long"
+        }
+      ]
+    },
+    {
+      "name": "a request whose Content-Length is 2⁶⁴ − 2 or 2⁶⁴ − 1 is answered 400 unmarked, before its host is judged, and its connection closed",
+      "clauses": [
+        "15.12"
+      ],
+      "transport": "http",
+      "options": {
+        "hosts": [
+          "bead.test"
+        ]
+      },
+      "differs": [
+        {
+          "row": "A `Content-Length` of 2⁶⁴ − 2 or 2⁶⁴ − 1, over HTTP/1.1",
+          "language": "Rust"
+        }
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: elsewhere.test\r\ncontent-type: application/prs.bead\r\ncontent-length: 18446744073709551614\r\n\r\n"
+          },
+          "on": "edge"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "edge"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "edge"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: elsewhere.test\r\ncontent-type: application/prs.bead\r\ncontent-length: 18446744073709551615\r\n\r\n"
+          },
+          "on": "top"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "top"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "top"
+        }
+      ]
+    },
+    {
+      "name": "a request whose Transfer-Encoding names chunked in any ASCII case is read so: a Chunked exchange is answered 204, Chunked and CHUNKED are judged on to their host, and gzip, CHUNKED is answered 400 unmarked, before its host is judged, and its connection closed",
+      "clauses": [
+        "15.12"
+      ],
+      "transport": "http",
+      "options": {
+        "hosts": [
+          "bead.test"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "drawn"
+        },
+        {
+          "expect": {
+            "status": 201,
+            "fields": {
+              "bead-connection-token": {
+                "capture": "token",
+                "shape": "token"
+              },
+              "bead-listen": null
+            }
+          },
+          "on": "drawn"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\ntransfer-encoding: Chunked\r\nconnection: close\r\n\r\n",
+            "body": "38 0D 0A A1 16 00 02  00 00 00 05 0D 0A 30 0D 0A 0D 0A"
+          },
+          "on": "framed"
+        },
+        {
+          "expect": {
+            "status": 204,
+            "body": ""
+          },
+          "on": "framed"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: elsewhere.test\r\ncontent-type: application/prs.bead\r\ntransfer-encoding: Chunked\r\nconnection: close\r\n\r\n",
+            "body": "30 0D 0A 0D 0A"
+          },
+          "on": "mixed"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "elsewhere.test",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "mixed"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: elsewhere.test\r\ncontent-type: application/prs.bead\r\ntransfer-encoding: CHUNKED\r\nconnection: close\r\n\r\n",
+            "body": "30 0D 0A 0D 0A"
+          },
+          "on": "upper"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "elsewhere.test",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "upper"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: elsewhere.test\r\ncontent-type: application/prs.bead\r\ntransfer-encoding: gzip, CHUNKED\r\n\r\n",
+            "body": "30 0D 0A 0D 0A"
+          },
+          "on": "coded"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "coded"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "coded"
         }
       ]
     },
@@ -7592,6 +7813,45 @@
             "body": ""
           },
           "on": "slow",
+          "after": 900,
+          "within": 5000
+        }
+      ]
+    },
+    {
+      "name": "an HTTP socket kept alive with no head and no answer under way closes past headersTimeout, nothing written",
+      "clauses": [
+        "15.12",
+        "15.12.14"
+      ],
+      "transport": "http",
+      "options": {
+        "headersTimeout": 1000
+      },
+      "realTime": true,
+      "steps": [
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\ncontent-length: 0\r\n\r\n"
+          },
+          "on": "idle"
+        },
+        {
+          "expect": {
+            "status": 201,
+            "fields": {
+              "bead-connection-token": {
+                "shape": "token"
+              }
+            }
+          },
+          "on": "idle"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "idle",
           "after": 900,
           "within": 5000
         }
@@ -14865,6 +15125,13 @@
             "close": 1009
           },
           "on": "socket"
+        },
+        {
+          "reported": [
+            "maximumMessageBytes",
+            "64 bytes"
+          ],
+          "on": "socket"
         }
       ]
     },
@@ -14917,6 +15184,13 @@
           "on": "first"
         },
         {
+          "reported": [
+            "maximumMessageBytes",
+            "64 bytes"
+          ],
+          "on": "first"
+        },
+        {
           "send": {
             "head": "GET / HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
           },
@@ -14954,6 +15228,13 @@
           "expect": {
             "close": 1009
           },
+          "on": "second"
+        },
+        {
+          "reported": [
+            "maximumMessageBytes",
+            "64 bytes"
+          ],
           "on": "second"
         },
         {
@@ -14997,6 +15278,13 @@
           "expect": {
             "close": 1009
           },
+          "on": "third"
+        },
+        {
+          "reported": [
+            "maximumMessageBytes",
+            "64 bytes"
+          ],
           "on": "third"
         }
       ]
@@ -15117,6 +15405,13 @@
           "expect": {
             "close": 1008
           },
+          "on": "past"
+        },
+        {
+          "reported": [
+            "maximumMessageFrames",
+            "4 frames"
+          ],
           "on": "past"
         }
       ]
@@ -16441,6 +16736,14 @@
             "close": 1008
           },
           "on": "socket"
+        },
+        {
+          "reported": [
+            "minimumBodyBytesPerSecond",
+            "240 bytes",
+            "bodyGracePeriod"
+          ],
+          "on": "socket"
         }
       ]
     },
@@ -16493,6 +16796,13 @@
           "expect": {
             "close": 1008
           },
+          "on": "socket"
+        },
+        {
+          "reported": [
+            "minimumBodyBytesPerSecond",
+            "240 bytes"
+          ],
           "on": "socket"
         }
       ]
@@ -16629,6 +16939,13 @@
           "on": "ada"
         },
         {
+          "reported": [
+            "messageBytesBudget",
+            "500 bytes"
+          ],
+          "on": "ada"
+        },
+        {
           "until": {
             "gauge": "messageBytes",
             "is": 320
@@ -16650,6 +16967,13 @@
           "expect": {
             "close": 1013
           },
+          "on": "dave"
+        },
+        {
+          "reported": [
+            "messageBytesBudget",
+            "500 bytes"
+          ],
           "on": "dave"
         },
         {
@@ -16773,6 +17097,13 @@
           "on": "x"
         },
         {
+          "reported": [
+            "messageBytesBudget",
+            "1000 bytes"
+          ],
+          "on": "x"
+        },
+        {
           "until": {
             "gauge": "messageBytes",
             "is": 650
@@ -16860,9 +17191,23 @@
           "on": "p"
         },
         {
+          "reported": [
+            "messageBytesBudget",
+            "2000 bytes"
+          ],
+          "on": "p"
+        },
+        {
           "expect": {
             "close": 1013
           },
+          "on": "a"
+        },
+        {
+          "reported": [
+            "messageBytesBudget",
+            "2000 bytes"
+          ],
           "on": "a"
         },
         {
@@ -16925,6 +17270,13 @@
           "on": "whole"
         },
         {
+          "reported": [
+            "messageBytesBudget",
+            "500 bytes"
+          ],
+          "on": "whole"
+        },
+        {
           "until": {
             "gauge": "messageBytes",
             "is": 0
@@ -16967,6 +17319,13 @@
           "expect": {
             "close": 1013
           },
+          "on": "partway"
+        },
+        {
+          "reported": [
+            "messageBytesBudget",
+            "500 bytes"
+          ],
           "on": "partway"
         },
         {
@@ -17013,6 +17372,10 @@
           "expect": {
             "close": 1002
           },
+          "on": "edge"
+        },
+        {
+          "reported": [],
           "on": "edge"
         },
         {
@@ -17114,7 +17477,7 @@
       ]
     },
     {
-      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way among them",
+      "name": "a frame that breaks RFC 6455 fails its connection with 1002, a continuation with no message under way and a 64-bit length with its top bit set among them",
       "clauses": [
         "15.3"
       ],
@@ -17153,6 +17516,49 @@
             "close": 1002
           },
           "on": "socket"
+        },
+        {
+          "reported": [],
+          "on": "socket"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "status": 101,
+            "fields": {
+              "upgrade": "websocket",
+              "sec-websocket-accept": "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+            }
+          },
+          "on": "topbit"
+        },
+        {
+          "send": {
+            "frames": [
+              {
+                "opcode": 2,
+                "fin": true,
+                "payload": "",
+                "length": 9223372036854775808
+              }
+            ]
+          },
+          "on": "topbit"
+        },
+        {
+          "expect": {
+            "close": 1002
+          },
+          "on": "topbit"
+        },
+        {
+          "reported": [],
+          "on": "topbit"
         }
       ]
     },
@@ -17195,6 +17601,10 @@
           "expect": {
             "close": 1007
           },
+          "on": "socket"
+        },
+        {
+          "reported": [],
           "on": "socket"
         }
       ]
@@ -18184,6 +18594,58 @@
             "end": true
           },
           "on": "long"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: elsewhere.test\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\ncontent-length: 18446744073709551614\r\n\r\n"
+          },
+          "on": "edge"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "edge"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "edge"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: elsewhere.test\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\ncontent-length: 18446744073709551615\r\n\r\n"
+          },
+          "on": "top"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "top"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "top"
         }
       ]
     },
@@ -18672,6 +19134,101 @@
             }
           },
           "on": "empty"
+        }
+      ]
+    },
+    {
+      "name": "an upgrade whose Transfer-Encoding names its codings in any ASCII case is read so: Chunked and CHUNKED are judged on to its host, and gzip, CHUNKED is answered 400 unmarked, before its host is judged, and its connection closed",
+      "clauses": [
+        "15.2",
+        "15.2.1",
+        "15.12"
+      ],
+      "transport": "websocket",
+      "options": {
+        "hosts": [
+          "bead.test"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: elsewhere.test\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\ntransfer-encoding: Chunked\r\n\r\n"
+          },
+          "on": "mixed"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "elsewhere.test",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "mixed"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: elsewhere.test\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\ntransfer-encoding: CHUNKED\r\n\r\n"
+          },
+          "on": "upper"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "elsewhere.test",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "upper"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: elsewhere.test\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\ntransfer-encoding: gzip, CHUNKED\r\n\r\n",
+            "body": "30 0D 0A 0D 0A"
+          },
+          "on": "coded"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "coded"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "coded"
         }
       ]
     },
@@ -19965,6 +20522,7 @@
     {
       "name": "a WebSocket server given no hosts takes localhost, a name under .localhost and an IP literal, and refuses any other host 403, marked, whatever its method, its upgrade or its form",
       "clauses": [
+        "13.4.1",
         "15.2",
         "15.2.2",
         "15.6.5",
@@ -20113,6 +20671,32 @@
             }
           },
           "on": "final"
+        },
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: a.localhost.\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
+          },
+          "on": "dotted"
+        },
+        {
+          "expect": {
+            "status": 403,
+            "fields": {
+              "bead-refusal": "host-refused",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff"
+            },
+            "body": "",
+            "told": {
+              "status": 403,
+              "reason": "host-refused",
+              "authority": "a.localhost.",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "dotted"
         },
         {
           "send": {
@@ -23852,42 +24436,6 @@
           }
         },
         {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A3 00 00 00 00 00 00 03",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A3 00 00 00 00 00 00 03",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 503
-            },
-            "told": {
-              "status": 503,
-              "reason": "busy",
-              "address": "peer"
-            }
-          },
-          "on": "peer"
-        },
-        {
           "until": {
             "timer": 1000
           }
@@ -23921,7 +24469,7 @@
             {
               "parcel": {
                 "kind": 1,
-                "opener": "A4 00 00 00 00 00 00 04",
+                "opener": "A3 00 00 00 00 00 00 03",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -23938,9 +24486,9 @@
           "expect": {
             "parcel": {
               "kind": 2,
-              "opener": "A4 00 00 00 00 00 00 04",
+              "opener": "A3 00 00 00 00 00 00 03",
               "acceptor": {
-                "capture": "fourth",
+                "capture": "third",
                 "shape": "half"
               },
               "sequence": 1,
@@ -23967,15 +24515,11 @@
       ]
     },
     {
-      "name": "an OPEN whose id is no token or whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
+      "name": "an OPEN whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
       "clauses": [
         "15.18"
       ],
       "transport": "broker",
-      "peers": [
-        "peer.1",
-        "peer"
-      ],
       "steps": [
         {
           "publish": [
@@ -23983,42 +24527,6 @@
               "parcel": {
                 "kind": 1,
                 "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer.1",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer.1",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A1 00 00 00 00 00 00 01",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 400
-            },
-            "told": {
-              "status": 400,
-              "reason": "malformed",
-              "address": "peer.1"
-            }
-          },
-          "on": "peer.1"
-        },
-        {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A2 00 00 00 00 00 00 02",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -24035,7 +24543,7 @@
           "expect": {
             "parcel": {
               "kind": 3,
-              "opener": "A2 00 00 00 00 00 00 02",
+              "opener": "A1 00 00 00 00 00 00 01",
               "acceptor": "00 00 00 00 00 00 00 00",
               "sequence": 1,
               "flags": 0,
@@ -24059,6 +24567,940 @@
           "until": {
             "gauge": "connections",
             "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN whose id is no token, at its layout or one to come, is dropped and reported, answered nothing, and the server keeps its link and its connections",
+      "clauses": [
+        "15.17",
+        "15.18",
+        "15.24"
+      ],
+      "transport": "broker",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A2 00 00 00 00 00 00 02  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A3 00 00 00 00 00 00 03  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 23  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A4 00 00 00 00 00 00 04  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2B 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A5 00 00 00 00 00 00 05  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A6 00 00 00 00 00 00 06  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 01  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A7 00 00 00 00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A8 00 00 00 00 00 00 08  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2E 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A9 00 00 00 00 00 00 09  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 25  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AA 00 00 00 00 00 00 0A  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 20 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AB 00 00 00 00 00 00 0B  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 3F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AC 00 00 00 00 00 00 0C  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AD 00 00 00 00 00 00 0D  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 41 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 30 31 32 33 34 35 36 37 38 39 2D 5F 41  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AE 00 00 00 00 00 00 0E  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 E9  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B2 01 04 00  AF 00 00 00 00 00 00 0F  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00  01 02 03 04"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN naming a token no participant reads is accepted, its ACCEPT finds no subscriber and its half-open connection ends alone, reported nothing",
+      "clauses": [
+        "15.18",
+        "15.21"
+      ],
+      "transport": "broker",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "nobody",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnections, an OPEN takes the place of the oldest half-open connection, which is forgotten with a RESET to its inbox, and an OPEN past every place held open is refused 503 busy",
+      "clauses": [
+        "15.18",
+        "15.12.1"
+      ],
+      "transport": "broker",
+      "options": {
+        "maximumConnections": 2
+      },
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "third",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{third}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{third}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A4 00 00 00 00 00 00 04",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 3,
+              "opener": "A4 00 00 00 00 00 00 04",
+              "acceptor": "00 00 00 00 00 00 00 00",
+              "sequence": 1,
+              "flags": 0,
+              "status": 503
+            },
+            "told": {
+              "status": 503,
+              "reason": "busy",
+              "address": "peer"
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnectionsPerAddress, an OPEN takes the place of its id's oldest half-open connection, never another id's",
+      "clauses": [
+        "15.18",
+        "15.12.2"
+      ],
+      "transport": "broker",
+      "options": {
+        "maximumConnectionsPerAddress": 1
+      },
+      "peers": [
+        "peer",
+        "other"
+      ],
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "other",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "other",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "other",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "other"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{other}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "other",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{other}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "other"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
           }
         }
       ]
@@ -28625,7 +30067,7 @@
       ]
     },
     {
-      "name": "a server serving its name in a group leaves it while it holds maximumConnections, and serves it again once it holds fewer",
+      "name": "a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and serves it again once it holds fewer",
       "clauses": [
         "15.18"
       ],
@@ -28681,37 +30123,9 @@
           "on": "peer"
         },
         {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 5,
-                "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "{first}",
-                "sequence": 2,
-                "flags": 0
-              }
-            }
-          ],
-          "from": "peer",
-          "to": "inbox"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 6,
-              "opener": "A1 00 00 00 00 00 00 01",
-              "acceptor": "{first}",
-              "sequence": 2,
-              "flags": 0,
-              "answers": 2
-            }
-          },
-          "on": "peer"
-        },
-        {
           "until": {
             "gauge": "names",
-            "is": 0
+            "is": 1
           }
         },
         {
@@ -28730,6 +30144,88 @@
             }
           ],
           "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 4294967295
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 0
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
           "to": "name",
           "refused": "no-subscriber"
         },
@@ -28738,8 +30234,8 @@
             {
               "parcel": {
                 "kind": 7,
-                "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "{first}",
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
                 "sequence": 3,
                 "flags": 0,
                 "code": 1000
@@ -28766,7 +30262,7 @@
             {
               "parcel": {
                 "kind": 1,
-                "opener": "A3 00 00 00 00 00 00 03",
+                "opener": "A4 00 00 00 00 00 00 04",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -28783,9 +30279,9 @@
           "expect": {
             "parcel": {
               "kind": 2,
-              "opener": "A3 00 00 00 00 00 00 03",
+              "opener": "A4 00 00 00 00 00 00 04",
               "acceptor": {
-                "capture": "third",
+                "capture": "fourth",
                 "shape": "half"
               },
               "sequence": 1,
@@ -29503,7 +30999,7 @@
       "name": "a client whose acceptor's ACCEPT is not marked secure is not secure, though its own leg is",
       "clauses": [
         "15.22",
-        "13.4"
+        "13.4.1"
       ],
       "transport": "broker",
       "role": "client",
@@ -31295,42 +32791,6 @@
           }
         },
         {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A3 00 00 00 00 00 00 03",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A3 00 00 00 00 00 00 03",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 503
-            },
-            "told": {
-              "status": 503,
-              "reason": "busy",
-              "address": "peer"
-            }
-          },
-          "on": "peer"
-        },
-        {
           "until": {
             "timer": 1000
           }
@@ -31364,7 +32824,7 @@
             {
               "parcel": {
                 "kind": 1,
-                "opener": "A4 00 00 00 00 00 00 04",
+                "opener": "A3 00 00 00 00 00 00 03",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -31381,9 +32841,9 @@
           "expect": {
             "parcel": {
               "kind": 2,
-              "opener": "A4 00 00 00 00 00 00 04",
+              "opener": "A3 00 00 00 00 00 00 03",
               "acceptor": {
-                "capture": "fourth",
+                "capture": "third",
                 "shape": "half"
               },
               "sequence": 1,
@@ -31410,15 +32870,11 @@
       ]
     },
     {
-      "name": "an OPEN whose id is no token or whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
+      "name": "an OPEN whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
       "clauses": [
         "15.18"
       ],
       "transport": "mqtt",
-      "peers": [
-        "peer.1",
-        "peer"
-      ],
       "steps": [
         {
           "publish": [
@@ -31426,42 +32882,6 @@
               "parcel": {
                 "kind": 1,
                 "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer.1",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer.1",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A1 00 00 00 00 00 00 01",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 400
-            },
-            "told": {
-              "status": 400,
-              "reason": "malformed",
-              "address": "peer.1"
-            }
-          },
-          "on": "peer.1"
-        },
-        {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A2 00 00 00 00 00 00 02",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -31478,7 +32898,7 @@
           "expect": {
             "parcel": {
               "kind": 3,
-              "opener": "A2 00 00 00 00 00 00 02",
+              "opener": "A1 00 00 00 00 00 00 01",
               "acceptor": "00 00 00 00 00 00 00 00",
               "sequence": 1,
               "flags": 0,
@@ -31502,6 +32922,949 @@
           "until": {
             "gauge": "connections",
             "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN whose id is no token, at its layout or one to come, is dropped and reported, answered nothing, and the server keeps its link and its connections",
+      "clauses": [
+        "15.17",
+        "15.18",
+        "15.24",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A2 00 00 00 00 00 00 02  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A3 00 00 00 00 00 00 03  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 23  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A4 00 00 00 00 00 00 04  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2B 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A5 00 00 00 00 00 00 05  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A6 00 00 00 00 00 00 06  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 01  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A7 00 00 00 00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A8 00 00 00 00 00 00 08  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2E 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A9 00 00 00 00 00 00 09  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 25  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AA 00 00 00 00 00 00 0A  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 20 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AB 00 00 00 00 00 00 0B  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 3F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AC 00 00 00 00 00 00 0C  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AD 00 00 00 00 00 00 0D  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 41 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 30 31 32 33 34 35 36 37 38 39 2D 5F 41  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AE 00 00 00 00 00 00 0E  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 E9  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B2 01 04 00  AF 00 00 00 00 00 00 0F  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00  01 02 03 04"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN naming a token no participant reads is accepted, its ACCEPT finds no subscriber and its half-open connection ends alone, reported nothing",
+      "clauses": [
+        "15.18",
+        "15.21",
+        "15.31",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "nobody",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnections, an OPEN takes the place of the oldest half-open connection, which is forgotten with a RESET to its inbox, and an OPEN past every place held open is refused 503 busy",
+      "clauses": [
+        "15.18",
+        "15.12.1",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "options": {
+        "maximumConnections": 2
+      },
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "third",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{third}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{third}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A4 00 00 00 00 00 00 04",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 3,
+              "opener": "A4 00 00 00 00 00 00 04",
+              "acceptor": "00 00 00 00 00 00 00 00",
+              "sequence": 1,
+              "flags": 0,
+              "status": 503
+            },
+            "told": {
+              "status": 503,
+              "reason": "busy",
+              "address": "peer"
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnectionsPerAddress, an OPEN takes the place of its id's oldest half-open connection, never another id's",
+      "clauses": [
+        "15.18",
+        "15.12.2",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "options": {
+        "maximumConnectionsPerAddress": 1
+      },
+      "peers": [
+        "peer",
+        "other"
+      ],
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "other",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "other",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "other",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "other"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{other}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "other",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{other}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "other"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
           }
         }
       ]
@@ -36098,7 +38461,7 @@
       ]
     },
     {
-      "name": "a server serving its name in a group leaves it while it holds maximumConnections, and serves it again once it holds fewer",
+      "name": "a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and serves it again once it holds fewer",
       "clauses": [
         "15.18",
         "15.27",
@@ -36157,37 +38520,9 @@
           "on": "peer"
         },
         {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 5,
-                "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "{first}",
-                "sequence": 2,
-                "flags": 0
-              }
-            }
-          ],
-          "from": "peer",
-          "to": "inbox"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 6,
-              "opener": "A1 00 00 00 00 00 00 01",
-              "acceptor": "{first}",
-              "sequence": 2,
-              "flags": 0,
-              "answers": 2
-            }
-          },
-          "on": "peer"
-        },
-        {
           "until": {
             "gauge": "names",
-            "is": 0
+            "is": 1
           }
         },
         {
@@ -36206,6 +38541,88 @@
             }
           ],
           "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 0
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
           "to": "name",
           "refused": "no-subscriber"
         },
@@ -36214,8 +38631,8 @@
             {
               "parcel": {
                 "kind": 7,
-                "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "{first}",
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
                 "sequence": 3,
                 "flags": 0,
                 "code": 1000
@@ -36242,7 +38659,7 @@
             {
               "parcel": {
                 "kind": 1,
-                "opener": "A3 00 00 00 00 00 00 03",
+                "opener": "A4 00 00 00 00 00 00 04",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -36259,9 +38676,9 @@
           "expect": {
             "parcel": {
               "kind": 2,
-              "opener": "A3 00 00 00 00 00 00 03",
+              "opener": "A4 00 00 00 00 00 00 04",
               "acceptor": {
-                "capture": "third",
+                "capture": "fourth",
                 "shape": "half"
               },
               "sequence": 1,
@@ -36795,7 +39212,7 @@
       "name": "a client whose acceptor's ACCEPT is not marked secure is not secure, though its own leg is",
       "clauses": [
         "15.22",
-        "13.4",
+        "13.4.1",
         "15.30",
         "15.30.1"
       ],
@@ -37086,6 +39503,217 @@
               ]
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "a stranger its broker lets write a name but not read it is refused both of its subscriptions as it asks them: an OPEN while the server is stopped finds no subscriber, and every OPEN once it serves reaches it",
+      "clauses": [
+        "15.18",
+        "15.21",
+        "15.22",
+        "15.25",
+        "15.27",
+        "15.28",
+        "15.31",
+        "15.30",
+        "15.30.1"
+      ],
+      "transport": "mqtt",
+      "options": {
+        "group": true,
+        "stranger": "stranger"
+      },
+      "steps": [
+        {
+          "until": {
+            "gauge": "names",
+            "is": 1
+          }
+        },
+        {
+          "participant": "stop"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 0
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A5 00 00 00 00 00 00 05",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name",
+          "refused": "no-subscriber"
+        },
+        {
+          "participant": "start"
+        },
+        {
+          "until": {
+            "gauge": "names",
+            "is": 1
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "opener1",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "opener2",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "opener3",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A4 00 00 00 00 00 00 04",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A4 00 00 00 00 00 00 04",
+              "acceptor": {
+                "capture": "opener4",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777188
+            }
+          },
+          "on": "peer"
         }
       ]
     },
@@ -38567,42 +41195,6 @@
           }
         },
         {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A3 00 00 00 00 00 00 03",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A3 00 00 00 00 00 00 03",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 503
-            },
-            "told": {
-              "status": 503,
-              "reason": "busy",
-              "address": "peer"
-            }
-          },
-          "on": "peer"
-        },
-        {
           "until": {
             "timer": 1000
           }
@@ -38636,7 +41228,7 @@
             {
               "parcel": {
                 "kind": 1,
-                "opener": "A4 00 00 00 00 00 00 04",
+                "opener": "A3 00 00 00 00 00 00 03",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -38653,9 +41245,9 @@
           "expect": {
             "parcel": {
               "kind": 2,
-              "opener": "A4 00 00 00 00 00 00 04",
+              "opener": "A3 00 00 00 00 00 00 03",
               "acceptor": {
-                "capture": "fourth",
+                "capture": "third",
                 "shape": "half"
               },
               "sequence": 1,
@@ -38682,15 +41274,11 @@
       ]
     },
     {
-      "name": "an OPEN whose id is no token or whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
+      "name": "an OPEN whose receive bound is under 1,024 bytes is refused 400 malformed, told, and opens nothing",
       "clauses": [
         "15.18"
       ],
       "transport": "amqp",
-      "peers": [
-        "peer.1",
-        "peer"
-      ],
       "steps": [
         {
           "publish": [
@@ -38698,42 +41286,6 @@
               "parcel": {
                 "kind": 1,
                 "opener": "A1 00 00 00 00 00 00 01",
-                "acceptor": "00 00 00 00 00 00 00 00",
-                "sequence": 1,
-                "flags": 4,
-                "id": "peer.1",
-                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
-                "bound": 65536
-              }
-            }
-          ],
-          "from": "peer.1",
-          "to": "name"
-        },
-        {
-          "expect": {
-            "parcel": {
-              "kind": 3,
-              "opener": "A1 00 00 00 00 00 00 01",
-              "acceptor": "00 00 00 00 00 00 00 00",
-              "sequence": 1,
-              "flags": 0,
-              "status": 400
-            },
-            "told": {
-              "status": 400,
-              "reason": "malformed",
-              "address": "peer.1"
-            }
-          },
-          "on": "peer.1"
-        },
-        {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 1,
-                "opener": "A2 00 00 00 00 00 00 02",
                 "acceptor": "00 00 00 00 00 00 00 00",
                 "sequence": 1,
                 "flags": 4,
@@ -38750,7 +41302,7 @@
           "expect": {
             "parcel": {
               "kind": 3,
-              "opener": "A2 00 00 00 00 00 00 02",
+              "opener": "A1 00 00 00 00 00 00 01",
               "acceptor": "00 00 00 00 00 00 00 00",
               "sequence": 1,
               "flags": 0,
@@ -38774,6 +41326,950 @@
           "until": {
             "gauge": "connections",
             "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN whose id is no token, at its layout or one to come, is dropped and reported, answered nothing, and the server keeps its link and its connections",
+      "clauses": [
+        "15.17",
+        "15.18",
+        "15.24",
+        "15.37",
+        "15.37.1"
+      ],
+      "transport": "amqp",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A2 00 00 00 00 00 00 02  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A3 00 00 00 00 00 00 03  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 23  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A4 00 00 00 00 00 00 04  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2B 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A5 00 00 00 00 00 00 05  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A6 00 00 00 00 00 00 06  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 01  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A7 00 00 00 00 00 00 07  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A8 00 00 00 00 00 00 08  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 2E 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  A9 00 00 00 00 00 00 09  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 25  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AA 00 00 00 00 00 00 0A  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 20 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AB 00 00 00 00 00 00 0B  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 03 61 3F 62  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AC 00 00 00 00 00 00 0C  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 00  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AD 00 00 00 00 00 00 0D  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 41 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 30 31 32 33 34 35 36 37 38 39 2D 5F 41  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B1 01 04 00  AE 00 00 00 00 00 00 0E  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 E9  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "bytes": "B2 01 04 00  AF 00 00 00 00 00 00 0F  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 01 | 01 2B  C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF  00 01 00 00  01 02 03 04"
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "reported": [
+            "does not read",
+            "no token"
+          ]
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "an OPEN naming a token no participant reads is accepted, its ACCEPT finds no subscriber and its half-open connection ends alone, reported nothing",
+      "clauses": [
+        "15.18",
+        "15.21",
+        "15.33",
+        "15.38",
+        "15.37",
+        "15.37.1"
+      ],
+      "transport": "amqp",
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "nobody",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 3,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 3,
+              "flags": 0,
+              "answers": 3
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnections, an OPEN takes the place of the oldest half-open connection, which is forgotten with a RESET to its inbox, and an OPEN past every place held open is refused 503 busy",
+      "clauses": [
+        "15.18",
+        "15.12.1",
+        "15.37",
+        "15.37.1"
+      ],
+      "transport": "amqp",
+      "options": {
+        "maximumConnections": 2
+      },
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "third",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "{first}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "{second}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{third}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{third}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 2
+          }
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A4 00 00 00 00 00 00 04",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 3,
+              "opener": "A4 00 00 00 00 00 00 04",
+              "acceptor": "00 00 00 00 00 00 00 00",
+              "sequence": 1,
+              "flags": 0,
+              "status": 503
+            },
+            "told": {
+              "status": 503,
+              "reason": "busy",
+              "address": "peer"
+            }
+          },
+          "on": "peer"
+        }
+      ]
+    },
+    {
+      "name": "past maximumConnectionsPerAddress, an OPEN takes the place of its id's oldest half-open connection, never another id's",
+      "clauses": [
+        "15.18",
+        "15.12.2",
+        "15.37",
+        "15.37.1"
+      ],
+      "transport": "amqp",
+      "options": {
+        "maximumConnectionsPerAddress": 1
+      },
+      "peers": [
+        "peer",
+        "other"
+      ],
+      "steps": [
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A1 00 00 00 00 00 00 01",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": {
+                "capture": "first",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": {
+                "capture": "incarnation",
+                "shape": "incarnation"
+              },
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "other",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "other",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": {
+                "capture": "other",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777156
+            }
+          },
+          "on": "other"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 1,
+                "opener": "A2 00 00 00 00 00 00 02",
+                "acceptor": "00 00 00 00 00 00 00 00",
+                "sequence": 1,
+                "flags": 4,
+                "id": "peer",
+                "incarnation": "C0 C1 C2 C3 C4 C5 C6 C7 C8 C9 CA CB CC CD CE CF",
+                "bound": 65536
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "name"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A1 00 00 00 00 00 00 01",
+              "acceptor": "{first}",
+              "sequence": 0,
+              "flags": 0
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 2,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": {
+                "capture": "second",
+                "shape": "half"
+              },
+              "sequence": 1,
+              "flags": 4,
+              "id": "server",
+              "incarnation": "{incarnation}",
+              "bound": 16777156
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{other}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "other",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{other}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "other"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
+        },
+        {
+          "until": {
+            "gauge": "halfOpen",
+            "is": 1
           }
         }
       ]
@@ -43131,7 +46627,7 @@
       ]
     },
     {
-      "name": "a server serving its name in a group leaves it while it holds maximumConnections, and each time it holds fewer serves one of the OPENs that waited in its name's queue, the others left there",
+      "name": "a server serving its name in a group leaves it while it holds maximumConnections open connections, a half-open one never counted, and once it holds fewer serves the OPENs that waited in its name's queue, the newest taking the oldest half-open place",
       "clauses": [
         "15.18",
         "15.34",
@@ -43301,25 +46797,16 @@
           "on": "peer"
         },
         {
-          "until": {
-            "gauge": "names",
-            "is": 0
-          }
-        },
-        {
-          "publish": [
-            {
-              "parcel": {
-                "kind": 8,
-                "opener": "A2 00 00 00 00 00 00 02",
-                "acceptor": "{second}",
-                "sequence": 0,
-                "flags": 0
-              }
+          "expect": {
+            "parcel": {
+              "kind": 8,
+              "opener": "A2 00 00 00 00 00 00 02",
+              "acceptor": "{second}",
+              "sequence": 0,
+              "flags": 0
             }
-          ],
-          "from": "peer",
-          "to": "inbox"
+          },
+          "on": "peer"
         },
         {
           "expect": {
@@ -43338,6 +46825,40 @@
             }
           },
           "on": "peer"
+        },
+        {
+          "publish": [
+            {
+              "parcel": {
+                "kind": 5,
+                "opener": "A3 00 00 00 00 00 00 03",
+                "acceptor": "{third}",
+                "sequence": 2,
+                "flags": 0
+              }
+            }
+          ],
+          "from": "peer",
+          "to": "inbox"
+        },
+        {
+          "expect": {
+            "parcel": {
+              "kind": 6,
+              "opener": "A3 00 00 00 00 00 00 03",
+              "acceptor": "{third}",
+              "sequence": 2,
+              "flags": 0,
+              "answers": 2
+            }
+          },
+          "on": "peer"
+        },
+        {
+          "until": {
+            "gauge": "connections",
+            "is": 1
+          }
         },
         {
           "until": {
@@ -43867,7 +47388,7 @@
       "name": "a client whose acceptor's ACCEPT is not marked secure is not secure, though its own leg is",
       "clauses": [
         "15.22",
-        "13.4",
+        "13.4.1",
         "15.37",
         "15.37.1"
       ],
@@ -44860,7 +48381,7 @@
     "mqtt": {
       "$comment": [
         "The Mosquitto 2.1.2 the cases over MQTT 5 play against, which tools/mqtt-broker.mjs starts for a run: its Maximum Packet Size, its retained messages refused, and its users, each authenticated by the run's password, its Client Identifier tied to its user. It offers shared subscriptions, which no setting of Mosquitto's turns off.",
-        "Its access control is spec 15.31's for them: a participant reads its own inbox and its will writes its own departure; every participant writes any inbox and reads any departure; and every user reads and writes every name, so that a peer plays an acceptor. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing."
+        "Its access control is spec 15.31's for them, every subscription judged as the SUBSCRIBE asks it: a participant subscribes its own inbox and its will writes its own departure; every participant writes any inbox and subscribes any departure; every user but a stranger subscribes and writes every name, by its topic and by its shared subscription, so that a peer plays an acceptor; a stranger writes every name and is refused a name's subscription, SUBACK 0x87. Its queues are lifted, its receive maximum toward a participant none, and it persists nothing."
       ],
       "maximumPacketSize": 4096,
       "retainAvailable": false,
@@ -44874,16 +48395,19 @@
         "late",
         "other",
         "peer",
-        "peer.1",
         "quiet",
         "server",
+        "stranger",
         "twin"
+      ],
+      "strangers": [
+        "stranger"
       ]
     },
     "amqp": {
       "$comment": [
         "The RabbitMQ 4.4.0 the cases over AMQP 1.0 play against, which tools/amqp-broker.mjs starts for a run: its max_message_size, which every sender's ATTACH names; the topic exchange named the root, exchange, durable; the names whose queues it provisions, each a queue of the root, s and the name, bound to the exchange by its own name, so that nobody is a name no deployment provisioned; and its users, each authenticated by the run's password, its user name its id.",
-        "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of every user listed, peer.1's among them; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will."
+        "Its permissions are spec 15.38's for them: a participant alone declares, binds and reads its own inbox; every participant writes the exchange and, by its topic permissions, the inbox of any token, by one pattern; and every user reads and writes every name, so that a peer plays an acceptor, and declares, binds and reads a queue of its own in the client role. Its queues hold no length limit, and it keeps no will."
       ],
       "maximumMessageSize": 4096,
       "exchange": "bead",
@@ -44900,7 +48424,6 @@
         "late",
         "other",
         "peer",
-        "peer.1",
         "quiet",
         "server",
         "twin"

@@ -11,6 +11,15 @@ over HTTP and JSON, beside the caller of the HTTP client beadc generates.
 Nothing in it imports a framework at run time. The specification and the conformance files every
 side plays are in [`spec/`](../../spec/).
 
+## Install
+
+Install this release's tarball, `francisdesjardins-bead-X.Y.Z.tgz`, by path or its GitHub Release
+URL. It contains JavaScript and declarations for the `@francisdesjardins/bead` subpaths. See the
+root's [Install](../../README.md#install) for the commands, optional peers, sums and attestation
+checks. Node 24.9 or later is required.
+
+## Use
+
 ```ts
 import { createWebSocketTransportClient } from '@francisdesjardins/bead/websocket-transport-client';
 import { createWebSocketTransportServer } from '@francisdesjardins/bead/websocket-transport-server';
@@ -114,7 +123,7 @@ What waits for a client's socket — what the server handed it that the socket h
 held to a pace, as Kestrel holds a response to its `MinResponseDataRate`: each envelope moves the
 connection's deadline by the time its bytes take at `minimumSendBytesPerSecond`, 240, its grace
 `sendGracePeriod`, 5 seconds, at least, and a socket that still holds something past it, judged
-each second on the real clock, is dropped. An envelope that would take what waits past
+each second on its platform's clock, is dropped. An envelope that would take what waits past
 `maximumUnsentBytes` drops it too: what a peer that keeps every rule can be owed at once,
 184,551,424 bytes under the limits by default, which `createWebSocketServer` derives from its router's.
 Each drop is reported on `error` as its connection closes, naming its bound and its value, and its
@@ -290,10 +299,12 @@ never installed on the globals, is a test's. A stack has one clock, set where it
 upward: a router or a server built on a transport runs on the transport's, a server's session
 manager on the server's, a service manager on its router's, and one given that differs is a
 `ProgrammerError`. Each transport, router and session manager exposes the one it runs on as `clock`.
-What bounds a platform's own close stays on the real clock — a ping, a WebSocket's close handshake,
-its client's and its server's, the HTTP client's disconnect. A timeout past `LONGEST_TIMER`, 2³¹ − 1
-milliseconds, is refused wherever one is taken; never is `Infinity`, which arms nothing of Bead's
-own: a close over `ws` still arms `ws`'s timer, held to `LONGEST_TIMER`.
+What bounds a platform's own close runs on the platform's clock, the globals, held where a stack
+starts — a ping, a WebSocket's close handshake, its server's, the HTTP client's disconnect — which a
+test replaces through the internal option `PLATFORM`; the client's close is `ws`'s own timer. A
+timeout past `LONGEST_TIMER`, 2³¹ − 1 milliseconds, is refused wherever one is taken; never is
+`Infinity`, which arms nothing of Bead's own: a close over `ws` still arms `ws`'s timer, held to
+`LONGEST_TIMER`.
 
 The router's layer sits under `src/router/`. Both sides build on one core, under `shared/`: it
 writes the envelopes that go out and reads those that come in, pairs each result and failure with
@@ -1104,10 +1115,13 @@ The server bounds what its clients hold: `maximumConnections`, 10 000, and 64 pe
 `maximumWaitingExchanges`, 64 requests waiting on one connection, its router's
 `maximumAnsweringCalls` in `createHTTPServer`; `bodyBytesBudget`, 256 MiB of body read at once
 across them all. A head comes whole within `headersTimeout`, 30 seconds, or Node's own parser
-answers it 408: the transport sets `headersTimeout`, a `requestTimeout` of 0 and a
-`connectionsCheckingInterval` of a second on every server `createServer` builds, before it listens,
-and a `clientError` listener that lets the answer under way end where Node's parser refuses bytes
-behind a request that asked its connection closed, Node's own answer to every other refusal kept.
+answers it 408: the transport sets `headersTimeout`, a `keepAliveTimeout` of the same time, a
+`requestTimeout` of 0 and a `connectionsCheckingInterval` of a second on every server `createServer`
+builds, before it listens, and times each HTTP/2 session and each TLS handshake to `headersTimeout`
+itself: a socket or a session with no head and no answer under way closes past it, its Bead
+connection kept. It also sets a `clientError` listener that lets the answer under way end where
+Node's parser refuses bytes behind a request that asked its connection closed, Node's own answer to
+every other refusal kept.
 A body comes at `minimumBodyBytesPerSecond`, 240, once `bodyGracePeriod`, 5 seconds, passed since
 its head, on the server's clock, or is refused 408 `too-slow`, its Bead connection kept. An answer
 written before its body is whole carries `connection: close`, and its socket closes in stages, its
@@ -1410,8 +1424,8 @@ and reason. Each parcel is numbered: a copy a broker delivers again is dropped b
 sees it, and a gap loses the connection at once, a CLOSE of 4000, so nothing overtakes. An envelope
 past the peer's receive bound goes in parts, each as large as that bound lets it, held to
 `maximumEnvelopePartsBytes`, `heldBytesBudget` and `minimumBodyBytesPerSecond` once
-`bodyGracePeriod` passed. A connection silent for `heartbeat`, 30,000 ms by default on the
-platform's timer, is pinged, and one that answered nothing by the next is closed with 4001. A
+`bodyGracePeriod` passed. A connection silent for `heartbeat`, 30,000 ms by default on its
+platform's clock, is pinged, and one that answered nothing by the next is closed with 4001. A
 request's credential crosses in its DATA, toward the server alone, and a transport is secure while
 both legs are, each end marking its own in its OPEN or ACCEPT. Every link is a new incarnation that
 keeps no broker session: a link lost closes each of its connections, unclean, and its participant
@@ -1421,9 +1435,10 @@ GONE.
 `createMemoryBroker()` is a broker of one process, every capability an adapter may offer: each
 message copied as it is published and handed on in a later turn, in its publisher's order on its
 topic; groups; wills; a publication refused when no subscriber takes it; `maximumQueuedMessages` a
-subscriber, past which a message is dropped. A test asks `fault(MEMORY_BROKER_FAULTS.COPY)`, `HOLD`,
-`DROP` or `REDELIVER` of the next message, `adapter.lose()` of a link, and `adapter.takeOver()`, as
-a second link of its id would. The broker cases of
+subscriber, past which a message is dropped. Its adapters, as every adapter does, refuse as they are
+asked a publication or a subscription to a topic that is not of tokens (spec 15.24). A test asks
+`fault(MEMORY_BROKER_FAULTS.COPY)`, `HOLD`, `DROP` or `REDELIVER` of the next message,
+`adapter.lose()` of a link, and `adapter.takeOver()`, as a second link of its id would. The broker cases of
 [`spec/transports.json`](../../spec/transports.json), in both roles, and the conversations play over
 it.
 
@@ -1478,19 +1493,28 @@ and the adapter refuses one there; with neither, its CONNECT carries its User Na
 certificate. A password is UTF-8 text, never empty and holding no NUL. The adapter is refused as it
 is built given one that is not, a password and a provider both, or either beside a certificate; a
 password beside the authorities alone is taken. It is refused too given a `tls` over `mqtt` or
-`ws`, or one the WebSocket client would refuse. Its start fails on an answer that is not a password.
+`ws`, or one the WebSocket client would refuse. A password crosses off the machine under TLS, or
+over a leg its application says is secured elsewhere: after the refusals above and its host's, the
+adapter is refused given a password or a provider over `mqtt` or `ws` to a host off the loopback,
+unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
+the broker, or a tunnel or a network that keeps what crosses it confidential, and it leaves
+`isSecure` as the URL says. A broker reached by a container's or a service's name is off the
+loopback. The broker's URL holds no user information, since the id is its user and the password
+its own: an adapter given one is refused before its scheme is judged, in words that name nothing
+of it. Its start fails on an answer that is not a password.
 Its provider is asked with a signal its start's own signal, its stop and its
 `connectTimeout` abort, and that is aborted once its start ends, linked or not: an ask that outlives
 the `connectTimeout`, or that a stop meets, fails that start whether or not it hears its signal, a
 later answer serving nothing; what it throws fails it, its cause. Its CONNECT says a Receive Maximum
 of 65,535, a Topic Alias Maximum of 0, its `maximumPacketSize`, 16,777,216 bytes by default, and its
 `keepAlive`, 30 s by default; its start waits `connectTimeout`, 30 s by default, for its password,
-where it asks its provider, and a CONNACK of Reason Code 0x00 whose Maximum QoS is not 0. Its link
-is up as MQTT.js reads that CONNACK, before its start settles, whatever comes after it: an end of
-its network connection right behind it is its link lost, its down told once, and a DISCONNECT of
-0x8E its link taken over, its start succeeding all the same. Any other CONNACK fails its start by
-its own code, `CONNACK 0x86, Bad User Name or Password` say, or by its Maximum QoS of 0, and a start
-that fails sends no DISCONNECT (spec 15.26). Its will
+where it asks its provider, and a CONNACK of Reason Code 0x00, Session Present 0 and a Maximum QoS
+that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles, whatever
+comes after it: an end of its network connection right behind it is its link lost, its down told
+once, and a DISCONNECT of 0x8E its link taken over, its start succeeding all the same. Any other
+CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
+Session Present of 1, or by its Maximum QoS of 0. A start that fails reads nothing past its CONNACK
+and sends no DISCONNECT (spec 15.26). Its will
 is the participant's GONE, QoS 1, RETAIN 0, a Will Delay Interval of 0; its stop takes no publication,
 sends what waits on its Receive Maximum and awaits each PUBACK, fails what has not gone by then, then
 sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, and awaits their UNSUBACKs,
@@ -1559,7 +1583,9 @@ id, `password` as given or what `passwordProvider` hands at each link's start, o
 under a TLS client certificate, `tls: { certificate, key }`, over `amqps`, never ANONYMOUS: the
 adapter is refused as it is built given neither, the authorities alone counting as neither. Its
 password is given, asked and refused as an MQTT 5
-link's is. Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
+link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
+`securedElsewhere: true` says its leg is secured elsewhere, and its URL holds no user information.
+Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
 provider, its broker's OPEN and its sessions, and its inbox's subscription as long for its
 declaration, its binding and its receiver. On it a session holds its inbox's receiver, one each name
 it serves, one sends to inboxes and one to names, each sender to the anonymous terminus; a name past
@@ -1915,9 +1941,12 @@ createServer((request, reply) => {
     reply.writeHead(404);
     reply.end();
   }
-}).listen(9_464);
+}).listen(9_464, '127.0.0.1');
 await server.transport.start({ port });
 ```
+
+The exposition names every procedure and its traffic, so it listens on the loopback here; a
+deployment gives it the address its Prometheus scrapes.
 
 A client built in a page announces itself to the page's DevTools hook, when it has one
 ([decision 0015](../../docs/decisions/0015-a-pages-client-announces-itself-to-a-devtools-hook.md)).
@@ -2212,14 +2241,13 @@ HTTP form, the sign-up's OpenAPI document, the server and its metrics, and `exam
 sides, its TypeScript file beside its C# one (`demo/sides.ts`). The address's fragment names the
 scene shown, `#rules`, and the logs stay in a rail beside the scenes, which a visitor folds away.
 Each tablist follows the WAI-ARIA tabs pattern, in `demo/tabs.ts`. The page's type scale, spacing
-and radii are penumbra's, the DevTools panel's copy of its two sheets, and its colours and faces
-are Bead's skin over them, `devtools/penumbra/tokens.skin.css`, which Bead's page shares. Its top
-bar is the page's, `devtools/penumbra/chrome.css`: Bead's mark and name, a link to the page, the
-theme. Under it, the demo's own strip, as `demo/strip.ts` mounts it: the transport in use among the
-others, the connection's light, who the calls are made as, and the wire; on a phone, one compact
-row whose chip opens the other transports and whose light opens the connection's sentence and the
-identity. The internal demo serves the five sheets, and the static build writes them into the
-page.
+and radii come from the skin's two base sheets, which the DevTools panel links too, and its colours
+and faces are Bead's skin over them, `skin/tokens.skin.css`, which Bead's page shares. Its top bar
+is the page's, `skin/chrome.css`: Bead's mark and name, a link to the page, the theme. Under it,
+the demo's own strip, as `demo/strip.ts` mounts it: the transport in use among the others, the
+connection's light, who the calls are made as, and the wire; on a phone, one compact row whose chip
+opens the other transports and whose light opens the connection's sentence and the identity. The
+internal demo serves the five sheets, and the static build writes them into the page.
 
 Its security is the library's. The demo's tokens are access tokens of RFC 9068's profile: the page
 presents its token as a `JWT` on every call, its client's default `credential`, and the server
@@ -2338,9 +2366,9 @@ extension's world, which alone may open a runtime port, and closes it while the 
 back/forward cache; `background.ts`, which pairs each tab's
 page with the panel open on it; `devtools.ts`, which adds the panel; `panel.ts`, which makes the
 panel's host of Chrome's API; and `api.ts`, the part of that API they use, typed. Its type scale
-and spacing are penumbra's, its two sheets copied whole into `devtools/penumbra/` with the commit
-they came from; the panel's skin over them, in `panel.html`, sets every colour the panel draws with,
-DevTools' own.
+and spacing come from the skin's two base sheets, `skin/tokens.system.css` and
+`skin/tokens.skin.base.css`, which the page and the demo share; the panel's skin over them, in
+`panel.html`, sets every colour the panel draws with, DevTools' own.
 
 `yarn test:devtools` runs its tests, in a Playwright config of their own, apart from the package's
 unit project: its pure modules in Node, the panel's model among them, fed one traffic of the demo's

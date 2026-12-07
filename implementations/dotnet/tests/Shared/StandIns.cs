@@ -17,8 +17,9 @@ internal static class LoopbackFailures
 /// <summary>
 /// A port nothing listens on, held until disposed, as the TypeScript side's <c>closedPort</c> and the
 /// Rust side's <c>closed_port</c> are: a socket bound on 127.0.0.1 and one on ::1, where this machine
-/// has it, both on the same port and neither listening, so that a connect to either is refused and no
-/// other test's listener is given that port meanwhile.
+/// has it, both on the same port and neither listening, so that a connect to either is refused.
+/// Another test's draw of a port never takes it meanwhile. On Linux, a bind of that port by its
+/// number is not kept off.
 /// </summary>
 internal sealed class ClosedPort : IDisposable
 {
@@ -56,6 +57,24 @@ internal sealed class ClosedPort : IDisposable
         }
     }
 
+    /// <summary>
+    /// A port drawn free on both loopbacks and held on the one given alone: a listener of the other
+    /// family alone takes it there, and a connect to this one is refused.
+    /// </summary>
+    public ClosedPort(IPAddress loopback) : this()
+    {
+        ArgumentNullException.ThrowIfNull(loopback);
+
+        foreach (var socket in _held.ToList())
+        {
+            if (!((IPEndPoint)socket.LocalEndPoint!).Address.Equals(loopback))
+            {
+                socket.Dispose();
+                _held.Remove(socket);
+            }
+        }
+    }
+
     /// <summary>The port.</summary>
     public int Port { get; }
 
@@ -82,6 +101,51 @@ internal sealed class ClosedPort : IDisposable
             socket.Dispose();
 
             throw;
+        }
+    }
+}
+
+// ! ports below every system's ephemeral range (RFC 6335 §6), which no bind of port 0 is given: a
+// test that probes a port once its listener let it go draws it here, or another test's bind of port
+// 0 may take that port meanwhile, and its probe reaches that test's listener
+/// <summary>
+/// The ports below the ephemeral range, as the TypeScript side's <c>drawnNonEphemeral</c> and the
+/// Rust side's <c>drawn_non_ephemeral</c> draw them.
+/// </summary>
+internal static class NonEphemeralPorts
+{
+    private const int First = 20_000;
+    private const int Count = 10_000;
+
+    /// <summary>A port below the ephemeral range, free on both loopbacks as it is drawn, let go at once.</summary>
+    public static int Drawn()
+    {
+        for (var attempt = 0; ; attempt += 1)
+        {
+            var port = First + Random.Shared.Next(Count);
+
+            try
+            {
+                using var v4 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                using var v6 = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp) { DualMode = false };
+
+                v4.Bind(new IPEndPoint(IPAddress.Loopback, port));
+
+                try
+                {
+                    v6.Bind(new IPEndPoint(IPAddress.IPv6Loopback, port));
+                }
+                catch (SocketException error) when (error.SocketErrorCode is SocketError.AddressNotAvailable or SocketError.AddressFamilyNotSupported)
+                {
+                    // * a machine without the IPv6 loopback: free where it has one
+                }
+
+                return port;
+            }
+            catch (SocketException) when (attempt < 64)
+            {
+                // taken on one loopback or the other: another draw
+            }
         }
     }
 }
@@ -124,8 +188,10 @@ internal sealed class StandInResolver : IDisposable
 
 /// <summary>
 /// A proxy that stands in for the platform's, <see cref="HttpClient.DefaultProxy"/>, until disposed:
-/// every destination it is asked about goes to a listener of its own on 127.0.0.1, which records
-/// what each connection sends first.
+/// every destination of the tests' own it is asked about goes to a listener of its own on 127.0.0.1,
+/// which records what each connection sends first. The tests' own destinations are an address or a
+/// special-use name (RFC 6761: <c>localhost</c>, <c>.localhost</c>, <c>.test</c>); any other goes
+/// direct, unrecorded.
 /// </summary>
 internal sealed class StandInProxy : IAsyncDisposable
 {
@@ -165,6 +231,11 @@ internal sealed class StandInProxy : IAsyncDisposable
 
         public Uri? GetProxy(Uri destination)
         {
+            if (!IsTheTests(destination))
+            {
+                return null;
+            }
+
             Asked.Enqueue(destination);
 
             return new Uri($"http://127.0.0.1:{listener.Port}");
@@ -172,7 +243,23 @@ internal sealed class StandInProxy : IAsyncDisposable
 
         public bool IsBypassed(Uri host)
         {
-            return false;
+            return !IsTheTests(host);
+        }
+
+        // ! the proxy is the process's: the test platform's own traffic, its telemetry say, asks it
+        // too, and recorded it would read as a test's connect
+        private static bool IsTheTests(Uri destination)
+        {
+            var host = destination.IdnHost;
+
+            if (destination.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6)
+            {
+                return true;
+            }
+
+            return host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".test", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

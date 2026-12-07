@@ -95,7 +95,9 @@ public sealed class MemoryBroker
         ServerBounds.AssertCount((nameof(MemoryBrokerOptions.MaximumMessageBytes), _options.MaximumMessageBytes ?? 1));
         ServerBounds.AssertCount((nameof(MemoryBrokerOptions.MaximumQueuedMessages), _options.MaximumQueuedMessages ?? 1));
 
+#pragma warning disable RS0030 // the clock given defaults to the platform's, read where the stack starts
         _clock = _options.Clock ?? TimeProvider.System;
+#pragma warning restore RS0030
         _scheduler = _options.Scheduler ?? new SerialScheduler();
     }
 
@@ -490,9 +492,22 @@ public sealed class MemoryBrokerAdapter : IBrokerAdapter
         });
     }
 
-    /// <summary>Holds a subscription to <paramref name="topic"/>, alone or in its group, from the next message published to it.</summary>
+    /// <summary>
+    /// Holds a subscription to <paramref name="topic"/>, alone or in its group, from the next
+    /// message published to it. One to a topic that is not of tokens fails as it is asked, an
+    /// <see cref="ArgumentException"/> naming no topic, and holds nothing (spec 15.24).
+    /// </summary>
     public Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
+        ArgumentNullException.ThrowIfNull(topic);
+
+        // * its caller's misuse, refused as it is asked, naming no topic: the adapter's contract,
+        // which no broker models (spec 15.24)
+        if (!BrokerParcels.IsOfTokens(topic))
+        {
+            return Task.FromException(new ArgumentException(BrokerParcels.SubscriptionNotOfTokens));
+        }
+
         var key = MemoryBroker.KeyOf(topic);
 
         return _broker.Turn(() =>
@@ -539,8 +554,9 @@ public sealed class MemoryBrokerAdapter : IBrokerAdapter
     /// <summary>
     /// Publishes, routed in a turn of the broker's, copied as it is published; settles once routed:
     /// <see cref="BrokerPublished.Taken"/>, or <see cref="BrokerPublished.NoSubscriber"/> when no
-    /// subscription takes it and it offers that refusal. A payload past its broker's bound is an
-    /// <see cref="ArgumentException"/>, a link down an <see cref="InvalidOperationException"/>, and
+    /// subscription takes it and it offers that refusal. A topic that is not of tokens is an
+    /// <see cref="ArgumentException"/> as it is asked, naming no topic, nothing routed (spec 15.24); a
+    /// payload past its broker's bound is one too, a link down an <see cref="InvalidOperationException"/>, and
     /// one given up on before it goes an <see cref="OperationCanceledException"/>.
     /// </summary>
     public Task<BrokerPublished> Publish(BrokerPublication publication)
@@ -652,6 +668,13 @@ public sealed class MemoryBrokerAdapter : IBrokerAdapter
     {
         ArgumentNullException.ThrowIfNull(published.Publication);
 
+        // * its caller's misuse, refused as it is asked, naming no topic: the adapter's contract,
+        // which no broker models (spec 15.24)
+        if (!BrokerParcels.IsOfTokens(published.Publication.Topic))
+        {
+            return Task.FromException<BrokerPublished>(new ArgumentException(BrokerParcels.PublicationNotOfTokens));
+        }
+
         // * copied as it is published, at the call: the publisher's buffer stays its own, though it
         // is routed in a later turn
         var copy = published.Publication with
@@ -666,7 +689,7 @@ public sealed class MemoryBrokerAdapter : IBrokerAdapter
 
             if (_broker.MaximumMessageBytes is { } bound && copy.Payload.Length > bound)
             {
-                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a payload of {FailureException.ByteCountOf(copy.Payload.Length)}, past the broker's maximumMessageBytes, {FailureException.ByteCountOf(bound)}"), nameof(published));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a payload of {FailureException.ByteCountOf(copy.Payload.Length)}, past the broker's maximumMessageBytes, {FailureException.ByteCountOf(bound)}"));
             }
 
             if (copy.CancellationToken.IsCancellationRequested)

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary><see cref="Credential"/>.</summary>
@@ -58,6 +60,12 @@ public sealed class CredentialTests
         Assert.Equal("Credential { Scheme = Elsewhere }", Credential.Elsewhere("Interop sub=ada").ToString());
         Assert.Equal("Credential { Scheme = Opaque }", Credential.Opaque(Token).ToString());
         Assert.DoesNotContain("a.b.c", new RequestOptions { Credential = Credential.Jwt("a.b.c") }.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET", new JwtKey
+        {
+            Issuer = "https://issuer.example",
+            Algorithm = JwtAlgorithm.Hs256,
+            Jwk = JsonSerializer.SerializeToElement(new { kty = "oct", k = "SECRET" }),
+        }.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

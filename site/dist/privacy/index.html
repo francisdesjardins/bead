@@ -22,7 +22,7 @@
     <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin />
     <script>
-// Before the first paint: the language, as the page chooses it. The theme is `penumbra/theme.js`'s,
+// Before the first paint: the language, as the page chooses it. The theme is `skin/theme.js`'s,
 // which the build inlines beside this script.
 (function () {
   var root = document.documentElement;
@@ -134,19 +134,11 @@
 })();
     </script>
     <style>
-/* Copied unchanged from penumbra at a618d89: change it there, then copy it again. */
-
-/**
- * Penumbra — the system half of the design system.
- *
- * Scale, rhythm, motion and stacking. **No colour and no typeface live here**, which is the whole
- * point: consumers import this file unchanged and write their own skin beside it. Anything that
- * would need changing here belongs in that skin. If a `#hex` or a font name appears below, the
- * split has failed and the file has stopped being portable — `yarn check` refuses it.
- *
- * A component asks for a step, never a pixel count. An off-scale literal must carry a comment
- * saying why it is off-scale — a measured geometry, a UA constant.
- */
+/* The system half of Bead's skin: scale, rhythm, motion and stacking. No colour and no typeface
+   live here. Each surface takes its colours from `tokens.skin.base.css` and a skin over it:
+   `tokens.skin.css` on the page, the demo and the not-found page, and the DevTools panel's own in
+   `panel.html`. A component asks for a step, never a pixel count. An off-scale literal carries a
+   comment that says why, a measured geometry or a UA constant. */
 
 :root {
   /* ── Space — the 4px grid ────────────────────────────────────────────────────────── */
@@ -232,32 +224,13 @@
   --app-scrollbar-width: 10px;
 }
 
-/* Copied unchanged from penumbra at a618d89: change it there, then copy it again. */
-
-/**
- * Penumbra — the neutral half of a skin: surfaces, neutrals, semantics and one shadow.
- *
- * **There is no brand in here.** Not a hue a project would recognise as its own, no typeface, and
- * nothing that says which product is being painted. What it carries is the part every project needs
- * and none of them decides differently: a paper, a ground, three ranks of text, a divider, a control
- * edge, the four semantic colours with their washes, a scrim, the scrollbar, and the single soft
- * lift that stands in for elevation.
- *
- * Import it after `tokens.system.css` and write the brand over it:
- *
- * ```css
- * @import 'penumbra/tokens.system.css';
- * @import 'penumbra/tokens.skin.base.css';
- * @import './tokens.skin.css';       // yours: a typeface, and eight colours
- * ```
- *
- * **The absence of a brand is a gate** — `yarn check` refuses a typeface here, refuses the eight
- * names a project paints itself with, and refuses any token the system half already declares. The
- * complementary rule guards the system file, which refuses colour.
- *
- * Neutrals carry a slate bias rather than being black at an opacity: a grey mixed toward the ground
- * reads as chosen, where an alpha ladder reads as whatever is behind it.
- */
+/* The neutral half of Bead's skin, after `tokens.system.css`: a paper, a ground, three ranks of
+   text, a divider, a control edge, the four semantic colours with their washes, a scrim, the
+   scrollbar, and the one soft lift that stands in for elevation. No brand and no typeface live
+   here. `tokens.skin.css` paints the page, the demo and the not-found page over it, and the
+   DevTools panel paints its own in `panel.html`. Neutrals carry a slate bias rather than black at
+   an opacity: a grey mixed toward the ground reads as chosen, where an alpha ladder reads as
+   whatever is behind it. */
 
 :root {
   /* ── Surfaces ─────────────────────────────────────────────────────────────── */
@@ -346,10 +319,9 @@
   --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
 }
 
-/* Bead's own tokens beside penumbra's system half, which stays as penumbra writes it: what Bead adds
-   to its scale or declares anyway, a deliberate act penumbra's README asks to read as one. The demo
-   links it under the two sheets, and Bead's page and its not-found page inline it ahead of Bead's
-   skin. */
+/* What the page, the demo and the not-found page add to the system half's scale; the DevTools
+   panel keeps the scale alone. The demo links it under the two base sheets, and Bead's page and
+   its not-found page inline it ahead of Bead's skin. */
 
 :root {
   /* the least a control a finger reaches is, tall and wide, on a coarse pointer (WCAG 2.5.5) */
@@ -358,7 +330,7 @@
   --app-text-code: var(--app-text-sm);
 }
 
-/* Bead's skin over penumbra's two sheets and Bead's overrides of them: francisdesjardins.ca's brand,
+/* Bead's skin over the two base sheets and Bead's overrides of them: francisdesjardins.ca's brand,
    its faces and the violet neutrals it paints with, what Bead's surfaces draw code and refusals
    on, and the colours of code. The page, the demo and the not-found page take this one copy; the
    DevTools panel keeps its own, DevTools' look. The light scheme is the root's; the dark one
@@ -413,6 +385,9 @@
   --app-text-tertiary: #6d6278;
   --app-divider: rgb(23 17 29 / 0.12);
 
+  /* the mark's disc, the mascot's own, so the bar's mark and the mascot are one Moon */
+  --mark-moon: #17111d;
+
   /* the ground of what is code, an inset in a card; and a refusal's wash */
   --raised: #f1ecf5;
   --bad-soft: rgb(185 28 28 / 0.1);
@@ -446,6 +421,7 @@
   --app-text-secondary: #b2a7bf;
   --app-text-tertiary: #8d8199;
   --app-divider: rgb(242 236 245 / 0.14);
+  --mark-moon: #15111c;
 
   --raised: #1c1625;
   --bad-soft: rgb(248 113 113 / 0.12);
@@ -475,6 +451,7 @@
     --app-text-secondary: #b2a7bf;
     --app-text-tertiary: #8d8199;
     --app-divider: rgb(242 236 245 / 0.14);
+    --mark-moon: #15111c;
 
     --raised: #1c1625;
     --bad-soft: rgb(248 113 113 / 0.12);
@@ -509,12 +486,12 @@
 /* Bead's top bar, one for the page, the demo and the not-found page, over Bead's skin: the mark and
    the name, a link to the page, a context word where there is one, and a row of tools at the right,
    each a finger's size. It holds Bead's name and its navigation alone, never a surface's state. It
-   is fixed and keeps penumbra's bar height at every width, on one line: what does not fit is a
+   is fixed and keeps the skin's bar height at every width, on one line: what does not fit is a
    surface's own to put elsewhere. The page and the not-found page inline it after the skin; the
    demo links it. */
 
 :root {
-  /* the frame the page and the demo share: penumbra's content width, the same gutter at its sides */
+  /* the frame the page and the demo share: the skin's content width, the same gutter at its sides */
   --frame-gutter: max(var(--app-space-4), 3vw);
 }
 
@@ -579,7 +556,7 @@ body {
 }
 
 .mark .moon {
-  fill: var(--app-body);
+  fill: var(--mark-moon);
   stroke: var(--app-text-tertiary);
   stroke-width: 1;
 }
@@ -588,7 +565,6 @@ body {
   fill: none;
   stroke: var(--app-primary);
   stroke-width: 0.9;
-  stroke-opacity: 0.6;
 }
 
 .mark .bead {
@@ -639,9 +615,8 @@ body {
   color: var(--app-text);
 }
 
-/* a tool drawn as a glyph: the theme, the page's menu */
-.tool[data-action='theme'],
-.tool[data-action='menu'] {
+/* a tool drawn as a glyph: the theme */
+.tool[data-action='theme'] {
   width: var(--app-touch);
   padding: 0;
   font-size: 1.25rem;
@@ -669,8 +644,8 @@ body {
   }
 }
 
-/* The page's own styles, over penumbra's two sheets, Bead's overrides of them, Bead's skin and its
-   top bar, which the build puts ahead of this sheet: its own tokens, the byte roles' and the
+/* The page's own styles, over the skin's two base sheets, Bead's overrides of them, Bead's skin and
+   its top bar, which the build puts ahead of this sheet: its own tokens, the byte roles' and the
    diagrams'. The light scheme is the root's; the dark one answers to `data-color-scheme`, or to
    the system where no script set it. */
 
@@ -785,22 +760,113 @@ a code {
 
 /* ── Top bar ──────────────────────────────────────────────────────────────── */
 
-/* the bar is `penumbra/chrome.css`'s: here, the language's two names, the long one past a phone */
-.language .short {
-  display: none;
+/* the bar is `skin/chrome.css`'s. Here, where the contents are a sheet: the mark alone at its
+   left, its name left to the section read, which names the button that opens the contents; the
+   language in the contents' foot. Where they are a column: the bar as the demo has it, the
+   language by its two letters */
+.reading {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--app-space-1);
+  min-width: 0;
+  height: var(--app-touch);
+  /* the title close to the mark, its pill's edge in the bar's gap */
+  margin: 0 0 0 calc(-1 * var(--app-space-2));
+  padding: 0 var(--app-space-2);
+  border: 2px solid transparent;
+  border-radius: var(--app-radius-pill);
+  background: transparent;
+  background-clip: padding-box;
+  color: var(--app-text);
+  font: 500 var(--app-text-md) / 1 var(--app-font-body);
+  cursor: pointer;
+  transition: background-color var(--app-quick) var(--app-ease);
 }
 
-@media (max-width: 599px) {
-  .language .long {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+.reading:hover {
+  background-color: var(--app-hover);
+}
+
+/* ! a long title ends in an ellipsis, never on a second line: the bar's height is fixed */
+.reading-title {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-caret {
+  flex: none;
+  color: var(--app-text-secondary);
+  font-size: 1.1em;
+  transition: transform var(--app-quick) var(--app-ease);
+}
+
+.reading[aria-expanded='true'] .reading-caret {
+  transform: rotate(180deg);
+}
+
+/* the two languages at the contents' foot, each written out, the page's own marked */
+.toc-languages {
+  display: flex;
+  gap: var(--app-space-2);
+  max-width: none;
+  margin: var(--app-space-4) 0 0;
+  padding: var(--app-space-3) 0 0;
+  border-top: 1px solid var(--app-divider);
+  list-style: none;
+}
+
+.toc-languages li + li {
+  margin-top: 0;
+}
+
+.toc .toc-languages a {
+  display: inline-flex;
+  border-left: 0;
+  align-items: center;
+  min-height: var(--app-touch);
+  padding: 0 var(--app-space-3);
+  color: var(--app-text-secondary);
+  font-size: var(--app-text-md);
+  text-decoration: none;
+}
+
+.toc .toc-languages a:hover {
+  color: var(--app-text);
+}
+
+.toc .toc-languages a[aria-current] {
+  color: var(--app-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--app-primary);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.45em;
+}
+
+@media (max-width: 959px) {
+  .topbar .brand {
+    gap: 0;
+    font-size: 0;
   }
-  .language .short {
-    display: inline;
+  .tools .language {
+    display: none;
+  }
+}
+
+@media (min-width: 960px) {
+  .reading,
+  .toc-languages {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reading,
+  .reading-caret {
+    transition: none;
   }
 }
 
@@ -891,9 +957,6 @@ main:focus {
     align-self: start;
     max-height: calc(100vh - var(--app-topbar-height) - var(--app-space-10));
     overflow-y: auto;
-  }
-  .tool[data-action='menu'] {
-    display: none;
   }
 }
 
@@ -1748,10 +1811,10 @@ footer {
 <a class="skip" href="#main">Skip to the content</a>
 <header class="topbar">
   <a class="brand" href="/" title="Bead’s page"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
+  <button type="button" class="reading" data-action="menu" aria-expanded="false" aria-controls="toc"><span class="visually-hidden">Contents: </span><span class="reading-title" data-reading>Bead</span><span class="reading-caret" aria-hidden="true">▾</span></button>
   <span class="tools">
-    <button type="button" class="tool menu" data-action="menu" aria-expanded="false" aria-controls="toc" aria-label="Open the contents" data-open="Open the contents" data-close="Close the contents">≡</button>
     <a class="tool demo" href="/playground/">Demo</a>
-    <a class="tool language" href="?lng=fr" hreflang="fr" lang="fr" data-action="language" title="Lire cette page en français"><span class="long">Français</span><span class="short" aria-hidden="true">FR</span></a>
+    <a class="tool language" href="?lng=fr" hreflang="fr" lang="fr" data-action="language" data-lang="fr" title="Lire cette page en français"><span class="visually-hidden">Français</span><span aria-hidden="true">FR</span></a>
     <button type="button" class="tool" data-action="theme" aria-label="Switch to dark mode" data-to-dark="Switch to dark mode" data-to-light="Switch to light mode">◐</button>
   </span>
 </header>
@@ -1759,6 +1822,10 @@ footer {
   <nav class="toc" id="toc" aria-label="Contents">
     <p class="toc-title">Contents</p>
     <ol><li><a href="#short">In short</a></li><li><a href="#reads">What it reads</a></li><li><a href="#keeps">What it keeps</a></li><li><a href="#sends">What it sends</a></li><li><a href="#permissions">Its permissions</a></li><li><a href="#contact">Contact</a></li></ol>
+    <ul class="toc-languages" aria-label="Language">
+      <li><a href="?lng=en" hreflang="en" lang="en" data-action="language" data-lang="en" aria-current="true">English</a></li>
+      <li><a href="?lng=fr" hreflang="fr" lang="fr" data-action="language" data-lang="fr">Français</a></li>
+    </ul>
   </nav>
   <main id="main" tabindex="-1">
 <header class="hero">
@@ -1898,10 +1965,10 @@ footer {
 <a class="skip" href="#main">Aller au contenu</a>
 <header class="topbar">
   <a class="brand" href="/" title="La page de Bead"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
+  <button type="button" class="reading" data-action="menu" aria-expanded="false" aria-controls="toc"><span class="visually-hidden">Sommaire : </span><span class="reading-title" data-reading>Bead</span><span class="reading-caret" aria-hidden="true">▾</span></button>
   <span class="tools">
-    <button type="button" class="tool menu" data-action="menu" aria-expanded="false" aria-controls="toc" aria-label="Ouvrir le sommaire" data-open="Ouvrir le sommaire" data-close="Fermer le sommaire">≡</button>
     <a class="tool demo" href="/playground/">Démo</a>
-    <a class="tool language" href="?lng=en" hreflang="en" lang="en" data-action="language" title="Read this page in English"><span class="long">English</span><span class="short" aria-hidden="true">EN</span></a>
+    <a class="tool language" href="?lng=en" hreflang="en" lang="en" data-action="language" data-lang="en" title="Read this page in English"><span class="visually-hidden">English</span><span aria-hidden="true">EN</span></a>
     <button type="button" class="tool" data-action="theme" aria-label="Passer au thème sombre" data-to-dark="Passer au thème sombre" data-to-light="Passer au thème clair">◐</button>
   </span>
 </header>
@@ -1909,6 +1976,10 @@ footer {
   <nav class="toc" id="toc" aria-label="Sommaire">
     <p class="toc-title">Sommaire</p>
     <ol><li><a href="#short">En bref</a></li><li><a href="#reads">Ce qu’elle lit</a></li><li><a href="#keeps">Ce qu’elle garde</a></li><li><a href="#sends">Ce qu’elle envoie</a></li><li><a href="#permissions">Ses permissions</a></li><li><a href="#contact">Contact</a></li></ol>
+    <ul class="toc-languages" aria-label="Langue">
+      <li><a href="?lng=en" hreflang="en" lang="en" data-action="language" data-lang="en">English</a></li>
+      <li><a href="?lng=fr" hreflang="fr" lang="fr" data-action="language" data-lang="fr" aria-current="true">Français</a></li>
+    </ul>
   </nav>
   <main id="main" tabindex="-1">
 <header class="hero">
@@ -2071,7 +2142,7 @@ footer {
     <script type="application/json" id="heads">{"en":{"title":"Bead DevTools: privacy policy","description":"What the Bead DevTools extension reads, keeps and sends: it reads the Bead debug records of the page you inspect, keeps them in its panel, and sends nothing out of your browser.","canonical":"https://beadproto.dev/privacy/"},"fr":{"title":"Bead DevTools : politique de confidentialité","description":"Ce que lit, garde et envoie l’extension Bead DevTools : elle lit les enregistrements de débogage Bead de la page que vous inspectez, les garde dans son panneau, et n’envoie rien hors de votre navigateur.","canonical":"https://beadproto.dev/privacy/?lng=fr"}}</script>
     <script>
 // At the end of the body: the language swapped in, its head, the table of contents, the menu, and a
-// folded block opened when a link lands in it. The theme's toggle is `penumbra/theme.js`'s.
+// folded block opened when a link lands in it. The theme's toggle is `skin/theme.js`'s.
 (() => {
   // each language's title, description and canonical address, which the build writes beside this
   // script
@@ -2159,14 +2230,22 @@ footer {
     return found;
   };
 
+  // the section read, marked in the contents and named by the bar's button: its entry's words, or
+  // Bead's name above the first section. ! The button's name changes and nothing announces it
   const mark = () => {
     const section = current();
-    for (const link of page.querySelectorAll('.toc a')) {
+    let named = 'Bead';
+    for (const link of page.querySelectorAll('.toc ol a')) {
       if (section !== null && link.getAttribute('href') === `#${section.id}`) {
         link.setAttribute('aria-current', 'location');
+        named = link.textContent;
       } else {
         link.removeAttribute('aria-current');
       }
+    }
+    const reading = page.querySelector('[data-reading]');
+    if (reading !== null && reading.textContent !== named) {
+      reading.textContent = named;
     }
   };
 
@@ -2191,7 +2270,6 @@ footer {
     const button = page.querySelector('[data-action="menu"]');
     root.toggleAttribute('data-menu-open', open);
     button.setAttribute('aria-expanded', String(open));
-    button.setAttribute('aria-label', button.getAttribute(open ? 'data-close' : 'data-open'));
   };
 
   const settle = () => {
@@ -2209,7 +2287,14 @@ footer {
         menu(!root.hasAttribute('data-menu-open'));
       } else if (action === 'language') {
         event.preventDefault();
-        const next = shown() === 'en' ? 'fr' : 'en';
+        const next = control.getAttribute('data-lang') ?? (shown() === 'en' ? 'fr' : 'en');
+        // the contents' foot offers the page's own language too: chosen, it only closes them
+        if (next === shown()) {
+          menu(false);
+          page.querySelector('[data-action="menu"]').focus();
+          return;
+        }
+        const fromContents = control.closest('.toc') !== null;
         // the section being read stays where it was on the screen
         const reading = current();
         const before = reading === null ? 0 : reading.getBoundingClientRect().top;
@@ -2228,7 +2313,10 @@ footer {
           const again = document.getElementById(reading.id);
           window.scrollBy({ top: again.getBoundingClientRect().top - before, behavior: 'instant' });
         }
-        page.querySelector('[data-action="language"]').focus();
+        // the focus where the choice was made: the bar's tool, or, the contents closed, their button
+        page
+          .querySelector(fromContents ? '[data-action="menu"]' : '.tools [data-action="language"]')
+          .focus();
       }
       return;
     }
@@ -2274,5 +2362,6 @@ footer {
   }
 })();
     </script>
+
   </body>
 </html>

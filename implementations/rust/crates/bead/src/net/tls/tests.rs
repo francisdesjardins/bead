@@ -4,6 +4,19 @@
 use super::*;
 use crate::testing::tls::pki;
 
+#[test]
+fn refuses_a_tls_private_key_whose_pem_label_is_valid_and_whose_der_is_not() {
+    for label in ["PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY"] {
+        let tls = tls_of(
+            (None, of("client-chain.pem")),
+            Some(format!(
+                "-----BEGIN {label}-----\nAAAA\n-----END {label}-----\n"
+            )),
+        );
+        assert_eq!(refusal_of(&tls), "key reads as no key");
+    }
+}
+
 // the PKI's file `name`; each one read, as what reads below holds
 fn of(name: &str) -> Option<String> {
     pki(name).ok()
@@ -121,4 +134,29 @@ fn writes_its_key_as_redacted_where_it_is_printed() {
         !format!("{:?}", read_tls(&tls).unwrap()).contains(key.trim()),
         "read"
     );
+}
+
+#[test]
+fn client_tls_diagnostics_name_its_source_without_the_certificate_or_key() {
+    assert_eq!(
+        format!("{:?}", ClientTls::default()),
+        "Read(ReadTls { has_authorities: false, has_certificate: false })"
+    );
+    let config = crate::testing::tls::client_config().expect("a client config");
+    assert_eq!(format!("{:?}", ClientTls::Given(config)), "Given");
+}
+
+#[test]
+fn refuses_tls_certificates_with_unreadable_pem_or_der() {
+    for contents in ["not-base64!", "nope", "AAAA"] {
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{contents}\n-----END CERTIFICATE-----\n");
+        assert_eq!(
+            refusal_of(&tls_of((Some(pem.clone()), None), None)),
+            "authorities reads as no certificate"
+        );
+        assert_eq!(
+            refusal_of(&tls_of((None, Some(pem)), of("client.key"))),
+            "certificate reads as no certificate"
+        );
+    }
 }

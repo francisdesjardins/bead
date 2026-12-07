@@ -24,7 +24,7 @@ use crate::broker::client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
 };
 use crate::broker::memory::{MemoryBrokerAdapter, MemoryBrokerAdapterOptions, TRANSPORT_BROKER};
-use crate::broker::parcel::{Parcel, encode_parcel, kinds, write_parcel};
+use crate::broker::parcel::{LAYOUT, Parcel, encode_parcel, kinds, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, BrokerRefusedError};
 use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions};
 use crate::call_session::{Carriage, uncarried_of};
@@ -372,8 +372,58 @@ async fn draws_a_handle_of_its_adapter_type_for_each_connection_at_its_third_leg
     pair.stop().await;
 }
 
+// an OPEN of `id` at `layout`, of the opener's half given, its bound 65,536: what a test's own peer
+// writes, one that does not read among them
+fn open_as((id, opener): (&str, u64), layout: u8) -> Vec<u8> {
+    encode_parcel(&Parcel {
+        layout,
+        opener,
+        sequence: 1,
+        id: Some(id.to_owned()),
+        incarnation: Some(7),
+        bound: Some(65_536),
+        ..Parcel::of(kinds::OPEN)
+    })
+    .expect("encoded")
+}
+
+// a PING of a pair, the sequence given: its third leg, or what its connection answers
+fn ping_of((opener, acceptor): (u64, u64), sequence: u64) -> Vec<u8> {
+    write_parcel(&Parcel {
+        opener,
+        acceptor,
+        sequence,
+        ..Parcel::of(kinds::PING)
+    })
+    .expect("written")
+    .to_vec()
+}
+
+// an opener's half, the test's own
+const fn half_of(index: u64) -> u64 {
+    0x0100_0000_0000_0000 | index
+}
+
+const NAME: [&str; 3] = ["bead", "s", "interop"];
+
+const INBOX: [&str; 3] = ["bead", "i", "server"];
+
+fn kinds_of(parcels: &[Parcel]) -> Vec<u8> {
+    parcels.iter().map(|parcel| parcel.kind).collect()
+}
+
+fn counts_of(server: &BrokerTransportServer) -> Option<(Option<u64>, Option<u64>)> {
+    server.gauges().map(|gauges| {
+        (
+            gauges.counts.get("connections").copied(),
+            gauges.counts.get("halfOpen").copied(),
+        )
+    })
+}
+
 #[tokio::test]
-async fn refuses_400_malformed_an_open_whose_id_is_empty_or_no_token_and_tells_it() {
+async fn drops_and_reports_an_open_to_its_name_whose_id_is_no_token_at_its_layout_and_at_one_to_come_naming_nothing_of_its_id_and_answering_nothing()
+ {
     let broker = broker();
     let participant = participant_of(
         &adapter_of(&broker, "server"),
@@ -382,41 +432,155 @@ async fn refuses_400_malformed_an_open_whose_id_is_empty_or_no_token_and_tells_i
     let server = participant
         .server(&BrokerTransportServerOptions::new(["interop"]))
         .expect("a server");
-    let (peer, heard) = peer_of(
-        &broker,
-        ("peer", &[&["bead", "i", ""], &["bead", "i", "a.b"]]),
-    )
-    .await;
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
     let told = Arc::new(ServerTold::default());
+    let longest: String = core::iter::repeat_n('A', 65).collect();
 
     server.listen(Arc::new(AtServer(Arc::clone(&told))));
     server.start().await.expect("started");
 
-    // * each answered at the inbox it names, as its id
-    for id in ["", "a.b"] {
-        publish_to(
-            &peer,
-            (
-                ["bead", "s", "interop"],
-                encode_parcel(&Parcel {
-                    opener: 0x0100_0000_0000_0001,
-                    sequence: 1,
-                    id: Some(id.to_owned()),
-                    incarnation: Some(0),
-                    bound: Some(65_536),
-                    ..Parcel::of(kinds::OPEN)
-                })
-                .expect("encoded"),
-            ),
-        )
-        .await;
+    // * each at its layout, then one of a layout to come: none names a connection
+    let mut opens: Vec<(&str, u8)> = [
+        "",
+        "a.b",
+        "a/b",
+        "+",
+        "#",
+        "a b",
+        longest.as_str(),
+        "\u{e9}",
+        "\u{0}",
+    ]
+    .into_iter()
+    .map(|id| (id, LAYOUT))
+    .collect();
+
+    opens.push(("+", LAYOUT + 1));
+
+    for (index, (id, layout)) in (1_u64..).zip(&opens) {
+        publish_to(&peer, (NAME, open_as((id, half_of(index)), *layout))).await;
     }
 
-    until(
-        || heard.parcels().len() == 2 && locked(&told.refusals).len() == 2,
-        "both refused, and told",
-    )
-    .await;
+    // * then an OPEN of the same peer: its ACCEPT is the first parcel it reads, and a REFUSE tried
+    // for an id that is no token would have been refused and reported before it
+    publish_to(&peer, (NAME, open_of(half_of(11)))).await;
+    until(|| !heard.parcels().is_empty(), "its ACCEPT").await;
+    assert_eq!(
+        kinds_of(&heard.parcels()),
+        [kinds::ACCEPT],
+        "its ACCEPT alone"
+    );
+    assert_eq!(
+        *locked(&told.errors),
+        vec![
+            (
+                "an OPEN to the name interop does not read, dropped: an id that is no token"
+                    .to_owned(),
+                None
+            );
+            opens.len()
+        ],
+        "each dropped, reported naming nothing of its id"
+    );
+    assert!(locked(&told.refusals).is_empty(), "nothing refused");
+    assert_eq!(
+        counts_of(&server),
+        Some((Some(0), Some(1))),
+        "the last half-open alone"
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn past_maximum_connections_an_open_takes_the_place_of_the_oldest_half_open_connection_forgotten_with_a_reset_to_its_inbox_and_is_refused_503_once_every_place_holds_an_open_connection()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let server = participant
+        .server(&BrokerTransportServerOptions {
+            maximum_connections: Some(2),
+            ..BrokerTransportServerOptions::new(["interop"])
+        })
+        .expect("a server");
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
+    let told = Arc::new(ServerTold::default());
+    let heard_at = |count: usize| {
+        let heard = Arc::clone(&heard);
+
+        async move {
+            until(|| heard.parcels().len() == count, "the next parcel").await;
+            heard.parcels()
+        }
+    };
+    let (first, second, third, fourth) = (half_of(1), half_of(2), half_of(3), half_of(4));
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+
+    // * two half-open, the second's third leg come
+    publish_to(&peer, (NAME, open_of(first))).await;
+
+    let first_accept = heard_at(1).await[0].acceptor;
+
+    publish_to(&peer, (NAME, open_of(second))).await;
+
+    let second_accept = heard_at(2).await[1].acceptor;
+
+    publish_to(&peer, (INBOX, ping_of((second, second_accept), 2))).await;
+    heard_at(3).await;
+
+    // * every place held: the third takes the first's, a RESET of its pair before its ACCEPT
+    publish_to(&peer, (NAME, open_of(third))).await;
+
+    let parcels = heard_at(5).await;
+
+    assert_eq!(
+        kinds_of(&parcels[3..]),
+        [kinds::RESET, kinds::ACCEPT],
+        "a RESET, then its ACCEPT"
+    );
+    assert_eq!(
+        (parcels[3].opener, parcels[3].acceptor),
+        (first, first_accept),
+        "the first's pair"
+    );
+    assert_eq!(
+        counts_of(&server),
+        Some((Some(1), Some(1))),
+        "its place taken"
+    );
+
+    let third_accept = parcels[4].acceptor;
+
+    // ! forgotten: the first's late PING draws nothing, so the second's PONG comes next
+    publish_to(&peer, (INBOX, ping_of((first, first_accept), 2))).await;
+    publish_to(&peer, (INBOX, ping_of((second, second_accept), 3))).await;
+
+    let parcels = heard_at(6).await;
+
+    assert_eq!(
+        (parcels[5].kind, parcels[5].acceptor, parcels[5].answers),
+        (kinds::PONG, second_accept, Some(3)),
+        "the second's PONG next"
+    );
+
+    // * every place open: the fourth refused 503, told
+    publish_to(&peer, (INBOX, ping_of((third, third_accept), 2))).await;
+    publish_to(&peer, (NAME, open_of(fourth))).await;
+
+    let parcels = heard_at(8).await;
+
+    assert_eq!(
+        kinds_of(&parcels[6..]),
+        [kinds::PONG, kinds::REFUSE],
+        "its PONG, then the REFUSE"
+    );
+    assert_eq!(parcels[7].status, Some(503), "503");
+    assert_eq!(locked(&told.opened).len(), 2, "two told");
     assert_eq!(
         locked(&told.refusals)
             .iter()
@@ -426,28 +590,141 @@ async fn refuses_400_malformed_an_open_whose_id_is_empty_or_no_token_and_tells_i
                 refusal.reason.clone()
             ))
             .collect::<Vec<_>>(),
-        [
-            (Some(String::new()), 400, "malformed".to_owned()),
-            (Some("a.b".to_owned()), 400, "malformed".to_owned())
-        ],
-        "told"
+        [(Some("peer".to_owned()), 503, "busy".to_owned())],
+        "the fourth's refusal told"
+    );
+    assert!(locked(&told.errors).is_empty(), "nothing reported");
+    assert!(locked(&told.closed).is_empty(), "nothing closed");
+    assert_eq!(counts_of(&server), Some((Some(2), Some(0))), "two open");
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn past_maximum_connections_per_address_an_open_takes_the_place_of_its_id_s_oldest_half_open_connection_never_another_id_s()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    // * every place held as well at its id's bound: the place its id's bound takes leaves the other
+    let server = participant
+        .server(&BrokerTransportServerOptions {
+            maximum_connections: Some(3),
+            maximum_connections_per_address: Some(2),
+            ..BrokerTransportServerOptions::new(["interop"])
+        })
+        .expect("a server");
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
+    let (other, other_heard) = peer_of(&broker, ("other", &[])).await;
+    let told = Arc::new(ServerTold::default());
+    let (own, first, second, third) = (half_of(1), half_of(2), half_of(3), half_of(4));
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    server.start().await.expect("started");
+
+    // * the oldest half-open connection is another id's
+    publish_to(&other, (NAME, open_as(("other", own), LAYOUT))).await;
+    until(|| other_heard.parcels().len() == 1, "its ACCEPT").await;
+    publish_to(&peer, (NAME, open_of(first))).await;
+    until(|| heard.parcels().len() == 1, "its first ACCEPT").await;
+    publish_to(&peer, (NAME, open_of(second))).await;
+    until(|| heard.parcels().len() == 2, "its second ACCEPT").await;
+
+    let own_accept = other_heard.parcels()[0].acceptor;
+    let first_accept = heard.parcels()[0].acceptor;
+    let second_accept = heard.parcels()[1].acceptor;
+
+    // * its id's two places held: the third takes its first's, never the other id's
+    publish_to(&peer, (NAME, open_of(third))).await;
+    until(|| heard.parcels().len() == 4, "a RESET, then its ACCEPT").await;
+    assert_eq!(
+        kinds_of(&heard.parcels()),
+        [kinds::ACCEPT, kinds::ACCEPT, kinds::RESET, kinds::ACCEPT],
+        "its first's place taken"
     );
     assert_eq!(
-        heard
-            .messages()
-            .into_iter()
-            .map(|(topic, payload)| {
-                let refuse = super::parcel_of(&payload).expect("a parcel");
-
-                (topic, refuse.kind, refuse.status)
-            })
-            .collect::<Vec<_>>(),
-        [
-            ("bead/i/".to_owned(), kinds::REFUSE, Some(400)),
-            ("bead/i/a.b".to_owned(), kinds::REFUSE, Some(400))
-        ],
-        "refused at the inbox each names"
+        (heard.parcels()[2].opener, heard.parcels()[2].acceptor),
+        (first, first_accept),
+        "its first's pair"
     );
+
+    // ! its first forgotten: its late PING draws nothing, so its second's PONG comes next; the
+    // other id's connection answers its own
+    publish_to(&peer, (INBOX, ping_of((first, first_accept), 2))).await;
+    publish_to(&peer, (INBOX, ping_of((second, second_accept), 2))).await;
+    publish_to(&other, (INBOX, ping_of((own, own_accept), 2))).await;
+    until(
+        || heard.parcels().len() == 5 && other_heard.parcels().len() == 2,
+        "each PONG",
+    )
+    .await;
+    assert_eq!(
+        (heard.parcels()[4].kind, heard.parcels()[4].acceptor),
+        (kinds::PONG, second_accept),
+        "its second's PONG next"
+    );
+    assert_eq!(
+        kinds_of(&other_heard.parcels()),
+        [kinds::ACCEPT, kinds::PONG],
+        "the other id's kept"
+    );
+    assert!(locked(&told.refusals).is_empty(), "nothing refused");
+    assert!(locked(&told.errors).is_empty(), "nothing reported");
+    assert!(locked(&told.closed).is_empty(), "nothing closed");
+    assert_eq!(
+        counts_of(&server),
+        Some((Some(2), Some(1))),
+        "two open, one half-open"
+    );
+    server.stop().await.expect("stopped");
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn in_a_group_lets_its_name_go_once_it_holds_maximum_connections_open_connections_never_counting_a_half_open_one()
+ {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let server = participant
+        .server(&BrokerTransportServerOptions {
+            is_in_group: Some(true),
+            maximum_connections: Some(1),
+            ..BrokerTransportServerOptions::new(["interop"])
+        })
+        .expect("a server");
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
+    let (first, second, third) = (half_of(1), half_of(2), half_of(3));
+
+    server.start().await.expect("started");
+
+    // * a half-open connection lets nothing go: the next OPEN reaches its server, takes its place
+    publish_to(&peer, (NAME, open_of(first))).await;
+    until(|| heard.parcels().len() == 1, "its ACCEPT").await;
+    assert_eq!(names_of(&server), Some(1), "its name held");
+    publish_to(&peer, (NAME, open_of(second))).await;
+    until(|| heard.parcels().len() == 3, "a RESET, then its ACCEPT").await;
+    assert_eq!(
+        kinds_of(&heard.parcels()),
+        [kinds::ACCEPT, kinds::RESET, kinds::ACCEPT],
+        "the first's place taken"
+    );
+
+    let second_accept = heard.parcels()[2].acceptor;
+
+    // * its third leg fills it: its name let go, so an OPEN after it finds no subscriber
+    publish_to(&peer, (INBOX, ping_of((second, second_accept), 2))).await;
+    until(|| names_of(&server) == Some(0), "its name let go").await;
+    assert_eq!(
+        publish_to(&peer, (NAME, open_of(third))).await,
+        BrokerPublished::NoSubscriber,
+        "no subscriber"
+    );
+    assert_eq!(counts_of(&server), Some((Some(1), Some(0))), "one open");
     server.stop().await.expect("stopped");
     participant.stop().await;
 }
@@ -1147,9 +1424,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
 
     // a connection that closes meanwhile asks nothing of a name its broker still holds, and asks it
     // anew once its broker let it go
-    first
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        first
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(|| !locked(&told.closed).is_empty(), "the connection closed").await;
     super::settle().await;
     assert!(locked(&holding.subscribing).is_empty(), "nothing asked");
@@ -1185,9 +1464,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
     );
     until(|| !reported().is_empty(), "the refusal reported").await;
     assert_eq!(names_of(&server), Some(1), "held still");
-    second
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        second
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(|| locked(&told.closed).len() == 2, "the connection closed").await;
     super::settle().await;
     assert!(locked(&holding.subscribing).is_empty(), "nothing asked");
@@ -1208,9 +1489,11 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
     .await;
     Holding::settle(&holding.unsubscribing, Ok(()));
     until(|| names_of(&server) == Some(0), "its name let go").await;
-    third
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        third
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     until(
         || locked(&holding.subscribing).len() == 1,
         "its name asked anew once it holds fewer",

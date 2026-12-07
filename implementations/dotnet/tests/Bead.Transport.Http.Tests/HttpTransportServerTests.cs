@@ -89,6 +89,15 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     private static readonly Lazy<X509Certificate2> Certificate = new(CertificateOf);
 
+    // * an idle span's bound, as every side's timing twins hold it: no end before 900 ms of a
+    // HeadersTimeout of 1000 counted from where its count starts, and an end within 5000 ms, so a
+    // slow handshake on a CI runner stays far within it (spec 15.12)
+    private static readonly TimeSpan IdleBound = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan NoEndBefore = TimeSpan.FromMilliseconds(900);
+
+    private static readonly TimeSpan EndWithin = TimeSpan.FromMilliseconds(5000);
+
     // the addresses a server is secure on, the loopback's, and those it is not, the wildcards
     private static readonly string[] OnTheLoopbackOrNot = ["::1", "127.0.0.1", "127.0.0.2", "0.0.0.0", "::"];
 
@@ -528,10 +537,17 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         })];
     }
 
-    private async Task Start(HttpTransportServerOptions? options = null)
+    private Task Start(HttpTransportServerOptions? options = null)
+    {
+        return Start(options, null);
+    }
+
+    // a server of the options given on the tests' clock, each connection Kestrel takes through
+    // `connecting` when given
+    private async Task Start(HttpTransportServerOptions? options, Func<Microsoft.AspNetCore.Connections.ConnectionDelegate, Microsoft.AspNetCore.Connections.ConnectionDelegate>? connecting)
     {
         await _server.Stop().WaitAsync(Patience, Cancelled);
-        _server = new HttpTransportServer((options ?? new HttpTransportServerOptions()) with { Clock = _time });
+        _server = new HttpTransportServer((options ?? new HttpTransportServerOptions()) with { Clock = _time }) { Connecting = connecting };
         _server.Connection += (connectionHandle) =>
         {
             _connections.Enqueue(connectionHandle);
@@ -548,6 +564,14 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         _port = (await _server.Start(Loopback with { CancellationToken = Cancelled })).Port;
     }
 
+    // ! a test that probes its server's port once it stopped moves the server first to a port below
+    // the ephemeral range, which no other test's bind of port 0 takes meanwhile
+    private async Task MoveToNonEphemeral()
+    {
+        await _server.Stop().WaitAsync(Patience, Cancelled);
+        _port = (await _server.Start(new TransportServerStartOptions { Address = Host, Port = NonEphemeralPorts.Drawn(), CancellationToken = Cancelled })).Port;
+    }
+
     /// <summary>An answer's head: its status, and its headers by their names in lower case.</summary>
     private sealed record Head(int Status, IReadOnlyDictionary<string, string> Headers);
 
@@ -562,16 +586,19 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         public string? Wait { get; init; }
     }
 
-    /// <summary>A socket of the tests' own, writing HTTP/1.1 by hand: what HttpClient will not send.</summary>
+    /// <summary>
+    /// A socket of the tests' own, writing HTTP/1.1 by hand, in clear or under TLS: what HttpClient
+    /// will not send.
+    /// </summary>
     private sealed class Wire : IDisposable
     {
         private readonly TcpClient _tcp;
-        private readonly NetworkStream _stream;
+        private readonly Stream _stream;
 
-        private Wire(TcpClient tcp)
+        private Wire(TcpClient tcp, Stream stream)
         {
             _tcp = tcp;
-            _stream = tcp.GetStream();
+            _stream = stream;
         }
 
         // its own port, which the server sees as its peer's
@@ -591,7 +618,39 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             {
                 await tcp.ConnectAsync(IPAddress.Loopback, port, Cancelled);
 
-                return new Wire(tcp);
+                return new Wire(tcp, tcp.GetStream());
+            }
+            catch
+            {
+                tcp.Dispose();
+
+                throw;
+            }
+        }
+
+        // one under TLS, trusting the certificate given alone, HTTP/1.1 chosen by ALPN
+        public static async Task<Wire> OpenSecure(int port, X509Certificate2 certificate)
+        {
+            var tcp = new TcpClient();
+
+            try
+            {
+                await tcp.ConnectAsync(IPAddress.Loopback, port, Cancelled);
+
+                var tls = new SslStream(tcp.GetStream());
+
+                await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = Host,
+                    ApplicationProtocols = [SslApplicationProtocol.Http11],
+                    RemoteCertificateValidationCallback = (_, given, _, _) =>
+                    {
+                        return given is not null && given.GetCertHashString() == certificate.GetCertHashString();
+                    },
+                }, Cancelled);
+                Assert.Equal(SslApplicationProtocol.Http11, tls.NegotiatedApplicationProtocol);
+
+                return new Wire(tcp, tls);
             }
             catch
             {
@@ -876,9 +935,24 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     // a socket of another process's on the IPv6 loopback, IPv6 alone, listening on the port given,
-    // any free one for 0
+    // for 0 one below the ephemeral range free on both loopbacks
     private static Socket HeldOnIPv6(int port)
     {
+        if (port == 0)
+        {
+            for (var attempt = 0; ; attempt += 1)
+            {
+                try
+                {
+                    return HeldOnIPv6(NonEphemeralPorts.Drawn());
+                }
+                catch (SocketException) when (attempt < 64)
+                {
+                    // taken between its draw and its hold: another draw
+                }
+            }
+        }
+
         var socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp) { DualMode = false };
 
         try
@@ -912,6 +986,13 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // createHTTPTransportServer
 
     // spec 15.12.4
+    [Fact]
+    public void Listens_on_port_80_when_its_start_names_none_and_on_the_port_it_names_otherwise()
+    {
+        Assert.Equal(80, new TransportServerStartOptions().Port);
+        Assert.Equal(8080, new TransportServerStartOptions { Port = 8080 }.Port);
+    }
+
     [Fact]
     public void Keeps_its_constants_in_step_with_the_router_s()
     {
@@ -1807,6 +1888,12 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             Assert.Equal((405, HttpRefusals.Method), (head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
             Assert.Equal("GET, POST, DELETE", head.Headers.GetValueOrDefault("allow"));
         }
+        // ! a refusal is told once its answer is written, so the last may come after its head is read
+        await Until(() =>
+        {
+            return _refusals.Count == 5;
+        });
+
         Assert.Empty(_server.Clients);
         Assert.Equal(5, _refusals.Count);
         Assert.All(_refusals, (refusal) =>
@@ -2153,7 +2240,77 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         {
             return length == CountedLength ? (length, 403, HttpRefusals.Host) : (length, 400, (string?)null);
         }), answers);
+
+        await Until(() =>
+        {
+            return !_refusals.IsEmpty;
+        });
+
         Assert.Single(_refusals);
+    }
+
+    // A CANCEL in one chunk, followed by a canary: each platform's outcome is a support matrix row.
+    private async Task PlatformFramingOf((string Coding, string Size, string Ending) framing, bool isTaken)
+    {
+        var (connectionToken, _) = await Connect();
+        var seen = _messages.Count;
+        var cancel = EnvelopeOf(EnvelopeKind.Cancel, 5);
+        var head = string.Join(framing.Ending, "POST /bead HTTP/1.1", $"Host: {Host}", $"Content-Type: {HttpTransport.MediaType}", $"{HttpTransport.ConnectionTokenHeader}: {connectionToken}", $"Transfer-Encoding: {framing.Coding}", "", "");
+        using var wire = await Wire.Open(_port);
+
+        await wire.Write([.. Encoding.ASCII.GetBytes($"{head}{framing.Size}\r\n"), .. cancel, .. Encoding.ASCII.GetBytes($"\r\n0\r\n\r\nGET /other HTTP/1.1\r\nHost: {Host}\r\nConnection: close\r\n\r\n")]);
+        var (first, body) = await wire.Read();
+
+        Assert.Equal(isTaken ? 204 : 400, first.Status);
+        Assert.Empty(body);
+        Assert.False(first.Headers.ContainsKey(HttpTransport.RefusalHeader));
+        if (isTaken)
+        {
+            var (canary, _) = await wire.Read();
+
+            Assert.Equal(404, canary.Status);
+            Assert.Equal(HttpRefusals.Path, canary.Headers[HttpTransport.RefusalHeader]);
+            Assert.Equal(seen + 1, _messages.Count);
+            Assert.Equal(cancel, _messages.Last().Bytes);
+        }
+        else
+        {
+            Assert.Equal("close", first.Headers["connection"]);
+            Assert.Equal(seen, _messages.Count);
+        }
+
+        Assert.True(await wire.IsClosed(), "the canary or the parser closes its socket");
+    }
+
+    [Fact]
+    public async Task Shows_how_the_platform_reads_chunked_with_trailing_space_and_tab()
+    {
+        await Start();
+        await PlatformFramingOf(("chunked \t", "8", "\r\n"), true);
+    }
+
+    [Fact]
+    public async Task Shows_how_the_platform_reads_a_chunk_extension_after_whitespace()
+    {
+        await Start();
+        await PlatformFramingOf(("chunked", "8 ;name", "\r\n"), false);
+    }
+
+    [Fact]
+    public async Task Shows_how_the_platform_reads_leading_zeros_in_a_nine_digit_chunk_size()
+    {
+        await Start();
+        foreach (var size in (string[])["00000008", "000000008", "0000000008", "0000000000000000000008"])
+        {
+            await PlatformFramingOf(("chunked", size, "\r\n"), size.Length == 8);
+        }
+    }
+
+    [Fact]
+    public async Task Shows_how_the_platform_reads_bare_LF_head_lines()
+    {
+        await Start();
+        await PlatformFramingOf(("chunked", "8", "\n"), true);
     }
 
     // spec 15.12; RFC 9112 §9.3
@@ -2174,6 +2331,33 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.True(taken < MostTaken, $"{taken} octets taken");
         Assert.True(await wire.IsKept(), "its socket ended or reset");
         await Connect();
+    }
+
+    // spec 15.12: a listen's answer frees its place even when the read stop hides its client's close
+    [Fact]
+    public async Task Frees_a_listen_within_maximumWait_once_its_client_leaves_with_requests_pipelined_past_the_read_stop()
+    {
+        await Start(new HttpTransportServerOptions { MaximumWait = TimeSpan.FromSeconds(1) });
+        var (connectionToken, _) = await Connect(isListening: true);
+        using var wire = await Wire.Open(_port);
+
+        await wire.Write($"GET /bead HTTP/1.1\r\nHost: {Host}\r\n{HttpTransport.ConnectionTokenHeader}: {connectionToken}\r\n{HttpTransport.AfterHeader}: 0\r\n{HttpTransport.WaitHeader}: 60000\r\n\r\n");
+        await Until(() => { return Count("listens") == 1; });
+        Assert.Contains(_time.Armed, (armed) => { return armed.Delay == TimeSpan.FromSeconds(1); });
+        var taken = await wire.Taken(Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat($"GET /other HTTP/1.1\r\nHost: {Host}\r\n\r\n", 1_000))));
+
+        Assert.True(taken < MostTaken, $"{taken} octets taken before the read stop");
+        Assert.True(await wire.IsKept(), "the held listen keeps its socket");
+        wire.Dispose();
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await Until(() => { return Count("listens") == 0; });
+        Assert.Equal((1L, 0L, 0L), (Count("connections"), Count("waitingExchanges"), Count("bodyBytes")));
+        Assert.Empty(_server.Gauges().Anomalies);
+        using var next = await ListenOf(connectionToken, new() { After = "0", Wait = "0" });
+
+        Assert.Equal(HttpStatusCode.NoContent, next.StatusCode);
+        await _server.Stop().WaitAsync(Patience, Cancelled);
+        Assert.Equal(0L, Count("connections"));
     }
 
     // spec 15.12; RFC 9112 §9.3
@@ -2340,24 +2524,84 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Closes_an_idle_kept_alive_socket_without_another_response()
+    public async Task Closes_a_kept_alive_socket_idle_past_headers_timeout_without_another_response()
     {
-        await using var server = new HttpTransportServer();
-
-        server.Built += (application) =>
+        // in clear, and under TLS over HTTP/1.1, no keep-alive of Kestrel's set by the test
+        foreach (var isSecure in new[] { false, true })
         {
-            Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
-                .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>>(application.Services)
-                .Value.Limits.KeepAliveTimeout = TimeSpan.FromMilliseconds(100);
-        };
-        var port = (await server.Start(Loopback with { CancellationToken = Cancelled })).Port;
-        using var wire = await Wire.Open(port);
+            await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound, Certificate = isSecure ? Certificate.Value : null });
+            using var wire = isSecure ? await Wire.OpenSecure(_port, Certificate.Value) : await Wire.Open(_port);
+
+            await wire.Write($"POST /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+            var (head, _) = await wire.Read();
+            var idle = Stopwatch.StartNew();
+
+            Assert.Equal(201, head.Status);
+
+            // nothing more read: its end past its time from its answer, and within 5 seconds of it
+            Assert.True(await wire.IsClosed(), $"secure: {isSecure}");
+            Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
+        }
+    }
+
+    [Fact]
+    public async Task Closes_a_TLS_socket_whose_handshake_does_not_end_within_headers_timeout_without_a_word()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound, Certificate = Certificate.Value });
+        using var wire = await Wire.Open(_port);
+        var silent = Stopwatch.StartNew();
+
+        // no ClientHello written: nothing read, its end past its time from its open
+        Assert.True(await wire.IsClosed());
+        Assert.InRange(silent.Elapsed, NoEndBefore, EndWithin);
+        Assert.Empty(_connections);
+    }
+
+    [Fact]
+    public async Task Answers_408_a_head_begun_late_in_a_kept_alive_socket_s_idle_span_that_does_not_come_whole_within_headers_timeout()
+    {
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound });
+        using var wire = await Wire.Open(_port);
 
         await wire.Write($"POST /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
-        var (head, _) = await wire.Read();
+        var (answered, _) = await wire.Read();
 
-        Assert.Equal(201, head.Status);
-        Assert.True(await wire.IsClosed());
+        Assert.Equal(201, answered.Status);
+
+        // * the next head's first byte 800 ms after its answer, then a byte each 300 ms: its time
+        // counts from that first byte at the latest, never the idle span's rest alone
+        await Task.Delay(TimeSpan.FromMilliseconds(800), Cancelled);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var begun = Stopwatch.StartNew();
+        var dribbling = Dribbled(wire, (PostHead(answered.Headers[HttpTransport.ConnectionTokenHeader], "Content-Length: 0"), stop.Token));
+        var head = await wire.ReadHead();
+        var took = begun.Elapsed;
+
+        await stop.CancelAsync();
+        await dribbling;
+        Assert.Equal(408, head.Status);
+        Assert.InRange(took, TimeSpan.Zero, EndWithin);
+
+        // nothing handed on
+        Assert.Single(_connections);
+        Assert.Empty(_messages);
+    }
+
+    // a head written a byte each 300 ms, the first at once, until its socket ends or the test stops it
+    private static async Task Dribbled(Wire wire, (string Head, CancellationToken Token) dribble)
+    {
+        try
+        {
+            foreach (var octet in Encoding.ASCII.GetBytes(dribble.Head))
+            {
+                await wire.Write([octet]);
+                await Task.Delay(TimeSpan.FromMilliseconds(300), dribble.Token);
+            }
+        }
+        catch (Exception reason) when (reason is IOException or OperationCanceledException)
+        {
+            // its socket ended, or its 408 read
+        }
     }
 
     [Fact]
@@ -2526,6 +2770,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     public async Task Serves_HTTP_2_and_HTTP_1_1_on_one_port_a_call_over_each_and_closes_its_sessions_as_it_stops()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+        await MoveToNonEphemeral();
 
         // each request answered by its result, as a router would
         _server.Message += (message, connectionHandle) =>
@@ -3759,7 +4004,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             {
                 DrawPort = () =>
                 {
-                    drawn.Add(drawn.Count == 0 ? held : Loopbacks.DrawPort());
+                    drawn.Add(drawn.Count == 0 ? held : NonEphemeralPorts.Drawn());
 
                     return drawn[^1];
                 },
@@ -3986,7 +4231,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     // spec 15.12
     [Fact]
-    public async Task Gauges_the_connections_its_busiest_address_holds_against_maximumConnectionsPerAddress_which_its_health_warns_on_at_80_percent()
+    public async Task Gauges_the_connections_its_busiest_address_holds_against_maximum_connections_per_address_which_its_health_warns_on_at_80()
     {
         await Start(new HttpTransportServerOptions { MaximumConnectionsPerAddress = 5 });
 
@@ -4370,7 +4615,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // an answer between a request's body read whole and its hand-on, on another thread, which the
     // TypeScript side's one turn leaves no room for: written, its request never handed on
     [Fact]
-    public async Task Answers_a_request_an_answer_comes_for_between_its_body_s_end_and_its_hand_on_never_handing_it_on()
+    public async Task Answers_a_request_an_answer_comes_for_from_another_thread_between_its_body_s_end_and_its_hand_on_never_handing_it_on()
     {
         await Start();
 
@@ -4391,6 +4636,40 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(200, (int)answered.StatusCode);
         Assert.Equal(result, await BytesOf(answered));
         await sent!.WaitAsync(Patience, Cancelled);
+        Assert.Empty(_messages);
+        Assert.Equal(0L, Count("waitingExchanges"));
+    }
+
+    // spec 15.12
+    [Fact]
+    public async Task Answers_a_request_an_answer_comes_for_between_its_body_s_end_and_its_hand_on_never_handing_it_on()
+    {
+        await Start();
+
+        var (connectionToken, connectionHandle) = await Connect();
+        var result = EnvelopeOf(EnvelopeKind.Result, (1, 4));
+
+        // its body read whole, held at its connection's gate
+        _server.Pause(connectionHandle);
+
+        var asking = Fetch(PostOf(connectionToken, EnvelopeOf(EnvelopeKind.Request, 1)));
+
+        await Until(() =>
+        {
+            return _server.HeldOf(connectionHandle) == 1 && Count("waitingExchanges") == 1;
+        });
+        await _server.Send(new TransportMessage(result, false), connectionHandle).WaitAsync(Patience, Cancelled);
+
+        using var answered = await asking.WaitAsync(Patience, Cancelled);
+
+        // * answered as it waited
+        Assert.Equal(200, (int)answered.StatusCode);
+        Assert.Equal(result, await BytesOf(answered));
+
+        _server.Resume(connectionHandle);
+        await Task.Delay(TimeSpan.FromMilliseconds(50), Cancelled);
+
+        // * never handed on
         Assert.Empty(_messages);
         Assert.Equal(0L, Count("waitingExchanges"));
     }
@@ -5468,13 +5747,18 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Sets_its_HeadersTimeout_and_no_body_rate_of_Kestrel_s_on_every_listener()
+    public async Task Sets_its_HeadersTimeout_its_KeepAliveTimeout_its_HandshakeTimeout_and_no_body_rate_of_Kestrel_s_on_every_listener()
     {
         var built = new List<Microsoft.AspNetCore.Builder.WebApplication>();
+        var handshakes = new List<TimeSpan>();
 
         await _server.Stop().WaitAsync(Patience, Cancelled);
-        _server = new HttpTransportServer(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(7) });
+        _server = new HttpTransportServer(new HttpTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(7), Certificate = Certificate.Value });
         _server.Built += built.Add;
+        _server.Securing += (https) =>
+        {
+            handshakes.Add(https.HandshakeTimeout);
+        };
         await _server.Start(new TransportServerStartOptions { FindOpenPort = true, CancellationToken = Cancelled });
 
         await using var webSocket = new WebSockets.WebSocketTransportServer(new WebSockets.WebSocketTransportServerOptions { HeadersTimeout = TimeSpan.FromSeconds(9) });
@@ -5482,17 +5766,23 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         webSocket.Built += built.Add;
         await webSocket.Start(new TransportServerStartOptions { FindOpenPort = true, CancellationToken = Cancelled });
 
-        // every listener of each start, both loopbacks among them, by its one configuration
+        // every listener of each start, both loopbacks among them, by its one configuration, the
+        // HTTP transport's handshake on each of its own
         Assert.Equal(
-            [(TimeSpan.FromSeconds(7), true, true), (TimeSpan.FromSeconds(9), false, false)],
+            [(TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(7), true, true), (TimeSpan.FromSeconds(9), TimeSpan.FromSeconds(9), false, false)],
             built.Select((application) =>
             {
                 var limits = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                     .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>>(application.Services)
                     .Value.Limits;
 
-                return (limits.RequestHeadersTimeout, limits.MinRequestBodyDataRate is null, limits.MinResponseDataRate is null);
+                return (limits.RequestHeadersTimeout, limits.KeepAliveTimeout, limits.MinRequestBodyDataRate is null, limits.MinResponseDataRate is null);
             }));
+        Assert.NotEmpty(handshakes);
+        Assert.All(handshakes, (handshake) =>
+        {
+            Assert.Equal(TimeSpan.FromSeconds(7), handshake);
+        });
     }
 
     [Fact]

@@ -35,7 +35,7 @@
 //! of their own, each gated by the incarnation it came on.
 
 use core::fmt;
-use core::future::Future;
+use core::future::{Future, ready};
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
@@ -50,21 +50,24 @@ use tokio_util::sync::CancellationToken;
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
-    BrokerSubscription, Settle,
+    BrokerSubscription, Settle, publication_not_of_tokens, subscription_not_of_tokens,
 };
+use crate::broker::parcel::is_of_tokens;
 use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
+use crate::judgement::security::holds_user_information;
 use crate::mqtt::link::{
     Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open, ready_reset,
 };
 use crate::mqtt::packets::{
-    Connect, LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE, MqttAcknowledgement, MqttConnack,
-    MqttPacket, MqttPublish, MqttPublishShapeOptions, MqttReading, Will, code_of, group_filter_of,
-    largest_payload, publish_bytes, read_packet, reason_name_of, topic_of, write_connect,
-    write_disconnect, write_pingreq, write_puback, write_publish, write_subscribe,
-    write_unsubscribe,
+    Connect, FIRST_FAILURE, GRANTED_QOS_1, LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE,
+    MqttAcknowledgement, MqttConnack, MqttPacket, MqttPublish, MqttPublishShapeOptions,
+    MqttReading, NO_MATCHING_SUBSCRIBERS, NO_SUBSCRIPTION_EXISTED, SESSION_TAKEN_OVER,
+    SHARED_SUBSCRIPTIONS_NOT_SUPPORTED, SUCCESS, Will, code_of, group_filter_of, largest_payload,
+    publish_bytes, read_packet, reason_name_of, topic_of, write_connect, write_disconnect,
+    write_pingreq, write_puback, write_publish, write_subscribe, write_unsubscribe,
 };
 use crate::mqtt::quota::{Queued, SendQuota};
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
@@ -95,17 +98,14 @@ const LONGEST_KEEP_ALIVE: Duration = Duration::from_secs(65_535);
 // a quota a CONNACK that names none gives (MQTT 5.0 §3.2.2.3.3)
 const RECEIVE_MAXIMUM: u16 = 65_535;
 
-// the Reason Codes the adapter reads a meaning in (MQTT 5.0 §2.4)
-const SUCCESS: u8 = 0x00;
-const GRANTED_QOS_1: u8 = 0x01;
-const NO_MATCHING_SUBSCRIBERS: u8 = 0x10;
-const NO_SUBSCRIPTION_EXISTED: u8 = 0x11;
-const REFUSED: u8 = 0x80;
-const SESSION_TAKEN_OVER: u8 = 0x8E;
-const SHARED_SUBSCRIPTIONS_NOT_SUPPORTED: u8 = 0x9E;
-
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD: &str = "a password is a non-empty string holding no NUL";
+
+// ! no word of the URL it refuses: its user information may carry a secret
+const HOLDS_USER_INFORMATION: &str =
+    "a broker's URL holds no user information: its id is its user, and its password its own";
+
+const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
 
 /// How an MQTT 5 adapter links: its broker, its id, how it authenticates, its bounds and its
 /// timeouts.
@@ -119,7 +119,9 @@ pub struct MqttBrokerAdapterOptions {
     pub id: String,
     /// Its Password, under its id as User Name, as given: UTF-8 text, never empty and holding no
     /// NUL (spec 15.26). Refused as it is built when it is not, beside a `password_provider`, and
-    /// beside a client certificate. With neither, its CONNECT carries its User Name alone.
+    /// beside a client certificate; and over `mqtt` or `ws` to a host off the loopback, unless
+    /// `secured_elsewhere` says its leg is secured elsewhere. With neither, its CONNECT carries its
+    /// User Name alone.
     pub password: Option<String>,
     /// What hands its Password at each link's start, before its network connection opens, given a
     /// signal cancelled as its start ends, linked or not: so that one that expires renews with each
@@ -127,6 +129,15 @@ pub struct MqttBrokerAdapterOptions {
     /// connect timeout, or as a stop meets it, a later answer serving nothing; what it fails with
     /// fails its start, its cause; an answer that is no password fails it, refused.
     pub password_provider: Option<CredentialProvider>,
+    /// Adds no TLS. Says that something the adapter cannot see secures its leg: TLS terminated
+    /// before its broker, or a tunnel or a network that keeps what crosses it confidential (MQTT
+    /// 5.0 §5.4.12.2). Its password is then taken over a URL in the clear off the machine (spec
+    /// 15.26). Its leg's security, `is_secure`, stays as its URL says, so a bearer credential still
+    /// crosses it only where a server's application says so with its transport's `secure`. A
+    /// broker reached by a container's or a service's name is off the loopback (spec 13.4): its
+    /// application says its leg is secured elsewhere only where it knows that the network between
+    /// them keeps what crosses it confidential. Unsaid, as `Some(false)`, when none.
+    pub secured_elsewhere: Option<bool>,
     /// The authorities its `mqtts` or `wss` connection judges its broker by and the client
     /// certificate it presents, which its broker ties to its id (spec 15.39), read as it is built:
     /// rustls's over aws-lc-rs, the platform's verifier judging its broker, when none. Refused over
@@ -163,6 +174,7 @@ impl MqttBrokerAdapterOptions {
             id: id.into(),
             password: None,
             password_provider: None,
+            secured_elsewhere: None,
             tls: None,
             maximum_packet_size: None,
             keep_alive: None,
@@ -184,6 +196,7 @@ impl fmt::Debug for MqttBrokerAdapterOptions {
             .field("id", &self.id)
             .field("has_password", &self.password.is_some())
             .field("has_password_provider", &self.password_provider.is_some())
+            .field("secured_elsewhere", &self.secured_elsewhere)
             .field("has_tls", &self.tls.is_some())
             .field("maximum_packet_size", &self.maximum_packet_size)
             .field("keep_alive", &self.keep_alive)
@@ -318,7 +331,11 @@ impl MqttBrokerAdapter {
     /// IO driver; for an id that is no Client Identifier, a URL none of its four schemes names, a
     /// `tls` over `mqtt` or `ws`, or one that does not read (spec 15.39), a password that is none, a
     /// password beside its provider or either beside a client certificate, a Maximum Packet Size
-    /// outside 1 to 268,435,460, or a Keep Alive or a connect timeout spec 1.4 does not hold.
+    /// outside 1 to 268,435,460, or a Keep Alive or a connect timeout spec 1.4 does not hold. A
+    /// URL that holds user information is refused before its scheme is judged, in words that name
+    /// nothing of it; a password or its provider over `mqtt` or `ws` to a host off the loopback,
+    /// after its password's other refusals and its host's, unless `secured_elsewhere` says its leg
+    /// is secured elsewhere (spec 15.26).
     pub fn new(options: &MqttBrokerAdapterOptions) -> Result<Self, ProgrammerError> {
         Self::resolving(None, options)
     }
@@ -327,6 +344,16 @@ impl MqttBrokerAdapter {
     /// resolver when none, a test's otherwise.
     pub(crate) fn resolving(
         resolve: Option<Resolve>,
+        options: &MqttBrokerAdapterOptions,
+    ) -> Result<Self, ProgrammerError> {
+        Self::on_platform((resolve, None), options)
+    }
+
+    /// An adapter whose connects ask `resolve`, and whose timers that bound its link, its connect
+    /// race among them, run on `platform`: the platform's resolver and clock when none, a test's
+    /// otherwise.
+    pub(crate) fn on_platform(
+        (resolve, platform): (Option<Resolve>, Option<SharedClock>),
         options: &MqttBrokerAdapterOptions,
     ) -> Result<Self, ProgrammerError> {
         // * in whole seconds rounded up, as its CONNECT announces it and its link runs it (spec
@@ -357,6 +384,11 @@ impl MqttBrokerAdapter {
         }
 
         let url = &options.url;
+
+        if holds_user_information(url) {
+            return Err(refused(HOLDS_USER_INFORMATION));
+        }
+
         let address = address_of(url).ok_or_else(|| {
             refused(format!(
                 "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not {url}"
@@ -374,8 +406,23 @@ impl MqttBrokerAdapter {
         let read = tls.map(read_tls).transpose()?.unwrap_or_default();
         let has_certificate = tls.is_some_and(|tls| tls.certificate.is_some());
         let secret = secret_of((options, has_certificate))?;
+
+        // * a password crosses off the machine under TLS, or where its application says its leg is
+        // secured elsewhere (spec 15.26)
+        if !matches!(secret, Secret::None)
+            && !address.is_secure()
+            && options.secured_elsewhere != Some(true)
+        {
+            return Err(refused(IN_THE_CLEAR));
+        }
+
         let runtime = platform::socket_runtime_of(options.runtime.as_ref(), "an MQTT 5 adapter")?;
-        let platform_clock: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "where a stack starts: its platform's clock"
+        )]
+        let platform_clock: SharedClock =
+            platform.unwrap_or_else(|| Arc::new(SystemClock::on(runtime.clone())));
         let clock = options
             .clock
             .clone()
@@ -436,7 +483,9 @@ impl MqttBrokerAdapter {
         self.shared.is_linked.load(Ordering::SeqCst)
     }
 
-    /// The messages it handed its participant at least once that are not acknowledged yet.
+    /// The messages it handed its participant at least once that are not acknowledged yet. It falls
+    /// as its acknowledgement goes: in its owner's next turn after the settle, which writes its
+    /// PUBACK, so a read in the settle's own turn still counts it.
     #[must_use]
     pub fn unsettled(&self) -> u64 {
         self.shared.unsettled.load(Ordering::SeqCst)
@@ -555,6 +604,11 @@ impl BrokerAdapter for MqttBrokerAdapter {
         topic: &[String],
         options: BrokerSubscription,
     ) -> BoxFuture<Result<(), BrokerError>> {
+        // ! refused as it is asked: no SUBSCRIBE goes (spec 15.24)
+        if !is_of_tokens(topic) {
+            return Box::pin(ready(Err(subscription_not_of_tokens())));
+        }
+
         let topic = topic.to_vec();
 
         Box::pin(self.asked((
@@ -576,6 +630,11 @@ impl BrokerAdapter for MqttBrokerAdapter {
         &self,
         publication: BrokerPublication,
     ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
+        // ! refused as it is asked: no PUBLISH goes (spec 15.24)
+        if !is_of_tokens(&publication.topic) {
+            return Box::pin(ready(Err(publication_not_of_tokens())));
+        }
+
         Box::pin(self.asked((
             move |state: &mut State, reply| state.publish(publication, reply),
             Err(gone()),
@@ -1412,7 +1471,7 @@ impl State {
 
         let refusal = if connack.reason_code != SUCCESS {
             // * MQTT 5 names no CONNACK Reason Code under 0x80 but its Success (MQTT 5.0 §3.2.2.2)
-            let reason = if connack.reason_code >= REFUSED {
+            let reason = if connack.reason_code >= FIRST_FAILURE {
                 reason_of(connack.reason_code)
             } else {
                 code_of(connack.reason_code)
@@ -1420,6 +1479,12 @@ impl State {
 
             Some(BrokerError::failed(format!(
                 "its broker refused the link of {}: CONNACK {reason}",
+                shared.id
+            )))
+        } else if connack.session_present {
+            // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
+            Some(BrokerError::failed(format!(
+                "the broker of {} says Session Present 1 under Clean Start 1",
                 shared.id
             )))
         } else if connack.maximum_qos == Some(0) {
@@ -1782,7 +1847,7 @@ impl State {
         if bytes > u64::from(link.maximum_packet_size) {
             reply
                 .send(Err(BrokerError::failed(format!(
-                    "a PUBLISH of {} to {name}, past its broker's Maximum Packet Size, {}",
+                    "a PUBLISH of {}, past its broker's Maximum Packet Size, {}",
                     byte_count_of(bytes),
                     byte_count_of(link.maximum_packet_size)
                 ))))
@@ -1930,10 +1995,9 @@ impl State {
         // * 0x00, or none, takes it, 0x10 says no subscriber, and 0x80 or more, its table's or not,
         // refuses it; its reader refused any other (spec 15.28)
         let code = acknowledgement.reason_code();
-        let outcome = if code >= REFUSED {
+        let outcome = if code >= FIRST_FAILURE {
             Err(BrokerError::failed(format!(
-                "the broker of {id} refused a publication to {}: {}",
-                publication.publish.topic,
+                "the broker of {id} refused a publication, PUBACK {}",
                 code_of(code)
             )))
         } else if code == NO_MATCHING_SUBSCRIBERS {
@@ -2127,7 +2191,7 @@ impl State {
 
         // ! kept where its broker may hold it, QoS 0 or 2 granted, which its stop lets go; a code of
         // 0x80 or more, its table's or not, installed nothing (spec 15.27)
-        if code >= REFUSED {
+        if code >= FIRST_FAILURE {
             link.forget((&subscribing.key, subscribing.record));
         }
 
@@ -2603,8 +2667,8 @@ impl State {
         ));
     }
 
-    // * an incarnation ended: what it awaits failed, what it holds let go, its connection closed;
-    // its down told once, where it was up, its stops told they settled
+    // * an incarnation ended: its down told once, where it was up, then what it awaits failed,
+    // what it holds let go, its connection closed, its stops told they settled
     fn retire(&mut self, (serial, end): (u64, End)) {
         if self.link.as_ref().is_none_or(|link| link.serial != serial) {
             return;
@@ -2624,6 +2688,17 @@ impl State {
 
         if let Some(timer) = link.keep_alive_timer.take() {
             timer.cancel();
+        }
+
+        // ! told before what it awaits fails with it: a listener hears the loss first, so that a
+        // publication failed by it is never taken for its broker's refusal (spec 15.21)
+        if was_linked {
+            let down = BrokerDown::new(link.is_taken_over);
+
+            shared.listeners.each((
+                |listener: &(dyn BrokerListener + 'static)| listener.on_down(down),
+                |_panicked| {},
+            ));
         }
 
         match core::mem::replace(&mut link.phase, Phase::Linked) {
@@ -2686,18 +2761,5 @@ impl State {
         }
 
         link.ended.cancel();
-
-        let is_taken_over = link.is_taken_over;
-
-        drop(link);
-
-        if was_linked {
-            let down = BrokerDown::new(is_taken_over);
-
-            shared.listeners.each((
-                |listener: &(dyn BrokerListener + 'static)| listener.on_down(down),
-                |_panicked| {},
-            ));
-        }
     }
 }

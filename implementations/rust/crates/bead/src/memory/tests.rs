@@ -30,8 +30,8 @@ use crate::testing::SteppingClock;
 use crate::testing::hexadecimal;
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::transport::{
-    ClientListener, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
-    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
+    ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions, TransportServerClient,
 };
 
@@ -479,9 +479,11 @@ async fn draws_a_handle_of_type_memory_for_each_connect_and_gives_none_twice() {
 
     // a client connected again is a new connection, drawn at the next rank; so is one after a stop
     // and a start, which reset no rank
-    first
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        first
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     ends.clock.settle().await;
 
     let again = first.connect(&MemoryTransportClientConnectOptions {
@@ -560,9 +562,11 @@ async fn tells_the_other_end_of_a_close_in_a_later_turn_the_closer_s_clean() {
     // the client closes: its own close in its call, clean as told; its server's in a later turn,
     // after what it sent before, clean as the closer's
     client.send(message_of(&[1], None)).expect("sent");
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
 
     assert_eq!(
         taken(&at_client),
@@ -630,12 +634,14 @@ async fn tells_the_other_end_of_a_close_in_a_later_turn_the_closer_s_clean() {
     let (unclean, at_unclean) = ends.connected((None, None)).await;
 
     ends.server_told();
-    unclean
-        .disconnect(&TransportClientDisconnectOptions {
-            is_clean: Some(false),
-            is_quick: None,
-        })
-        .expect("closed");
+    drop(
+        unclean
+            .disconnect(&TransportClientDisconnectOptions {
+                is_clean: Some(false),
+                is_quick: None,
+            })
+            .expect("closed"),
+    );
 
     assert_eq!(
         taken(&at_unclean),
@@ -823,12 +829,24 @@ async fn carries_a_transfer_under_its_routers_credit() {
     );
 }
 
-// its clock's end before its server drew it: the way memory of transportClient.connectTimeout,
-// which tests/durations.rs plays
 // spec 15.15
 #[tokio::test]
 async fn gives_up_a_connect_its_dispose_its_token_or_its_clock_ends_before_its_server_drew_it() {
     let ends = Ends::started().await;
+
+    let (timed, _) = ends.client();
+    let timeout = Duration::from_secs(1);
+    let connecting = timed.connect(&MemoryTransportClientConnectOptions {
+        timeout: Some(timeout),
+        ..MemoryTransportClientConnectOptions::new(ends.server.clone())
+    });
+    ends.clock.tick(timeout);
+    ends.clock.settle().await;
+    assert!(
+        matches!(connecting.await, Err(TransportError::TimedOut(duration)) if duration == timeout)
+    );
+    assert_eq!(timed.ready_state(), ReadyState::Closed);
+    assert!(ends.server.clients().is_empty(), "no connection is held");
 
     // its token cancelled before its server drew it
     let (cancelled, _) = ends.client();
@@ -849,7 +867,7 @@ async fn gives_up_a_connect_its_dispose_its_token_or_its_clock_ends_before_its_s
         ends.server.clone(),
     ));
 
-    disposed.dispose();
+    disposed.drop_all();
     ends.clock.settle().await;
 
     let refused = connecting.await.expect_err("given up by its dispose");
@@ -1090,7 +1108,7 @@ async fn closes_at_once_unclean_a_connection_its_server_draws_once_a_dispose_gav
     // its server sends after goes unheard
     ends.server
         .listen(Arc::new(OnConnection(move |handle: &ConnectionHandle| {
-            disposed.dispose();
+            disposed.drop_all();
             server.send(message_of(&[1], None), handle).expect("sent");
         })));
 
@@ -1138,7 +1156,7 @@ async fn a_connect_given_up_its_client_let_go_as_its_server_draws_it_leaves_no_c
             let client = locked(&giving_up).take();
 
             if let Some(client) = client {
-                client.dispose();
+                client.drop_all();
             }
         })));
 
@@ -1198,6 +1216,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
 
     let unclosed = client
         .disconnect(&TransportClientDisconnectOptions::default())
+        .map(drop)
         .expect_err("never connected");
 
     assert!(
@@ -1252,9 +1271,11 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
     );
 
     // * closed: its send a disconnection, its disconnect refused by its ready state
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("open");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("open"),
+    );
 
     let unsent = client.send(message_of(&[3], None)).expect_err("closed");
 
@@ -1265,6 +1286,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
 
     let unclosed = client
         .disconnect(&TransportClientDisconnectOptions::default())
+        .map(drop)
         .expect_err("closed");
 
     assert!(
@@ -1342,9 +1364,11 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     told.push(("OPEN", sent_in(client.send(message_of(&[1], None)))));
 
     // closed by its own disconnect
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("open");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("open"),
+    );
     told.push(("CLOSED", sent_in(client.send(message_of(&[1], None)))));
 
     // a connect its server holds until a later turn of its pipe
@@ -1378,7 +1402,7 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
         ],
         "each state's"
     );
-    client.dispose();
+    client.drop_all();
     ends.server.stop().await.expect("stopped");
 }
 
@@ -1610,9 +1634,11 @@ async fn refuses_a_second_connect_or_reconnect_while_one_is_pending() {
         assert_eq!(client.ready_state(), ReadyState::Open, "open");
         assert_eq!(ends.server.clients().len(), 1, "one connection held");
 
-        client
-            .disconnect(&TransportClientDisconnectOptions::default())
-            .expect("closed");
+        drop(
+            client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .expect("closed"),
+        );
         ends.clock.settle().await;
 
         assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
@@ -1791,8 +1817,10 @@ async fn closes_a_successful_last_attempt_when_its_reconnection_is_cancelled_aft
             locked(&seen).push(seam.ready_state());
 
             if is_closed_before_cancel {
-                seam.disconnect(&TransportClientDisconnectOptions::default())
-                    .expect("closed");
+                drop(
+                    seam.disconnect(&TransportClientDisconnectOptions::default())
+                        .expect("closed"),
+                );
             }
 
             cancel.cancel();
@@ -1907,9 +1935,11 @@ async fn hears_nothing_once_it_let_go_of_its_connection_and_tells_one_close_at_e
 
     let ending = ends.server.close(&handle);
 
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("closed");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
     ends.clock.settle().await;
 
     assert!(ending.await, "it held the connection");
@@ -2096,9 +2126,11 @@ async fn calls_each_listener_though_one_throws_reporting_a_client_s_throw_with_n
         ],
         "both events reach the next listener; each panic is reported once without a handle"
     );
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("disconnected");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("disconnected"),
+    );
 }
 
 #[tokio::test]
@@ -2290,9 +2322,11 @@ async fn a_paused_in_memory_transport_holds_what_it_is_sent_in_order_and_hands_i
     ends.server.pause(&handle);
     client.send(message_of_bytes(&[11])).expect("sent");
     ends.clock.settle().await;
-    client
-        .disconnect(&TransportClientDisconnectOptions::default())
-        .expect("disconnected");
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("disconnected"),
+    );
     ends.clock.settle().await;
     ends.server.resume(&handle);
     ends.clock.settle().await;
@@ -2462,4 +2496,14 @@ async fn gives_a_takes_procedure_by_its_one_list_whatever_the_connection_and_non
         ],
         [true, true, false]
     );
+}
+
+#[tokio::test]
+async fn memory_transport_diagnostics_hide_their_connections_and_held_payloads() {
+    let ends = Ends::started().await;
+    let (client, _) = ends.client();
+    assert_eq!(format!("{:?}", ends.server), "MemoryTransportServer { .. }");
+    assert_eq!(format!("{client:?}"), "MemoryTransportClient { .. }");
+    client.dispose().await.expect("disposed");
+    ends.server.stop().await.expect("stopped");
 }

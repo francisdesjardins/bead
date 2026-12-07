@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use tokio::runtime::Handle;
 
-use crate::clock::{LayeredClocks, SharedClock, SystemClock, Timer, clock_of};
+use crate::clock::{LayeredClocks, SharedClock, Timer, clock_of};
 use crate::constants::ProtocolCode;
 use crate::credentials::Credentials;
 use crate::duration::{NEVER, hold};
@@ -45,7 +45,8 @@ pub type SessionListener = Arc<dyn Fn(&SessionEvent) + Send + Sync>;
 pub struct ServerOptions {
     /// The clock every layer runs on: its transport's, which one given must be.
     pub clock: Option<SharedClock>,
-    /// The runtime its owner runs on: the current one when none.
+    /// The runtime its owner runs on: the current one when none. Its timers run on its clock, its
+    /// transport's, so on the runtime that clock arms on.
     pub runtime: Option<Handle>,
     /// What resolves a `JWT` and an `ELSEWHERE`.
     pub credentials: Option<Credentials>,
@@ -776,8 +777,7 @@ impl SessionManager {
                     state
                         .facade
                         .as_ref()
-                        .map(|facade| facade.sessions.all())
-                        .unwrap_or_default()
+                        .map_or_default(|facade| facade.sessions.all())
                 },
                 Vec::new(),
             ),
@@ -793,8 +793,7 @@ impl SessionManager {
                     state
                         .facade
                         .as_ref()
-                        .map(|facade| facade.sessions.connection_handles())
-                        .unwrap_or_default()
+                        .map_or_default(|facade| facade.sessions.connection_handles())
                 },
                 Vec::new(),
             ),
@@ -1220,28 +1219,23 @@ impl Server {
             "a connection's inactivity timeout",
             options.connection_inactivity_timeout.unwrap_or(NEVER),
         )?;
-        // * one clock for every layer: the transport's, or the one given, which the sessions and
-        // the router are both handed
+        // * one clock for every layer: the transport's, which the sessions and the router are
+        // both handed
         let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
         let clock = clock_of(&LayeredClocks {
-            beneath: transport.clock().as_ref(),
+            beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a server",
             below: "its transport",
-        })?
-        .unwrap_or_else(|| {
-            let platform: SharedClock = Arc::new(SystemClock::on(runtime.clone()));
-
-            platform
-        });
+        })?;
         let sessions_options = options.sessions.clone().unwrap_or_default();
         let sessions = SessionState::new(&SessionManagerOptions {
-            clock: clock_of(&LayeredClocks {
-                beneath: Some(&clock),
+            clock: Some(clock_of(&LayeredClocks {
+                beneath: &clock,
                 given: sessions_options.clock.as_ref(),
                 layer: "a server's session manager",
                 below: "its server",
-            })?,
+            })?),
             ..sessions_options
         })?;
         let listeners: Arc<Listened<SessionListener>> = Arc::default();

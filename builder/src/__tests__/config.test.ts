@@ -530,3 +530,190 @@ test('refuses http and httpRuntime naming their successor, and a server, client 
     }, keys).toThrow(refusal);
   }
 });
+
+test("reads init's choices, a contract's version, a source's contract, each transport's kind, a client's transports and wiring", () => {
+  const folder = '/work';
+  const posix = path.posix;
+  const service = parseConfig(
+    [
+      'version: 1',
+      'init: { beadc: 0.18.0, name: station, layout: procedure }',
+      'source:',
+      '  proto: [contract/proto]',
+      '  contract: { path: contract, version: 1.2.0 }',
+      'outputs:',
+      '  - language: typescript',
+      '    out: gen',
+      '    server:',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '    client:',
+      '      transports:',
+      '        webSocket: { kind: websocket }',
+      '    wiring: {}',
+      '',
+    ].join('\n'),
+    { folder, path: posix }
+  );
+
+  expect(service.init).toEqual({ beadc: '0.18.0', name: 'station', layout: 'procedure' });
+  expect(service.sourceContract).toEqual({ path: '/work/contract', version: '1.2.0' });
+  expect(service.outputs?.[0]).toMatchObject({
+    server: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    wiring: true,
+  });
+  expect(
+    parseConfig(
+      'version: 1\ninit: { beadc: 0.18.0, name: station }\ncontract: { version: 0.1.0 }\nsource:\n  proto: [proto]\n',
+      { folder, path: posix }
+    )
+  ).toMatchObject({ init: { beadc: '0.18.0', name: 'station' }, contract: { version: '0.1.0' } });
+});
+
+test('refuses a wiring on two outputs, a transport of it with no kind and two that listen of one type, in the order it reads them', () => {
+  const folder = '/work';
+  const posix = path.posix;
+  const output = (sides: string, out = 'gen'): string => {
+    return `  - language: typescript\n    out: ${out}\n${sides}    wiring: {}\n`;
+  };
+  const server = (entries: string): string => {
+    return `    server:\n      transports:\n${entries}`;
+  };
+  const of = (outputs: string): string => {
+    return `version: 1\nsource:\n  proto: [proto]\noutputs:\n${outputs}`;
+  };
+  const refusalOf = (text: string): string => {
+    try {
+      parseConfig(text, { folder, path: posix });
+    } catch (error) {
+      expect(error).toBeInstanceOf(InputError);
+
+      return (error as Error).message;
+    }
+
+    throw new Error('taken');
+  };
+  const webSocket = '        webSocket: { kind: websocket }\n';
+
+  expect(
+    refusalOf(of(`${output(server(webSocket))}${output(server(webSocket), 'other')}`))
+  ).toMatch(/outputs\[1\]\.wiring: .*\(WIRING_TWICE\): several services in one folder are ahead/u);
+  expect(refusalOf(of(output(server('        webSocket: {}\n'))))).toMatch(
+    /webSocket names no kind.*\(WIRING_KIND_MISSING\)/u
+  );
+  expect(refusalOf(of(output('')))).toMatch(/\(WIRING_KIND_MISSING\)/u);
+  expect(
+    refusalOf(of(output(server(`${webSocket}        second: { kind: websocket }\n`))))
+  ).toMatch(/webSocket and second are both websocket.*\(WIRING_KIND_TWICE, spec 15\.14\)/u);
+  // * in the order it reads beadc.yaml: the server's keys, then the client's, the first refusal
+  expect(
+    refusalOf(
+      of(
+        output(
+          server(
+            '        first: { kind: websocket }\n        second: { kind: websocket }\n        third: {}\n'
+          )
+        )
+      )
+    )
+  ).toMatch(/server\.transports: first and second are both websocket.*\(WIRING_KIND_TWICE/u);
+  expect(
+    refusalOf(
+      of(
+        output(
+          `${server(
+            '        first: { kind: mqtt }\n        second: { kind: websocket }\n        third: { kind: websocket }\n'
+          )}    client:\n      transports:\n        fourth: {}\n`
+        )
+      )
+    )
+  ).toMatch(/server\.transports: second and third are both websocket.*\(WIRING_KIND_TWICE/u);
+  // * several keys of a broker kind are one broker transport, and a gateway is wired
+  expect(() => {
+    return parseConfig(
+      of(
+        output(
+          `${server(
+            `${webSocket}        http: { kind: http }\n        mqtt: { kind: mqtt }\n        other: { kind: mqtt }\n`
+          )}    gateway: {}\n`
+        )
+      ),
+      { folder, path: posix }
+    );
+  }).not.toThrow();
+  // * a gateway on an output with no server is no refusal: its wiring holds none
+  expect(
+    parseConfig(of(output(`    client:\n      transports:\n${webSocket}    gateway: {}\n`)), {
+      folder,
+      path: posix,
+    }).outputs?.[0]
+  ).toMatchObject({
+    client: { transports: [{ key: 'webSocket', kind: 'websocket' }] },
+    gateway: {},
+    wiring: true,
+  });
+  expect(refusalOf(of(output(server('        webSocket: { kind: smoke }\n'))))).toMatch(
+    /kind is websocket, http, mqtt or amqp/u
+  );
+  // * without wiring, a kind is optional, and two of a type are the application's to join
+  expect(() => {
+    return parseConfig(
+      of(`  - language: typescript\n    out: gen\n${server(`${webSocket}        second: {}\n`)}`),
+      { folder, path: posix }
+    );
+  }).not.toThrow();
+});
+
+test("refuses init's choices, a contract's version and a source's contract off their form", () => {
+  const folder = '/work';
+  const posix = path.posix;
+
+  for (const [text, refusal] of [
+    ['init: { beadc: next, name: station }', /init\.beadc is the version/u],
+    ['init: { beadc: 0.18.0, name: Station }', /init\.name is a proto package's part/u],
+    // * its bound, 57: each token init derives from it, `<name>-server` the longest, fits spec 15.16's 64
+    [
+      `init: { beadc: 0.18.0, name: ${'a'.repeat(58)} }`,
+      /init\.name is a proto package's part, buf's lower snake case, of at most 57 characters/u,
+    ],
+    [
+      'init: { beadc: 0.18.0, name: station, layout: folder }',
+      /init\.layout is file or procedure/u,
+    ],
+    ['init: { beadc: 0.18.0, name: station, extra: 1 }', /init\.extra, a key beadc does not read/u],
+    ['contract: { version: 1.2 }', /contract\.version is the contract's release, SemVer 2\.0\.0/u],
+  ] as const) {
+    expect(() => {
+      return parseConfig(`version: 1\n${text}\nsource:\n  proto: [proto]\n`, {
+        folder,
+        path: posix,
+      });
+    }, text).toThrow(refusal);
+  }
+
+  expect(
+    parseConfig(
+      `version: 1\ninit: { beadc: 0.18.0, name: ${'a'.repeat(57)} }\nsource:\n  proto: [proto]\n`,
+      { folder, path: posix }
+    ).init?.name
+  ).toBe('a'.repeat(57));
+  expect(() => {
+    return parseConfig(
+      'version: 1\nsource:\n  proto: [contract/proto]\n  contract: { path: contract, version: latest }\n',
+      { folder, path: posix }
+    );
+  }).toThrow(/source\.contract\.version is the exact version this service takes/u);
+  expect(() => {
+    return parseConfig(
+      'version: 1\nsource:\n  proto: [contract/proto]\n  contract: { path: ../contract, version: 1.0.0 }\n',
+      { folder, path: posix }
+    );
+  }).toThrow(/source\.contract\.path: \.\.\/contract is outside the folder/u);
+  expect(() => {
+    return parseConfig(
+      'version: 1\ncontract: { version: 1.0.0 }\nsource:\n  proto: [contract/proto]\n  contract: { path: contract, version: 1.0.0 }\n',
+      { folder, path: posix }
+    );
+  }).toThrow(/a folder's contract is its own, contract\.version, or a folder's under it/u);
+});
