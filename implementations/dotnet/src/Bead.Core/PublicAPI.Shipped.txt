@@ -299,6 +299,28 @@ Bead.ChunkHeader.IsLast.init -> void
 Bead.ChunkHeader.Kind.get -> Bead.EnvelopeKind
 Bead.ChunkHeader.Offset.get -> long
 Bead.ChunkHeader.Offset.init -> void
+Bead.Client<TTransport>
+Bead.Client<TTransport>.Client(TTransport transport, Bead.ClientOptions? options = null) -> void
+Bead.Client<TTransport>.Disconnect(Bead.TransportClientDisconnectOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.Client<TTransport>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Bead.Client<TTransport>.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.Client<TTransport>.Router.get -> Bead.RouterClient!
+Bead.Client<TTransport>.Services.get -> Bead.IServiceManagerClient!
+Bead.Client<TTransport>.Transport.get -> TTransport
+Bead.ClientOptions
+Bead.ClientOptions.<Clone>$() -> Bead.ClientOptions!
+Bead.ClientOptions.ClientOptions() -> void
+Bead.ClientOptions.Credential.get -> Bead.Credential?
+Bead.ClientOptions.Credential.init -> void
+Bead.ClientOptions.Credentials.get -> Bead.Credentials?
+Bead.ClientOptions.Credentials.init -> void
+Bead.ClientOptions.Equals(Bead.ClientOptions? other) -> bool
+Bead.ClientOptions.Intake.get -> Bead.IntakeLimits?
+Bead.ClientOptions.Intake.init -> void
+Bead.ClientOptions.Limits.get -> Bead.RouterLimits?
+Bead.ClientOptions.Limits.init -> void
+Bead.ClientOptions.MetricsRegistry.get -> Bead.MetricsRegistry?
+Bead.ClientOptions.MetricsRegistry.init -> void
 Bead.Clocks
 Bead.CommandOptions
 Bead.CommandOptions.<Clone>$() -> Bead.CommandOptions!
@@ -477,6 +499,7 @@ Bead.EnvelopeKind.Request = 16 -> Bead.EnvelopeKind
 Bead.EnvelopeKind.Result = 17 -> Bead.EnvelopeKind
 Bead.EnvelopeLayout
 Bead.EnvelopeLayout.First = 161 -> Bead.EnvelopeLayout
+Bead.Escaped
 Bead.Failure
 Bead.Failure.<Clone>$() -> Bead.Failure!
 Bead.Failure.Code.get -> ushort
@@ -661,6 +684,8 @@ Bead.IClient.Disconnect(Bead.TransportClientDisconnectOptions? options = null) -
 Bead.IClient.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
 Bead.IClient.Router.get -> Bead.RouterClient!
 Bead.IClient.Services.get -> Bead.IServiceManagerClient!
+Bead.IClientTransport
+Bead.IClientTransport.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
 Bead.IEnvelopeHeader
 Bead.IEnvelopeHeader.CallId.get -> uint
 Bead.IEnvelopeHeader.Kind.get -> Bead.EnvelopeKind
@@ -1431,6 +1456,7 @@ Bead.RouterClient.Debug -> System.Action<Bead.DebugDirection, Bead.TracedEnvelop
 Bead.RouterClient.DeclareRequester(Bead.Procedure! procedure) -> Bead.ProcedureSeries?
 Bead.RouterClient.DetailBytes.get -> int
 Bead.RouterClient.Dispose() -> void
+Bead.RouterClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Bead.RouterClient.Error -> System.Action<System.Exception!>?
 Bead.RouterClient.HasNotification(Bead.INotificationLike! notification) -> bool
 Bead.RouterClient.IsCredentialWithdrawn.get -> bool
@@ -1926,10 +1952,12 @@ Bead.Violation.Value.init -> void
 Bead.Violation.Violation() -> void
 Bead.Violations
 const Bead.BrokerRefusal.NoSubscriber = "no-subscriber" -> string!
+const Bead.GeneratedCode.SupportsVersion10 = true -> bool
 const Bead.GeneratedCode.SupportsVersion5 = true -> bool
 const Bead.GeneratedCode.SupportsVersion6 = true -> bool
 const Bead.GeneratedCode.SupportsVersion7 = true -> bool
 const Bead.GeneratedCode.SupportsVersion8 = true -> bool
+const Bead.GeneratedCode.SupportsVersion9 = true -> bool
 const Bead.Health.WarningRatio = 0.8 -> double
 const Bead.LimitDefaults.ChunkBytes = 1048576 -> int
 const Bead.LimitDefaults.MaximumAnsweringCalls = 64 -> int
@@ -1999,6 +2027,9 @@ override Bead.CancelHeader.ToString() -> string!
 override Bead.ChunkHeader.Equals(object? obj) -> bool
 override Bead.ChunkHeader.GetHashCode() -> int
 override Bead.ChunkHeader.ToString() -> string!
+override Bead.ClientOptions.Equals(object? obj) -> bool
+override Bead.ClientOptions.GetHashCode() -> int
+override Bead.ClientOptions.ToString() -> string!
 override Bead.CommandOptions.Equals(object? obj) -> bool
 override Bead.CommandOptions.GetHashCode() -> int
 override Bead.CommandOptions.ToString() -> string!
@@ -2293,6 +2324,8 @@ static Bead.CancelHeader.operator !=(Bead.CancelHeader? left, Bead.CancelHeader?
 static Bead.CancelHeader.operator ==(Bead.CancelHeader? left, Bead.CancelHeader? right) -> bool
 static Bead.ChunkHeader.operator !=(Bead.ChunkHeader? left, Bead.ChunkHeader? right) -> bool
 static Bead.ChunkHeader.operator ==(Bead.ChunkHeader? left, Bead.ChunkHeader? right) -> bool
+static Bead.ClientOptions.operator !=(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
+static Bead.ClientOptions.operator ==(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
 static Bead.CommandOptions.operator !=(Bead.CommandOptions? left, Bead.CommandOptions? right) -> bool
 static Bead.CommandOptions.operator ==(Bead.CommandOptions? left, Bead.CommandOptions? right) -> bool
 static Bead.ConnectionTarget.operator !=(Bead.ConnectionTarget? left, Bead.ConnectionTarget? right) -> bool
@@ -2330,6 +2363,7 @@ static Bead.DestinationOptions.operator !=(Bead.DestinationOptions? left, Bead.D
 static Bead.DestinationOptions.operator ==(Bead.DestinationOptions? left, Bead.DestinationOptions? right) -> bool
 static Bead.ElsewhereSession.operator !=(Bead.ElsewhereSession? left, Bead.ElsewhereSession? right) -> bool
 static Bead.ElsewhereSession.operator ==(Bead.ElsewhereSession? left, Bead.ElsewhereSession? right) -> bool
+static Bead.Escaped.Of(string! text) -> string!
 static Bead.Failure.OfApplication(ushort code, string! detail = "") -> Bead.Failure!
 static Bead.Failure.OfProtocol(Bead.ProtocolCode code, string! detail = "") -> Bead.Failure!
 static Bead.Failure.operator !=(Bead.Failure? left, Bead.Failure? right) -> bool

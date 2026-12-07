@@ -111,7 +111,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
   a failure's detail in its error's message, section 7.7.
 
-**Version: 0.18.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.19.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
