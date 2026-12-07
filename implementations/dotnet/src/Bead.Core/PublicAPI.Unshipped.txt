@@ -21,6 +21,7 @@ Bead.ClientOptions.Limits.get -> Bead.RouterLimits?
 Bead.ClientOptions.Limits.init -> void
 Bead.ClientOptions.MetricsRegistry.get -> Bead.MetricsRegistry?
 Bead.ClientOptions.MetricsRegistry.init -> void
+Bead.Escaped
 Bead.IClientTransport
 Bead.IClientTransport.Reconnect(Bead.TransportClientReconnectOptions? options = null) -> System.Threading.Tasks.Task!
 Bead.RouterClient.DisposeAsync() -> System.Threading.Tasks.ValueTask
@@ -31,3 +32,4 @@ override Bead.ClientOptions.GetHashCode() -> int
 override Bead.ClientOptions.ToString() -> string!
 static Bead.ClientOptions.operator !=(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
 static Bead.ClientOptions.operator ==(Bead.ClientOptions? left, Bead.ClientOptions? right) -> bool
+static Bead.Escaped.Of(string! text) -> string!

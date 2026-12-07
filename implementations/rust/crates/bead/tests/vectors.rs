@@ -14,8 +14,8 @@ use bead::json::JsonRefusal;
 use bead::testing::instants;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
-    self, EnvelopeVector, FailureRefusalVector, FailureVector, HeaderVector, PrefixVector,
-    ReadVector, RefusalVector,
+    self, EnvelopeVector, EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector,
+    PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{
     Failure, FailureOrigin, FailureScope, JwtAgainst, JwtAlgorithm, JwtKey, JwtSessionIdentifier,
@@ -304,6 +304,46 @@ fn failures() -> Result<Vec<Trial>, String> {
     }));
 
     Ok(trials)
+}
+
+fn escaped_details() -> Result<Vec<Trial>, String> {
+    let entries: Vec<EscapedDetailVector> = vectors::of("escapedDetails")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(
+                format!(
+                    "escapes a failure's detail in its message, and keeps the detail as it came: {}",
+                    vector.name
+                ),
+                move || {
+                    let record = read_failure(
+                        &vectors::bytes_of(&vector.record)?,
+                        RouterSide::Client,
+                        &ReadEnvelopeOptions::default(),
+                    )?;
+                    let escaped = bead::escaped_of(&record.detail);
+                    let read_back: String =
+                        serde_json::from_str(&format!("\"{}\"", vector.escaped))?;
+                    let failure = Failure::received(&record, RouterSide::Client);
+                    let message = failure.to_string();
+
+                    hold(escaped == vector.escaped, || format!("escaped {escaped:?}"))?;
+                    hold(read_back == record.detail, || {
+                        format!("read back {read_back:?}")
+                    })?;
+                    hold(message.ends_with(&format!(": {}", vector.escaped)), || {
+                        format!("said {message:?}")
+                    })?;
+                    hold(failure.detail() == record.detail, || {
+                        format!("kept {:?}", failure.detail())
+                    })
+                },
+            )
+            .with_kind("escapedDetails")
+        })
+        .collect())
 }
 
 // the verdict as the vectors write it
@@ -972,6 +1012,7 @@ fn main() -> ExitCode {
         header_refusals(),
         envelopes(),
         failures(),
+        escaped_details(),
         jwt_verdicts(),
         credential_refusals(),
         parcels(),

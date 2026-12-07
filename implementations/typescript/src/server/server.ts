@@ -41,6 +41,7 @@ export {
   createMetricsRegistry,
   CredentialScheme,
   DisconnectError,
+  escapedOf,
   FailureError,
   FailureScope,
   INTAKE_DEFAULTS,

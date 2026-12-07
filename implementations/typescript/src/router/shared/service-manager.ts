@@ -534,7 +534,7 @@ export type {
   IMetricsRegistryOptions,
   IProcedureSeries,
 } from './metrics-registry';
-export { DisconnectError, FailureError } from './errors';
+export { DisconnectError, escapedOf, FailureError } from './errors';
 export { ProgrammerError } from '../../transport/shared/errors';
 export type { IEventIteratorOptions } from '../../transport/shared/types';
 export type {
