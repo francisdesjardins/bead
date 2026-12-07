@@ -18,7 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The root README's C# install adds the release's folder as a relative feed in `nuget.config`, the
   file `dotnet new nugetconfig` writes, where it named `NuGet.Config` and an absolute path.
 - The TypeScript side's README gives a peer gone without a word as dropped within four heartbeats
-  at most, as spec 15.2 bounds it, where it said two.
+  at most, as spec 15.3 bounds it, where it said two.
+- The page beadproto.dev serves, in English and in French, says that `beadc init`'s `Echo` answers
+  and that only a resolver not yet written fails. It gives a CANCEL's five cases, says what the two
+  unknown-procedure failures cover, and lists the core in a page as ahead on the C# and Rust sides.
+  Its figures count the conformance files' identities, clocks and debugging.
 
 ## [0.18.0] - 2026-12-07
 

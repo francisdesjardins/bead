@@ -62,13 +62,13 @@ Each WebSocket end beats: once nothing of a connection has been read for `heartb
 30,000 by default, `Infinity` for none — it sends WebSocket's own PING control frame (RFC 6455
 §5.5.2), 8 bytes of a count of its own, ahead of what it holds unsent, and drops the connection once
 the pong that echoes them has not come within `heartbeat`; its `close` then says it was not clean. A
-peer gone without a word — a cable pulled, a machine asleep, a NAT that forgot — ends in a `close`
-within four heartbeats at most rather than never, each step up to a heartbeat late as its platform's
-timer runs (spec 15.2); one that keeps sending within each heartbeat is never pinged. A browser's
-socket cannot ping, but answers the server's pings by itself, so the server's heartbeat covers it;
-the client beats over `ws`. A heartbeat keeps nothing of a session alive: a
-session's timers count what the peer says, not that it answers. Bead has no ping of its own: whether
-a connection is alive is its transport's to know.
+peer gone without a word (a cable pulled, a machine asleep, a NAT that forgot) ends in a `close`
+within four heartbeats at most rather than never (spec 15.3). The ping and the drop may each come
+up to a heartbeat late, as the platform's timer runs. A peer that keeps sending within each
+heartbeat is never pinged. A browser's socket cannot ping, but answers the server's pings by itself,
+so the server's heartbeat covers it; the client beats over `ws`. A heartbeat keeps nothing of a
+session alive: a session's timers count what the peer says, not that it answers. Bead has no ping
+of its own: whether a connection is alive is its transport's to know.
 
 Each end takes a message of an envelope's limit, 16,778,240 bytes, `MAXIMUM_MESSAGE_BYTES`, unless
 its `maxPayload` says otherwise, in 16,384 frames at most, `MAXIMUM_MESSAGE_FRAMES`, unless its
