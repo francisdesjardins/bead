@@ -16,6 +16,7 @@ use tokio::runtime::Builder;
 
 use crate::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
 use crate::resolvers::offer_hello;
+use crate::run::line_of;
 
 // the address it listens on, which its clients connect to, and its gateway's callers
 const HOST: &str = "127.0.0.1";
@@ -30,12 +31,12 @@ struct Serving {
 fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
     let handle = connection_handle.map_or("no connection", |handle| &**handle);
 
-    writeln!(io::stderr().lock(), "{handle}: {error}").ok();
+    writeln!(io::stderr().lock(), "{handle}: {}", line_of(error)).ok();
 }
 
 // what its gateway reports, on the standard error, as the other halves write it
 fn report_gateway(error: &RouterError) {
-    writeln!(io::stderr().lock(), "gateway: {error}").ok();
+    writeln!(io::stderr().lock(), "gateway: {}", line_of(error)).ok();
 }
 
 // the server, `HelloService` offered on it, its WebSocket transport started on `port`, any free
@@ -43,30 +44,30 @@ fn report_gateway(error: &RouterError) {
 async fn started(port: u16) -> Result<(Serving, u16, u16), String> {
     // its bounds by default, a WebSocket server's under the router's default limits
     let web_socket = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| line_of(&error))?;
     let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| line_of(&error))?;
     let transports: Vec<Arc<dyn ServerTransport>> =
         vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
-    let joined = JoinedServerTransport::new(transports).map_err(|error| error.to_string())?;
+    let joined = JoinedServerTransport::new(transports).map_err(|error| line_of(&error))?;
     let server = Server::new(Arc::new(joined), &ServerOptions::default())
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| line_of(&error))?;
 
     server.router().on_error(Arc::new(report));
-    offer_hello(&server).map_err(|error| error.to_string())?;
+    offer_hello(&server).map_err(|error| line_of(&error))?;
 
     // * the gateway answers each procedure's routes as one more client of this server, one
     // connection an exchange, over the in-memory transport the server takes beside WebSocket
-    let routes = HttpRoutes::get().map_err(|error| error.to_string())?;
+    let routes = HttpRoutes::get().map_err(|error| line_of(&error))?;
     let mut options = HttpGatewayOptions::new(memory.clone(), routes.all.clone());
 
     options.document = Some(OPENAPI_DOCUMENT.as_bytes().into());
     options.problem_types = HTTP_PROBLEM_TYPES.map(str::to_owned);
 
-    let gateway = HttpGateway::new(&options).map_err(|error| error.to_string())?;
+    let gateway = HttpGateway::new(&options).map_err(|error| line_of(&error))?;
 
     gateway.on_error(Arc::new(report_gateway));
-    memory.start().await.map_err(|error| error.to_string())?;
+    memory.start().await.map_err(|error| line_of(&error))?;
 
     let mut start = TransportServerStartOptions::default();
 
@@ -77,7 +78,7 @@ async fn started(port: u16) -> Result<(Serving, u16, u16), String> {
     let address = web_socket
         .start(&start)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| line_of(&error))?;
     let mut gateway_start = HttpGatewayStartOptions::default();
 
     gateway_start.address = Some(HOST.to_owned());
@@ -86,7 +87,7 @@ async fn started(port: u16) -> Result<(Serving, u16, u16), String> {
     let gateway_address = gateway
         .start(&gateway_start)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| line_of(&error))?;
 
     Ok((
         Serving { server, gateway },
@@ -116,14 +117,14 @@ pub(crate) fn serve(port: u16) -> Result<(), String> {
     let runtime = Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| format!("no runtime: {error}"))?;
+        .map_err(|error| format!("no runtime: {}", line_of(&error)))?;
     let (serving, port, gateway) = runtime.block_on(started(port))?;
     let mut said = io::stdout().lock();
 
     // LF, as the other halves write it, on every platform
     writeln!(said, r#"{{"port":{port},"gateway":{gateway}}}"#)
         .and_then(|()| said.flush())
-        .map_err(|error| format!("its ports not said: {error}"))?;
+        .map_err(|error| format!("its ports not said: {}", line_of(&error)))?;
     drop(said);
 
     // * served on the runtime's workers while this thread waits until whoever started it lets go
@@ -133,9 +134,9 @@ pub(crate) fn serve(port: u16) -> Result<(), String> {
     io::stdin()
         .lock()
         .read_to_end(&mut input)
-        .map_err(|error| format!("its input not read: {error}"))?;
+        .map_err(|error| format!("its input not read: {}", line_of(&error)))?;
 
     runtime
         .block_on(disposed(serving))
-        .map_err(|error| format!("not stopped: {error}"))
+        .map_err(|error| format!("not stopped: {}", line_of(&error)))
 }
