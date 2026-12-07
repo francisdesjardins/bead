@@ -62,6 +62,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The transports' conformance file states the real-clock margins of its three `headersTimeout`
+  cases. The C# 408 twin holds the spec's two-second bound with a 100 ms observation margin.
+
 - Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
   subscription that matches a name's topic, its shared subscription among it, from a link it does
   not let read every name the filter matches, as record 0038 places who may accept on subscribing a
