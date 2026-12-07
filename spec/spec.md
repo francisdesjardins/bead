@@ -107,7 +107,9 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   15.3 and 15.12;
 - [0059](../docs/decisions/0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md):
   a client's dispose, which lets its router finish, then ends its transport for good, section
-  15.15.
+  15.15;
+- [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
+  a failure's detail in its error's message, section 7.7.
 
 **Version: 0.18.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
@@ -312,7 +314,7 @@ payload.
 
 ## 7. A failure's record
 
-_Vectors: `failures`, `failureRefusals`, `envelopes`._
+_Vectors: `failures`, `failureRefusals`, `envelopes`, `escapedDetails`._
 
 7.1. A failure's record is its code (u16), the relays it crossed (u8), its flags (u8), then its
 detail, in UTF-8, to the end of the envelope.
@@ -341,6 +343,15 @@ apart from its problem's `detail`, in its `errors` (`transcoding.md` section 7.4
 §3.1.4 recommends. Where this document gives a detail's words, a side MUST write them as given.
 Where it gives none, the words are the side's own, and every side writes those its conformance
 files give.
+
+7.7. A side writes a failure's detail, escaped, into the message of the error that is that
+failure, so that whoever logs or prints that message writes one line, and no terminal acts on a
+peer's control sequence ([CWE-117](https://cwe.mitre.org/data/definitions/117.html),
+[CWE-150](https://cwe.mitre.org/data/definitions/150.html)). It escapes the detail as section
+17.7 writes a string between its quotation marks, and writes U+007F to U+009F, U+2028, U+2029,
+U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal digits too, so
+that a JSON reader reads the detail back between quotation marks. The error keeps the detail as
+it is.
 
 ## 8. The protocol's codes
 

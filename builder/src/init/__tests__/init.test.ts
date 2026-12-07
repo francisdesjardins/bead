@@ -340,10 +340,10 @@ test('writes each client report listener before start', async () => {
               : `wiring.clients.${key}.client.transport.on('error', (error) => {`;
         const message =
           language === 'csharp'
-            ? `Console.Error.Write($"${key}: {reason.Message}\\n");`
+            ? `Console.Error.Write($"${key}: {Lines.Of(reason)}\\n");`
             : language === 'rust'
-              ? `eprintln!("${key}: {error}");`
-              : `process.stderr.write(\`${key}: \${error.message}\\n\`);`;
+              ? `eprintln!("${key}: {}", line_of(error));`
+              : `process.stderr.write(\`${key}: \${lineOf(error)}\\n\`);`;
 
         routers.push(placeOf(router, label));
         transports.push(placeOf(transport, label));
@@ -367,10 +367,10 @@ test('writes each client report listener before start', async () => {
               : `wiring.participants.${kind}.client.on('error', (error) => {`;
         const message =
           language === 'csharp'
-            ? `Console.Error.Write($"${kind} client participant: {reason.Message}\\n");`
+            ? `Console.Error.Write($"${kind} client participant: {Lines.Of(reason)}\\n");`
             : language === 'rust'
-              ? `eprintln!("${kind} client participant: {error}")`
-              : `process.stderr.write(\`${kind} client participant: \${error.message}\\n\`);`;
+              ? `eprintln!("${kind} client participant: {}", line_of(error))`
+              : `process.stderr.write(\`${kind} client participant: \${lineOf(error)}\\n\`);`;
         const place = placeOf(subscription, label);
 
         expect(main.split(message), label).toHaveLength(2);
@@ -391,7 +391,7 @@ test('writes each client report listener before start', async () => {
             '',
             'impl ClientListener for ClientReports {',
             '    fn on_error(&self, error: &RouterError) {',
-            '        eprintln!("{}: {error}", self.0);',
+            '        eprintln!("{}: {}", self.0, line_of(error));',
             '    }',
             '}',
           ].join('\n')
@@ -492,6 +492,22 @@ test('prints each client report before calls', async () => {
     ].join('\n')
   );
   writeFileSync(join(folder, 'src', 'calls.ts'), 'export const callDemo = async () => {};\n');
+  // * the runtime main takes its line function's pieces from, a stand-in: none is installed here
+  const runtime = join(folder, 'node_modules', '@francisdesjardins', 'bead');
+
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(
+    join(runtime, 'package.json'),
+    `${JSON.stringify({ name: '@francisdesjardins/bead', type: 'module', exports: { './service': './service.js' } })}\n`
+  );
+  writeFileSync(
+    join(runtime, 'service.js'),
+    [
+      'export class FailureError extends Error {}',
+      'export const escapedOf = (text) => { return JSON.stringify(text).slice(1, -1); };',
+      '',
+    ].join('\n')
+  );
 
   const run = spawnSync(process.execPath, [join(folder, 'src', 'main.ts')], {
     encoding: 'utf8',

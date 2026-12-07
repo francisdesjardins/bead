@@ -15,6 +15,7 @@ import { createServer } from '@francisdesjardins/bead/server';
 import { createWebSocketTransportServer } from '@francisdesjardins/bead/websocket-transport-server';
 import { WebSocketServer } from 'ws';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '#hello/http';
+import { lineOf } from './lines.ts';
 import { offerHello } from './resolvers.ts';
 
 // definition
@@ -33,13 +34,13 @@ export const serve = async (port: number): Promise<number> => {
   });
 
   server.router.on('error', (error, connectionHandle) => {
-    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${error.message}\n`);
+    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${lineOf(error)}\n`);
   });
   // what a socket or a listener of the transport's events threw, and each request it refused of
   // its own, which no router forwards
   server.transport.on('error', (error, connectionHandle) => {
     process.stderr.write(
-      `${connectionHandle === '' ? 'no connection' : connectionHandle}: ${error.message}\n`
+      `${connectionHandle === '' ? 'no connection' : connectionHandle}: ${lineOf(error)}\n`
     );
   });
   server.transport.on('refusal', ({ reason, status }) => {
@@ -60,7 +61,7 @@ export const serve = async (port: number): Promise<number> => {
   });
 
   gateway.on('error', (error) => {
-    process.stderr.write(`gateway: ${error.message}
+    process.stderr.write(`gateway: ${lineOf(error)}
 `);
   });
 

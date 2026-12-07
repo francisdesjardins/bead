@@ -1,9 +1,12 @@
 //! The arguments, read as the C# side's list patterns and the TypeScript side's `run` read them.
 
 use std::env;
+use std::error::Error;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use bead::{CallError, Failure, RouterError, escaped_of};
 
 use crate::{calling, serving};
 
@@ -30,7 +33,27 @@ fn usage() -> ExitCode {
     ExitCode::from(USAGE_EXIT)
 }
 
-// a run that failed: what failed, on the standard error, and exit 1
+/// An error's line, which the TypeScript and C# halves show alike (spec 7.7): a failure's message
+/// as the library wrote it, escaped already; any other escaped.
+pub(crate) fn line_of(error: &(dyn Error + 'static)) -> String {
+    let failure = error.downcast_ref::<Failure>().is_some()
+        || matches!(
+            error.downcast_ref::<RouterError>(),
+            Some(RouterError::Failure(_))
+        )
+        || matches!(
+            error.downcast_ref::<CallError>(),
+            Some(CallError::Failure(_))
+        );
+
+    if failure {
+        error.to_string()
+    } else {
+        escaped_of(&error.to_string()).into_owned()
+    }
+}
+
+// a run that failed: what failed, its line as it is, on the standard error, and exit 1
 fn exit_of(outcome: Result<(), String>) -> ExitCode {
     outcome.map_or_else(
         |reason| {

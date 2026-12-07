@@ -7,9 +7,11 @@ import {
   ProtocolCode,
   SERVER_FAILURES,
 } from '../constants';
-import { DisconnectError, FailureError, failureErrorOf, redactHeader } from '../errors';
+import { readFailure } from '../envelope';
+import { DisconnectError, escapedOf, FailureError, failureErrorOf, redactHeader } from '../errors';
 import { toSessionToken } from '../identifiers';
 import type { IFailureHeader, IResultHeader } from '../types';
+import { fromHexadecimal, VECTORS } from './vectors';
 
 // definition
 
@@ -20,6 +22,22 @@ test.describe('DisconnectError', () => {
     expect(error).toBeInstanceOf(GenericError);
     expect(error.name).toBe('DisconnectError');
     expect(error.message).toBe('closed before the answer');
+  });
+});
+test.describe('escapedOf', () => {
+  test('escapes a failure’s detail in its message, and keeps the detail as it came', () => {
+    for (const { escaped, name, record } of VECTORS.escapedDetails) {
+      const received = readFailure(fromHexadecimal(record), { failures: CLIENT_FAILURES });
+      const error = failureErrorOf(received, {
+        failures: CLIENT_FAILURES,
+        header: { callId: 1, kind: 0x12 },
+      });
+
+      expect(escapedOf(received.detail), name).toBe(escaped);
+      expect(JSON.parse(`"${escaped}"`), name).toBe(received.detail);
+      expect(error.message.endsWith(`: ${escaped}`), name).toBe(true);
+      expect(error.detail, name).toBe(received.detail);
+    }
   });
 });
 test.describe('FailureError', () => {

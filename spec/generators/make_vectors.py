@@ -9,6 +9,7 @@ import string
 
 import amqp_messages
 from conformance import hexadecimal, nested, text, write_json
+from details import escaped
 from jws import base64url, compact, part, signed, unbase64url
 from mqtt_packets import (LARGEST_PACKET, MAXIMUM_PACKET_SIZE, largest_payload, publish_bytes, remaining_length,
                           width)
@@ -417,6 +418,30 @@ failure_refusals = [
     ('the flag 0x80', ['7.2'], '00 13 00 80'),
     ('the flags 0x03', ['7.2'], '00 13 00 03'),
 ]
+
+# a failure's detail as 7.7 writes it into its error's message, each in an application failure 7's record
+escaped_details = [
+    ('the five controls JSON writes short, escaped short', '\b\t\n\f\r'),
+    ('the rest of C0, as \\u and four lower-case digits', '\x00\x01\x1b\x1f'),
+    ('DEL and C1, as \\u and four lower-case digits', '\x7f\x80\x85\x9f'),
+    ('the line and paragraph separators, escaped', '  '),
+    ("UAX #9's explicit formatting characters, escaped", '‪‫‬‭‮⁦⁧⁨⁩'),
+    ('a forged report line, kept on one line',
+     'late\nFORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: forged line\r\x1b[2K\x1b[31mred\x1b[0m'
+     ' ‮evil'),
+    # 18.6's example
+    ("a PAYLOAD_INVALID detail's lines, joined by an escaped line feed, their quotation marks escaped",
+     '{"bounds":{"lte":10},"fieldPath":"from","message":"must be less than or equal to 10","ruleId":"int32.lte"}\n'
+     '{"more":0}'),
+    ('a quotation mark and a backslash, escaped as JSON writes them', 'a\\b"c'),
+    ('a text that reads as escaped, escaped again so that it reads back', '\\u001b[31m\\n'),
+    ('the neighbours of each range, and the implicit marks, as they are',
+     ' ~\xa0‧ ⁥⁪‎‏؜\xe9�\U0001f600'),
+]
+
+# ! the escaped detail is a JSON string's body: between quotation marks, a JSON reader reads the detail back
+for _, detail in escaped_details:
+    assert json.loads(f'"{escaped(detail)}"') == detail, detail
 
 
 # ── The verdicts of JWTs (section 13.8) ─────────────────────────────────────────────────────────
@@ -1131,6 +1156,7 @@ document = {
         "A refusal names the protocol code a reader answers with; its detail, where given, is the detail every side writes, compared (spec 7.6).",
         "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
         "side is the side that reads: a failure says which side raised it.",
+        "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
         "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
@@ -1158,6 +1184,8 @@ document = {
     'failures': [entry(name=name, clauses=clauses, record=record, maximumDetailBytes=maximum, failure=failure)
                  for name, clauses, record, maximum, failure in failures],
     'failureRefusals': [entry(name=name, clauses=clauses, record=record, code=MALFORMED) for name, clauses, record in failure_refusals],
+    'escapedDetails': [{'name': name, 'clauses': ['7.7'], 'record': f'00 07 00 01  {text(detail)}', 'escaped': escaped(detail)}
+                       for name, detail in escaped_details],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))
@@ -1182,6 +1210,6 @@ document = {
                           for name, clauses, address, maximum, largest, size in amqp_publish_bounds],
 }
 
-write_json('vectors.json', document)
+write_json('vectors.json', document, unseen_escaped=True)
 
 print({key: len(value) for key, value in document.items() if isinstance(value, list) and key != '$comment'})

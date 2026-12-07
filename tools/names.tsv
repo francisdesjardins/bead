@@ -94,6 +94,7 @@ EnvelopeKind	EnvelopeKind [choice]	EnvelopeKind [choice]	EnvelopeKind [choice]	s
 EnvelopeLayout	-	EnvelopeLayout [choice]	EnvelopeLayout [choice]	same
 EnvelopeListener	-	-	EnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ErrorListener	-	-	ErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+escapedOf	escapedOf [function]	Escaped.Of [function]	escaped_of [function]	rendered: of (0007, 0044)
 Failure	IFailure [record]	Failure [record]	Failure [record]	same
 FailureCatalogue	IFailureCatalogue [record]	FailureCatalogue [record]	FailureCatalogue [record]	same
 FailureError	FailureError [record]	FailureException [record]	CallError::Failure [variant]	rendered: error (0007, 0044)

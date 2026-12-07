@@ -27,6 +27,7 @@ test.describe('the service entry', () => {
       'createServiceClient',
       'createServiceServer',
       'detailBoundOf',
+      'escapedOf',
       'failuresOf',
       'payloadCodecOf',
       'requestOf',

@@ -61,7 +61,7 @@ export type {
   IMetricsRegistryOptions,
   IProcedureSeries,
 } from '../shared/metrics-registry';
-export { DisconnectError, FailureError } from '../shared/errors';
+export { DisconnectError, escapedOf, FailureError } from '../shared/errors';
 export { LONGEST_TIMER, PLATFORM_CLOCK } from '../../transport/shared/clock';
 export type { IClock, TimeoutId } from '../../transport/shared/clock';
 export {

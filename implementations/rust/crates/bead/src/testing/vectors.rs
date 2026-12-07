@@ -221,6 +221,20 @@ pub struct FailureRefusalVector {
     pub code: u16,
 }
 
+/// A failure's record, and its detail escaped as the failure's message writes it (spec 7.7).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EscapedDetailVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// Its record, in hexadecimal.
+    pub record: String,
+    /// Its detail, escaped.
+    pub escaped: String,
+}
+
 /// The bytes `text` spells in hexadecimal.
 ///
 /// # Errors
