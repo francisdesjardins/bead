@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
+  or the root README's Install, that pins a version other than the release's: the image's tag, the
+  release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
+  refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
+  release owes before the finish.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
