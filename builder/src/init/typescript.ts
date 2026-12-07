@@ -13,6 +13,7 @@
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
 import { typescriptIdentifierOf, typescriptServiceKeyOf } from '../targets/names.ts';
+import { DEFAULT_RUNTIME } from '../targets/typescript/options.ts';
 import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
 import {
@@ -46,7 +47,29 @@ const TSCONFIG = `{
 }
 `;
 
+// what a line of main's or the calls' takes from the generated code's runtime
+const RUNTIME_IMPORT = `import { escapedOf, FailureError } from '${DEFAULT_RUNTIME}';`;
+
+// * an error as a line shows it (spec 7.7): a failure's message as the library wrote it, escaped
+// already, any other escaped once
+const LINE_OF = [
+  'const lineOf = (error: unknown): string => {',
+  '  return error instanceof FailureError',
+  '    ? error.message',
+  '    : escapedOf(error instanceof Error ? error.message : String(error));',
+  '};',
+];
+
 // helpers
+
+// lines indented one level, each line of a joined piece among them, an empty line kept empty
+const indented = (lines: readonly string[]): string[] => {
+  return lines.flatMap((line) => {
+    return line.split('\n').map((each) => {
+      return each === '' ? '' : `  ${each}`;
+    });
+  });
+};
 
 // a name with its first character lowered: `Demo` gives `demo`
 const lowerFirst = (name: string): string => {
@@ -397,6 +420,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '// default, what each answered printed, a failure among them; then each notification printed as',
         '// it comes, until the client stops.',
         '',
+        RUNTIME_IMPORT,
         ...calling.map((service) => {
           return `import type { ${service.name}Client } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
         }),
@@ -405,18 +429,19 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '  process.stdout.write(`${line}\\n`);',
         '};',
         '',
-        '// an answer as a line shows it: a text as it is, any other as JSON, a bigint as its digits',
+        '// an answer as a line shows it, escaped (spec 7.7): a text as it is, any other as JSON, a',
+        '// bigint as its digits',
         'const shown = (value: unknown): string => {',
-        "  return typeof value === 'string'",
-        '    ? value',
-        '    : (JSON.stringify(value, (_key, each: unknown) => {',
-        "        return typeof each === 'bigint' ? String(each) : each;",
-        '      }) ?? String(value));',
+        '  return escapedOf(',
+        "    typeof value === 'string'",
+        '      ? value',
+        '      : (JSON.stringify(value, (_key, each: unknown) => {',
+        "          return typeof each === 'bigint' ? String(each) : each;",
+        '        }) ?? String(value))',
+        '  );',
         '};',
         '',
-        'const failureOf = (error: unknown): string => {',
-        '  return error instanceof Error ? error.message : String(error);',
-        '};',
+        ...LINE_OF,
         ...calling.flatMap((service) => {
           const key = lowerFirst(service.name);
 
@@ -429,7 +454,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
                 '  try {',
                 `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)})())}\`);`,
                 '  } catch (error) {',
-                `    say(\`${procedure.procedureName}: \${failureOf(error)}\`);`,
+                `    say(\`${procedure.procedureName}: \${lineOf(error)}\`);`,
                 '  }',
               ];
             }),
@@ -444,7 +469,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
                   `      say(\`${procedure.procedureName} notifies: \${shown(notification)}\`);`,
                   '    })();',
                   '  } catch (error) {',
-                  `    say(\`${procedure.procedureName} notifies: \${failureOf(error)}\`);`,
+                  `    say(\`${procedure.procedureName} notifies: \${lineOf(error)}\`);`,
                   '  }',
                 ];
               }),
@@ -481,6 +506,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       ? ["import { createServer } from 'node:http';", '']
       : []),
     ...(fromWs.length === 0 ? [] : [`import { ${fromWs.join(', ')} } from 'ws';`]),
+    RUNTIME_IMPORT,
     "import { createWiring } from '../gen/bead_wiring.ts';",
     ...(calling.length > 0
       ? [
@@ -561,195 +587,206 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           ]
         : []),
       '',
-      `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
-      '  services: {',
-      ...serviceEntries,
-      '  },',
-      '  transports: {',
-      ...(server.length > 0
-        ? [
-            '    server: {',
-            ...server.flatMap((transport) => {
-              if (isBrokerKind(transport.kind)) {
-                const named = nameVariableOf(transport.key, project.name);
-
-                return [
-                  `      ${transport.key}: { name: env['${named.name}'] ?? '${String(named.fallback)}' },`,
-                ];
-              }
-
-              const { host, port } = serverVariablesOf(transport.key, transport.kind);
-
-              return [
-                `      ${transport.key}: {`,
-                transport.kind === 'http'
-                  ? [
-                      '        transport: {',
-                      '          createServer: (listener) => {',
-                      '            return createServer(listener);',
-                      '          },',
-                      '        },',
-                    ].join('\n')
-                  : '        transport: { WebSocketServer },',
-                `        start: { address: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
-                '      },',
-              ];
-            }),
-            '    },',
-          ]
-        : []),
-      ...(client.length > 0
-        ? [
-            '    client: {',
-            ...client.flatMap((transport) => {
-              if (isBrokerKind(transport.kind)) {
-                const named = nameVariableOf(transport.key, project.name);
-
-                return [
-                  `      ${transport.key}: { connect: { server: env['${named.name}'] ?? '${String(named.fallback)}' } },`,
-                ];
-              }
-
-              const { host, port } = clientVariablesOf(transport.key, transport.kind);
-
-              return [
-                `      ${transport.key}: {`,
-                ...(transport.kind === 'websocket'
-                  ? ['        client: { transport: { WebSocket } },']
-                  : []),
-                `        connect: { host: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
-                '      },',
-              ];
-            }),
-            '    },',
-          ]
-        : []),
-      ...(brokers.length > 0
-        ? [
-            '    brokers: {',
-            ...brokers.flatMap((kind) => {
-              const variables = brokerVariablesOf(kind, project.name);
-              const sideOf = (side: 'server' | 'client'): string => {
-                const { user, password } = variables[side];
-
-                return `        ${side}: { adapter: { url: env['${variables.broker.name}'] ?? '${String(variables.broker.fallback)}', id: env['${user.name}'] ?? '${String(user.fallback)}', password: secretOf('${password.name}') } },`;
-              };
-
-              return [
-                `      ${kind}: {`,
-                ...(holds(server, kind) ? [sideOf('server')] : []),
-                ...(holds(client, kind) ? [sideOf('client')] : []),
-                '      },',
-              ];
-            }),
-            '    },',
-          ]
-        : []),
-      ...(project.gateway
-        ? [
-            '    gateway: {',
-            '      gateway: {',
-            '        createServer: (listener) => {',
-            '          return createServer(listener);',
-            '        },',
-            '      },',
-            `      start: { address: env['${gatewayVariablesOf().host.name}'] ?? '${String(gatewayVariablesOf().host.fallback)}', port: portOf('${gatewayVariablesOf().port.name}', ${String(gatewayVariablesOf().port.fallback)}) },`,
-            '    },',
-          ]
-        : []),
-      '  },',
-      '});',
+      ...LINE_OF,
       '',
-      ...(client.length > 0
-        ? [
-            "// * each client's router reports and its transport's errors, under its key, and each broker",
-            "// kind's client participant's reports",
-          ]
-        : []),
-      ...client.flatMap((transport) => {
-        return [
-          `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
-          `  process.stderr.write(\`${transport.key}: \${error.message}\\n\`);`,
-          '});',
-        ];
-      }),
-      ...client.flatMap((transport) => {
-        return [
-          `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
-          `  process.stderr.write(\`${transport.key}: \${error.message}\\n\`);`,
-          '});',
-        ];
-      }),
-      ...brokers
-        .filter((kind) => {
-          return holds(client, kind);
-        })
-        .flatMap((kind) => {
+      "// * the run: its last error a line, under the project's name, then exit 1 once it is out",
+      'try {',
+      ...indented([
+        `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
+        '  services: {',
+        ...serviceEntries,
+        '  },',
+        '  transports: {',
+        ...(server.length > 0
+          ? [
+              '    server: {',
+              ...server.flatMap((transport) => {
+                if (isBrokerKind(transport.kind)) {
+                  const named = nameVariableOf(transport.key, project.name);
+
+                  return [
+                    `      ${transport.key}: { name: env['${named.name}'] ?? '${String(named.fallback)}' },`,
+                  ];
+                }
+
+                const { host, port } = serverVariablesOf(transport.key, transport.kind);
+
+                return [
+                  `      ${transport.key}: {`,
+                  transport.kind === 'http'
+                    ? [
+                        '        transport: {',
+                        '          createServer: (listener) => {',
+                        '            return createServer(listener);',
+                        '          },',
+                        '        },',
+                      ].join('\n')
+                    : '        transport: { WebSocketServer },',
+                  `        start: { address: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
+                  '      },',
+                ];
+              }),
+              '    },',
+            ]
+          : []),
+        ...(client.length > 0
+          ? [
+              '    client: {',
+              ...client.flatMap((transport) => {
+                if (isBrokerKind(transport.kind)) {
+                  const named = nameVariableOf(transport.key, project.name);
+
+                  return [
+                    `      ${transport.key}: { connect: { server: env['${named.name}'] ?? '${String(named.fallback)}' } },`,
+                  ];
+                }
+
+                const { host, port } = clientVariablesOf(transport.key, transport.kind);
+
+                return [
+                  `      ${transport.key}: {`,
+                  ...(transport.kind === 'websocket'
+                    ? ['        client: { transport: { WebSocket } },']
+                    : []),
+                  `        connect: { host: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
+                  '      },',
+                ];
+              }),
+              '    },',
+            ]
+          : []),
+        ...(brokers.length > 0
+          ? [
+              '    brokers: {',
+              ...brokers.flatMap((kind) => {
+                const variables = brokerVariablesOf(kind, project.name);
+                const sideOf = (side: 'server' | 'client'): string => {
+                  const { user, password } = variables[side];
+
+                  return `        ${side}: { adapter: { url: env['${variables.broker.name}'] ?? '${String(variables.broker.fallback)}', id: env['${user.name}'] ?? '${String(user.fallback)}', password: secretOf('${password.name}') } },`;
+                };
+
+                return [
+                  `      ${kind}: {`,
+                  ...(holds(server, kind) ? [sideOf('server')] : []),
+                  ...(holds(client, kind) ? [sideOf('client')] : []),
+                  '      },',
+                ];
+              }),
+              '    },',
+            ]
+          : []),
+        ...(project.gateway
+          ? [
+              '    gateway: {',
+              '      gateway: {',
+              '        createServer: (listener) => {',
+              '          return createServer(listener);',
+              '        },',
+              '      },',
+              `      start: { address: env['${gatewayVariablesOf().host.name}'] ?? '${String(gatewayVariablesOf().host.fallback)}', port: portOf('${gatewayVariablesOf().port.name}', ${String(gatewayVariablesOf().port.fallback)}) },`,
+              '    },',
+            ]
+          : []),
+        '  },',
+        '});',
+        '',
+        ...(client.length > 0
+          ? [
+              "// * each client's router reports and its transport's errors, under its key, and each broker",
+              "// kind's client participant's reports",
+            ]
+          : []),
+        ...client.flatMap((transport) => {
           return [
-            `wiring.participants.${kind}.client.on('error', (error) => {`,
-            `  process.stderr.write(\`${kind} client participant: \${error.message}\\n\`);`,
+            `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
+            `  process.stderr.write(\`${transport.key}: \${lineOf(error)}\\n\`);`,
             '});',
           ];
         }),
-      ...(client.length > 0 ? [''] : []),
-      ...(server.length > 0
-        ? [
-            "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-            "wiring.server.router.on('error', (error, connectionHandle) => {",
-            "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${error.message}\\n`);",
+        ...client.flatMap((transport) => {
+          return [
+            `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
+            `  process.stderr.write(\`${transport.key}: \${lineOf(error)}\\n\`);`,
             '});',
-            "wiring.server.transport.on('error', (error, connectionHandle) => {",
-            "  process.stderr.write(`${connectionHandle === '' ? 'no connection' : connectionHandle}: ${error.message}\\n`);",
-            '});',
-            "wiring.server.transport.on('refusal', ({ reason, status }) => {",
-            '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
-            '});',
-            ...(project.gateway
-              ? [
-                  "wiring.gateway.on('error', (error) => {",
-                  '  process.stderr.write(`gateway: ${error.message}\\n`);',
-                  '});',
-                ]
-              : []),
-            '',
-          ]
-        : []),
-      ...(server.length > 0
-        ? [
-            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
-            '// among them',
-            'const stopping = new Promise<void>((resolve) => {',
-            "  process.once('SIGINT', () => {",
-            '    resolve();',
-            '  });',
-            "  process.once('SIGTERM', () => {",
-            '    resolve();',
-            '  });',
-            '});',
-            '',
-          ]
-        : []),
-      ...(listening
-        ? [
-            'const addresses = await wiring.start();',
-            '',
-            ...sockets.map((transport) => {
-              return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
-            }),
-            ...(project.gateway
-              ? [
-                  'process.stdout.write(`gateway listens at ${addresses.gateway.address}:${String(addresses.gateway.port)}\\n`);',
-                ]
-              : []),
-          ]
-        : ['await wiring.start();']),
-      ...client.flatMap((transport) => {
-        return calling.map((service) => {
-          return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
-        });
-      }),
-      ...(server.length > 0 ? ['', 'await stopping;'] : []),
-      'await wiring.stop();',
+          ];
+        }),
+        ...brokers
+          .filter((kind) => {
+            return holds(client, kind);
+          })
+          .flatMap((kind) => {
+            return [
+              `wiring.participants.${kind}.client.on('error', (error) => {`,
+              `  process.stderr.write(\`${kind} client participant: \${lineOf(error)}\\n\`);`,
+              '});',
+            ];
+          }),
+        ...(client.length > 0 ? [''] : []),
+        ...(server.length > 0
+          ? [
+              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
+              "wiring.server.router.on('error', (error, connectionHandle) => {",
+              "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${lineOf(error)}\\n`);",
+              '});',
+              "wiring.server.transport.on('error', (error, connectionHandle) => {",
+              "  process.stderr.write(`${connectionHandle === '' ? 'no connection' : connectionHandle}: ${lineOf(error)}\\n`);",
+              '});',
+              "wiring.server.transport.on('refusal', ({ reason, status }) => {",
+              '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
+              '});',
+              ...(project.gateway
+                ? [
+                    "wiring.gateway.on('error', (error) => {",
+                    '  process.stderr.write(`gateway: ${lineOf(error)}\\n`);',
+                    '});',
+                  ]
+                : []),
+              '',
+            ]
+          : []),
+        ...(server.length > 0
+          ? [
+              '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+              '// among them',
+              'const stopping = new Promise<void>((resolve) => {',
+              "  process.once('SIGINT', () => {",
+              '    resolve();',
+              '  });',
+              "  process.once('SIGTERM', () => {",
+              '    resolve();',
+              '  });',
+              '});',
+              '',
+            ]
+          : []),
+        ...(listening
+          ? [
+              'const addresses = await wiring.start();',
+              '',
+              ...sockets.map((transport) => {
+                return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
+              }),
+              ...(project.gateway
+                ? [
+                    'process.stdout.write(`gateway listens at ${addresses.gateway.address}:${String(addresses.gateway.port)}\\n`);',
+                  ]
+                : []),
+            ]
+          : ['await wiring.start();']),
+        ...client.flatMap((transport) => {
+          return calling.map((service) => {
+            return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
+          });
+        }),
+        ...(server.length > 0 ? ['', 'await stopping;'] : []),
+        'await wiring.stop();',
+      ]),
+      '} catch (error) {',
+      `  process.stderr.write(\`${project.name}: \${lineOf(error)}\\n\`, () => {`,
+      '    process.exit(1);',
+      '  });',
+      '}',
       '',
     ].join('\n')
   );
