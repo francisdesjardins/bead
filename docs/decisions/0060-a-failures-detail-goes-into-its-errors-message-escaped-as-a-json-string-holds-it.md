@@ -207,7 +207,6 @@ What stays ahead, each a change of its own:
   fields for inspection through `escapedOf`, and the `json` codec stops keeping V8's error, which
   quotes the payload, as its cause (`payloads.ts:492-496`); the C# side's `Failure` gets a
   `PrintMembers` that writes `Detail` through `Escaped.Of`.
-- **The guides print a failure's detail through `escapedOf`** (`docs/guides/getting-started.md`).
 - **DevTools shows a failure's detail escaped**, in its detail view (`devtools/views/detail.ts`)
   and in its one-line words (`devtools/model/words.ts`), bidi controls included.
 - **A gate in `tools/check-init.mjs`** runs a client of `beadc init` against a hostile stub: a

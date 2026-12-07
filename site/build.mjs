@@ -237,6 +237,7 @@ const facts = () => {
   const durations = json('spec/durations.json');
   const validations = json('spec/validations.json');
   const transcoding = json('spec/transcoding.json');
+  const metrics = json('spec/metrics.json');
   return {
     version: json('implementations/typescript/package.json').version,
     spec: versionOf('spec/spec.md'),
@@ -264,6 +265,11 @@ const facts = () => {
     transcodingFailures: transcoding.failures.length,
     events: transcoding.events.length,
     exchanges: transcoding.exchanges.length,
+    clocks: json('spec/clocks.json').cases.length,
+    identityNames: json('spec/identities.json').names.length,
+    debugFilters: json('spec/debug-filters.json').filters.length,
+    expositions: metrics.expositions.length,
+    exits: metrics.exits.length,
   };
 };
 
