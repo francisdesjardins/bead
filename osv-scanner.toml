@@ -33,6 +33,10 @@ id = "GHSA-7c32-79xj-j3jp"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
 id = "GHSA-98v3-7xjr-fg83"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
