@@ -928,7 +928,7 @@ const judgeGuideVersions = (tree, product) => {
     return path === 'README.md' || /^docs\/guides\/[^/]+\.md$/.test(path);
   });
   const pins = [
-    /\bbeadc:(\d+\.\d+\.\d+)\b/g,
+    /\bbeadc:? ?(\d+\.\d+\.\d+)\b/g,
     /\bbead-release-(\d+\.\d+\.\d+)\b/g,
     /\bfrancisdesjardins-bead-(\d+\.\d+\.\d+)\.tgz\b/g,
     /\bBead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,

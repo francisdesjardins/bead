@@ -21,10 +21,9 @@
 // root's format check, naming one whose tool is absent; on a hotfix, which starts from main, takes
 // every waiver out of CI's `beadc breaking` step, each moot since the release main holds; and lists
 // what it owes by hand: the CHANGELOG's line on a document's new tag, each of decision 0006's gates
-// owed that names the release, the documents and onboarding guides brought to it before the finish,
-// the run of the benches in CI on the
-// release's branch, each side's comparison with the last release read; and the last fuzzing
-// campaign's run, read; then, after the push, the libraries attached by the tag's packages run,
+// owed that names the release, the documents and the guides brought to it before the finish, the
+// run of the benches in CI on the release's branch, each side's comparison with the last release
+// read; and the last fuzzing campaign's run, read; then, after the push, the libraries attached by the tag's packages run,
 // with their sums and attestations checked.
 // A <move> is x.y.z, patch, minor, major or same, from the document's last release. Run again, it
 // re-dates, regenerates and checks. `tag`, after the finish, <version> defaulting to the newest v*:

@@ -1351,7 +1351,8 @@ GitHub's runners hold.
 tells a document's new version and its tag, the spec's or a companion's; each of
 [0006](docs/decisions/0006-a-rule-has-its-gate.md)'s gates owed that names the release, whose rule
 moves to that record's table; the documents brought to the release by the
-`bead-release-documents` workflow ([`.claude/workflows/`](.claude/workflows/README.md)); the run of
+`bead-release-documents` workflow, then the guides under `docs/guides/` by `bead-onboarding-docs`
+([`.claude/workflows/`](.claude/workflows/README.md)), both before the finish; the run of
 `bench.yml` on the release's branch, each side's comparison with the last release read, as
 [Measurement](#measurement) says; and the last run of `fuzz.yml`, its findings read.
 
