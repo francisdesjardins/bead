@@ -108,6 +108,27 @@ fn left_closed(pool: &DescriptorPool, message: MessageIndex) -> Option<String> {
     None
 }
 
+// ! Buffa's generated view decoder recurses through its field dispatch. In a native debug build,
+// Edges takes 21 KiB per level; a caller's 2 MiB worker cannot hold the protocol's 100 levels.
+// Release decoders fit that worker; WebAssembly uses its host's stack.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+fn on_decode_stack<T: Send>(read: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("bead-proto-decode".to_owned())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, read);
+
+        match worker {
+            Ok(worker) => match worker.join() {
+                Ok(value) => value,
+                Err(panic) => std::panic::resume_unwind(panic),
+            },
+            Err(error) => std::panic::resume_unwind(Box::new(error)),
+        }
+    })
+}
+
 // ── Typed ─────────────────────────────────────────────────────────────────────
 
 /// The codec of `M`, a message Buffa generated as `bead_protobuf_build` sets its generator.
@@ -190,12 +211,23 @@ where
         // ! the check first: it refuses what protobuf refuses where Buffa reads on (decision 0028),
         // and drops what Buffa would set aside among the unknown fields (17.9.8)
         let bytes = filtered(bytes, &self.schema)?;
-        let view: M::View<'_> = decode_options().decode_view(&bytes).map_err(refused)?;
+        let read = || {
+            let view: M::View<'_> = decode_options().decode_view(&bytes).map_err(refused)?;
 
-        // ! the view's presence is the wire's, merged as protobuf merges a message given twice
-        checked(&view, (&self.schema, Presence::Read))?;
+            // ! the view's presence is the wire's, merged as protobuf merges a message given twice
+            checked(&view, (&self.schema, Presence::Read))?;
 
-        view.to_owned_message().map_err(refused)
+            view.to_owned_message().map_err(refused)
+        };
+
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        {
+            on_decode_stack(read)
+        }
+        #[cfg(any(not(debug_assertions), target_arch = "wasm32"))]
+        {
+            read()
+        }
     }
 
     fn encode(&self, value: &M) -> Result<Bytes, CodecRefusal> {

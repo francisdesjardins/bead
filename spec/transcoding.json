@@ -6288,6 +6288,39 @@
   ],
   "exchanges": [
     {
+      "name": "a message nested 100 deep crosses the gateway and returns in its proto JSON form",
+      "clauses": [
+        "4.4",
+        "5.2",
+        "5.6",
+        "spec:17.9.3"
+      ],
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echoEdges HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\ncontent-length: 1002\r\nconnection: close\r\n\r\n",
+            "body": "7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 22 63 68 69 6C 64 22 3A 7B 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D 7D"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/json",
+              "content-length": "1002",
+              "bead-refusal": null
+            },
+            "body": "{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+          },
+          "on": "a"
+        }
+      ]
+    },
+    {
       "name": "a default POST answers its result, 200, in Bead's proto JSON form",
       "clauses": [
         "2.1",

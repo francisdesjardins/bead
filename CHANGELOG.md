@@ -234,6 +234,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust gateway accepts a message nested 100 deep in a native debug build: the typed
+  protobuf decoder runs on an 8 MiB stack within the protocol's depth bound.
+
 - Each MQTT 5 adapter fails its start on a CONNACK whose Session Present is 1, which a broker
   must not answer to Bead's Clean Start 1, and closes its network connection, as MQTT-3.2.2-4
   asks, reading nothing past that CONNACK; as at any failed start, it sends no DISCONNECT. A
