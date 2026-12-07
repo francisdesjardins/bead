@@ -50,7 +50,7 @@ internal sealed class WebSocketConnection
 
     // the message its read holds partway, its read's alone: segments rented from the shared pool,
     // each the read buffer's size, given back once the message is whole, and its bytes so far
-    private List<byte[]>? _message;
+    private readonly List<byte[]> _message = [];
     private int _messageBytes;
 
     // a connection whose bounds may hold what waits for its socket to a pace, a server's
@@ -519,7 +519,7 @@ internal sealed class WebSocketConnection
                     bytes = new byte[_messageBytes];
                     var offset = 0;
 
-                    foreach (var segment in _message!)
+                    foreach (var segment in _message)
                     {
                         var count = Math.Min(ReadBufferBytes, _messageBytes - offset);
                         segment.AsSpan(0, count).CopyTo(bytes.AsSpan(offset));
@@ -559,12 +559,11 @@ internal sealed class WebSocketConnection
 
             if (offset == 0)
             {
-                _message ??= [];
                 _message.Add(ArrayPool<byte>.Shared.Rent(ReadBufferBytes));
             }
 
             var count = Math.Min(read.Length, ReadBufferBytes - offset);
-            read[..count].CopyTo(_message![^1].AsSpan(offset));
+            read[..count].CopyTo(_message[^1].AsSpan(offset));
             _messageBytes += count;
             read = read[count..];
         }
@@ -574,15 +573,12 @@ internal sealed class WebSocketConnection
     // would hold what the connection's largest message took for its life
     private void Release()
     {
-        if (_message is not null)
+        foreach (var segment in _message)
         {
-            foreach (var segment in _message)
-            {
-                ArrayPool<byte>.Shared.Return(segment);
-            }
-
-            _message = null;
+            ArrayPool<byte>.Shared.Return(segment);
         }
+
+        _message.Clear();
 
         _messageBytes = 0;
     }
@@ -611,12 +607,9 @@ internal sealed class WebSocketConnection
         {
             var capacity = 0;
 
-            if (_message is not null)
+            foreach (var segment in _message)
             {
-                foreach (var segment in _message)
-                {
-                    capacity += segment.Length;
-                }
+                capacity += segment.Length;
             }
 
             return capacity;
