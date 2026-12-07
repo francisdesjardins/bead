@@ -107,7 +107,9 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   15.3 and 15.12;
 - [0059](../docs/decisions/0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md):
   a client's dispose, which lets its router finish, then ends its transport for good, section
-  15.15.
+  15.15;
+- [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
+  a failure's detail in its error's message, section 7.7.
 
 **Version: 0.18.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in

@@ -221,6 +221,14 @@ that meets the Tenth Man:
   several services; a contract fetched by the wrappers from a git commit, and a contract as a
   package; a service in a page; removing a choice by init; and Rust's init over AMQP 1.0, after
   Rust's AMQP 1.0 binding;
+- what
+  [0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)
+  keeps ahead of a peer's text: the rest of it in an error's message, escaped on every side by a
+  round of its own, 7.7 widened to it (the gateway's report of a refused scheme, a WebSocket's close
+  reason, the `bead-refusal` mark, a broker's REFUSE reason, the Rust side's
+  `CallError::Disconnected`, the interop servers' lines); a failure printed whole, brought to 7.7's
+  rule; the guides and DevTools showing a failure's detail escaped; and a gate in
+  `tools/check-init.mjs` that runs a client of `beadc init` against a hostile stub;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
@@ -238,6 +246,7 @@ table.
 | [0002](0002-a-subscription-goes-at-its-clients-pace.md)                                              | A client may pace its subscription, and what waits, waits by key                                                | accepted |
 | [0010](0010-a-request-presents-a-credential-of-a-scheme.md)                                          | A request presents a credential of a scheme, in the header's last block, and runs in the session it resolves to | accepted |
 | [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md) | A router takes what its application makes in one queue, behind the turn that tells it                           | accepted |
+| [0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)     | A failure's detail goes into its error's message escaped, as a JSON string holds it                             | accepted |
 
 ### Payloads
 
@@ -341,7 +350,7 @@ table.
 
 ## Writing one
 
-The next decision is 0060. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0061. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

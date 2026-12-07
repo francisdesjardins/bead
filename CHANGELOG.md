@@ -373,6 +373,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unless its application says the leg is secured elsewhere (RFC 4616 §5). The TypeScript side no
   longer sends a URL's password in its CONNECT, which passed none of Bead's password checks, and the
   refusal of a URL's user information names nothing of it.
+- The message of the error that is a failure writes its detail escaped on every side, as a JSON
+  string holds it, with DEL, the C1 controls, the line and paragraph separators and the explicit
+  bidi characters written `\u` too: a peer's detail no longer breaks that message's line or drives
+  a terminal (spec 7.7; CWE-117, CWE-150). The error keeps the detail as it came, and `escapedOf`,
+  `Escaped.Of` and `escaped_of` escape any text alike. `beadc init`'s mains and `examples/hello`
+  escape once each piece of a peer's text they print (an answer, a notification, a detail, a
+  violation's words, an error's message, a failure's as the library wrote it), and write their
+  run's last error as one line before they exit 1.
 
 ## [0.17.0] - 2026-11-24
 
