@@ -201,8 +201,11 @@ Spec 9.1 states the order already: a client's dispose is its side's, its transpo
 ## Consequences
 
 - **Nothing on the wire changes**, nor any conformance file. Unit 15.15 stays `twins`, held by the
-  twins of a client transport's dispose on every side, and 9.1 stays `cited`: row 28 of
-  [`docs/support.md`](../support.md) cites each side's tests of a call made just before a client's
+  twins of a client transport's dispose on every side, and 9.1 stays `cited`: the row "What an
+  application does with a side from within a telling, taken in a later turn behind what that turn
+  sends and among what it defers, in one queue of turns per router; a call made before a dispose
+  goes, a client's dispose letting it go before its transport closes, one made after fails unsent"
+  of [`docs/support.md`](../support.md) cites each side's tests of a call made just before a client's
   dispose, outside a telling and within one, and of a router's awaited dispose.
 - **The surface breaks, which SemVer allows before 1.0.0.** A router a TypeScript client's layers
   build must have `[Symbol.asyncDispose]`. The C# side's `RouterClient` is `IAsyncDisposable`. On
