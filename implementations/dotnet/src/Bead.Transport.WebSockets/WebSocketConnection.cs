@@ -48,6 +48,10 @@ internal sealed class WebSocketConnection
 
     // the message its read holds partway, its read's alone: a buffer rented from the shared pool once
     // a message takes more than one read, given back once the message is whole, and its bytes so far
+    // ? a probe: a pool of the transport's own, 16 arrays of each size up to 1 MiB, against the shared
+    // pool's per-thread caches and its trim at each full collection
+    private static readonly ArrayPool<byte> Gathering = ArrayPool<byte>.Create(1024 * 1024, 16);
+
     private byte[]? _message;
     private int _messageBytes;
 
@@ -547,12 +551,12 @@ internal sealed class WebSocketConnection
         if (_message is null || _message.Length < needed)
         {
             var grown = Math.Min((_message?.Length ?? 0) * 2L, _bounds.MaximumMessageBytes);
-            var rented = ArrayPool<byte>.Shared.Rent(Math.Max(needed, (int)grown));
+            var rented = Gathering.Rent(Math.Max(needed, (int)grown));
 
             if (_message is not null)
             {
                 _message.AsSpan(0, _messageBytes).CopyTo(rented);
-                ArrayPool<byte>.Shared.Return(_message);
+                Gathering.Return(_message);
             }
 
             _message = rented;
@@ -568,7 +572,7 @@ internal sealed class WebSocketConnection
     {
         if (_message is not null)
         {
-            ArrayPool<byte>.Shared.Return(_message);
+            Gathering.Return(_message);
             _message = null;
         }
 
