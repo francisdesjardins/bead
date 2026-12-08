@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
   release owes before the finish.
 
+### Fixed
+
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
