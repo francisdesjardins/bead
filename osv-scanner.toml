@@ -107,3 +107,7 @@ reason = "no graph enables raw_value; serde_json 1.0.157 taken once its cooldown
 id = "RUSTSEC-2026-0650"
 ignoreUntil = 2026-12-10T00:00:00Z
 reason = "no graph enables raw_value; serde_json 1.0.157 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0659"
+ignoreUntil = 2026-12-10T00:00:00Z
+reason = "no JSON text is read into a map with bool keys: the proto JSON reader is Bead's own; serde_json 1.0.157 taken once its cooldown ends"
