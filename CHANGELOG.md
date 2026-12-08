@@ -17,8 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The Rust gateway accepts a message nested 100 deep in a native debug build: the typed
-  protobuf decoder runs on an 8 MiB stack within the protocol's depth bound.
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
 
 ## [0.18.1] - 2026-12-07
 
