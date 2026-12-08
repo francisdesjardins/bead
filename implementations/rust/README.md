@@ -299,6 +299,22 @@ at once, each call it waits on failed with that panic for its reason. A server o
 until its stop or its dispose while a connection it serves holds it; idle, its last handle dropped
 lets its port go.
 
+A typed `proto` read recurses once a level, on the stack of the thread that runs it, through
+Buffa's generated decoder. Its frames grow with the message's fields and are larger in a debug
+build. A read of a message nested 100 deep, spec 17.9.3's bound, fits only a stack that holds
+100 levels. On a smaller stack the read neither refuses nor throws: the process ends, whatever
+peer sent the payload.
+
+The application sizes that stack, and the runtime decides which knob does it. A multi-thread
+runtime reads on its workers, which tokio's `Builder::thread_stack_size` sizes. A current-thread
+runtime, `#[tokio::test]`'s among them, runs every task on the thread that calls `block_on`, which
+`std::thread::Builder::stack_size` sizes where the application starts it. `RUST_MIN_STACK`, in the
+process's environment, sizes every thread std starts at its default size: a test's thread, and
+tokio's workers when `thread_stack_size` is unset. A main thread's stack is the platform's: on
+Windows the linker's, 1 MiB by default under MSVC, and on Linux the stack limit, `ulimit -s`. The
+support matrix's row on a typed `proto` read nested up to 100 deep gives the stack a level,
+measured.
+
 The core spawns, yields and resolves a name through one private module, `platform`, and reads time
 through its clock alone (decision 0011): clippy's `disallowed-methods` and `disallowed-types`, in
 `clippy.toml`, refuse tokio's spawns, its yield, its resolver and its timers, std's `Instant`,

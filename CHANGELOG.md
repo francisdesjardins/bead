@@ -14,6 +14,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
   refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
   release owes before the finish.
+- `spec/transcoding.json` plays a message nested 100 deep through a gateway, on every side. The
+  Rust side's README says that a typed `proto` read recurses on its caller's stack, that a stack
+  too small for the message ends the process, and how an application sizes that stack for each
+  kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
+  debug and a release build.
 
 ### Fixed
 

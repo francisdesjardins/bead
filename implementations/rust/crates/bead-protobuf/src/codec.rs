@@ -121,6 +121,10 @@ fn left_closed(pool: &DescriptorPool, message: MessageIndex) -> Option<String> {
 /// it holds as a field set or not, which the walk refuses unset before anything is written.
 /// [`DynamicCodec`] writes the forms `M` cannot hold.
 ///
+/// Its reading recurses once a level on its caller's stack, through Buffa's generated decoder,
+/// whose frames grow with the message's fields. A stack too small for the message's depth ends
+/// the process, and the workspace's README says under "The runtime" how an application sizes it.
+///
 /// `M` is generated as `bead_protobuf_build` sets Buffa's generator, every repeated or map field
 /// of a closed enum opened: a message whose generator left one closed, or which reaches one that
 /// did, has no codec.
