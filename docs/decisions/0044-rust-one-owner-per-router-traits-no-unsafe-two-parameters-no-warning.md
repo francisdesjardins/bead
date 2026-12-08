@@ -205,7 +205,8 @@ a twin.
   crates.io has no namespace, and `bead` is another's there.
 - `[workspace.package]` holds the product's one version, which `tools/release.mjs` moves with the
   TypeScript manifest and `Directory.Build.props`, and `publish = false` until a first publication
-  sets it, as the TypeScript manifest stays `private: true`.
+  on crates.io sets it, as the TypeScript manifest stays `private: true`. A team takes the Rust
+  side by its Git tag.
 
 ### The toolchain
 

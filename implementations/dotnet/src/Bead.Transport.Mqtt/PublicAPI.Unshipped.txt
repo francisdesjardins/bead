@@ -1,3 +1,1 @@
 #nullable enable
-Bead.Transport.Mqtt.MqttBrokerAdapterOptions.SecuredElsewhere.get -> bool
-Bead.Transport.Mqtt.MqttBrokerAdapterOptions.SecuredElsewhere.init -> void
