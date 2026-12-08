@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading.Channels;
 using Amqp;
 using Amqp.Framing;
 using Amqp.Types;
@@ -29,6 +30,47 @@ namespace Bead.Transport.Amqp.Tests;
 [Collection(AmqpFixture.Collection)]
 public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 {
+    private sealed class HeldContinuations : SynchronizationContext
+    {
+        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
+
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            _posted.Writer.TryWrite((callback, state));
+        }
+
+        private void Run((SendOrPostCallback Callback, object? State) posted)
+        {
+            var caller = Current;
+
+            SetSynchronizationContext(this);
+            try
+            {
+                posted.Callback(posted.State);
+            }
+            finally
+            {
+                SetSynchronizationContext(caller);
+            }
+        }
+
+        public async Task Until(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(Patience, Cancelled);
+                if (task.IsCompleted)
+                {
+                    break;
+                }
+                if (_posted.Reader.TryRead(out var posted))
+                {
+                    Run(posted);
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task A_fixture_subscription_binds_its_own_exclusive_queue_and_reports_its_messages_under_the_requested_topic()
     {
@@ -3778,8 +3820,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await adapter.Stop();
     }
 
-    [Fact]
-    public async Task Fails_its_start_once_its_password_provider_outlives_its_connect_timeout_and_takes_no_late_answer()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Fails_its_start_once_its_password_provider_outlives_its_connect_timeout_and_takes_no_late_answer(bool connectionEnds, bool endsBeforeDeadline)
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var late = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -3839,20 +3884,65 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             };
         });
         var began = clock.GetTimestamp();
+        var continuations = new HeldContinuations();
+        var caller = SynchronizationContext.Current;
+        Task starting;
+
+        SynchronizationContext.SetSynchronizationContext(continuations);
+        try
+        {
+            starting = slow.Start();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(caller);
+        }
+
         var waiting = FailureOf(() =>
         {
-            return slow.Start();
+            return starting;
         });
-        Assert.Contains(TimeSpan.FromMilliseconds(450), await clock.UntilArmed(TimeSpan.FromMilliseconds(450), Patience));
+        var armed = clock.UntilArmed(TimeSpan.FromMilliseconds(450), Patience);
+
+        await continuations.Until(armed);
+        Assert.Contains(TimeSpan.FromMilliseconds(450), await armed);
         await clock.Advance(TimeSpan.FromMilliseconds(449));
         Assert.False(waiting.IsCompleted);
         await clock.Advance(TimeSpan.FromMilliseconds(1));
-        var held = await _script.Connection();
+        var connecting = _script.Connection();
+
+        await continuations.Until(connecting);
+        var held = await connecting;
+        var attaching = held.Next((frame) =>
+        {
+            return frame.Performative is Attach { Role: false };
+        });
+
+        await continuations.Until(attaching);
 
         await clock.Advance(TimeSpan.FromMilliseconds(149));
         Assert.False(waiting.IsCompleted);
+        if (endsBeforeDeadline)
+        {
+            await held.Close();
+            await held.Closed.WaitAsync(Patience, Cancelled);
+        }
         await clock.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.Equal("the link of ada had no OPEN and no sessions within 600 ms, its connectTimeout", Assert.IsType<TimeoutException>(await waiting.WaitAsync(Patience, Cancelled)).Message);
+        if (connectionEnds && !endsBeforeDeadline)
+        {
+            // * its broker's close follows the deadline, before its start reads the cancellation
+            await held.Close();
+            await held.Closed.WaitAsync(Patience, Cancelled);
+        }
+        await continuations.Until(starting);
+        if (endsBeforeDeadline)
+        {
+            Assert.StartsWith("the link of ada was lost: ", Assert.IsType<IOException>(await waiting.WaitAsync(Patience, Cancelled)).Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal("the link of ada had no OPEN and no sessions within 600 ms, its connectTimeout", Assert.IsType<TimeoutException>(await waiting.WaitAsync(Patience, Cancelled)).Message);
+        }
         Assert.Equal(TimeSpan.FromMilliseconds(600), clock.GetElapsedTime(began));
         await held.Closed.WaitAsync(Patience, Cancelled);
     }

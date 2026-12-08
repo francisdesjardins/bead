@@ -305,6 +305,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         // * one connectTimeout from its call: its password's ask, then its OPEN and its sessions
         using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
+        link.StartTimeout = timeout.Token;
 
         // its provider's token, its start's, its timeout's and its stop's, cancelled once its start ends, linked or not
         var asking = _options.PasswordProvider is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token, link.Life.Token);
@@ -356,7 +357,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 opens = await link.Opens;
             }
             // * the timeout's, whatever its cancel ended after it
-            catch (Exception reason) when (timeout.IsCancellationRequested && !token.IsCancellationRequested && !link.IsEnded)
+            catch (Exception reason) when (timeout.IsCancellationRequested && !token.IsCancellationRequested && (!link.IsEnded || link.EndedAfterStartTimeout))
             {
                 throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the link of {Id} had no OPEN and no sessions within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
             }
@@ -1932,6 +1933,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 return;
             }
 
+            // * a connection ending after the start's deadline cannot replace its timeout
+            link.EndedAfterStartTimeout = link.StartTimeout.IsCancellationRequested;
             link.IsEnded = true;
             link.Ended ??= reason;
             wasUp = link.IsUp;
@@ -2105,6 +2108,10 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         private TaskCompletionSource? _answered;
 
         public CancellationTokenSource Life { get; } = new();
+
+        public CancellationToken StartTimeout { get; set; }
+
+        public bool EndedAfterStartTimeout { get; set; }
 
         public Connection? Connection { get; set; }
 
