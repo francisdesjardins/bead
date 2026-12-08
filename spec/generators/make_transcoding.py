@@ -3668,15 +3668,15 @@ BOOK_2 = {'name': 'shelves/1/books/2', 'title': 'A tale', 'pages': 3}
 PIPELINED_TIMEOUT = 1_000
 
 EXCHANGES = [
-    exchange('a message nested 100 deep crosses the gateway and returns in its proto JSON form',
-             ['4.4', '5.2', '5.6', 'spec:17.9.3'],
-             [json_post('/api/Transcoding/echoEdges', nested(100, '{"child":', '}', '{}')),
-              answered(read_write(EDGES, nested(100, '{"child":', '}', '{}')))]),
     exchange('a default POST answers its result, 200, in Bead\'s proto JSON form', ['2.1', '2.2', '3.2', '5.1', '5.1.1',
                                                                                    '5.6', '6.1', '6.2', '10.1',
                                                                                    '10.1.11'],
              [json_post('/api/Transcoding/echo', '{"labels":{"b":2,"a":1},"anInt32":1}'),
               answered(read_write(EVERYTHING, '{"labels":{"b":2,"a":1},"anInt32":1}'))]),
+    exchange('a message nested 100 deep crosses the gateway and returns in its proto JSON form',
+             ['4.4', '5.2', '5.6', 'spec:17.9.3'],
+             [json_post('/api/Transcoding/echoEdges', chain(100, '{}')),
+              answered(read_write(EDGES, chain(100, '{}')))]),
     exchange('a result with no field set is {}, never 204', ['6.1'],
              [json_post('/api/Transcoding/echo', '{}'), answered('{}')]),
     exchange("a get rule binds its variable and its query", ['3.2', '3.4', '4.2', '4.3'],
