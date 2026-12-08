@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
   debug and a release build.
 
+### Removed
+
+- The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
+  the bar's mark stays plain from section to section. The demo and the DevTools panel keep theirs.
+
 ### Fixed
 
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
