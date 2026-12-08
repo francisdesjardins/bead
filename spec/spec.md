@@ -449,8 +449,8 @@ first that applies:
    call whose resolver outlives it holds no call id and is answered nothing. A receiver that
    answers `CAPACITY_EXCEEDED` past the second count to twice `maximumAnsweringCalls` requests in
    a row on a connection, none admitted between them, closes that connection once the last
-   refusal is handed to its transport, and reports it, as an HTTP/2 endpoint MAY treat activity
-   that is suspicious as a connection error of type `ENHANCE_YOUR_CALM`
+   refusal is handed to its transport, and reports it, as RFC 9113 §10.5 lets an HTTP/2 endpoint
+   treat "activity that is suspicious as a connection error" of type `ENHANCE_YOUR_CALM`
    ([RFC 9113 §10.5](https://www.rfc-editor.org/rfc/rfc9113#section-10.5)).
 4. A destination, named to a receiver that relays nothing (section 14.1): answered with
    `DESTINATION_UNKNOWN`.

@@ -947,8 +947,8 @@ internal sealed partial class RouterCore : IDisposable
     // a request past the calls its connection answers and those its resolvers outlive is refused;
     // the refusal that makes twice maximumAnsweringCalls of them in a row, nothing admitted between,
     // reports it, and its connection is closed in a later turn, once that refusal is handed to its
-    // transport, as an HTTP/2 endpoint may treat a flood of resets as ENHANCE_YOUR_CALM (RFC 9113
-    // §10.5; spec 9.2, step 3)
+    // transport, as RFC 9113 §10.5 lets an HTTP/2 endpoint treat "activity that is suspicious as a
+    // connection error" of type ENHANCE_YOUR_CALM (spec 9.2, step 3)
     private void RefusePastTracked((AnswerTarget Target, AnsweringCall Answering) dispatched)
     {
         var (connectionHandle, header) = dispatched.Target;
