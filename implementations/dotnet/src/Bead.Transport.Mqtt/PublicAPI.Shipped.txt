@@ -38,6 +38,8 @@ Bead.Transport.Mqtt.MqttBrokerAdapterOptions.Password.get -> string?
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.Password.init -> void
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.PasswordProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.PasswordProvider.init -> void
+Bead.Transport.Mqtt.MqttBrokerAdapterOptions.SecuredElsewhere.get -> bool
+Bead.Transport.Mqtt.MqttBrokerAdapterOptions.SecuredElsewhere.init -> void
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.Tls.get -> Bead.TlsOptions?
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.Tls.init -> void
 Bead.Transport.Mqtt.MqttBrokerAdapterOptions.Uri.get -> System.Uri!

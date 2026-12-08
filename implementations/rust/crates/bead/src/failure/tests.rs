@@ -1,11 +1,14 @@
-//! A failure's scope, code and known side, its message, its redacted context, and a count of bytes
-//! as its detail writes it.
+//! A failure's scope, code and known side, its message, its detail escaped there, its redacted
+//! context, and a count of bytes as its detail writes it.
 
 use core::num::NonZeroU16;
 
-use super::{Failure, FailureOrigin, ProcedureAddress, byte_count_of};
+use super::{Failure, FailureOrigin, ProcedureAddress, byte_count_of, escaped_of};
 use crate::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::envelope::{Credential, EnvelopeHeader, FailureHeader, FailureRecord};
+use crate::envelope::{
+    Credential, EnvelopeHeader, FailureHeader, FailureRecord, ReadEnvelopeOptions, read_failure,
+};
+use crate::testing::vectors;
 
 fn received((code, scope, relays): (u16, FailureScope, u8)) -> Failure {
     Failure::received(
@@ -389,4 +392,42 @@ fn writes_a_count_of_1_as_1_byte_and_any_other_count_as_bytes() {
         [0_u64, 1, 2, 1024].map(byte_count_of),
         ["0 bytes", "1 byte", "2 bytes", "1024 bytes"]
     );
+}
+
+#[test]
+fn escapes_a_failure_s_detail_in_its_message_and_keeps_the_detail_as_it_came() {
+    let entries: Vec<vectors::EscapedDetailVector> =
+        vectors::of("escapedDetails").expect("escaped details");
+    assert!(!entries.is_empty());
+    for vector in entries {
+        let record = read_failure(
+            &vectors::bytes_of(&vector.record).expect("record bytes"),
+            RouterSide::Client,
+            &ReadEnvelopeOptions::default(),
+        )
+        .expect("the failure reads");
+        let failure = Failure::received(&record, RouterSide::Client);
+
+        assert_eq!(
+            escaped_of(&record.detail),
+            vector.escaped,
+            "{}",
+            vector.name
+        );
+        assert_eq!(
+            serde_json::from_str::<String>(&format!("\"{}\"", vector.escaped))
+                .expect("a JSON string"),
+            record.detail,
+            "{}",
+            vector.name
+        );
+        assert!(
+            failure
+                .to_string()
+                .ends_with(&format!(": {}", vector.escaped)),
+            "{}: {failure}",
+            vector.name
+        );
+        assert_eq!(failure.detail(), record.detail, "{}", vector.name);
+    }
 }

@@ -1,16 +1,19 @@
 # Getting started: a C# server and a TypeScript client
 
 This guide builds one Bead service from an empty folder to a running C# (.NET 10) server and a
-TypeScript client, in Node and in a browser page. Every file below is a file of a project built
-and run this way outside the repository; every output quoted is what that project printed.
+TypeScript client, in Node and in a browser page, at Bead 0.18.1. Every file below is a file of a
+project built and run this way outside the repository, and every output quoted is what that
+project printed.
 
-> **beadc's image is published; the packages are not.** beadc's image is on GitHub's container
-> registry at each release, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed. No
-> Bead package is on npm, NuGet or crates.io. A team verifies the image, pins it by its digest, and
-> takes the runtimes from a clone of Bead at the same release's tag, by path, so the generator and
-> the runtimes are one release. The packages' publication is ahead. Bead has not run in production,
-> and before 1.0.0 a minor may break. [The support matrix](../support.md) says what each side plays
-> today and what is ahead.
+> **How a team takes Bead.** Each release attaches the TypeScript tarball and the eight C#
+> packages to its GitHub Release, with SHA-256 sums and build provenance; the Rust crates are taken
+> by the release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
+> crates.io: their publication is ahead. beadc's image is on GitHub's container registry at each
+> release, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and a team verifies it
+> and pins it by its digest. This guide takes the image, the tarball and the packages of one
+> release, 0.18.1, so the generator and the runtimes are one release. Bead has not run in
+> production, and before 1.0.0 a minor may break. [The support matrix](../support.md) says what
+> each side plays and what is ahead.
 
 ## What you build
 
@@ -22,45 +25,46 @@ One service, `StationService`, with three kinds of call:
 2. **A command**, `PromptOperator`: the server calls its client back, mid-call, and waits for the
    answer before it answers `GetStationStatus`.
 3. **A paced subscription**, `WatchTelemetry`: the server notifies samples, and the client takes
-   them at its own pace, by a window of credit; a sample that waits is replaced by a newer one of
-   the same key, so a slow client reads the latest value, never a backlog.
+   them at its own pace, by a window of credit. A sample that waits is replaced by a newer one of
+   the same key, so a slow client reads the latest value and never a backlog.
 
 The server is C#, over WebSocket. The client is TypeScript, run in Node and in a page.
 
 ## What you need
 
-- Git, and Docker (or Podman) to run beadc's image.
-- GitHub's CLI, signed in (`gh auth login`, or a token in `GH_TOKEN`), and cosign 3, to verify the
-  image.
-- The .NET SDK 10.0.404, the one Bead's C# side pins, for the server.
+- Docker (or Podman), to run beadc's image.
+- GitHub's CLI, signed in (`gh auth login`, or a token in `GH_TOKEN`), to download the release's
+  files and verify them and the image; cosign 3, for the image's signature; and Git, which the
+  image's check uses to read the release's commit.
+- `sha256sum`, or PowerShell's `Get-FileHash`, to check the files' sums.
+- The .NET 10 SDK, for the server.
 - Node 24.9 or later and npm, for the client.
 - bash 3.2 or later, or PowerShell 7.6 or later (`pwsh`, not Windows PowerShell), for beadc's
   wrappers.
 
-The layout this guide builds, Bead's clone beside your project:
+The layout this guide builds:
 
 ```text
-work/
-├── bead-pinned/        Bead, cloned at the release you pin
-└── station/            your project
-    ├── beadc.sh, beadc.ps1, beadc.yaml, buf.yaml
-    ├── proto/station/v1/station.proto
-    ├── gen/station.blueprint.json
-    ├── dotnet/         the C# server; dotnet/gen/ is beadc's
-    └── typescript/     the TypeScript client; typescript/gen/ is beadc's
+station/                  your project
+├── beadc.sh, beadc.ps1, beadc.yaml, buf.yaml
+├── bead-release-0.18.1/  the release's tarball, packages and SHA256SUMS, checked
+├── proto/station/v1/station.proto
+├── gen/station.blueprint.json
+├── dotnet/               the C# server; dotnet/gen/ is beadc's
+└── typescript/           the TypeScript client; typescript/gen/ is beadc's
 ```
 
-## 1. Pin Bead and beadc's image
+## 1. Pin beadc's image
 
-Clone Bead at the tag of the release you pin, then verify beadc's image of that release and pin it
-by its digest. The image holds beadc with everything it runs (buf, protoc-gen-es, protoc), so your
-machine needs no protobuf toolchain of its own
-([the image](../../builder/README.md#the-image-and-its-wrappers)). For 0.17.0, from `work/`:
+Verify beadc's image of the release and pin it by its digest. The image holds beadc with everything
+it runs (buf, protoc-gen-es, protoc), so your machine needs no protobuf toolchain of its own
+([the image](../../builder/README.md#the-image-and-its-wrappers)). Run the block in a folder of its
+own, outside `station/`:
 
 <!-- verify-image -->
 
 ```sh
-v=0.17.0
+v=0.18.1
 git clone --branch "v$v" https://github.com/francisdesjardins/bead bead-pinned
 commit="$(git -C bead-pinned rev-parse HEAD)"
 digest="$(docker buildx imagetools inspect "ghcr.io/francisdesjardins/beadc:$v" --format '{{.Manifest.Digest}}')"
@@ -78,8 +82,8 @@ image="ghcr.io/francisdesjardins/beadc@$digest"
 ```
 
 ```powershell
-# in PowerShell 7.6 (pwsh)
-$v = '0.17.0'
+# in PowerShell 7.6 (pwsh), not Windows PowerShell
+$v = '0.18.1'
 git clone --branch "v$v" https://github.com/francisdesjardins/bead bead-pinned
 $commit = git -C bead-pinned rev-parse HEAD
 $digest = docker buildx imagetools inspect "ghcr.io/francisdesjardins/beadc:$v" --format '{{.Manifest.Digest}}'
@@ -97,13 +101,13 @@ if ($digest -and $commit) {
 }
 ```
 
-The block reads the digest of the image's index once, the one name that cannot move, and checks
-the image by it. `gh attestation verify` checks the build provenance GitHub attested for it, and
-`cosign verify` its signature, made keylessly. Each passes only for this repository's
-`.github/workflows/image.yml`, run on GitHub's runners on the release's tag and its commit, and the
-`merge-base` line holds that commit to `main`. `BEADC_IMAGE` is set only once every check passes; a
-check that fails says why and leaves it unset. For 0.17.0 it names
-`ghcr.io/francisdesjardins/beadc@sha256:70367c3dc31e24f0cea5790ac1156579a40cc27c24c218ed7109b81e67e03afa`.
+The clone gives the block the commit the tag names, and the `merge-base` line holds that commit to
+`main`; nothing after this step reads it. The block reads the digest of the image's index once, the
+one name that cannot move, and checks the image by it. `gh attestation verify` checks the build
+provenance GitHub attested for it, and `cosign verify` its signature, made keylessly. Each passes
+only for this repository's `.github/workflows/image.yml`, run on GitHub's runners on the release's
+tag and its commit. `BEADC_IMAGE` is set only once every check passes; a check that fails says why
+and leaves it unset. Keep the digest it names: your CI and your shells set `BEADC_IMAGE` to it.
 
 Pull the image by it:
 
@@ -115,12 +119,13 @@ docker run --rm "$BEADC_IMAGE" version
 ```powershell
 # in PowerShell 7.6 (pwsh)
 docker pull $env:BEADC_IMAGE
+docker run --rm $env:BEADC_IMAGE version
 ```
 
 `version` names beadc and every tool the image holds at its pin, and the protocol it writes for:
 
 ```text
-beadc 0.17.0
+beadc 0.18.1
 buf 1.75.0
 protobuf-es 2.17.0
 protoplugin 2.17.0
@@ -128,19 +133,12 @@ protoc-gen-es 2.17.0
 protoc 36.2
 protoc-gen-buffa 0.9.2
 format bead-blueprint/1
-spec 0.18.0
+spec 0.19.0
 options 58500
 ```
 
 Another release's block is
 [the image's general one](../../builder/README.md#the-image-and-its-wrappers), set to its version.
-
-Or build the image from the clone, and name it instead:
-
-```sh
-docker build -f bead-pinned/builder/Dockerfile -t beadc:local bead-pinned
-export BEADC_IMAGE=beadc:local
-```
 
 ## 2. Start the project
 
@@ -153,7 +151,7 @@ docker run --rm "$BEADC_IMAGE" wrapper beadc.sh > beadc.sh
 docker run --rm "$BEADC_IMAGE" wrapper beadc.ps1 > beadc.ps1
 chmod +x beadc.sh
 
-bash beadc.sh init station --language csharp --language typescript
+bash beadc.sh init station
 ```
 
 ```powershell
@@ -161,22 +159,43 @@ bash beadc.sh init station --language csharp --language typescript
 mkdir station; cd station
 docker run --rm $env:BEADC_IMAGE wrapper beadc.ps1 > beadc.ps1
 
-./beadc.ps1 init station --language csharp --language typescript
+./beadc.ps1 init station
 ```
 
-`init` writes `beadc.yaml`, `proto/station/v1/station.proto` with one service, `buf.yaml`, the
-editor's copy of the options, Bead's, protovalidate's and googleapis', under `.beadc/include/`,
-and lines of `.gitignore` (`.beadc/` is git's to ignore) and `.gitattributes`. It writes over no
-file: a wrapper already there, byte for byte its own, it keeps. Without `--language`, it writes an
-output for every language beadc targets, Rust's included; name the two you use. When you commit
-the project, `git add --chmod=+x beadc.sh` keeps the wrapper executable, since git on Windows
-records no mode.
+`init station` writes the contract and says what it did:
+
+```text
+wrote proto/station/v1/station.proto
+wrote buf.yaml
+wrote beadc.yaml
+wrote .beadc/include/bead/options.proto
+wrote .beadc/include/buf/validate/validate.proto
+wrote .beadc/include/google/api/annotations.proto
+wrote .beadc/include/google/api/http.proto
+kept beadc.sh, beadc's own
+kept beadc.ps1, beadc's own
+appended to .gitignore
+appended to .gitattributes
+next, in bash or in PowerShell 7.6:
+  ./beadc.sh blueprint
+  ./beadc.ps1 blueprint
+and, since git on Windows records no mode:
+  git add --chmod=+x beadc.sh
+```
+
+`beadc.yaml` names the contract, its `.proto` folder and its blueprint, and no output yet; step 4
+adds them. `proto/station/v1/station.proto` holds one service that `check` passes, and
+`.beadc/include/` holds a copy of Bead's, protovalidate's and googleapis' options for the editor,
+which `.gitignore` now leaves out. `init` writes over no file; it keeps a wrapper already there
+that is byte for byte its own. Given `--language`, `init` writes a whole service in that one language
+instead. This guide's service has a C# server and a TypeScript client, so it keeps one contract
+and names both outputs in its `beadc.yaml`.
 
 Without `BEADC_IMAGE`, the wrappers pull the image by the version they name,
-`ghcr.io/francisdesjardins/beadc:0.17.0` for 0.17.0. A tag can be moved to another image and a
-digest cannot, so `BEADC_IMAGE` names the digest. `./beadc.sh version` prints what the wrapper
-runs. Where an execution policy refuses `beadc.ps1`, `pwsh -ExecutionPolicy Bypass -File
-./beadc.ps1 generate` runs it.
+`ghcr.io/francisdesjardins/beadc:0.18.1`. A tag can be moved to another image and a digest cannot,
+so `BEADC_IMAGE` names the digest. `./beadc.sh version` prints what the wrapper runs. Where an
+execution policy refuses `beadc.ps1`, `pwsh -ExecutionPolicy Bypass -File ./beadc.ps1 generate`
+runs it.
 
 ## 3. Write the contract
 
@@ -189,7 +208,7 @@ Replace `proto/station/v1/station.proto` with the service. Bead's options say wh
   call the server makes to its client. `notifies: {message: …}` makes it a request that opens a
   subscription: its `rpc` returns its result message, the answer that subscribes, and the
   notifications are of the message it names.
-- `buf.validate` rules on a request's fields are compiled by beadc into each side; the first set it
+- beadc compiles the `buf.validate` rules on a request's fields into each side. The first set it
   compiles is listed in [Payload rules](../../builder/README.md#payload-rules).
 
 ```proto
@@ -289,13 +308,13 @@ enum StationFailure {
 ```
 
 Bead keeps `stream` for its own, so an `rpc` that streams is refused, and so is one with no
-`(bead.procedure)`, its id not to be guessed. `./beadc.sh check` says so, with the place. With
-`WatchTelemetry` returning `stream TelemetrySample` and the option taken off `PromptOperator`, the
-file above gives:
+`(bead.procedure)`, since its id cannot be guessed. `./beadc.sh check` says so, with the place.
+With `WatchTelemetry` returning `stream TelemetrySample` and `PromptOperator`'s body emptied to
+`{}`, the file above gives:
 
 ```text
 proto/station/v1/station.proto:28:3: error PROCEDURE_OPTIONS: station.v1.StationService.PromptOperator has no (bead.procedure): its id cannot be guessed
-proto/station/v1/station.proto:32:3: error STREAM_RESERVED: station.v1.StationService.WatchTelemetry streams, which Bead keeps for its own streams
+proto/station/v1/station.proto:31:3: error STREAM_RESERVED: station.v1.StationService.WatchTelemetry streams, which Bead keeps for its own streams
 ```
 
 Every rule beadc holds a `.proto` to is in [The rules](../../builder/README.md#the-rules).
@@ -304,12 +323,17 @@ Every rule beadc holds a `.proto` to is in [The rules](../../builder/README.md#t
 
 `beadc.yaml` names the outputs. Here the C# side serves and the TypeScript side calls, so each
 output writes only its half: `server: {}` writes the server class and no client, `client: {}` the
-client class and no server.
+client class and no server. Add the `outputs` to what `init` wrote:
 
 ```yaml
-# beadc.yaml: station's services, from its .proto, generated in each language. ./beadc.sh
-# generate (or ./beadc.ps1 generate) writes them, and generate --check holds them there.
-version: 1
+# beadc.yaml: the contract station, which beadc init wrote. ./beadc.sh blueprint (or
+# ./beadc.ps1 blueprint) writes its blueprint, and check holds it to beadc's rules.
+version: 1 # the file's format
+init:
+  beadc: 0.18.1 # the beadc whose templates wrote this folder's files
+  name: station
+contract:
+  version: 0.1.0 # the contract's release, SemVer 2.0.0; its owner moves it at each release
 source:
   proto: [proto]
 blueprint: gen/station.blueprint.json
@@ -342,6 +366,14 @@ Then check and generate. Both print nothing when all is well.
 | C#, `dotnet/gen/`             | `Station/V1/StationBead.cs` (Bead's server code), `Station/V1/Station.cs` (protoc's messages), `Bead/Protobuf/Options.cs`      |
 | TypeScript, `typescript/gen/` | `station/v1/station_bead.ts` (Bead's client code), `station/v1/station_pb.ts` (protoc-gen-es's messages), `bead/options_pb.ts` |
 
+Each generated file opens with the release it came from; `StationBead.cs` with:
+
+```text
+// @generated by beadc 0.18.1 from proto/station/v1/station.proto: bead-blueprint/1, spec 0.19.0.
+// Do not edit: regenerate with beadc.
+// Messages: protoc 36.2, for Google.Protobuf 3.36.2 or later.
+```
+
 The names follow the `.proto`: the service is `Station`, its `Service` suffix taken off; a
 procedure is its `rpc` with its first letter lowered, `getStationStatus`; a failure is its enum
 value less the enum's prefix, `UNKNOWN_STATION`
@@ -356,14 +388,72 @@ value less the enum's prefix, `UNKNOWN_STATION`
 
 Commit the generated files beside the `.proto`; `generate --check` holds them to it.
 
-## 5. Write the C# server
+## 5. Take the release's files
 
-The server is a console project that references two of Bead's C# projects in the clone, by path:
-`Bead.Transport.WebSockets`, which brings the core, and `Bead.Protobuf`, which the generated
-message codecs and validators call. `Google.Protobuf` is the version the generated header names as
-its floor.
+Download the release's TypeScript tarball, its eight C# packages and their sums into
+`bead-release-0.18.1/`, then check every sum and every build-provenance attestation before
+installing anything. This is [the root README's block](../../README.md#check-the-releases-archives)
+for 0.18.1, run from `station/`:
 
-`dotnet/StationServer.csproj`:
+```sh
+set -eu
+gh release download v0.18.1 --repo francisdesjardins/bead \
+  --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-0.18.1
+(
+  cd bead-release-0.18.1
+  sha256sum --check SHA256SUMS
+  for archive in *.tgz *.nupkg SHA256SUMS; do
+    gh attestation verify "$archive" --repo francisdesjardins/bead \
+      --signer-workflow francisdesjardins/bead/.github/workflows/packages.yml \
+      --source-ref refs/tags/v0.18.1 --deny-self-hosted-runners
+  done
+)
+```
+
+`sha256sum` prints a line a file, each `OK`:
+
+```text
+francisdesjardins-bead-0.18.1.tgz: OK
+Bead.Core.0.18.1.nupkg: OK
+Bead.Protobuf.0.18.1.nupkg: OK
+Bead.Transcoding.0.18.1.nupkg: OK
+Bead.Transcoding.Http.0.18.1.nupkg: OK
+Bead.Transport.Amqp.0.18.1.nupkg: OK
+Bead.Transport.Http.0.18.1.nupkg: OK
+Bead.Transport.Mqtt.0.18.1.nupkg: OK
+Bead.Transport.WebSockets.0.18.1.nupkg: OK
+```
+
+`gh attestation verify` prints nothing on success when its output is not a terminal; any file it
+cannot tie to this repository's `packages.yml`, run on GitHub's runners on tag `v0.18.1`, fails
+the block. `--source-digest <commit>` pins it to a commit as well as the tag. In PowerShell,
+`Get-FileHash <archive> -Algorithm SHA256` gives the sum to compare with its line in
+`SHA256SUMS`, and the `gh attestation verify` command is the same.
+
+The server and the client install from this folder, by path. No Bead package comes from a
+registry; their own dependencies, `Google.Protobuf` and `@bufbuild/protobuf` among them, come from
+nuget.org and npm.
+
+## 6. Write the C# server
+
+The server is a console project in `dotnet/`. Write its project file with its properties, then,
+from `dotnet/`, add the release's folder as a NuGet feed beside nuget.org, and the two packages it
+calls:
+
+```sh
+cd dotnet
+dotnet new nugetconfig
+dotnet nuget add source ../bead-release-0.18.1 --name bead-release --configfile nuget.config
+dotnet add package Bead.Transport.WebSockets --version 0.18.1
+dotnet add package Bead.Protobuf --version 0.18.1
+```
+
+`Bead.Transport.WebSockets` brings `Bead.Core` from the same folder, and ASP.NET Core's framework
+with it. `Bead.Protobuf` is what the generated codecs and validators call, and it brings
+`Google.Protobuf` 3.36.2, the floor the generated header names, from nuget.org. The source is a
+relative path, so the file names no folder of one machine's.
+
+`dotnet/StationServer.csproj`, once `dotnet add package` has written its references:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -375,38 +465,23 @@ its floor.
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>StationHost</RootNamespace>
   </PropertyGroup>
-
   <ItemGroup>
-    <!-- ! no package is published: the runtime comes from a clone of Bead at a pinned release,
-         beside this project, by path -->
-    <ProjectReference Include="../../bead-pinned/implementations/dotnet/src/Bead.Transport.WebSockets/Bead.Transport.WebSockets.csproj" />
-    <!-- the check a generated proto codec runs, and the validators of the .proto's rules -->
-    <ProjectReference Include="../../bead-pinned/implementations/dotnet/src/Bead.Protobuf/Bead.Protobuf.csproj" />
-    <!-- the version beadc's header names as the floor, "for Google.Protobuf 3.36.2 or later" -->
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Bead.Protobuf" Version="0.18.1" />
+    <PackageReference Include="Bead.Transport.WebSockets" Version="0.18.1" />
   </ItemGroup>
 </Project>
 ```
 
-`dotnet/global.json` and `dotnet/nuget.config`, which keeps a machine's own feeds out of the
-restore:
-
-```json
-{
-  "sdk": {
-    "version": "10.0.404",
-    "rollForward": "latestFeature"
-  }
-}
-```
+`dotnet/nuget.config`, as `dotnet new nugetconfig` and `dotnet nuget add source` wrote it:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
-<!-- nuget.org alone, whatever the machine's own configuration adds: Google.Protobuf comes from there. -->
 <configuration>
   <packageSources>
+    <!--To inherit the global NuGet package sources remove the <clear/> line below -->
     <clear />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+    <add key="bead-release" value="../bead-release-0.18.1" />
   </packageSources>
 </configuration>
 ```
@@ -417,9 +492,14 @@ The resolvers are the only service code you write. `GetStationStatus` refuses a 
 not know with the service's own failure, then sends `PromptOperator` to the caller's own
 connection and waits for its answer before it answers. A command waits 5 seconds when none is
 given; a person answers slower, so this one waits 30. A command unanswered in time throws
-`TimeoutException`, not a `FailureException`. Left uncaught, it ends the call `PROCEDURE_FAILED`,
-so the resolver catches it and answers all the same. `WatchTelemetry` answers, which subscribes
-the caller, then notifies its samples to that connection alone, each under the station's key.
+`TimeoutException`, which is no `FailureException`. Left uncaught, it ends the call
+`PROCEDURE_FAILED`, so the resolver catches it and answers all the same. `WatchTelemetry` answers,
+which subscribes the caller, then notifies its samples to that connection alone, each under the
+station's key.
+
+A line the server prints holds a peer's text, the operator's note here, through `Escaped.Of`: the
+text prints as one line, and no control sequence in it reaches the terminal
+([the specification](../../spec/spec.md), 7.7).
 
 `dotnet/StationResolvers.cs`:
 
@@ -468,14 +548,15 @@ public static class StationResolvers
                         Timeout = TimeSpan.FromSeconds(30),
                     });
 
-                Console.Error.Write($"server: promptOperator answered acknowledged={answer.Acknowledged} note=\"{answer.Note}\"\n");
+                // the note is the peer's text: escaped, it prints as one line (spec 7.7)
+                Console.Error.Write($"server: promptOperator answered acknowledged={answer.Acknowledged} note=\"{Escaped.Of(answer.Note)}\"\n");
                 operatorAnswer = answer.Acknowledged ? $"acknowledged: {answer.Note}" : "declined";
             }
             // ! a command unanswered in time throws TimeoutException, not FailureException: uncaught,
             // the call answers PROCEDURE_FAILED
             catch (TimeoutException exception)
             {
-                Console.Error.Write($"server: promptOperator timed out: {exception.Message}\n");
+                Console.Error.Write($"server: promptOperator timed out: {Lines.Of(exception)}\n");
                 operatorAnswer = "no answer";
             }
 
@@ -523,6 +604,25 @@ public static class StationResolvers
 A request its rules refuse never reaches these resolvers: the server answers it
 `PAYLOAD_INVALID` first.
 
+`dotnet/Lines.cs` writes an error's line. A failure's message comes from the library already
+escaped, with its detail inside; any other message goes through `Escaped.Of`:
+
+```csharp
+using Bead;
+
+namespace StationHost;
+
+/// <summary>What a line of the server's shows of an error (spec 7.7).</summary>
+internal static class Lines
+{
+    /// <summary>An error's line: a failure's message as the library wrote it, escaped already; any other escaped.</summary>
+    public static string Of(Exception reason)
+    {
+        return reason is FailureException ? reason.Message : Escaped.Of(reason.Message);
+    }
+}
+```
+
 ### The host
 
 The WebSocket transport is a Kestrel application of its own, started on its own port; it is not
@@ -567,7 +667,11 @@ await using var server = new Server<string>(webSocket, new ServerOptions { Metri
 
 server.Router.Error += (reason, connectionHandle) =>
 {
-    Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {reason.Message}\n");
+    Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
+};
+server.Transport.Error += (reason, connectionHandle) =>
+{
+    Console.Error.Write($"server: {(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\n");
 };
 server.Transport.Refusal += (refusal) =>
 {
@@ -604,27 +708,39 @@ await Console.In.ReadToEndAsync();
 await application.StopAsync();
 ```
 
-Build it, and start it on port 8080:
+From `dotnet/`, build it and start it on port 8080:
 
 ```sh
-cd dotnet
 dotnet build -c Release
 dotnet run -c Release -- 8080
 ```
 
-Its first line says its two ports, the metrics port chosen free:
+The build ends with `0 Warning(s)` and `0 Error(s)`. The server's first line says its two ports,
+the metrics port chosen free:
 
 ```text
-{"port":8080,"metrics":61811}
+{"port":8080,"metrics":65207}
 ```
 
 It serves until its standard input closes.
 
-## 6. Write the TypeScript client
+## 7. Write the TypeScript client
 
-The client takes the runtime from the clone by npm's `file:` protocol. The runtime is its `.ts`
-sources, so the project compiles them under its own options and bundles them with esbuild.
-`@bufbuild/protobuf` is what the generated messages run on.
+The client is a Node project in `typescript/`, which Node runs as it is written: Node strips the
+types and runs `src/main.ts` and the generated `.ts`, so the compiler only checks. Write its
+`package.json` with its scripts, then, from `typescript/`, install the release's tarball by path
+and what the client runs on:
+
+```sh
+cd ../typescript
+npm install --save-exact ../bead-release-0.18.1/francisdesjardins-bead-0.18.1.tgz
+npm install --save-exact @bufbuild/protobuf@2.17.0
+npm install --save-dev --save-exact typescript@7.0.2 esbuild@0.28.2 @types/node@24.19.4
+```
+
+The tarball carries JavaScript and declarations for the `@francisdesjardins/bead` subpaths.
+`@bufbuild/protobuf` is what the generated messages run on. esbuild bundles the page alone. The
+client in Node runs on Node's global `WebSocket`, so it takes no `ws`.
 
 `typescript/package.json`:
 
@@ -634,47 +750,63 @@ sources, so the project compiles them under its own options and bundles them wit
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --preserve-symlinks --platform=node --format=esm --target=node24 --outfile=dist/main.mjs",
-    "build:page": "esbuild src/page.ts --bundle --preserve-symlinks --platform=browser --format=esm --target=es2024 --outfile=dist/page.js",
-    "type-check": "tsc --noEmit",
-    "start": "node dist/main.mjs"
-  },
-  "dependencies": {
-    "@bufbuild/protobuf": "2.17.0",
-    "@francisdesjardins/bead": "file:../../bead-pinned/implementations/typescript"
-  },
-  "devDependencies": {
-    "@types/node": "^24.19.2",
-    "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "start": "node src/main.ts",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.page.json",
+    "build:page": "esbuild src/page.ts --bundle --platform=browser --format=esm --target=es2024 --outfile=dist/page.js"
   },
   "engines": {
     "node": ">=24.9"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@francisdesjardins/bead": "file:../bead-release-0.18.1/francisdesjardins-bead-0.18.1.tgz"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
   }
 }
 ```
 
-`typescript/tsconfig.json`, what a consumer of the runtime's sources sets:
+`typescript/tsconfig.json` is what `beadc init` writes for a TypeScript service, with the page left
+to its own options. `skipLibCheck` is needed: three of the tarball's declarations name the DOM's
+types, which a Node project's `lib` leaves out.
 
 ```jsonc
 {
-  // what a consumer of Bead's TypeScript runtime sets: the runtime is its .ts sources, compiled
-  // under these options, and esbuild bundles them
+  // Node's own TypeScript: it strips the types and runs the source, so the compiler only checks.
   "compilerOptions": {
     "strict": true,
-    // the runtime's imports name no extension: a bundler's resolution
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    // beadc's imports name their .ts
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
     "allowImportingTsExtensions": true,
-    "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator", "DOM"],
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator"],
     "types": ["node"],
     "skipLibCheck": true,
-    // ! the runtime is a link to a clone: read through it, its imports resolve from this project
-    "preserveSymlinks": true,
-    "noEmit": true,
   },
   "include": ["src/**/*", "gen/**/*"],
+  // the page has its own options, with the DOM's types
+  "exclude": ["src/page.ts"],
+}
+```
+
+`typescript/tsconfig.page.json`, the page's, with the browser's types:
+
+```jsonc
+{
+  // the page: the browser's types, and no Node's; esbuild bundles it
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator", "DOM"],
+    "types": [],
+  },
+  "include": ["src/page.ts", "gen/**/*"],
+  "exclude": [],
 }
 ```
 
@@ -684,20 +816,29 @@ The client registers its answer to `promptOperator` before it connects, since th
 as soon as a call is under way. A call stays curried, `station.getStationStatus(payload)()`: the
 second call sends it, with its options when it has any. The window of 1 credits the next sample
 only once the callback before it has settled, the promise it returns included. It connects by
-`127.0.0.1`, the address the server listens on. With undici installed, a connect by `localhost`
-goes to `127.0.0.1`, then to `::1`, and asks no resolver. This project installs no undici, so
-Node's global `WebSocket` would resolve `localhost` as the platform does
+`127.0.0.1`, the address the server listens on, since Node's global `WebSocket` resolves
+`localhost` as the platform does
 ([the transport](../../implementations/typescript/README.md#the-transport)).
+
+Each piece of a peer's text the client prints goes through `escapedOf`: the server's question, its
+answer, a failure's detail, and each word of a violation. A `PAYLOAD_INVALID`'s violations are read
+from the failure by `violationsOf`, never from its message.
 
 `typescript/src/main.ts`:
 
 ```ts
 // StationService's TypeScript client, in Node: it answers promptOperator, calls getStationStatus
 // with a valid, an invalid and an unknown station, and follows watchTelemetry at a window of 1.
-// `node dist/main.mjs <port>`.
+// `node src/main.ts <port>`.
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import { FailureError, FailureScope, ProtocolCode } from '@francisdesjardins/bead/client';
+import {
+  escapedOf,
+  FailureError,
+  FailureScope,
+  ProtocolCode,
+} from '@francisdesjardins/bead/client';
+import { type IViolation, violationsOf } from '@francisdesjardins/bead/service';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import { StationClient, StationFailures } from '../gen/station/v1/station_bead.ts';
 
@@ -706,6 +847,31 @@ const HOLD_MS = 50;
 
 const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
+};
+
+// * a peer's text goes through escapedOf before it is printed: one line, and no control sequence
+// reaches the terminal (spec 7.7)
+const violationLineOf = ({ fieldPath, message, ruleId }: IViolation): string => {
+  return `${escapedOf(fieldPath ?? '')}: ${escapedOf(message ?? '')} (${escapedOf(ruleId)})`;
+};
+
+// a PAYLOAD_INVALID's violations, read from its detail by violationsOf, never from its message
+const violationsLineOf = (error: FailureError): string => {
+  const { more = 0, violations } = violationsOf(error);
+
+  if (violations.length === 0) {
+    return escapedOf(error.detail);
+  }
+
+  return `${violations.map(violationLineOf).join('; ')}${more > 0 ? `, and ${String(more)} more` : ''}`;
+};
+
+const isPayloadInvalid = (error: unknown): error is FailureError => {
+  return (
+    error instanceof FailureError &&
+    error.scope === FailureScope.PROTOCOL &&
+    error.code === ProtocolCode.PAYLOAD_INVALID
+  );
 };
 
 const port = Number(process.argv[2]);
@@ -719,7 +885,7 @@ let prompts = 0;
 
 station.on('promptOperator', async (request, response) => {
   prompts += 1;
-  say(`client: promptOperator asked "${request.payload.question}"`);
+  say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
 
   await response({ acknowledged: true, note: 'checked by Node' });
 });
@@ -730,7 +896,7 @@ await client.connect({ host: '127.0.0.1', port });
 const status = await station.getStationStatus({ stationId: 'ST-001' })();
 
 say(
-  `client: getStationStatus ST-001 answered online=${status.online} operatorAnswer="${status.operatorAnswer}" (prompts so far: ${prompts})`
+  `client: getStationStatus ST-001 answered online=${status.online} operatorAnswer="${escapedOf(status.operatorAnswer)}" (prompts so far: ${prompts})`
 );
 
 // 2. a request its rules refuse: PAYLOAD_INVALID, before the resolver, so no prompt
@@ -738,13 +904,9 @@ try {
   await station.getStationStatus({ stationId: 'station one' })();
   say('client: getStationStatus "station one" answered, unexpectedly');
 } catch (error) {
-  if (
-    error instanceof FailureError &&
-    error.scope === FailureScope.PROTOCOL &&
-    error.code === ProtocolCode.PAYLOAD_INVALID
-  ) {
+  if (isPayloadInvalid(error)) {
     say(
-      `client: getStationStatus "station one" refused PAYLOAD_INVALID, detail: ${JSON.stringify(error.detail)} (prompts so far: ${prompts})`
+      `client: getStationStatus "station one" refused PAYLOAD_INVALID, ${violationsLineOf(error)} (prompts so far: ${prompts})`
     );
   } else {
     throw error;
@@ -757,7 +919,7 @@ try {
 } catch (error) {
   if (StationFailures.is(error, 'UNKNOWN_STATION')) {
     say(
-      `client: getStationStatus ST-999 failed UNKNOWN_STATION, detail: ${error.detail} (prompts so far: ${prompts})`
+      `client: getStationStatus ST-999 failed UNKNOWN_STATION, ${escapedOf(error.detail)} (prompts so far: ${prompts})`
     );
   } else {
     throw error;
@@ -797,10 +959,8 @@ say(
 try {
   await station.notifications.watchTelemetry({ stationId: 'ST-001', samples: 50 }, () => {})();
 } catch (error) {
-  if (error instanceof FailureError && error.code === ProtocolCode.PAYLOAD_INVALID) {
-    say(
-      `client: watchTelemetry samples=50 refused PAYLOAD_INVALID, detail: ${JSON.stringify(error.detail)}`
-    );
+  if (isPayloadInvalid(error)) {
+    say(`client: watchTelemetry samples=50 refused PAYLOAD_INVALID, ${violationsLineOf(error)}`);
   } else {
     throw error;
   }
@@ -809,14 +969,11 @@ try {
 await client.disconnect();
 ```
 
-Install, check and build, then run it against the server:
+From `typescript/`, check it, then run it against the server:
 
 ```sh
-cd typescript
-npm install
-npm run type-check
-npm run build
-node dist/main.mjs 8080
+npm run check
+node src/main.ts 8080
 ```
 
 It prints:
@@ -824,24 +981,25 @@ It prints:
 ```text
 client: promptOperator asked "Read ST-001's status?"
 client: getStationStatus ST-001 answered online=true operatorAnswer="acknowledged: checked by Node" (prompts so far: 1)
-client: getStationStatus "station one" refused PAYLOAD_INVALID, detail: "{\"bounds\":{\"pattern\":\"^ST-[0-9]{3}$\"},\"fieldPath\":\"station_id\",\"message\":\"does not match regex pattern `^ST-[0-9]{3}$`\",\"ruleId\":\"string.pattern\"}\n{\"more\":0}" (prompts so far: 1)
-client: getStationStatus ST-999 failed UNKNOWN_STATION, detail: no station ST-999 (prompts so far: 1)
-client: watchTelemetry ST-001 received sequences 1 6 10 14 18 20 of 20 sent, at most 1 callback at a time
-client: watchTelemetry samples=50 refused PAYLOAD_INVALID, detail: "{\"bounds\":{\"gte\":1,\"lte\":20},\"fieldPath\":\"samples\",\"message\":\"must be greater than or equal to 1 and less than or equal to 20\",\"ruleId\":\"int32.gte_lte\"}\n{\"more\":0}"
+client: getStationStatus "station one" refused PAYLOAD_INVALID, station_id: does not match regex pattern `^ST-[0-9]{3}$` (string.pattern) (prompts so far: 1)
+client: getStationStatus ST-999 failed UNKNOWN_STATION, no station ST-999 (prompts so far: 1)
+client: watchTelemetry ST-001 received sequences 1 3 6 10 14 18 20 of 20 sent, at most 1 callback at a time
+client: watchTelemetry samples=50 refused PAYLOAD_INVALID, samples: must be greater than or equal to 1 and less than or equal to 20 (int32.gte_lte)
 ```
 
 What each line shows:
 
 - **The request, valid.** The server's `promptOperator` reaches the client while
   `getStationStatus` waits, and the answer comes back into the resolver's result.
-- **The request, refused by its rules.** `PAYLOAD_INVALID`, its detail a violation a line in
-  canonical JSON, then `{"more":0}`. The prompt count stays 1: the resolver never ran. The
-  TypeScript client judges no request by default, so the server judged it.
+- **The request, refused by its rules.** `PAYLOAD_INVALID`, with each violation's field, its
+  words and its rule, as `violationsOf` reads them. The prompt count stays 1: the resolver never
+  ran. The TypeScript client judges no request by default, so the server judged it.
 - **The service's own failure.** `StationFailures.is(error, 'UNKNOWN_STATION')`, with the detail
   the resolver wrote.
 - **The paced subscription.** Twenty samples sent 10 ms apart, a 50 ms callback, a window of 1:
-  never two callbacks at once, the last sample always, and the ones between replaced by newer ones
-  of the same key while they waited. Which ones arrive varies from run to run.
+  never two callbacks at once, and the last sample always arrives. The samples between were
+  replaced by newer ones of the same key while they waited. Which ones arrive varies from run to
+  run.
 
 ### In a page
 
@@ -943,8 +1101,8 @@ document.body.dataset.done = 'true';
 
 A page needs its origin listed, which Node does not: the server's `Origins` names
 `http://localhost:5173`, so the page is served from exactly that origin. The same page from
-`http://127.0.0.1:5173` is refused 403 `origin-refused`, which the server's `Refusal` event reports,
-while the page's `WebSocket` reads nothing past its close, 1006.
+`http://127.0.0.1:5173` is refused 403 `origin-refused`, which the server's `Refusal` event
+reports. The page's `WebSocket` reads nothing past its close, 1006.
 
 No server selects a subprotocol, so a page's `connect` names none: the client given none offers
 none. One given `protocols` fails its connect, since the server's upgrade names none of what it
@@ -982,19 +1140,20 @@ who takes 6 seconds and one silent past 30 seconds give:
 - **The same call given `{ timeout: 60_000 }`** gets its answer once the operator has.
 - **An operator silent past 30 seconds** fails the server's command with `TimeoutException`,
   `no answer came in 30000 milliseconds`. The resolver catches it and answers `no answer`, which
-  the call waiting 60 seconds receives. The connection stays open: a command
-  that times out closes its connection only when `ServerOptions.CloseOnCommandTimeout` or the
-  command's `CommandOptions.CloseOnTimeout` says so. The operator's late answer is dropped, with no
-  error on either side.
+  the call waiting 60 seconds receives. The connection stays open: a command that times out closes
+  its connection only when `ServerOptions.CloseOnCommandTimeout` or the command's
+  `CommandOptions.CloseOnTimeout` says so. The operator's late answer is dropped, with no error on
+  either side.
 
 So the page gives `getStationStatus` 60 seconds, longer than the server's 30 for its command.
 
-## 7. Read the metrics
+## 8. Read the metrics
 
 The server counts what it answers and the commands it makes. Once the Node client and the page
 have run, `GET /metrics` on its metrics port, the second of its first line's two, answers
-`text/plain; version=0.0.4; charset=utf-8`, among its lines (the notifications sent vary by run, as
-the samples received do):
+`text/plain; version=0.0.4; charset=utf-8`. The exposition writes a series for every outcome and
+every code, most of them 0; its call and notification lines that count something read (the
+notifications sent vary by run, as the samples received do):
 
 ```text
 bead_client_call_handled_total{service="1",procedure="promptOperator",type="command",outcome="result"} 2
@@ -1002,10 +1161,13 @@ bead_notifications_sent_total{service="1",procedure="watchTelemetry",outcome="se
 bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="result"} 2
 bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="failure",code="PAYLOAD_INVALID"} 2
 bead_server_call_handled_total{service="1",procedure="getStationStatus",type="request",outcome="failure",code="application"} 1
+bead_server_call_handled_total{service="1",procedure="watchTelemetry",type="request",outcome="result"} 2
+bead_server_call_handled_total{service="1",procedure="watchTelemetry",type="request",outcome="failure",code="PAYLOAD_INVALID"} 1
 ```
 
 The server's own commands count as `bead_client_*`: a role, not a side. A sample replaced while it
-waited is never sent, and is not counted sent.
+waited is never sent, and is not counted sent. The exposition also holds the
+`bead_*_call_started_total` counters and the `bead_*_call_duration_seconds` histograms.
 
 ## Where to go next
 
@@ -1018,4 +1180,4 @@ waited is never sent, and is not counted sent.
 - **The same procedures over HTTP and JSON**: `gateway: {}` on an output, and `openapi.out` for
   the OpenAPI document ([HTTP and the OpenAPI document](../../builder/README.md#http-and-the-openapi-document)).
 - [`examples/hello`](../../examples/hello): the same three kinds of call, served in TypeScript, C#
-  and Rust, and [what a project outside the repository writes](../../examples/hello/README.md#what-a-project-outside-this-repository-writes-instead).
+  and Rust.

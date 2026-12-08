@@ -156,13 +156,22 @@ def write_text(name, text):
         file.write(text)
 
 
-def write_json(name, document, *, ensure_ascii=False, line_separators_escaped=False):
+# the characters a reader of a file does not see, which unseen_escaped writes as their escapes: DEL and
+# C1, U+061C, U+200B to U+200F, U+2028 to U+202E, U+2060 to U+206F and U+FEFF. A fixed table, so that a
+# file's bytes follow no Unicode version
+UNSEEN = [*range(0x7F, 0xA0), 0x061C, *range(0x200B, 0x2010), *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0xFEFF]
+
+
+def write_json(name, document, *, ensure_ascii=False, line_separators_escaped=False, unseen_escaped=False):
     """A conformance file: its document as JSON, two spaces to a level, then a line feed. A character
     outside ASCII is written as it is, or as its escape where ensure_ascii is set; U+2028 and U+2029
-    alone are escaped where line_separators_escaped is."""
+    alone are escaped where line_separators_escaped is, and each of UNSEEN where unseen_escaped is."""
     text = json.dumps(document, ensure_ascii=ensure_ascii, indent=2)
 
     if line_separators_escaped:
         text = text.replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
+
+    if unseen_escaped:
+        text = text.translate({point: f'\\u{point:04x}' for point in UNSEEN})
 
     write_text(name, text + '\n')

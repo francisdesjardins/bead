@@ -113,6 +113,7 @@ crate
   use failure::Failure
   use failure::FailureOrigin
   use failure::ProcedureAddress
+  use failure::escaped_of
   use gateway::body::HttpGatewayBody #[cfg(feature = "gateway")]
   use gateway::caller::HttpCallOptions #[cfg(feature = "gateway")]
   use gateway::caller::HttpCaller #[cfg(feature = "gateway")]
@@ -1093,6 +1094,7 @@ crate::failure
     fn record(&self) -> FailureRecord
     implements Display, Error
     derives Clone, Debug
+  fn escaped_of(text: &str) -> Cow<'_, str>
 crate::gateway::body
   struct HttpGatewayBody #[cfg(feature = "gateway")]
     implements Body, Debug, Drop

@@ -46,8 +46,7 @@ connect to, and refuses a page that rebinds its name to it (spec 15.12).
 countDown before sayHello: ACCESS_DENIED, say hello first
 sayHello Bead: Hello, Bead!
 sayHello, nameless: Hello, Ada!
-countDown from 11: PAYLOAD_INVALID, {"bounds":{"lte":10},"fieldPath":"from","message":"must be less than or equal to 10","ruleId":"int32.lte"}
-{"more":0}
+countDown from 11: PAYLOAD_INVALID, from: must be less than or equal to 10 (int32.lte)
 countDown from 3: 3 2 1 0, one at a time
 sayHello, nameless again: NAMELESS, nobody to greet
 POST /api/Hello/sayHello {"name":"Ada"}: 200 application/json, {"greeting":"Hello, Ada!"}
@@ -58,11 +57,11 @@ GET /openapi.json: 200 application/json, gen/openapi.json, beadc's, byte for byt
 ```
 
 The hook's refusal and its detail; a request and its answer; the server's command to its client
-before it answers, the client answering `Ada`; a request its rule refuses, its detail as it came,
-a violation a line of canonical JSON, then the count of those it left out; the four ticks in their
-order, and how many of the client's callbacks ran at once, each holding itself 10 ms: at a window
-of 1, one, and without it, the ticks overlap; then the catalogue's failure by its name, the client
-answering an empty name the second time it is asked.
+before it answers, the client answering `Ada`; a request its rule refuses, its violations as the
+reader of spec section 18.7 gives them, each its field, its words and its rule; the four ticks in
+their order, and how many of the client's callbacks ran at once, each holding itself 10 ms: at a
+window of 1, one, and without it, the ticks overlap; then the catalogue's failure by its name, the
+client answering an empty name the second time it is asked.
 
 Then what a person asks the gateway with curl, each request its own exchange and its own Bead
 connection, which ends with it, as `docs/support.md`'s "Leveled down" has it: a greeting, its

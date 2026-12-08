@@ -39,7 +39,10 @@ public sealed record Failure
     /// </summary>
     public required ushort Code { get; init; }
 
-    /// <summary>Why, readable: empty when it says nothing.</summary>
+    /// <summary>
+    /// Why, readable: empty when it says nothing. It is raw, as it was read: a message writes it
+    /// through <see cref="Escaped.Of(string)"/> (spec 7.7).
+    /// </summary>
     public string Detail { get; init; } = "";
 
     /// <summary>

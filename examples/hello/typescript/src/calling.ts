@@ -6,7 +6,13 @@
 // dependencies
 
 import { setTimeout } from 'node:timers/promises';
-import { FailureError, FailureScope, ProtocolCode } from '@francisdesjardins/bead/client';
+import {
+  escapedOf,
+  FailureError,
+  FailureScope,
+  ProtocolCode,
+} from '@francisdesjardins/bead/client';
+import { type IViolation, violationsOf } from '@francisdesjardins/bead/service';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import { HelloClient, HelloFailures } from '#hello';
 
@@ -24,21 +30,53 @@ const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
 
+// a violation as a line shows it: its field, its words, then its rule in parentheses, each escaped
+// (spec 7.7); a map's key written `key of` its field, and a piece that is absent left out
+const violationLineOf = ({ fieldPath, forKey, message, ruleId }: IViolation): string => {
+  const path = fieldPath === undefined ? undefined : escapedOf(fieldPath);
+  const field = forKey === true ? (path === undefined ? 'key' : `key of ${path}`) : path;
+  const words = message === undefined ? undefined : escapedOf(message);
+  const said = field === undefined ? words : words === undefined ? field : `${field}: ${words}`;
+  const rule = ruleId === '' ? undefined : `(${escapedOf(ruleId)})`;
+
+  return [said, rule]
+    .filter((piece) => {
+      return piece !== undefined;
+    })
+    .join(' ');
+};
+
+// a PAYLOAD_INVALID's violations as the reader of spec 18.7 gives them, joined, then the count of
+// those it left out, or that its side stopped; its detail, escaped, where it gives none
+const violationsLineOf = (error: FailureError): string => {
+  const { more = 0, stopped = false, violations } = violationsOf(error);
+
+  if (violations.length === 0) {
+    return escapedOf(error.detail);
+  }
+
+  return [
+    violations.map(violationLineOf).join('; '),
+    more > 0 ? `, and ${String(more)} more` : '',
+    stopped ? ', then stopped' : '',
+  ].join('');
+};
+
 // what a refused or failed call answered: a failure of HelloService's catalogue by its name, an
-// admission refused by its detail, a request its rules refused by its violations, the detail's lines
-// as they came; anything else is thrown again, as a catch has no type to filter by
+// admission refused by its detail, a request its rules refused by its violations, each piece of the
+// peer's text escaped; anything else is thrown again, as a catch has no type to filter by
 const failureOf = (error: unknown): string => {
   if (HelloFailures.is(error, 'NAMELESS')) {
-    return `NAMELESS, ${error.detail}`;
+    return `NAMELESS, ${escapedOf(error.detail)}`;
   }
 
   if (error instanceof FailureError && error.scope === FailureScope.PROTOCOL) {
     if (error.code === ProtocolCode.ACCESS_DENIED) {
-      return `ACCESS_DENIED, ${error.detail}`;
+      return `ACCESS_DENIED, ${escapedOf(error.detail)}`;
     }
 
     if (error.code === ProtocolCode.PAYLOAD_INVALID) {
-      return `PAYLOAD_INVALID, ${error.detail}`;
+      return `PAYLOAD_INVALID, ${violationsLineOf(error)}`;
     }
   }
 
@@ -68,8 +106,8 @@ export const call = async (port: number): Promise<number> => {
     say(`countDown before sayHello: ${failureOf(error)}`);
   }
 
-  say(`sayHello Bead: ${(await hello.sayHello({ name: 'Bead' })()).greeting}`);
-  say(`sayHello, nameless: ${(await hello.sayHello({ name: '' })()).greeting}`);
+  say(`sayHello Bead: ${escapedOf((await hello.sayHello({ name: 'Bead' })()).greeting)}`);
+  say(`sayHello, nameless: ${escapedOf((await hello.sayHello({ name: '' })()).greeting)}`);
 
   try {
     await hello.countDown({ from: 11 })();

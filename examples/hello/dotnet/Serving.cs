@@ -27,14 +27,14 @@ public static class Serving
 
         server.Router.Error += (reason, connectionHandle) =>
         {
-            Console.Error.Write($"{connectionHandle ?? "no connection"}: {reason.Message}\n");
+            Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
         };
 
         // what a socket or a listener of the transport's events threw, and each request it refused
         // of its own, which no router forwards
         server.Transport.Error += (reason, connectionHandle) =>
         {
-            Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {reason.Message}\n");
+            Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\n");
         };
         server.Transport.Refusal += (refusal) =>
         {
@@ -54,7 +54,7 @@ public static class Serving
 
         gateway.Error += (reason) =>
         {
-            Console.Error.Write($"gateway: {reason.Message}\n");
+            Console.Error.Write($"gateway: {Lines.Of(reason)}\n");
         };
 
         await memory.Start();
