@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
   deadline and before its start resumes.
 
+- The C# side's WebSocket connection gathers a message of several reads in a writer of its own
+  again, replaced once it grew past its read buffer, as in 0.17.0. The buffer rented from the
+  shared pool in 0.18.0 took a 64 KiB call's p95 latency from under 1 ms to about 8 ms; the
+  writer allocates about two-thirds more for such a message.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
