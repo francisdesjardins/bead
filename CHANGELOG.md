@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
   deadline and before its start resumes.
+- Spec 9.2 step 3 quotes RFC 9113 §10.5 for the close that follows a run of refusals, where its
+  `MAY` read as a key word of Bead's own. The three router comments quote the same words.
 
 ## [0.18.1] - 2026-12-07
 
