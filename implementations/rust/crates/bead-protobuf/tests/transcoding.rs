@@ -1687,6 +1687,9 @@ fn on_runtime<F: Future<Output = Result<(), Failed>>>(
 ) -> Result<(), Failed> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads)
+        // ! a debug build's typed read of Edges 100 deep, spec 17.9.3's bound, overflows tokio's 2 MiB
+        // worker and ends the process; the support matrix's row gives the stack a level
+        .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()
         .map_err(|error| Failed::from(format!("a runtime: {error}")))?
