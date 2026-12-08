@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
   release owes before the finish.
 
+### Fixed
+
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
@@ -268,9 +273,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (spec 15.3). The C# player reads a frame's announced length as unsigned.
 
 ### Fixed
-
-- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
-  deadline and before its start resumes.
 
 - Each MQTT 5 adapter fails its start on a CONNACK whose Session Present is 1, which a broker
   must not answer to Bead's Clean Start 1, and closes its network connection, as MQTT-3.2.2-4
