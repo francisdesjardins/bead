@@ -20,6 +20,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
   deadline and before its start resumes.
 
+### Changed
+
+- The transports' conformance file states the real-clock margins of its three `headersTimeout`
+  cases. The C# 408 twin holds the spec's two-second bound with a 100 ms observation margin.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
@@ -93,9 +98,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   passes, with its time, and the last 150 lines of one that fails.
 
 ### Changed
-
-- The transports' conformance file states the real-clock margins of its three `headersTimeout`
-  cases. The C# 408 twin holds the spec's two-second bound with a 100 ms observation margin.
 
 - The spec moves to 0.19.0 (`spec-v0.19.0`), its companion, `spec/debugging.md`, to 0.12.0
   (`debugging-v0.12.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.9.0
