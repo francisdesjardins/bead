@@ -103,12 +103,19 @@ that meets the Tenth Man:
   test holds its answer to a request HTTP/2 refuses
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
+- what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
+  details: 4.3's run past its message worded as a check of its own on every side, its two vectors
+  and a credential header's run past pinned in those words; one byte after each chunk's header and
+  a record after each failure's, so that each vector fails one check alone; the case of a detail's
+  hexadecimal decided, then the remaining header and prefix refusals pinned, and `detail` required
+  in `headerRefusals`;
 - **a relay across languages in the interop**, one side's relay in front of the other's
   destination, in the twin tests' place for a relay's two legs' limits and the session its
   requesters share ([0004](0004-one-behaviour-in-every-language.md),
   [0019](0019-a-relay-terminates-each-leg-and-routes-nothing-past-it.md));
-- **MQTT 5's DISCONNECT of 0x95 on a packet past a participant's own Maximum Packet Size**, every
-  side sending it before it closes, its broker keeping its will
+- **MQTT 5's DISCONNECT of 0x95, 0x81 or 0x82 on a packet past a participant's own Maximum Packet
+  Size or one its client cannot read, and of 0x82 at a start a CONNACK of Session Present 1
+  fails**, every side sending it before it closes, its broker keeping its will
   ([0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md));
 - **the DevTools extension on Firefox**, its own glue beside the core every browser shares, and an
   adapter's own gauges in its Broker view, MQTT 5's Receive Maximum and its PUBACKs to settle among
@@ -129,17 +136,26 @@ that meets the Tenth Man:
   ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)) and gRPC's
   `MAX_CONNECTION_AGE` re-spreads them
   ([0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md));
+- what [0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md)
+  keeps ahead of an OPEN: a client's first parcel that carries what its OPEN claimed, so that its
+  acceptor holds nothing before it
+  ([RFC 4987 §3.6](https://www.rfc-editor.org/rfc/rfc4987#section-3.6));
 - what
   [0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)
-  keeps ahead of a broker: an acceptor that proves itself to its opener, and a publisher's identity
-  a broker vouches for standing for an `ELSEWHERE`, RabbitMQ's validated `user-id` its way over
+  keeps ahead of a broker: an acceptor that proves itself to its opener; a publisher's identity a
+  broker vouches for standing for an `ELSEWHERE`, RabbitMQ's validated `user-id` its way over
   AMQP 1.0
   ([0043](0043-over-amqp-1-0-a-participant-is-one-connection-whose-exclusive-inbox-ends-with-it-and-a-parcel-one-message-of-one-profile-each-counted-to-its-byte.md));
+  every refusal of a broker URL as it is built naming nothing of that URL; and a word that says a
+  client transport's leg is secured elsewhere, for every client transport at once;
 - what
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)
   keeps ahead over MQTT 5: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and
   EMQX played beside Mosquitto; **Mosquitto under TLS played**, a client certificate among it, where
-  the matrix holds its row of MQTT 5 over TLS "not tested";
+  the matrix holds its row of MQTT 5 over TLS "not tested"; one CONNECT on every side, which leaves
+  out its Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its
+  absence; an OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name
+  in a group;
 - what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side
   keeps against a peer that holds it: a bound on the resolvers that outlive a closed connection,
   which neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an
@@ -147,12 +163,15 @@ that meets the Tenth Man:
   that share a leg B, so the resolvers one requester's cancels leave at a destination refuse no
   other; a close on a rate of refusals past the first count, as Kestrel's; a bound on the payload
   bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
-  `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; and a budget of
-  what waits for every socket together, as `bodyBytesBudget` is for bodies;
+  `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
+  what waits for every socket together, as `bodyBytesBudget` is for bodies; and a bound of its own
+  for an HTTP socket's idle span, apart from `headersTimeout`, on every side at once;
 - what
   [0056](0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md)
   keeps ahead: the HTTP transport's `bodyBytesBudget` and a broker's `heldBytesBudget`, which refuse
-  the newcomer, brought to its cast-off, the most first;
+  the newcomer, brought to its cast-off, the most first; a frame cut at a byte of its head in
+  `spec/transports.json`, by a change of its schema; and a table of transcoding 3.9 played through
+  a gateway each player builds, beadc's among them;
 - what [0001](0001-the-envelope-sits-at-fixed-offsets.md) keeps ahead of a transfer: a share of the
   budget per connection or per address, with
   [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)'s byte bound per connection;
@@ -219,8 +238,21 @@ that meets the Tenth Man:
   [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)
   keeps ahead of `beadc init` and the wiring: several services in one folder; a local workspace of
   several services; a contract fetched by the wrappers from a git commit, and a contract as a
-  package; a service in a page; removing a choice by init; and Rust's init over AMQP 1.0, after
-  Rust's AMQP 1.0 binding;
+  package; a service in a page; removing a choice by init; Rust's init over AMQP 1.0, which Rust's
+  AMQP 1.0 binding brings; `main` printing each server participant's reports; the joined server
+  placing whole envelopes on a connection whose transport carries no transfer, so that an HTTP
+  client and a WebSocket client at their defaults both reach one wiring past 1 MiB; a `check-init`
+  row that compiles a Rust client whose keys are all brokers; and, each by a round of its own, the
+  transports' bounds derived from the server's limits in the runtime, the joined server's one
+  timeout and one set of limits, and the gateway's limits defaulting from the server's;
+- what
+  [0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)
+  keeps ahead of a peer's text: the rest of it in an error's message, escaped on every side by a
+  round of its own, 7.7 widened to it (the gateway's report of a refused scheme, a WebSocket's close
+  reason, the `bead-refusal` mark, a broker's REFUSE reason, the Rust side's
+  `CallError::Disconnected`, the interop servers' lines); a failure printed whole, brought to 7.7's
+  rule; DevTools showing a failure's detail escaped; and a gate in
+  `tools/check-init.mjs` that runs a client of `beadc init` against a hostile stub;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
@@ -238,6 +270,7 @@ table.
 | [0002](0002-a-subscription-goes-at-its-clients-pace.md)                                              | A client may pace its subscription, and what waits, waits by key                                                | accepted |
 | [0010](0010-a-request-presents-a-credential-of-a-scheme.md)                                          | A request presents a credential of a scheme, in the header's last block, and runs in the session it resolves to | accepted |
 | [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md) | A router takes what its application makes in one queue, behind the turn that tells it                           | accepted |
+| [0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)     | A failure's detail goes into its error's message escaped, as a JSON string holds it                             | accepted |
 
 ### Payloads
 
@@ -341,7 +374,7 @@ table.
 
 ## Writing one
 
-The next decision is 0060. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0061. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

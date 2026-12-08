@@ -9,6 +9,38 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
+  or the root README's Install, that pins a version other than the release's: the image's tag, the
+  release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
+  refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
+  release owes before the finish.
+
+### Fixed
+
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
+
+## [0.18.1] - 2026-12-07
+
+### Fixed
+
+- The guides under `docs/guides/` take the runtimes from the release's GitHub Release (the
+  TypeScript tarball and the C# packages, checked by their sums and provenance) and the Rust crates
+  by its Git tag, as the root README's Install says, where they took them from a clone at 0.17.0.
+  They print a failure's detail escaped (spec 7.7).
+- The root README's C# install adds the release's folder as a relative feed in `nuget.config`, the
+  file `dotnet new nugetconfig` writes, where it named `NuGet.Config` and an absolute path.
+- The TypeScript side's README gives a peer gone without a word as dropped within four heartbeats
+  at most, as spec 15.3 bounds it, where it said two.
+- The page beadproto.dev serves, in English and in French, says that `beadc init`'s `Echo` answers
+  and that only a resolver not yet written fails. It gives a CANCEL's five cases, says what the two
+  unknown-procedure failures cover, and lists the core in a page as ahead on the C# and Rust sides.
+  Its figures count the conformance files' identities, clocks and debugging.
+
+## [0.18.0] - 2026-12-07
+
+### Added
+
 - Every refusal at step 7 in `spec/vectors.json`'s `headerRefusals` gives its detail, citing 5.2,
   except the two whose header runs past its message without a `CREDENTIAL` block. The details
   pinned here are for a call id, a destination or a procedure of 0, a flag its kind does not
@@ -64,6 +96,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The transports' conformance file states the real-clock margins of its three `headersTimeout`
   cases. The C# 408 twin holds the spec's two-second bound with a 100 ms observation margin.
+
+- The spec moves to 0.19.0 (`spec-v0.19.0`), its companion, `spec/debugging.md`, to 0.12.0
+  (`debugging-v0.12.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.9.0
+  (`transcoding-v0.9.0`).
+
+- The documents are brought to 0.18.0: the records and the root README state the libraries
+  attached to each release, a failure's escaped detail and init's wiring as what holds, and the
+  records' open items as ahead in the index.
 
 - Spec 15.31: a deployment's MQTT 5 broker refuses, SUBACK 0x87 or another code of 0x80 or more, a
   subscription that matches a name's topic, its shared subscription among it, from a link it does
@@ -376,6 +416,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unless its application says the leg is secured elsewhere (RFC 4616 §5). The TypeScript side no
   longer sends a URL's password in its CONNECT, which passed none of Bead's password checks, and the
   refusal of a URL's user information names nothing of it.
+- The message of the error that is a failure writes its detail escaped on every side, as a JSON
+  string holds it, with DEL, the C1 controls, the line and paragraph separators and the explicit
+  bidi characters written `\u` too: a peer's detail no longer breaks that message's line or drives
+  a terminal (spec 7.7; CWE-117, CWE-150). The error keeps the detail as it came, and `escapedOf`,
+  `Escaped.Of` and `escaped_of` escape any text alike. `beadc init`'s mains and `examples/hello`
+  escape once each piece of a peer's text they print (an answer, a notification, a detail, a
+  violation's words, an error's message, a failure's as the library wrote it), and write their
+  run's last error as one line before they exit 1.
 
 ## [0.17.0] - 2026-11-24
 
@@ -4013,7 +4061,9 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.17.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.1...develop
+[0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/francisdesjardins/bead/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/francisdesjardins/bead/compare/v0.14.0...v0.15.0

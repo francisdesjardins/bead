@@ -60,7 +60,48 @@ const NATIVE: Readonly<Record<string, string>> = Object.freeze({
   json: 'System.Text.Json.JsonElement',
 });
 
+// * what a line of Program's or the calls' shows (spec 7.7): an error, a failure's message as the
+// library wrote it, escaped already, any other escaped once; a value, a text as it is, any other as
+// its ToString writes it, escaped
+const LINES = [
+  '/// <summary>What a line shows: an error, or what a call answered.</summary>',
+  'internal static class Lines',
+  '{',
+  "    /// <summary>An error's line: a failure's message as it is, any other escaped.</summary>",
+  '    public static string Of(Exception reason)',
+  '    {',
+  '        return reason is FailureException ? reason.Message : Escaped.Of(reason.Message);',
+  '    }',
+  '',
+  "    /// <summary>A value's line, escaped: a text as it is, any other as its ToString writes it.</summary>",
+  '    public static string Shown(object? value)',
+  '    {',
+  '        if (value is string text)',
+  '        {',
+  '            return Escaped.Of(text);',
+  '        }',
+  '',
+  '        if (value is System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.String } element)',
+  '        {',
+  '            return Escaped.Of(element.GetString()!);',
+  '        }',
+  '',
+  '        return Escaped.Of(value?.ToString() ?? "");',
+  '    }',
+  '}',
+  '',
+];
+
 // helpers
+
+// lines indented one level, each line of a joined piece among them, an empty line kept empty
+const indented = (lines: readonly string[]): string[] => {
+  return lines.flatMap((line) => {
+    return line.split('\n').map((each) => {
+      return each === '' ? '' : `    ${each}`;
+    });
+  });
+};
 
 const lowerFirst = (name: string): string => {
   return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
@@ -483,11 +524,11 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                 '        {',
                 `            var answer = await ${key}.${rpc}(${requestOf(procedure)})();`,
                 '',
-                `            Say($"${procedure.procedureName}: {answer}");`,
+                `            Say($"${procedure.procedureName}: {Lines.Shown(answer)}");`,
                 '        }',
-                '        catch (FailureException exception)',
+                '        catch (Exception exception)',
                 '        {',
-                `            Say($"${procedure.procedureName}: {exception.Message}");`,
+                `            Say($"${procedure.procedureName}: {Lines.Of(exception)}");`,
                 '        }',
                 '',
               ];
@@ -504,14 +545,14 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                   '        {',
                   `            _ = await ${key}.Notifications.${rpc}.Register(${defaultOf(procedure.request)}, (notification) =>`,
                   '            {',
-                  `                Say($"${procedure.procedureName} notifies: {notification}");`,
+                  `                Say($"${procedure.procedureName} notifies: {Lines.Shown(notification)}");`,
                   '',
                   '                return Task.CompletedTask;',
                   '            })();',
                   '        }',
-                  '        catch (FailureException exception)',
+                  '        catch (Exception exception)',
                   '        {',
-                  `            Say($"${procedure.procedureName} notifies: {exception.Message}");`,
+                  `            Say($"${procedure.procedureName} notifies: {Lines.Of(exception)}");`,
                   '        }',
                   '',
                 ];
@@ -563,221 +604,232 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       'using Bead;',
       `using ${root};`,
       '',
-      `await using var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
+      "// * the run: its last error a line, under the project's name, and exit 1",
+      'try',
       '{',
-      `    Services = new ${wiring}Services${data}`,
-      '    {',
-      ...project.services.flatMap((service) => {
-        return [
-          `        ${service.name} = new ${wiring}${service.name}Service${data}`,
-          '        {',
-          ...(service.serving ? [`            Server = ${resolversClass(service)}.Server,`] : []),
-          ...(service.serving && service.resolved.length > 0
-            ? [`            Resolvers = ${resolversClass(service)}.Of,`]
-            : []),
-          ...(service.calling && service.commands.length > 0
-            ? [`            Commands = ${commandsClass(service)}.Of,`]
-            : []),
-          '        },',
-        ];
-      }),
-      '    },',
-      `    Transports = new ${wiring}Transports`,
-      '    {',
-      ...(server.length > 0
-        ? [
-            `        Server = new ${wiring}ServerTransports`,
-            '        {',
-            ...server.flatMap((transport) => {
-              if (isBrokerKind(transport.kind)) {
-                const named = nameVariableOf(transport.key, project.name);
-
-                return [
-                  `            ${upperFirst(transport.key)} = new ${wiring}BrokerName { Name = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" },`,
-                ];
-              }
-
-              const { host, port } = serverVariablesOf(transport.key, transport.kind);
-              const http = transport.kind === 'http';
-
-              return [
-                `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Server`,
-                '            {',
-                http
-                  ? '                Transport = new Bead.Transport.Http.HttpTransportServerOptions(),'
-                  : '                Transport = new Bead.Transport.WebSockets.WebSocketTransportServerOptions(),',
-                `                Start = new TransportServerStartOptions { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
-                '            },',
-              ];
-            }),
-            '        },',
-          ]
-        : []),
-      ...(client.length > 0
-        ? [
-            `        Client = new ${wiring}ClientTransports`,
-            '        {',
-            ...client.flatMap((transport) => {
-              if (isBrokerKind(transport.kind)) {
-                const named = nameVariableOf(transport.key, project.name);
-
-                return [
-                  `            ${upperFirst(transport.key)} = new ${wiring}BrokerClient { Connect = new BrokerTransportClientConnectOptions { Server = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" } },`,
-                ];
-              }
-
-              const { host, port } = clientVariablesOf(transport.key, transport.kind);
-              const http = transport.kind === 'http';
-
-              return [
-                `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Client`,
-                '            {',
-                `                Connect = new Bead.Transport.${http ? 'Http.HttpTransportClientConnectOptions' : 'WebSockets.WebSocketTransportClientConnectOptions'} { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
-                '            },',
-              ];
-            }),
-            '        },',
-          ]
-        : []),
-      ...(brokers.length > 0
-        ? [
-            `        Brokers = new ${wiring}Brokers`,
-            '        {',
-            ...brokers.flatMap((kind) => {
-              const variables = brokerVariablesOf(kind, project.name);
-              const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
-              const sideOf = (side: 'server' | 'client'): string[] => {
-                const { user, password } = variables[side];
-                const named = side === 'server' ? 'Server' : 'Client';
-
-                return [
-                  `                ${named} = new ${wiring}${type}${named}`,
-                  '                {',
-                  `                    Adapter = new Bead.Transport.${type}.${type}BrokerAdapterOptions { Uri = new Uri(Environment.GetEnvironmentVariable("${variables.broker.name}") ?? "${String(variables.broker.fallback)}"), Id = Environment.GetEnvironmentVariable("${user.name}") ?? "${String(user.fallback)}", Password = SecretOf("${password.name}") },`,
-                  '                },',
-                ];
-              };
-
-              return [
-                `            ${type} = new ${wiring}${type}`,
-                '            {',
-                ...(holds(server, kind) ? sideOf('server') : []),
-                ...(holds(client, kind) ? sideOf('client') : []),
-                '            },',
-              ];
-            }),
-            '        },',
-          ]
-        : []),
-      ...(project.gateway
-        ? [
-            `        Gateway = new ${wiring}Gateway`,
-            '        {',
-            `            Start = new Bead.Transcoding.Http.HttpGatewayStartOptions { Address = Environment.GetEnvironmentVariable("${gatewayVariablesOf().host.name}") ?? "${String(gatewayVariablesOf().host.fallback)}", Port = PortOf("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)}) },`,
-            '        },',
-          ]
-        : []),
-      '    },',
-      '});',
-      '',
-      ...client.flatMap((transport) => {
-        return [
-          `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
-          '{',
-          `    Console.Error.Write($"${transport.key}: {reason.Message}\\n");`,
-          '};',
-          '',
-        ];
-      }),
-      ...client.flatMap((transport) => {
-        return [
-          `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
-          '{',
-          `    Console.Error.Write($"${transport.key}: {reason.Message}\\n");`,
-          '};',
-          '',
-        ];
-      }),
-      ...brokers
-        .filter((kind) => {
-          return holds(client, kind);
-        })
-        .flatMap((kind) => {
+      ...indented([
+        `await using var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
+        '{',
+        `    Services = new ${wiring}Services${data}`,
+        '    {',
+        ...project.services.flatMap((service) => {
           return [
-            `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
+            `        ${service.name} = new ${wiring}${service.name}Service${data}`,
+            '        {',
+            ...(service.serving ? [`            Server = ${resolversClass(service)}.Server,`] : []),
+            ...(service.serving && service.resolved.length > 0
+              ? [`            Resolvers = ${resolversClass(service)}.Of,`]
+              : []),
+            ...(service.calling && service.commands.length > 0
+              ? [`            Commands = ${commandsClass(service)}.Of,`]
+              : []),
+            '        },',
+          ];
+        }),
+        '    },',
+        `    Transports = new ${wiring}Transports`,
+        '    {',
+        ...(server.length > 0
+          ? [
+              `        Server = new ${wiring}ServerTransports`,
+              '        {',
+              ...server.flatMap((transport) => {
+                if (isBrokerKind(transport.kind)) {
+                  const named = nameVariableOf(transport.key, project.name);
+
+                  return [
+                    `            ${upperFirst(transport.key)} = new ${wiring}BrokerName { Name = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" },`,
+                  ];
+                }
+
+                const { host, port } = serverVariablesOf(transport.key, transport.kind);
+                const http = transport.kind === 'http';
+
+                return [
+                  `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Server`,
+                  '            {',
+                  http
+                    ? '                Transport = new Bead.Transport.Http.HttpTransportServerOptions(),'
+                    : '                Transport = new Bead.Transport.WebSockets.WebSocketTransportServerOptions(),',
+                  `                Start = new TransportServerStartOptions { Address = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
+                  '            },',
+                ];
+              }),
+              '        },',
+            ]
+          : []),
+        ...(client.length > 0
+          ? [
+              `        Client = new ${wiring}ClientTransports`,
+              '        {',
+              ...client.flatMap((transport) => {
+                if (isBrokerKind(transport.kind)) {
+                  const named = nameVariableOf(transport.key, project.name);
+
+                  return [
+                    `            ${upperFirst(transport.key)} = new ${wiring}BrokerClient { Connect = new BrokerTransportClientConnectOptions { Server = Environment.GetEnvironmentVariable("${named.name}") ?? "${String(named.fallback)}" } },`,
+                  ];
+                }
+
+                const { host, port } = clientVariablesOf(transport.key, transport.kind);
+                const http = transport.kind === 'http';
+
+                return [
+                  `            ${upperFirst(transport.key)} = new ${wiring}${http ? 'Http' : 'WebSocket'}Client`,
+                  '            {',
+                  `                Connect = new Bead.Transport.${http ? 'Http.HttpTransportClientConnectOptions' : 'WebSockets.WebSocketTransportClientConnectOptions'} { Host = Environment.GetEnvironmentVariable("${host.name}") ?? "${String(host.fallback)}", Port = PortOf("${port.name}", ${String(port.fallback)}) },`,
+                  '            },',
+                ];
+              }),
+              '        },',
+            ]
+          : []),
+        ...(brokers.length > 0
+          ? [
+              `        Brokers = new ${wiring}Brokers`,
+              '        {',
+              ...brokers.flatMap((kind) => {
+                const variables = brokerVariablesOf(kind, project.name);
+                const type = kind === 'mqtt' ? 'Mqtt' : 'Amqp';
+                const sideOf = (side: 'server' | 'client'): string[] => {
+                  const { user, password } = variables[side];
+                  const named = side === 'server' ? 'Server' : 'Client';
+
+                  return [
+                    `                ${named} = new ${wiring}${type}${named}`,
+                    '                {',
+                    `                    Adapter = new Bead.Transport.${type}.${type}BrokerAdapterOptions { Uri = new Uri(Environment.GetEnvironmentVariable("${variables.broker.name}") ?? "${String(variables.broker.fallback)}"), Id = Environment.GetEnvironmentVariable("${user.name}") ?? "${String(user.fallback)}", Password = SecretOf("${password.name}") },`,
+                    '                },',
+                  ];
+                };
+
+                return [
+                  `            ${type} = new ${wiring}${type}`,
+                  '            {',
+                  ...(holds(server, kind) ? sideOf('server') : []),
+                  ...(holds(client, kind) ? sideOf('client') : []),
+                  '            },',
+                ];
+              }),
+              '        },',
+            ]
+          : []),
+        ...(project.gateway
+          ? [
+              `        Gateway = new ${wiring}Gateway`,
+              '        {',
+              `            Start = new Bead.Transcoding.Http.HttpGatewayStartOptions { Address = Environment.GetEnvironmentVariable("${gatewayVariablesOf().host.name}") ?? "${String(gatewayVariablesOf().host.fallback)}", Port = PortOf("${gatewayVariablesOf().port.name}", ${String(gatewayVariablesOf().port.fallback)}) },`,
+              '        },',
+            ]
+          : []),
+        '    },',
+        '});',
+        '',
+        ...client.flatMap((transport) => {
+          return [
+            `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
             '{',
-            `    Console.Error.Write($"${kind} client participant: {reason.Message}\\n");`,
+            `    Console.Error.Write($"${transport.key}: {Lines.Of(reason)}\\n");`,
             '};',
             '',
           ];
         }),
-      ...(server.length > 0
-        ? [
-            "// * the server's router reports, its transport's errors and refusals, and the gateway's",
-            'wiring.Server.Router.Error += (reason, connectionHandle) =>',
+        ...client.flatMap((transport) => {
+          return [
+            `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
             '{',
-            '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {reason.Message}\\n");',
+            `    Console.Error.Write($"${transport.key}: {Lines.Of(reason)}\\n");`,
             '};',
-            'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
-            '{',
-            '    Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {reason.Message}\\n");',
-            '};',
-            'wiring.Server.Transport.Refusal += (refusal) =>',
-            '{',
-            '    Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\\n");',
-            '};',
-            ...(project.gateway
-              ? [
-                  'wiring.Gateway.Error += (reason) =>',
-                  '{',
-                  '    Console.Error.Write($"gateway: {reason.Message}\\n");',
-                  '};',
-                ]
-              : []),
             '',
-          ]
-        : []),
-      ...(server.length > 0
-        ? [
-            '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
-            '// among them',
-            'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
-            '',
-            'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
-            '{',
-            '    context.Cancel = true;',
-            '    stopping.TrySetResult();',
-            '});',
-            'using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, (context) =>',
-            '{',
-            '    context.Cancel = true;',
-            '    stopping.TrySetResult();',
-            '});',
-            '',
-          ]
-        : []),
-      ...(listening
-        ? [
-            'var addresses = await wiring.Start();',
-            '',
-            ...sockets.map((transport) => {
-              return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
-            }),
-            ...(project.gateway
-              ? [
-                  'Console.Out.Write($"gateway listens at {addresses.Gateway.Address}:{addresses.Gateway.Port}\\n");',
-                ]
-              : []),
-          ]
-        : ['await wiring.Start();']),
-      ...client.flatMap((transport) => {
-        return calling.map((service) => {
-          return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
-        });
-      }),
-      ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),
-      '',
-      '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
+          ];
+        }),
+        ...brokers
+          .filter((kind) => {
+            return holds(client, kind);
+          })
+          .flatMap((kind) => {
+            return [
+              `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
+              '{',
+              `    Console.Error.Write($"${kind} client participant: {Lines.Of(reason)}\\n");`,
+              '};',
+              '',
+            ];
+          }),
+        ...(server.length > 0
+          ? [
+              "// * the server's router reports, its transport's errors and refusals, and the gateway's",
+              'wiring.Server.Router.Error += (reason, connectionHandle) =>',
+              '{',
+              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\\n");',
+              '};',
+              'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
+              '{',
+              '    Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\\n");',
+              '};',
+              'wiring.Server.Transport.Refusal += (refusal) =>',
+              '{',
+              '    Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\\n");',
+              '};',
+              ...(project.gateway
+                ? [
+                    'wiring.Gateway.Error += (reason) =>',
+                    '{',
+                    '    Console.Error.Write($"gateway: {Lines.Of(reason)}\\n");',
+                    '};',
+                  ]
+                : []),
+              '',
+            ]
+          : []),
+        ...(server.length > 0
+          ? [
+              '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
+              '// among them',
+              'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
+              '',
+              'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
+              '{',
+              '    context.Cancel = true;',
+              '    stopping.TrySetResult();',
+              '});',
+              'using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, (context) =>',
+              '{',
+              '    context.Cancel = true;',
+              '    stopping.TrySetResult();',
+              '});',
+              '',
+            ]
+          : []),
+        ...(listening
+          ? [
+              'var addresses = await wiring.Start();',
+              '',
+              ...sockets.map((transport) => {
+                return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
+              }),
+              ...(project.gateway
+                ? [
+                    'Console.Out.Write($"gateway listens at {addresses.Gateway.Address}:{addresses.Gateway.Port}\\n");',
+                  ]
+                : []),
+            ]
+          : ['await wiring.Start();']),
+        ...client.flatMap((transport) => {
+          return calling.map((service) => {
+            return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
+          });
+        }),
+        ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),
+        '',
+        '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
+      ]),
+      '}',
+      'catch (Exception exception)',
+      '{',
+      `    Console.Error.Write($"${project.name}: {Lines.Of(exception)}\\n");`,
+      '    Environment.ExitCode = 1;',
+      '}',
       '',
       'static int PortOf(string name, int fallback)',
       '{',
@@ -813,6 +865,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           ]
         : []),
       '',
+      ...LINES,
     ].join('\n')
   );
 

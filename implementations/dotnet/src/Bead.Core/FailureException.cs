@@ -229,7 +229,7 @@ public sealed class FailureException : Exception
             name,
             address,
             relays,
-            failure.Detail.Length == 0 ? "" : $": {failure.Detail}");
+            failure.Detail.Length == 0 ? "" : $": {Escaped.Of(failure.Detail)}");
     }
 
     // a code's name as the spec writes it, ENVELOPE_MALFORMED for EnvelopeMalformed

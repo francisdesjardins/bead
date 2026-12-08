@@ -23,7 +23,7 @@
     "The three realTime cases with headersTimeout of 1,000 ms, an incomplete HTTP head, an idle kept-alive HTTP socket and an incomplete head at the WebSocket address, use after 900 and within 5,000. The 100 ms early margin accounts for the server starting its timer before the expect step; the 2,000 ms late margin beyond spec 15.12's 2,000 ms bound accounts for scheduling and observation on the real clock. These margins belong to the tests and change no protocol deadline. Kestrel assigns and checks a head's deadline on its one-second heartbeat; measurements of the C# 408 reach 2,018.470 ms past the configured time. The C# 408 twin holds the spec's bound with a separate 100 ms observation margin.",
     "Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language's platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from."
   ],
-  "specVersion": "0.18.0",
+  "specVersion": "0.19.0",
   "wallClock": "2026-01-01T00:00:00Z",
   "defaults": {
     "maximumConnections": 10000,

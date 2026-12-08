@@ -16,6 +16,7 @@ use crate::generated::messages::hello::v1::{
 use crate::generated::services::hello::v1::{
     HelloAdmissions, HelloFailures, HelloServer, HelloServerOptions,
 };
+use crate::run::line_of;
 
 // what sayHello asks a caller that gave no name
 const QUESTION: &str = "What is your name?";
@@ -52,7 +53,7 @@ impl ServerListener for Watching {
     fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
         let handle = connection_handle.map_or("no connection", |handle| &**handle);
 
-        writeln!(io::stderr().lock(), "{handle}: {error}").ok();
+        writeln!(io::stderr().lock(), "{handle}: {}", line_of(error)).ok();
     }
 }
 

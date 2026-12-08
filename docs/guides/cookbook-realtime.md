@@ -2,11 +2,14 @@
 
 Recipes for the questions a team meets once [the getting-started project](getting-started.md)
 runs: who may call, what happens when a connection drops, how to watch the server, and how to see
-a page's calls. Each builds on `StationService` and its C# server over WebSocket.
+a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.18.1.
 
-> **beadc's image is published; the packages are not.** beadc's image of a release comes from
-> ghcr.io, verified and pinned by its digest, and the runtimes from a clone of Bead at that
-> release's tag, as [the getting-started guide](getting-started.md) shows.
+> **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
+> its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
+> release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
+> crates.io: their publication is ahead. beadc's image of the release comes from ghcr.io, verified
+> and pinned by its digest. [The getting-started guide](getting-started.md) takes all of them for
+> 0.18.1.
 
 ## Authenticate calls with a JWT and admission hooks
 
@@ -15,8 +18,8 @@ envelope, the server verifies it, and the call runs in the session it resolves t
 verified as an access token of RFC 9068's profile, by keys the server is given, each with its
 issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
 
-**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This compiles
-against the pinned runtime, beside the getting-started project's `MetricsRegistry`:
+**The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
+compiles against the 0.18.1 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -37,8 +40,8 @@ against the pinned runtime, beside the getting-started project's `MetricsRegistr
     }
 ```
 
-A credential that does not hold, another token or an expired `JWT`, is refused `SESSION_REQUIRED`; a
-request presenting a scheme the server was given nothing for is refused `CREDENTIAL_UNSUPPORTED`.
+A credential that does not hold, another token or an expired `JWT`, is refused `SESSION_REQUIRED`;
+a request presenting a scheme the server was given nothing for is refused `CREDENTIAL_UNSUPPORTED`.
 
 **The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
 `hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
@@ -76,8 +79,8 @@ server class requires every hook its procedures name. hello's C# server gives it
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim; this one compiles against the pinned
-runtime:
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.18.1
+packages too:
 
 ```csharp
     public static AdmissionHook Operators()
@@ -150,26 +153,48 @@ A connection's life, on the client:
 - **A peer gone without a word** is dropped within four heartbeats at most by an end that pings.
   That end pings a connection silent for a heartbeat, 30 s by default. It drops the connection once
   the pong echoing that ping has not come within another heartbeat. Each step may come up to one
-  heartbeat late, as its platform's timer runs. The C# server pings. A client on the global
+  heartbeat late, as its platform's timer runs
+  ([the specification](../../spec/spec.md#websocket), 15.2). The C# server pings. A client on the global
   `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so the
   server's heartbeat covers it.
 - **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
   closes its connection with 1009, and one past 16,384 frames closes it with 1008. A message
   slower than 240 bytes a second, once its first 5 seconds have passed, closes it with 1008 too.
-  The messages still arriving are charged to `MessageBytesBudget`, 256 MiB across the connections. Past it, the server closes
-  the connection whose message holds the most, with 1013. It reports each close through
-  `server.Transport.Error`, naming the bound and its value.
+  The messages still arriving are charged to `MessageBytesBudget`, 256 MiB across the connections.
+  Past it, the server closes the connection whose message holds the most, with 1013. It reports
+  each close through `server.Transport.Error`, naming the bound and its value.
 
-This client, run against the getting-started server on port 8080 while that server was killed and
-started again, reconnected, subscribed again, and answered the server's command on the new
-connection:
+This client, added to the getting-started project as `typescript/src/reconnect.ts`, was run
+against its server on port 8080 while that server was killed and started again. It reconnected,
+subscribed again, and answered the server's command on the new connection:
 
 ```ts
+// The cookbook's reconnection recipe, run against the getting-started server while it is killed and
+// started again. `node src/reconnect.ts <port>`.
+
+import { escapedOf, FailureError } from '@francisdesjardins/bead/client';
+import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
+import type { INotificationRegistration } from '@francisdesjardins/bead/service';
+import { StationClient } from '../gen/station/v1/station_bead.ts';
+
+const say = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
+
+// an error's line: a failure's message as the library wrote it, escaped already; any other escaped
+const lineOf = (error: unknown): string => {
+  return error instanceof FailureError
+    ? error.message
+    : escapedOf(error instanceof Error ? error.message : String(error));
+};
+
+const port = Number(process.argv[2]);
+
 await using client = createWebSocketClient();
 const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
 
 station.on('promptOperator', async (request, response) => {
-  say(`client: promptOperator asked "${request.payload.question}"`);
+  say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
   await response({ acknowledged: true, note: 'after a reconnection' });
 });
 
@@ -211,11 +236,13 @@ client.transport.on('close', (clean) => {
 
         const status = await station.getStationStatus({ stationId: 'ST-002' })();
 
-        say(`client: getStationStatus ST-002 answered operatorAnswer="${status.operatorAnswer}"`);
+        say(
+          `client: getStationStatus ST-002 answered operatorAnswer="${escapedOf(status.operatorAnswer)}"`
+        );
         second.resolve();
       })
       .catch((reason: unknown) => {
-        say(`client: reconnection failed: ${String(reason)}`);
+        say(`client: reconnection failed: ${lineOf(reason)}`);
         second.reject(reason);
       });
   }
@@ -300,9 +327,10 @@ application.MapGet("/metrics", () =>
 await application.StartAsync();
 ```
 
-ASP.NET Core comes with `Bead.Transport.WebSockets`, which references its framework, so a
-`Microsoft.NET.Sdk` project writes its `using` lines itself: `Microsoft.AspNetCore.Builder`,
-`.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for `ClearProviders`.
+ASP.NET Core comes with the `Bead.Transport.WebSockets` package, which references its framework,
+so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines itself:
+`Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
+`ClearProviders`.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
 `text/plain; version=0.0.4; charset=utf-8`, which a Prometheus 3 scrape requires. The walkthrough's
@@ -311,6 +339,7 @@ line reports; a deployment gives `UseUrls` the fixed address its Prometheus scra
 
 Every series is labelled by `service`, its id in decimal, and `procedure`. A call's series adds
 `type`, `request` or `command`; an ended call's adds `outcome`, and a failure's adds `code`. The
+exposition writes a series for every outcome and code a family counts, at 0 until one comes. The
 families:
 
 | Family                              | Counts                                                       |
@@ -334,7 +363,7 @@ the application serves at a `/health` of its own; the library opens no endpoint 
 The WebSocket transport's own gauges are among them: `connections`, `largestAddressConnections`,
 `unsentBytes`, `largestUnsentBytes`, and `messageBytes`, the bytes of the messages still arriving,
 whose ceiling is `MessageBytesBudget`. They are gauges, not Prometheus families. A host can read
-them from its transport too, here as it stops:
+them from its transport too, here as it stops, after its standard input closes:
 
 ```csharp
 // the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under
@@ -362,17 +391,20 @@ page builds: its calls and their envelopes, the server's commands among them, it
 and their credit, and what its metrics registry counts. It is installed from the
 [Chrome Web Store](https://chromewebstore.google.com/detail/bead-devtools/pdlhlgpjgmcckfahnhmankffnpjkgplc).
 
-It is also built from the clone, so the panel and the page's runtime come from one commit:
+The release attaches no extension. To run the panel of the same release as the page's runtime,
+build it from Bead's sources at the release's tag:
 
 ```sh
-cd bead-pinned/implementations/typescript
+git clone --branch v0.18.1 https://github.com/francisdesjardins/bead bead-source
+cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
 ```
 
-The clone's Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install
---immutable` and `yarn devtools:build` are the same. Then, in Chrome, open `chrome://extensions`,
-turn on developer mode, choose **Load unpacked**, and pick `devtools/dist/`.
+Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
+and `yarn devtools:build` are the same. The extension's manifest names the package's version,
+0.18.1. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+**Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it
 loads: open DevTools on the page, show the Bead tab, then reload the page. The panel's views:
@@ -394,7 +426,7 @@ What to know:
 - A client built in a page announces itself to the panel unless its options say
   `devtools: false`; a client that announces builds nothing for the panel until one opens.
 - A page opened before the extension was installed shows nothing until it reloads, which the
-  panel offers.
+  panel offers. A page whose hook is older than the panel shows a notice to reload the extension.
 - The panel reads a TypeScript client in the page; the C# server shows through the calls that
   client makes and answers. A server in a Web Worker of the page shows through its client.
 - The extension is Chrome's; Firefox's is ahead.

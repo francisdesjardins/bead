@@ -1,7 +1,8 @@
 """The form of PAYLOAD_INVALID's detail (spec 18.3, 18.6): a violation's members, RFC 8785's canonical
 form of a value (17.7), and the writer of a detail's lines under its bound, which make_validations.py
 and make_conversations.py share, so that a verdict's detail and a conversation's are written alike.
-make_codecs.py writes its values in the same canonical form, and make_transcoding.py its numbers."""
+make_codecs.py writes its values in the same canonical form, and make_transcoding.py its numbers.
+make_vectors.py writes a failure's detail escaped as 7.7 writes it into its error's message."""
 import json
 from decimal import Decimal
 
@@ -174,3 +175,26 @@ def detail_of(result, maximum):
         return ''
 
     return '\n'.join([*lines, closing])
+
+
+# ── A failure's detail in its error's message, 7.7 ──────────────────────────────────────────────
+
+
+# the characters 17.7 writes with a backslash and one character, which 7.7 writes alike
+SHORT = {'"': '\\"', '\\': '\\\\', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\f': '\\f', '\r': '\\r'}
+
+
+def escaped_as_u(point):
+    """Whether 7.7 writes a character as \\u and four lower-case hexadecimal digits: the rest of C0, as
+    17.7 does, then DEL and C1, the line and paragraph separators and UAX #9's explicit formatting
+    characters."""
+    return (point <= 0x1F or 0x7F <= point <= 0x9F or point in (0x2028, 0x2029) or 0x202A <= point <= 0x202E
+            or 0x2066 <= point <= 0x2069)
+
+
+def escaped(text):
+    """A failure's detail as 7.7 writes it into its error's message: the body of a JSON string, which a
+    JSON reader reads back between quotation marks. Every other character stays as it is."""
+    return ''.join(SHORT.get(character) or (f'\\u{ord(character):04x}' if escaped_as_u(ord(character)) else character)
+                   for character in text)
+

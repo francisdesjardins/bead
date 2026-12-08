@@ -442,8 +442,15 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         return procedure.procedureKind === 'notifies';
       });
     });
-    const shownOf = (binding: IBinding): string => {
-      return binding.encoding === 'text' ? '{value}' : '{value:?}';
+    // a value's line, the arguments of its `println!`, escaped (spec 7.7): a text through
+    // `escaped_of`, any other as Debug writes it, which escapes it already
+    const shownOf = (
+      binding: IBinding,
+      { line, value }: { readonly line: string; readonly value: string }
+    ): string => {
+      return binding.encoding === 'text'
+        ? `"${line}: {}", bead::escaped_of(&${value})`
+        : `"${line}: {${value}:?}"`;
     };
 
     files.set(
@@ -482,10 +489,10 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                 '',
                 `    match client.request().${name}.call(${request}, &options) {`,
                 '        Ok(answer) => match answer.await {',
-                `            Ok(value) => println!("${procedure.procedureName}: ${shownOf(procedure.result)}"),`,
-                `            Err(error) => println!("${procedure.procedureName}: {error}"),`,
+                `            Ok(value) => println!(${shownOf(procedure.result, { line: procedure.procedureName, value: 'value' })}),`,
+                `            Err(error) => println!("${procedure.procedureName}: {}", crate::line_of(&error)),`,
                 '        },',
-                `        Err(error) => println!("${procedure.procedureName}: {error}"),`,
+                `        Err(error) => println!("${procedure.procedureName}: {}", crate::line_of(&error)),`,
                 '    }',
               ];
             }),
@@ -500,7 +507,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                 return [
                   '',
                   `    let ${toSnakeCase(procedure.procedureName)}_heard = |notification: <${codecOf(notification)} as PayloadCodec>::Value| -> bead::BoxFuture<Result<(), Arc<dyn std::error::Error + Send + Sync>>> {`,
-                  `        println!("${procedure.procedureName} notifies: {notification:?}");`,
+                  `        println!(${shownOf(notification, { line: `${procedure.procedureName} notifies`, value: 'notification' })});`,
                   '',
                   '        Box::pin(async { Ok(()) })',
                   '    };',
@@ -511,7 +518,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                   `        .register(Default::default(), Arc::new(${toSnakeCase(procedure.procedureName)}_heard), &RegistrationOptions::default())`,
                   '        .await',
                   '    {',
-                  `        println!("${procedure.procedureName} notifies: {error}");`,
+                  `        println!("${procedure.procedureName} notifies: {}", crate::line_of(&error));`,
                   '    }',
                 ];
               }),
@@ -639,7 +646,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             'fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
             '    let handle = connection_handle.map_or("no connection", |handle| &**handle);',
             '',
-            '    eprintln!("{handle}: {error}");',
+            '    eprintln!("{handle}: {}", line_of(error));',
             '}',
             '',
           ]
@@ -651,7 +658,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
             'impl ClientListener for ClientReports {',
             '    fn on_error(&self, error: &RouterError) {',
-            '        eprintln!("{}: {error}", self.0);',
+            '        eprintln!("{}: {}", self.0, line_of(error));',
             '    }',
             '}',
             '',
@@ -674,6 +681,20 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
           ]
         : []),
+      "// * an error as a line shows it (spec 7.7): a failure's message as the library wrote it, escaped",
+      '// already, any other escaped once',
+      "fn line_of(error: &(dyn std::error::Error + 'static)) -> String {",
+      '    let failure = error.downcast_ref::<bead::Failure>().is_some()',
+      '        || matches!(error.downcast_ref::<bead::RouterError>(), Some(bead::RouterError::Failure(_)))',
+      '        || matches!(error.downcast_ref::<bead::CallError>(), Some(bead::CallError::Failure(_)));',
+      '',
+      '    if failure {',
+      '        error.to_string()',
+      '    } else {',
+      '        bead::escaped_of(&error.to_string()).into_owned()',
+      '    }',
+      '}',
+      '',
       '// a decision of the environment, or its default',
       'fn text_of(name: &str, fallback: &str) -> String {',
       '    std::env::var(name).unwrap_or_else(|_| fallback.to_owned())',
@@ -752,8 +773,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             'fn stopping() -> Result<impl Future<Output = ()>, String> {',
             '    use tokio::signal::unix::{SignalKind, signal};',
             '',
-            '    let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;',
-            '    let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;',
+            '    let mut terminate = signal(SignalKind::terminate()).map_err(|error| line_of(&error))?;',
+            '    let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| line_of(&error))?;',
             '',
             '    Ok(std::future::poll_fn(move |context| {',
             '        if interrupt.poll_recv(context).is_ready() || terminate.poll_recv(context).is_ready() {',
@@ -767,7 +788,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             "// until SIGINT, which the platform sends as its console's interrupt, heard from the call on",
             '#[cfg(not(unix))]',
             'fn stopping() -> Result<impl Future<Output = ()>, String> {',
-            '    let mut interrupt = tokio::signal::windows::ctrl_c().map_err(|error| error.to_string())?;',
+            '    let mut interrupt = tokio::signal::windows::ctrl_c().map_err(|error| line_of(&error))?;',
             '',
             '    Ok(async move {',
             '        interrupt.recv().await;',
@@ -918,12 +939,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? ['        gateway: WiringGateway { gateway: None, start: gateway_start },']
         : []),
       '    };',
-      '    let wiring = Wiring::new(&WiringOptions::new(services, transports)).map_err(|error| error.to_string())?;',
+      '    let wiring = Wiring::new(&WiringOptions::new(services, transports)).map_err(|error| line_of(&error))?;',
       '',
       ...client.flatMap((transport) => {
         return [
           `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.router().on_error(Arc::new(|error: &RouterError| {`,
-          `        eprintln!("${transport.key}: {error}");`,
+          `        eprintln!("${transport.key}: {}", line_of(error));`,
           '    }));',
           '',
         ];
@@ -938,7 +959,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return holds(client, kind);
         })
         .map((kind) => {
-          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {error}")));`;
+          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {}", line_of(error))));`;
         }),
       ...(client.length > 0 ? [''] : []),
       ...(server.length > 0
@@ -947,7 +968,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '    wiring.server().transport().listen(Arc::new(ServerReports));',
             ...(project.gateway
               ? [
-                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {error}")));',
+                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {}", line_of(error))));',
                 ]
               : []),
             '',
@@ -956,7 +977,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       ...(server.length > 0 ? ['    let stopped = stopping()?;', ''] : []),
       ...(listening
         ? [
-            '    let addresses = wiring.start().await.map_err(|error| error.to_string())?;',
+            '    let addresses = wiring.start().await.map_err(|error| line_of(&error))?;',
             '',
             ...sockets.map((transport) => {
               const key = snakeIdentifierOf(transport.key);
@@ -969,7 +990,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                 ]
               : []),
           ]
-        : ['    wiring.start().await.map_err(|error| error.to_string())?;']),
+        : ['    wiring.start().await.map_err(|error| line_of(&error))?;']),
       ...client.flatMap((transport) => {
         return calling.map((service) => {
           return `    calls::${snakeIdentifierOf(service.name)}(&wiring.clients().${snakeIdentifierOf(transport.key)}.${serviceFieldOf(service.name)}).await;`;
@@ -977,14 +998,14 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       }),
       ...(server.length > 0 ? ['', '    stopped.await;'] : []),
       '',
-      '    wiring.stop().await.map_err(|error| error.to_string())',
+      '    wiring.stop().await.map_err(|error| line_of(&error))',
       '}',
       '',
       'fn main() -> ExitCode {',
       '    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {',
       '        Ok(runtime) => runtime,',
       '        Err(error) => {',
-      `            eprintln!("${project.name}: {error}");`,
+      `            eprintln!("${project.name}: {}", line_of(&error));`,
       '',
       '            return ExitCode::FAILURE;',
       '        }',

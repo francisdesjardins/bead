@@ -278,6 +278,14 @@ public sealed class BrokerTransportServerTests
 
         Assert.Equal([BrokerParcelKinds.Pong, BrokerParcelKinds.Refuse], KindsOf(peer.Heard).Skip(6));
         Assert.Equal(503, peer.Heard.ElementAt(7).Status);
+
+        // ! the REFUSE is published before the refusal is told, so the peer can hear it first
+        await BrokerPair.Until(
+            () =>
+            {
+                return told.Count == 3;
+            },
+            "the fourth's refusal told");
         Assert.Equal(["connection", "connection", "503 busy peer"], told);
         Assert.Equal((2L, 0L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
         await peer.Adapter.Stop();

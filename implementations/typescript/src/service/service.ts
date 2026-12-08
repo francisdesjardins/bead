@@ -62,7 +62,7 @@ export type {
 } from '../router/shared/violations';
 export type { IPayloadCodec, JsonValue } from '../router/shared/payloads';
 export { ProcedureKind } from '../router/shared/constants';
-export { FailureError } from '../router/shared/errors';
+export { escapedOf, FailureError } from '../router/shared/errors';
 export { ProgrammerError } from '../transport/shared/errors';
 export type {
   AdmissionFailure,

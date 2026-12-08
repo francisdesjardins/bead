@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -7,6 +9,27 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class FailureExceptionTests
 {
+    /// <summary>The names of every vector of the <c>escapedDetails</c> group.</summary>
+    public static TheoryData<string> EscapedDetails { get; } = Vectors.NamesOf("escapedDetails");
+
+    // spec 7.7
+    [Theory]
+    [MemberData(nameof(EscapedDetails))]
+    public void Escapes_a_failure_s_detail_in_its_message_and_keeps_the_detail_as_it_came(string name)
+    {
+        var vector = Vectors.Of("escapedDetails", name);
+        var escaped = vector.GetProperty("escaped").GetString()!;
+        var failure = EnvelopeCodec.ReadFailure(Vectors.BytesOf(vector, "record"), new EnvelopeReadOptions { Side = RouterSide.Client });
+        var error = FailureException.OfReceived(failure, RouterSide.Client);
+
+        Assert.Equal(escaped, Escaped.Of(failure.Detail));
+
+        // * between quotation marks, a JSON reader reads the detail back
+        Assert.Equal(failure.Detail, JsonSerializer.Deserialize<string>($"\"{escaped}\""));
+        Assert.EndsWith($": {escaped}", error.Message, StringComparison.Ordinal);
+        Assert.Equal(failure.Detail, error.Detail);
+    }
+
     [Fact]
     public void Matches_failure_code_sets_by_scope_code_and_the_known_side()
     {

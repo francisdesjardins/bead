@@ -9,15 +9,23 @@ ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract asynchronously; read again once they move to tar 8"
 
 # tar's extraction (symlinks that escape their folder, PAX headers forged or misread, crashes and
-# deadlocks on a crafted archive), fixed only in tar 8, whose major release waits out its cooldown:
-# tar comes in only through node-gyp and cmake-js, which extract no archive but Node's own headers,
-# fetched from nodejs.org.
+# deadlocks on a crafted archive, a link target deep enough to exhaust the heap), fixed only in
+# tar 8, whose major release waits out its cooldown: tar comes in only through node-gyp and
+# cmake-js, which extract no archive but Node's own headers, fetched from nodejs.org.
+[[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
 id = "GHSA-3wwj-8j6r-q339"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
 id = "GHSA-4pf9-5fpx-xmr6"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
@@ -30,6 +38,10 @@ ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
 id = "GHSA-7c32-79xj-j3jp"
+ignoreUntil = 2026-12-15T00:00:00Z
+reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
 [[IgnoredVulns]]
@@ -84,3 +96,14 @@ reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once it
 id = "GHSA-xm6h-2993-3ch9"
 ignoreUntil = 2026-12-15T00:00:00Z
 reason = "node-gyp and cmake-js extract only Node's headers; tar 8 taken once its cooldown ends"
+
+# serde_json's RawValue read from a Map skips its validation, and its token in a Value's input
+# passes the nesting limit: both need serde_json's raw_value, which no Rust graph enables.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0649"
+ignoreUntil = 2026-12-10T00:00:00Z
+reason = "no graph enables raw_value; serde_json 1.0.157 taken once its cooldown ends"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0650"
+ignoreUntil = 2026-12-10T00:00:00Z
+reason = "no graph enables raw_value; serde_json 1.0.157 taken once its cooldown ends"

@@ -110,6 +110,7 @@
   TimeoutId	src/transport/shared/clock.ts
   createClient	src/client/client.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
+  escapedOf	src/router/shared/errors.ts
 ./http-client
   CLIENT_FAILURES	src/router/shared/constants.ts
   CancelError	src/transport/shared/errors.ts
@@ -156,6 +157,7 @@
   createClient	src/client/client.ts
   createHTTPClient	src/client/http-client.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
+  escapedOf	src/router/shared/errors.ts
 ./http-gateway
   DOCUMENT_PATH	src/transcoding/http-gateway.ts
   HTTPGatewayEventMap	src/transcoding/http-gateway.ts
@@ -242,6 +244,7 @@
   createHTTPServer	src/server/http-server.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createServer	src/server/server.ts
+  escapedOf	src/router/shared/errors.ts
   requireCredential	src/router/server/admissions.ts
   requireSession	src/router/server/admissions.ts
   shareLegBSession	src/router/server/admissions.ts
@@ -496,6 +499,7 @@
   TimeoutId	src/transport/shared/clock.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createRouterClient	src/router/client/router-client.ts
+  escapedOf	src/router/shared/errors.ts
   filterEnvelopeDebug	src/router/shared/debug-filter.ts
   parseDebugFilter	src/router/shared/debug-filter.ts
 ./router-server
@@ -592,6 +596,7 @@
   TransportServerConnectionHandle	src/transport/server/types.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createRouterServer	src/router/server/router-server.ts
+  escapedOf	src/router/shared/errors.ts
   filterEnvelopeDebug	src/router/shared/debug-filter.ts
   parseDebugFilter	src/router/shared/debug-filter.ts
   requireCredential	src/router/server/admissions.ts
@@ -662,6 +667,7 @@
   createServiceClient	src/service/service-client.ts
   createServiceServer	src/service/service-server.ts
   detailBoundOf	src/router/shared/violations.ts
+  escapedOf	src/router/shared/errors.ts
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/router/shared/payloads.ts
   requestOf	src/service/descriptors.ts
@@ -775,6 +781,7 @@
   SessionToken	src/router/shared/types.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createServiceManager	src/router/shared/service-manager.ts
+  escapedOf	src/router/shared/errors.ts
   filterDebug	src/router/shared/debug-filter.ts
   parseDebugFilter	src/router/shared/debug-filter.ts
   resolveRequestOptions	src/router/shared/service-requester.ts
@@ -877,6 +884,7 @@
   WARNING_RATIO	src/server/health.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createServer	src/server/server.ts
+  escapedOf	src/router/shared/errors.ts
   requireCredential	src/router/server/admissions.ts
   requireSession	src/router/server/admissions.ts
   shareLegBSession	src/router/server/admissions.ts
@@ -1108,6 +1116,7 @@
   createClient	src/client/client.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createWebSocketClient	src/client/websocket-client.ts
+  escapedOf	src/router/shared/errors.ts
 ./websocket-server
   AccessRefusalStage	src/router/shared/types.ts
   AdmissionFailure	src/router/shared/types.ts
@@ -1177,6 +1186,7 @@
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createServer	src/server/server.ts
   createWebSocketServer	src/server/websocket-server.ts
+  escapedOf	src/router/shared/errors.ts
   requireCredential	src/router/server/admissions.ts
   requireSession	src/router/server/admissions.ts
   shareLegBSession	src/router/server/admissions.ts
@@ -1273,6 +1283,7 @@
   createClient	src/client/client.ts
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createWorkerClient	src/client/worker-client.ts
+  escapedOf	src/router/shared/errors.ts
 ./worker-server
   AccessRefusalStage	src/router/shared/types.ts
   AdmissionFailure	src/router/shared/types.ts
@@ -1342,6 +1353,7 @@
   createMetricsRegistry	src/router/shared/metrics-registry.ts
   createServer	src/server/server.ts
   createWorkerServer	src/server/worker-server.ts
+  escapedOf	src/router/shared/errors.ts
   requireCredential	src/router/server/admissions.ts
   requireSession	src/router/server/admissions.ts
   shareLegBSession	src/router/server/admissions.ts
@@ -1893,6 +1905,8 @@ src/router/shared/errors.ts FailureError
     constructor(failure: IFailure & {mayOvertake?: boolean | undefined; origin?: FailureOrigin | undefined; relays?: number | undefined; side?: RouterSide | undefined}, options?: IFailureErrorOptions)
     isApplication(codes?: number | readonly number[]): boolean
     isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean
+src/router/shared/errors.ts escapedOf
+  const escapedOf(text: string): string
 src/router/shared/jwt-verifier.ts IJwtKey
   interface IJwtKey
     readonly algorithm: JwtAlgorithm

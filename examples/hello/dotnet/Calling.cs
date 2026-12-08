@@ -29,24 +29,54 @@ public static class Calling
         Console.Out.Write($"{line}\n");
     }
 
+    // a violation as a line shows it: its field, its words, then its rule in parentheses, each
+    // escaped (spec 7.7); a map's key written `key of` its field, and a piece that is absent left out
+    private static string ViolationLineOf(Violation violation)
+    {
+        var path = violation.FieldPath is null ? null : Escaped.Of(violation.FieldPath);
+        var field = violation.ForKey ? (path is null ? "key" : $"key of {path}") : path;
+        var words = violation.Message is null ? null : Escaped.Of(violation.Message);
+        var said = field is null ? words : (words is null ? field : $"{field}: {words}");
+        var rule = violation.RuleId.Length == 0 ? null : $"({Escaped.Of(violation.RuleId)})";
+
+        return string.Join(' ', new[] { said, rule }.OfType<string>());
+    }
+
+    // a PAYLOAD_INVALID's violations as the reader of spec 18.7 gives them, joined, then the count of
+    // those it left out, or that its side stopped; its detail, escaped, where it gives none
+    private static string ViolationsLineOf(Failure failure)
+    {
+        var read = Violations.Of(failure);
+
+        if (read.Violations.Count == 0)
+        {
+            return Escaped.Of(failure.Detail);
+        }
+
+        var more = read.More is > 0 ? $", and {read.More.Value.ToString(CultureInfo.InvariantCulture)} more" : "";
+        var stopped = read.Stopped ? ", then stopped" : "";
+
+        return $"{string.Join("; ", read.Violations.Select(ViolationLineOf))}{more}{stopped}";
+    }
+
     // what a refused or failed call answered: a failure of HelloService's catalogue by its name, an
-    // admission refused by its detail, a request its rules refused by its violations, the detail's
-    // lines as they came; anything else is thrown again
+    // admission refused by its detail, a request its rules refused by its violations, each piece of
+    // the peer's text escaped; anything else is thrown again
     private static string FailureOf(FailureException exception)
     {
         if (HelloFailures.Is(exception, HelloFailures.SayHello.Nameless))
         {
-            return $"NAMELESS, {exception.Failure.Detail}";
+            return $"NAMELESS, {Escaped.Of(exception.Failure.Detail)}";
         }
 
         if (exception.Failure is { Scope: FailureScope.Protocol, Code: (ushort)ProtocolCode.AccessDenied })
         {
-            return $"ACCESS_DENIED, {exception.Failure.Detail}";
+            return $"ACCESS_DENIED, {Escaped.Of(exception.Failure.Detail)}";
         }
 
         if (exception.Failure is { Scope: FailureScope.Protocol, Code: (ushort)ProtocolCode.PayloadInvalid })
         {
-            return $"PAYLOAD_INVALID, {exception.Failure.Detail}";
+            return $"PAYLOAD_INVALID, {ViolationsLineOf(exception.Failure)}";
         }
 
         ExceptionDispatchInfo.Throw(exception);
@@ -80,8 +110,8 @@ public static class Calling
             Say($"countDown before sayHello: {FailureOf(exception)}");
         }
 
-        Say($"sayHello Bead: {(await hello.SayHello(new SayHelloRequest { Name = "Bead" })()).Greeting}");
-        Say($"sayHello, nameless: {(await hello.SayHello(new SayHelloRequest { Name = "" })()).Greeting}");
+        Say($"sayHello Bead: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "Bead" })()).Greeting)}");
+        Say($"sayHello, nameless: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "" })()).Greeting)}");
 
         try
         {

@@ -198,7 +198,9 @@ as RFC 8725 recommends:
 
 - **its type**: its `typ` is `at+jwt`, or `application/at+jwt`, as RFC 9068 §4 writes them (RFC 8725
   §3.11), so a token of another kind from the same issuer is refused (RFC 8725 §3.12): an ID token,
-  which an issuer signs with the same key and sends inside a URL (OpenID Connect Core 1.0 §3.1.2.1);
+  which an issuer signs with the same key and sends inside a URL (OpenID Connect Core 1.0 §3.1.2.1).
+  The comparison is exact under RFC 9068 §4's "reject tokens carrying any other value", despite
+  RFC 7515 §4.1.9's case-insensitive reading of a media type;
 - **its key**: the application gives each key with its issuer and its one algorithm (RFC 8725 §3.1):
   ES256, for keys the services that trust one issuer share by their public half, or HS256, for one
   trust domain. A token's `alg` is its key's, so `none`, an algorithm no key takes, and an HS256

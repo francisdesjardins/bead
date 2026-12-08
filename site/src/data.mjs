@@ -40,7 +40,11 @@ export const EXAMPLES = Object.freeze({
       ['11', ['RESULT', 'RESULT'], 'prefix'],
       ['08', ['CREDENTIAL', 'CREDENTIAL'], 'prefix'],
       ['07', ['7 words: 28 bytes', '7 mots : 28 octets'], 'prefix'],
-      ['00 00 00 03', ['callId 3: the same request', 'callId 3 : la même requête'], 'prefix'],
+      [
+        '00 00 00 03',
+        ['callId 3: the call it answers', 'callId 3 : l’appel auquel il répond'],
+        'prefix',
+      ],
       ['00 01', ['scheme: OPAQUE', 'schéma : OPAQUE'], 'block'],
       ['00 10', ['length: 16', 'longueur : 16'], 'block'],
       ['9F 3C 51 … 0B', ['the token, 16 bytes', 'le jeton, 16 octets'], 'block'],
@@ -406,15 +410,18 @@ export const FAILURES = Object.freeze([
     18,
     'answered',
     [
-      'No procedure is registered for this service.',
-      'Aucune procédure n’est enregistrée pour ce service.',
+      'No procedure of this service is registered, or this connection’s transport takes none of them.',
+      'Aucune procédure de ce service n’est enregistrée, ou le transport de cette connexion n’en prend aucune.',
     ],
   ],
   [
     'PROCEDURE_UNKNOWN',
     19,
     'answered',
-    ['The service exists, not the procedure.', 'Le service existe, pas la procédure.'],
+    [
+      'The service is known on this connection, the procedure is not.',
+      'Le service est connu sur cette connexion, la procédure ne l’est pas.',
+    ],
   ],
   [
     'CALL_UNKNOWN',
@@ -470,10 +477,10 @@ export const FAILURES = Object.freeze([
   [
     'CAPACITY_EXCEEDED',
     35,
-    ['answered', 'rejected', 'ended'],
+    ['answered', 'reported', 'rejected', 'ended'],
     [
-      'Too many calls at once, no free callId left, or a full queue or budget.',
-      'Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein.',
+      'Too many calls at once, no free callId left, or a full queue or budget; a peer refused too often in a row loses its connection.',
+      'Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.',
     ],
   ],
   [
@@ -509,7 +516,7 @@ export const FAILURES = Object.freeze([
   [
     'TRANSFER_STALLED',
     51,
-    'answered',
+    ['answered', 'reported'],
     [
       'Nothing came for a transfer for 30 s, by default.',
       'Rien n’est venu pour un transfert pendant 30 s, par défaut.',
@@ -761,8 +768,8 @@ export const PARTS = Object.freeze([
         sides: ['Rust'],
         ahead: ["Rust's service manager over a router of the application's own"],
         says: [
-          'The same, but a service manager over a router of the application’s own',
-          'Les mêmes, sauf un gestionnaire de services sur un routeur propre à l’application',
+          'The same, but a service manager over a router of the application’s own, ahead',
+          'Les mêmes, sauf un gestionnaire de services sur un routeur propre à l’application, à venir',
         ],
       },
     ],
@@ -808,8 +815,8 @@ export const PARTS = Object.freeze([
         sides: ['Rust'],
         ahead: ["Rust's AMQP 1.0 binding", 'The Web Worker transport'],
         says: [
-          'WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 and a Web Worker ahead',
-          'WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 et un Web Worker à venir',
+          'WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page',
+          'WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, avec son cœur dans une page',
         ],
       },
     ],
@@ -885,7 +892,10 @@ export const TRANSPORT_HEADINGS = Object.freeze([
 
 export const TRANSPORTS = Object.freeze([
   {
-    where: ['A page or a service', 'Une page ou un service'],
+    where: [
+      'A service, or a page on the TypeScript side',
+      'Un service, ou une page côté TypeScript',
+    ],
     name: ['WebSocket', 'WebSocket'],
     rows: ['WebSocket', 'WebSocket over TLS (`wss`)'],
     sides: ['TypeScript', 'C#', 'Rust'],

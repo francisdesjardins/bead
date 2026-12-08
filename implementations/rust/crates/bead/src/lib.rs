@@ -113,7 +113,7 @@ pub use errors::{
     CallError, CapacityError, ConnectError, Disposed, ProgrammerError, ReadyStateError,
     ReconnectError, Refusal, ResolverError, TransportError,
 };
-pub use failure::{Failure, FailureOrigin, ProcedureAddress};
+pub use failure::{Failure, FailureOrigin, ProcedureAddress, escaped_of};
 #[cfg(feature = "gateway")]
 pub use gateway::body::HttpGatewayBody;
 #[cfg(feature = "gateway")]

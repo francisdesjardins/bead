@@ -4,9 +4,9 @@ flowchart TB
   fe --> bp["le blueprint<br/>bead-blueprint/1, JSON"]
   bp --> chk{"beadc check<br/>ses règles"}
   chk -- refus --> err["constats<br/>fichier:ligne:colonne"]
-  chk -- passe --> ts["cible TypeScript<br/>serveur, client, validateurs<br/>et table des routes"]
-  chk -- passe --> cs["cible C#<br/>serveur, client, validateurs<br/>et table des routes"]
-  chk -- passe --> rs["cible Rust<br/>serveur, client, validateurs<br/>et table des routes"]
+  chk -- passe --> ts["cible TypeScript<br/>serveur, client, validateurs,<br/>câblage et table des routes"]
+  chk -- passe --> cs["cible C#<br/>serveur, client, validateurs,<br/>câblage et table des routes"]
+  chk -- passe --> rs["cible Rust<br/>serveur, client, validateurs,<br/>câblage et table des routes"]
   chk -- passe --> oas["un document<br/>OpenAPI 3.1.1, embarqué<br/>octet pour octet"]
   oas --> ts
   oas --> cs

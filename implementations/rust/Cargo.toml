@@ -11,7 +11,7 @@ exclude = ["fuzz", "tools/protobuf-conformance"]
 [workspace.package]
 # the product's one version, which tools/release.mjs moves with the TypeScript manifest and the
 # C# side's Directory.Build.props
-version = "0.17.0"
+version = "0.18.1"
 edition = "2024"
 # the floor is the pin, rust-toolchain.toml's
 rust-version = "1.99.1"
@@ -20,8 +20,7 @@ repository = "https://github.com/francisdesjardins/bead"
 readme = "README.md"
 keywords = ["bead", "rpc", "protocol", "binary", "envelope"]
 categories = ["network-programming", "encoding"]
-# until a first publication sets it, as the TypeScript manifest stays private and the C# projects
-# carry no package id
+# the crates are taken by a git tag; their publication on crates.io is ahead, with npm's and NuGet's
 publish = false
 
 [workspace.dependencies]
