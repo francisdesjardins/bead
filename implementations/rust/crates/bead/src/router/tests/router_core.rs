@@ -243,6 +243,45 @@ async fn answers_capacity_exceeded_a_request_past_the_calls_its_peer_has_it_answ
     assert_eq!(call_ids_of(&handed), [1, 3, 1, 13], "13 taken");
 }
 
+// spec 9.2
+#[tokio::test]
+async fn answers_a_request_when_twice_its_calls_at_once_pass_2_31_1() {
+    let options = RouterServerOptions {
+        limits: Some(RouterLimitsOptions {
+            maximum_answering_calls: Some(1_073_741_824),
+            ..RouterLimitsOptions::default()
+        }),
+        ..RouterServerOptions::default()
+    };
+    let served = Served::new(&options);
+
+    served.transport.open(&first(), true);
+    // its procedure answers at once
+    served
+        .router
+        .register_resolver((
+            &echo(),
+            handler_of(Arc::new(|props: RequestResolverProps| {
+                Box::pin(async move {
+                    props
+                        .answerer
+                        .respond(crate::router::types::RouterAnswer::Result(
+                            Bytes::from_static(b"ok"),
+                        ))
+                        .await
+                        .map_err(crate::errors::ResolverError::other)
+                })
+            })),
+        ))
+        .expect("registered");
+    served
+        .transport
+        .deliver(&request_of((1, &echo(), "")), &first());
+    served.settle().await;
+
+    assert_eq!(answers_of(&served), ["first result 1 ok"], "its answer");
+}
+
 // spec 12.2
 #[tokio::test]
 async fn answers_envelope_too_large_a_request_that_came_whole_past_chunk_bytes_and_holds_nothing_of_it()

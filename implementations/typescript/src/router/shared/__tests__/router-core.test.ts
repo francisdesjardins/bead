@@ -820,6 +820,23 @@ test.describe('createRouterCore', () => {
       expect(seen[3]?.header.callId).toBe(13);
     });
 
+    // spec 9.2
+    test('answers a request when twice its calls at once pass 2³¹ − 1', async () => {
+      const { port, sent } = createPort();
+      using core = createRouterCore(port, { limits: { maximumAnsweringCalls: 1_073_741_824 } });
+
+      // its procedure answers at once
+      core.registerResolver(
+        Object.assign(async (props: IRequestResolverProps<Handle>) => {
+          await core.respond({ payload: Uint8Array.of(1) }, props);
+        }, echo)
+      );
+      core.receive(requestOf(1), 'a');
+      await sleep(0);
+
+      expect(answersOf(sent)).toEqual([['a', 'result', 1, [1]]]);
+    });
+
     test('answers ENVELOPE_TOO_LARGE a request that came whole past chunkBytes, and holds nothing of it', async () => {
       const { port, sent } = createPort();
       const seen: IRequestResolverProps<Handle>[] = [];
