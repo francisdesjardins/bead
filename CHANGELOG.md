@@ -58,6 +58,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
   the bar's mark stays plain from section to section. The demo and the DevTools panel keep theirs.
+- The root README and the TypeScript side's README no longer offer an install by the release's
+  URL, which checked neither the sum nor the attestation. The tarball installs by path, once
+  checked.
 
 ### Fixed
 

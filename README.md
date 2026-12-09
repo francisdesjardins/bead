@@ -331,12 +331,6 @@ Node 24.9 or later. Install the checked tarball by path from the application's f
 npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
 ```
 
-The release's URL also serves as an npm dependency:
-
-```sh
-npm install --save-exact https://github.com/francisdesjardins/bead/releases/download/vX.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
-```
-
 The package is `@francisdesjardins/bead`; import a subpath such as
 `@francisdesjardins/bead/service`. It carries JavaScript and TypeScript declarations. Install the
 optional peer needed by the chosen features: `@bufbuild/protobuf` for protobuf and transcoding,

@@ -13,10 +13,10 @@ side plays are in [`spec/`](../../spec/).
 
 ## Install
 
-Install this release's tarball, `francisdesjardins-bead-X.Y.Z.tgz`, by path or its GitHub Release
-URL. It contains JavaScript and declarations for the `@francisdesjardins/bead` subpaths. See the
-root's [Install](../../README.md#install) for the commands, optional peers, sums and attestation
-checks. Node 24.9 or later is required.
+Install this release's tarball, `francisdesjardins-bead-X.Y.Z.tgz`, by path, once its sum and its
+attestation are checked. It contains JavaScript and declarations for the `@francisdesjardins/bead`
+subpaths. See the root's [Install](../../README.md#install) for the commands, optional peers, sums
+and attestation checks. Node 24.9 or later is required.
 
 ## Use
 
