@@ -80,6 +80,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0 to 16,777,214. Any other value fails with `PROCEDURE_FAILED` on every side, where the sides
   answered at once, waited weeks, or answered an empty string. The C# and Rust interop servers
   read `login`'s and `register`'s timeouts as given, and the Rust one rounds them once.
+- On the TypeScript side, a broker or Web Worker client transport disposed after its server's
+  answer and before its connect ends no longer opens. The connect fails as disposed and lets go
+  of what it drew: a RESET of its broker pair, `bead-close` on its port (spec 15.15).
 - `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
   most, where a passing 502 stopped it before its deletions.
 

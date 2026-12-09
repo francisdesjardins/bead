@@ -1723,3 +1723,112 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
     assert_eq!(locked(&told.closes).len(), 1, "no other close");
     pair.stop().await;
 }
+
+// spec 15.15: a dispose made after its ACCEPT is published, at each depth of the runtime's turns,
+// before or after its connect's own continuation, on fresh clients
+#[tokio::test]
+async fn a_dispose_between_the_open_and_the_end_of_connect_is_not_undone() {
+    let broker = broker();
+    let ada = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions::default(),
+    );
+    let (peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+
+    for depth in 0..=16 {
+        locked(&heard.messages).clear();
+
+        let client = ada
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let told = Arc::new(ClientTold::default());
+
+        client.listen(Arc::new(AtClient(Arc::clone(&told))));
+
+        let connecting = crate::testing::spawn(
+            client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+        );
+        // its own OPEN, past what the round before let go
+        let open_of = || {
+            heard
+                .parcels()
+                .into_iter()
+                .find(|parcel| parcel.kind == kinds::OPEN)
+        };
+
+        until(|| open_of().is_some(), "its OPEN reaches the name").await;
+
+        let opener = open_of().map_or_default(|open| open.opener);
+
+        // * its publish takes effect as it is made: the dispose comes before its word is awaited
+        let accepting = peer.publish(BrokerPublication::new(
+            INBOX,
+            Bytes::from(accept_of(opener)),
+        ));
+
+        for _ in 0..depth {
+            crate::testing::yield_now().await;
+        }
+
+        client.dispose().await.expect("disposed");
+        accepting.await.expect("published");
+
+        let connected = crate::testing::patience(PATIENCE, connecting)
+            .await
+            .expect("in time")
+            .expect("joined");
+
+        crate::testing::yield_now().await;
+
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Closed,
+            "closed at {depth}"
+        );
+        assert!(
+            matches!(client.send(data(&[0xA1])), Err(RouterError::Disconnected(reason)) if reason == "the transport client is closed, not open"),
+            "refused at {depth}"
+        );
+
+        // * what its connect drew let go: its pair reset where the connect failed, closed cleanly
+        // by the dispose where it opened first
+        let ending = match &connected {
+            Ok(()) => kinds::CLOSE,
+            Err(error) => {
+                assert_eq!(
+                    error.to_string(),
+                    "the transport client was disposed as it connected",
+                    "disposed as it connected at {depth}"
+                );
+
+                kinds::RESET
+            }
+        };
+
+        until(
+            || {
+                heard
+                    .parcels()
+                    .iter()
+                    .any(|parcel| parcel.kind == ending && parcel.opener == opener)
+            },
+            "its pair let go",
+        )
+        .await;
+
+        let closes = if connected.is_ok() {
+            vec![(true, false)]
+        } else {
+            Vec::new()
+        };
+
+        assert_eq!(*locked(&told.closes), closes, "its closes at {depth}");
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Closed,
+            "closed still at {depth}"
+        );
+    }
+
+    ada.stop().await;
+}
