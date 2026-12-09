@@ -267,6 +267,7 @@ commit is a finding.
 ```sh
 node tools/flow.mjs finish feature/<name> --dry-run
 node tools/flow.mjs finish feature/<name>
+node tools/flow.mjs finish feature/<name> --local
 ```
 
 It runs from a clone on `develop`, or the clone `--repo` names, never from inside the worktree it
@@ -278,6 +279,12 @@ pushes `develop`, and waits for CI's run of the merge. On that run's success it 
 on `origin`, its worktree (the `node_modules` folders first) and the local branch; on a failure it
 names the failed jobs and deletes nothing. It never pushes `main` or a tag, and refuses a
 `release/*` or `hotfix/*` branch. `--dry-run` fetches, makes every check and says what it would do.
+
+`--local` asks nothing of GitHub and pushes nothing. The branch, checked out in a worktree, gets
+`develop` merged into it there, and `tools/ci-scope.mjs --run` checks what it changes. A conflict
+aborts that merge, and a failed check merges nothing. The branch is then merged into `develop` with
+`--no-ff`, and its worktree and local branch are deleted. Push `develop` afterwards, follow its
+run, and delete the branch on `origin` once it passes.
 
 When the merge conflicts, the tool stops and leaves the merge as git leaves it. Abort it with
 `git merge --abort`, merge `develop` into the feature branch, resolve the conflict there, push, and

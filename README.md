@@ -1279,9 +1279,17 @@ deletes nothing. It never pushes
 `main` or a tag, and refuses a `release/*` or a `hotfix/*` branch, which
 [Releasing](#releasing) finishes. `--dry-run` fetches, makes every check and says what it would do.
 
+`--local` finishes a branch without GitHub. The branch must be checked out in a worktree, and
+`develop` may be ahead of `origin/develop` but never behind it. The tool merges `develop` into the
+branch in its worktree; a conflict aborts that merge and leaves the branch as it was. It runs
+`tools/ci-scope.mjs --run` there on what the branch changes, then merges the branch into `develop`
+with `--no-ff` and deletes its worktree and local branch. It pushes nothing: `develop` is pushed
+afterwards, and the branch on `origin`, if any, is deleted once CI passes on `develop`.
+
 ```sh
 node tools/flow.mjs finish feature/<name> --dry-run
 node tools/flow.mjs finish feature/<name>
+node tools/flow.mjs finish feature/<name> --local
 ```
 
 ## Releasing
