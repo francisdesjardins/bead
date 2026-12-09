@@ -106,7 +106,8 @@ that meets the Tenth Man:
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
-  vector fails one check alone; the case of a detail's hexadecimal decided, then the remaining
+  vector fails one check alone; a failure's record and a header of two forbidden flags, whose
+  detail names both as one value; the case of a detail's hexadecimal decided, then the remaining
   header and prefix refusals pinned, and `detail` required in `headerRefusals`;
 - **a relay across languages in the interop**, one side's relay in front of the other's
   destination, in the twin tests' place for a relay's two legs' limits and the session its
