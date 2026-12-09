@@ -890,7 +890,7 @@ internal sealed partial class RouterCore : IDisposable
         // is read — its route, its credential, its transfer — as an HTTP/2 endpoint refuses a stream
         // past those it lets its peer open (RFC 9113 §5.1.2, §8.7); counted after its own call
         // opened, the second ceiling first
-        if (_answeringCalls.TrackedOn(connectionHandle) > 2 * Limits.MaximumAnsweringCalls)
+        if (_answeringCalls.TrackedOn(connectionHandle) > 2L * Limits.MaximumAnsweringCalls)
         {
             RefusePastTracked(dispatched);
 
@@ -952,7 +952,7 @@ internal sealed partial class RouterCore : IDisposable
     private void RefusePastTracked((AnswerTarget Target, AnsweringCall Answering) dispatched)
     {
         var (connectionHandle, header) = dispatched.Target;
-        var tracked = 2 * Limits.MaximumAnsweringCalls;
+        var tracked = 2L * Limits.MaximumAnsweringCalls;
 
         var refused = Refusing(
             ProtocolFailureOf(

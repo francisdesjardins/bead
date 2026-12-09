@@ -2104,6 +2104,30 @@ public sealed partial class RouterCoreTests
         Assert.Equal(13u, resolver.Requests[3].Header.CallId);
     }
 
+    // spec 9.2
+    [Fact]
+    public async Task Answers_a_request_when_twice_its_calls_at_once_pass_2_31_1()
+    {
+        var server = new Peer(RouterSide.Server, RouterLimits.Default with { MaximumAnsweringCalls = 1_073_741_824 });
+        using var core = server.Core;
+        var resolver = server.Resolve();
+
+        // its procedure answers at once
+        resolver.Handling = (_) =>
+        {
+            return resolver.Answer(0, new byte[] { 1 });
+        };
+        await server.Deliver(new Envelope { Header = RequestOf(1) });
+
+        Assert.Equal(
+            [(EnvelopeKind.Result, 1u)],
+            server.Sent.Select((envelope) =>
+            {
+                return (envelope.Kind, envelope.Header.CallId);
+            }));
+        Assert.Equal(new byte[] { 1 }, server.Sent[0].Payload.ToArray());
+    }
+
     [Fact]
     public async Task Answers_ENVELOPE_TOO_LARGE_a_request_that_came_whole_past_chunkBytes_and_holds_nothing_of_it()
     {

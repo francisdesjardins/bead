@@ -157,7 +157,7 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
 
     // by connection, the requests in a row refused past the calls it answers and those its
     // resolvers outlive
-    private readonly Dictionary<string, int> _refusals = [];
+    private readonly Dictionary<string, long> _refusals = [];
 
     // the calls whose transfer ended, oldest first, and the end their credit reached
     private readonly Dictionary<string, OrderedDictionary<uint, Abandoned>> _abandoned = [];
@@ -240,7 +240,7 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
                 }).DefaultIfEmpty().Max(),
                 ["largestTrackedCalls"] = _answering.Keys.Union(_outliving.Keys).Select((connectionHandle) =>
                 {
-                    return (long)TrackedOn(connectionHandle);
+                    return TrackedOn(connectionHandle);
                 }).DefaultIfEmpty().Max(),
                 ["outlivingResolvers"] = _outlivingClosed.Count + _outliving.Values.Sum((calls) =>
                 {
@@ -307,7 +307,7 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
     /// Counts a request refused past the calls its connection answers and those its resolvers
     /// outlive, and gives how many came so in a row there, this one among them.
     /// </summary>
-    public int RefusedPast(string connectionHandle)
+    public long RefusedPast(string connectionHandle)
     {
         var refusals = _refusals.GetValueOrDefault(connectionHandle) + 1;
 
@@ -369,9 +369,9 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
     }
 
     /// <summary>The calls a connection's peer has this side answer right now, and those its resolvers outlive.</summary>
-    public int TrackedOn(string connectionHandle)
+    public long TrackedOn(string connectionHandle)
     {
-        return CountOn(connectionHandle) + (_outliving.TryGetValue(connectionHandle, out var calls) ? calls.Count : 0);
+        return (long)CountOn(connectionHandle) + (_outliving.TryGetValue(connectionHandle, out var calls) ? calls.Count : 0);
     }
 
     /// <summary>Takes a call out, and gives it.</summary>
