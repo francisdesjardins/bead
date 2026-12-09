@@ -104,11 +104,9 @@ that meets the Tenth Man:
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
-  details: 4.3's run past its message worded as a check of its own on every side, its two vectors
-  and a credential header's run past pinned in those words; one byte after each chunk's header and
-  a record after each failure's, so that each vector fails one check alone; the case of a detail's
-  hexadecimal decided, then the remaining header and prefix refusals pinned, and `detail` required
-  in `headerRefusals`;
+  details: one byte after each chunk's header and a record after each failure's, so that each
+  vector fails one check alone; the case of a detail's hexadecimal decided, then the remaining
+  header and prefix refusals pinned, and `detail` required in `headerRefusals`;
 - **a relay across languages in the interop**, one side's relay in front of the other's
   destination, in the twin tests' place for a relay's two legs' limits and the session its
   requesters share ([0004](0004-one-behaviour-in-every-language.md),

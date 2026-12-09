@@ -1220,18 +1220,32 @@
     {
       "name": "a header running past the message",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 03  00 00 00 03  00 02",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of 12 bytes runs past its message of 10"
     },
     {
       "name": "a destination running past the message",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 02 04  00 00 00 03  00 02 00 01  00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of 16 bytes runs past its message of 14"
+    },
+    {
+      "name": "a credential header running past the message",
+      "clauses": [
+        "4.3",
+        "5.2"
+      ],
+      "bytes": "A1 10 08 05  00 00 00 03  00 02 00 01  00 02 00 01",
+      "code": 1,
+      "detail": "a 0x10 header of 20 bytes runs past its message of 16"
     },
     {
       "name": "a destination of 0",

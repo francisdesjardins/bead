@@ -237,10 +237,12 @@ header_refusals = [
      f'a 0x10 header of flags 0x00 is 12 bytes, not {int(words, 16) * 4} of 16')
     for words in ('00', '01', '02', '04')
 ] + [
-    # TODO split 4.3's check on every side, then pin these two in its run-past words: each side
-    # gives their length as the fault, and their length is their kind's and flags'
-    ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED, None),
-    ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED, None),
+    ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED,
+     'a 0x10 header of 12 bytes runs past its message of 10'),
+    ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED,
+     'a 0x10 header of 16 bytes runs past its message of 14'),
+    ('a credential header running past the message', ['4.3'], 'A1 10 08 05  00 00 00 03  00 02 00 01  00 02 00 01', MALFORMED,
+     'a 0x10 header of 20 bytes runs past its message of 16'),
     ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, 'a destination id is never 0'),
     ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, 'a procedure id is never 0'),
     # the CREDENTIAL block: a scheme on a kind that does not take it
@@ -1137,13 +1139,9 @@ def step_seven(clauses, code, detail):
     return [*clauses, '5.2'] if code == MALFORMED and '5.1.5' not in clauses and detail is not None else clauses
 
 
-# the two header refusals of step 7 with no detail, beside their TODO
-RUN_PAST = {'a header running past the message', 'a destination running past the message'}
-
-# ! every other header refusal of step 7 gives the detail that says which check failed (5.2)
-assert RUN_PAST <= {name for name, *_ in header_refusals}
+# ! every header refusal of step 7 gives the detail that says which check failed (5.2)
 for name, clauses, _, code, detail in header_refusals:
-    assert code != MALFORMED or '5.1.5' in clauses or (detail is None) == (name in RUN_PAST), name
+    assert code != MALFORMED or '5.1.5' in clauses or detail is not None, name
 
 
 document = {

@@ -323,9 +323,9 @@ internal static partial class EnvelopeCodec
     }
 
     // the flags of a header of `kind`, and its length. Throws for a flag its kind does not carry,
-    // then for a length that is not its blocks', to the end of its credential's padding, or that
-    // runs past the message; with a credential, for one past the message, then for one that does
-    // not hold the head of its CREDENTIAL block
+    // then for a length, byte 3 times 4, that runs past the message, then for one that does not
+    // hold the head of its CREDENTIAL block, then for one that is not its blocks', to the end of
+    // its credential's padding
     private static (EnvelopeFlags Flags, int HeaderBytes) CheckLength(
         ReadOnlySpan<byte> bytes,
         (EnvelopeKind Kind, RouterSide Side) reading)
@@ -344,15 +344,15 @@ internal static partial class EnvelopeCodec
         var headerBytes = bytes[3] * 4;
         var expected = FixedBytesOf(kind, flags);
 
+        if (headerBytes > bytes.Length)
+        {
+            throw MalformedOf(
+                side,
+                $"a {HexadecimalOf((int)kind)} header of {FailureException.ByteCountOf(headerBytes)} runs past its message of {bytes.Length}");
+        }
+
         if ((flags & EnvelopeFlags.Credential) != 0)
         {
-            if (headerBytes > bytes.Length)
-            {
-                throw MalformedOf(
-                    side,
-                    $"a {HexadecimalOf((int)kind)} header of {FailureException.ByteCountOf(headerBytes)} runs past its message of {bytes.Length}");
-            }
-
             // ! the block's head states the block's length: a header that does not hold the head is
             // refused before the head is read, which might lie past the header, or the message
             if (headerBytes < expected + Credential.HeadBytes)
@@ -365,7 +365,7 @@ internal static partial class EnvelopeCodec
             expected += BlockBytesOf(BinaryPrimitives.ReadUInt16BigEndian(bytes[(expected + 2)..]));
         }
 
-        if (headerBytes != expected || headerBytes > bytes.Length)
+        if (headerBytes != expected)
         {
             throw MalformedOf(
                 side,
