@@ -297,7 +297,14 @@ fn failures() -> Result<Vec<Trial>, String> {
                 &ReadEnvelopeOptions::default(),
             ) {
                 Ok(read) => Err(format!("read {read:?}").into()),
-                Err(failure) => refused(&failure, (vector.code, RouterSide::Server, None)),
+                Err(failure) => refused(
+                    &failure,
+                    (
+                        vector.code,
+                        RouterSide::Server,
+                        Some(vector.detail.as_str()),
+                    ),
+                ),
             },
         )
         .with_kind("failureRefusals")

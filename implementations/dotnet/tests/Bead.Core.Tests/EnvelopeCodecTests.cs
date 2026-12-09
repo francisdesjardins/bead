@@ -176,6 +176,7 @@ public sealed class EnvelopeCodecTests
         Assert.Equal(
             (vector.GetProperty("code").GetUInt16(), FailureScope.Protocol, FailureOrigin.Local, RouterSide.Server),
             (failure.Code, failure.Scope, failure.Origin, failure.Side));
+        Assert.Equal(vector.GetProperty("detail").GetString(), failure.Detail);
     }
 
     [Fact]

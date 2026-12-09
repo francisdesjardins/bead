@@ -25,6 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   debug and a release build.
 - `spec/vectors.json` pins the refusal of a header with a `CREDENTIAL` block that runs past its
   message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
+- Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
+  citing 7.2. A side writes those words (spec 7.6). The schema requires that detail, never empty.
 
 ### Changed
 

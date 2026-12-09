@@ -412,13 +412,13 @@ failures = [
 ]
 
 failure_refusals = [
-    ('no byte at all', ['7.1'], ''),
-    ('3 bytes, fewer than a record', ['7.1'], '00 13 00'),
-    ('a code of 0', ['7.2'], '00 00 00 00'),
-    ('the flag 0x02', ['7.2'], '00 13 00 02'),
-    ('the flag 0x04', ['7.2'], '00 13 00 04'),
-    ('the flag 0x80', ['7.2'], '00 13 00 80'),
-    ('the flags 0x03', ['7.2'], '00 13 00 03'),
+    ('no byte at all', ['7.1', '7.2'], '', "a failure's record is 4 bytes at least, not 0"),
+    ('3 bytes, fewer than a record', ['7.1', '7.2'], '00 13 00', "a failure's record is 4 bytes at least, not 3"),
+    ('a code of 0', ['7.2'], '00 00 00 00', "a failure's code is never 0"),
+    ('the flag 0x02', ['7.2'], '00 13 00 02', "a failure's record carries no flag 0x02"),
+    ('the flag 0x04', ['7.2'], '00 13 00 04', "a failure's record carries no flag 0x04"),
+    ('the flag 0x80', ['7.2'], '00 13 00 80', "a failure's record carries no flag 0x80"),
+    ('the flags 0x03', ['7.2'], '00 13 00 03', "a failure's record carries no flag 0x02"),
 ]
 
 # a failure's detail as 7.7 writes it into its error's message, each in an application failure 7's record
@@ -1181,7 +1181,8 @@ document = {
                          for name, clauses, data, maximum, chunk, code, detail in envelope_refusals],
     'failures': [entry(name=name, clauses=clauses, record=record, maximumDetailBytes=maximum, failure=failure)
                  for name, clauses, record, maximum, failure in failures],
-    'failureRefusals': [entry(name=name, clauses=clauses, record=record, code=MALFORMED) for name, clauses, record in failure_refusals],
+    'failureRefusals': [entry(name=name, clauses=clauses, record=record, code=MALFORMED, detail=detail)
+                        for name, clauses, record, detail in failure_refusals],
     'escapedDetails': [{'name': name, 'clauses': ['7.7'], 'record': f'00 07 00 01  {text(detail)}', 'escaped': escaped(detail)}
                        for name, detail in escaped_details],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,

@@ -2142,18 +2142,22 @@
     {
       "name": "no byte at all",
       "clauses": [
-        "7.1"
+        "7.1",
+        "7.2"
       ],
       "record": "",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record is 4 bytes at least, not 0"
     },
     {
       "name": "3 bytes, fewer than a record",
       "clauses": [
-        "7.1"
+        "7.1",
+        "7.2"
       ],
       "record": "00 13 00",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record is 4 bytes at least, not 3"
     },
     {
       "name": "a code of 0",
@@ -2161,7 +2165,8 @@
         "7.2"
       ],
       "record": "00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's code is never 0"
     },
     {
       "name": "the flag 0x02",
@@ -2169,7 +2174,8 @@
         "7.2"
       ],
       "record": "00 13 00 02",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x02"
     },
     {
       "name": "the flag 0x04",
@@ -2177,7 +2183,8 @@
         "7.2"
       ],
       "record": "00 13 00 04",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x04"
     },
     {
       "name": "the flag 0x80",
@@ -2185,7 +2192,8 @@
         "7.2"
       ],
       "record": "00 13 00 80",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x80"
     },
     {
       "name": "the flags 0x03",
@@ -2193,7 +2201,8 @@
         "7.2"
       ],
       "record": "00 13 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x02"
     }
   ],
   "escapedDetails": [
