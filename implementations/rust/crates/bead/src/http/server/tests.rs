@@ -143,6 +143,9 @@ async fn closes_without_a_response_an_http_2_preface_where_http_1_1_alone_is_ser
 const IDLE_TIMEOUT: Duration = Duration::from_millis(1_000);
 const IDLE_FLOOR: Duration = Duration::from_millis(900);
 const IDLE_CEILING: Duration = Duration::from_millis(5_000);
+// a kept-alive socket's idle close, from its answer: within spec 15.12's 2 seconds past
+// `IDLE_TIMEOUT`
+const KEPT_ALIVE_CEILING: Duration = Duration::from_millis(3_000);
 
 // reads `stream` until its end, within the patience: how long that end took from `from`, none
 // when it never came, and what was read before it
@@ -247,6 +250,10 @@ async fn closes_a_kept_alive_socket_idle_past_headers_timeout_without_another_re
         };
 
         assert_idle_end(took, what);
+        assert!(
+            took.is_some_and(|took| took <= KEPT_ALIVE_CEILING),
+            "{what}: ended {took:?} in, past {KEPT_ALIVE_CEILING:?}"
+        );
         assert!(came.is_empty(), "{what}: no second response");
         started.stop().await;
     }
@@ -3601,17 +3608,19 @@ async fn answers_408_a_head_that_does_not_come_whole_within_headers_timeout_at_i
             format!("GET / HTTP/1.1\r\nHost: {HOST}\r\n"),
         ),
     ] {
+        // timed from before its dial: hyper arms its header timer, and the WebSocket address its
+        // read's deadline, once the socket is accepted, so the 408 comes strictly past its time
+        let started_at = Instant::now();
         let mut socket = RawSocket::on(port).await;
-        let sent_at = Instant::now();
 
         socket.write(head.as_bytes()).await.unwrap();
 
         let answered = socket.head(Duration::from_secs(5)).await.expect("its 408");
-        let took = sent_at.elapsed();
+        let took = started_at.elapsed();
 
         assert_eq!(refusal_of(&answered), (408, None), "{head}");
         assert!(
-            took >= Duration::from_millis(450) && took < Duration::from_millis(2_000),
+            took > Duration::from_millis(500) && took < Duration::from_millis(2_000),
             "{head}: {took:?}"
         );
     }

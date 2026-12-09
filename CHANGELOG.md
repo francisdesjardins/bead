@@ -34,6 +34,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, the twin of a head's 408 holds it past its time, and the twin of a
   kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
   in clear and under TLS.
+- On the Rust side, the twin of a head's 408 holds it past its time, and the twin of a
+  kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
+  in clear and under TLS.
 
 ### Removed
 
