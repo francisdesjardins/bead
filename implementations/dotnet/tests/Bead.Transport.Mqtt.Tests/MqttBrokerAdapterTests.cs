@@ -25,6 +25,67 @@ namespace Bead.Transport.Mqtt.Tests;
 [Collection(MqttFixture.Collection)]
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
+    [Fact]
+    public async Task Reads_a_URL_clientId_query_as_its_side_does_on_a_loopback_link()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { Uri = new Uri($"{_script.Uri}?clientId=query-id") };
+        });
+        var link = await LinkUp((adapter, _script));
+
+        Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
+    }
+
+    [Fact]
+    public void Refuses_simultaneous_invalid_MQTT_options_in_its_sides_order()
+    {
+        var options = new MqttBrokerAdapterOptions { Id = "", KeepAlive = TimeSpan.Zero, MaximumPacketSize = 0, Uri = new Uri("https://broker.invalid/path") };
+
+        foreach (var invalid in new[] { options, options with { KeepAlive = TimeSpan.FromSeconds(1) }, options with { Id = Id, KeepAlive = TimeSpan.FromSeconds(1) } })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(invalid);
+            });
+
+            Assert.StartsWith("an MQTT broker is reached by mqtt, mqtts, ws or wss, not https", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Names_a_refused_MQTT_scheme_as_its_side_does()
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+        {
+            return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("https://broker.invalid/path") });
+        });
+
+        Assert.Equal("an MQTT broker is reached by mqtt, mqtts, ws or wss, not https (Parameter 'options')", error.Message);
+    }
+
+    [Fact]
+    public async Task Writes_the_CONNECT_zero_properties_as_its_side_does()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { MaximumPacketSize = 2_048 };
+        });
+        var link = await LinkUp((adapter, _script), (null, new BrokerPublication { Topic = ["bead", "d", Id], Payload = new byte[] { 7 } }));
+        var body = link.ConnectBody;
+
+        // * the eight property bytes are Maximum Packet Size and Receive Maximum alone; MQTTnet's
+        // decoder gives an absent zero property the same value as an explicit zero
+        Assert.Equal((2_048u, (ushort)65_535), (link.Connect.MaximumPacketSize, link.Connect.ReceiveMaximum));
+        Assert.Equal(8, body[10]);
+        var clientAt = 11 + body[10];
+        var clientLength = (body[clientAt] << 8) | body[clientAt + 1];
+        var willAt = clientAt + 2 + clientLength;
+
+        Assert.True(link.Connect.WillFlag);
+        Assert.Equal(0, body[willAt]);
+    }
+
     private sealed class DispatchContinuations : SynchronizationContext
     {
         private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();

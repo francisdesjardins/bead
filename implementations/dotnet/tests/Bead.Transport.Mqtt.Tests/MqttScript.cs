@@ -170,6 +170,7 @@ internal sealed class ScriptedLink
     private readonly Stream _stream;
     private readonly List<MqttPacket> _packets = [];
     private readonly List<MqttPacket> _unread = [];
+    private byte[] _connectBody = [];
     private readonly Lock _gate = new();
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource _heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -194,6 +195,18 @@ internal sealed class ScriptedLink
             lock (_packets)
             {
                 return (MqttConnectPacket)_packets[0];
+            }
+        }
+    }
+
+    /// <summary>The CONNECT's bytes after its fixed header, before its decoder supplies defaults.</summary>
+    public byte[] ConnectBody
+    {
+        get
+        {
+            lock (_packets)
+            {
+                return [.. _connectBody];
             }
         }
     }
@@ -449,6 +462,14 @@ internal sealed class ScriptedLink
         if (remaining > 0 && !await Filled(body))
         {
             return null;
+        }
+
+        if (header[0] == 0x10)
+        {
+            lock (_packets)
+            {
+                _connectBody = body;
+            }
         }
 
         return new MqttV5PacketDecoder().Decode(new ReceivedMqttPacket(header[0], new ArraySegment<byte>(body), length + remaining));
