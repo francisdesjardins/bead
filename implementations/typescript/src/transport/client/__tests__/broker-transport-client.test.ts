@@ -645,6 +645,99 @@ test.describe('createBrokerTransportClient', () => {
     await ada.stop();
   });
 
+  // spec 15.15
+  test('a dispose between the open and the end of connect is not undone', async () => {
+    // * the ACCEPT published, then the dispose after as many microtasks: before the connect's
+    // continuation, or after it opened
+    const outcomes = new Set<string>();
+
+    for (let depth = 0; depth <= 16; depth += 1) {
+      const broker = createMemoryBroker();
+      const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+      const peer = await peerOf(broker);
+      const client = ada.transportClient();
+      const closes: [boolean, boolean][] = [];
+
+      client.on('close', (wasClean, wasQuick) => {
+        closes.push([wasClean, wasQuick]);
+      });
+
+      const connecting = client.connect({ server: 'interop' }).then(
+        () => {
+          return 'opened';
+        },
+        (reason: unknown) => {
+          return reason;
+        }
+      );
+
+      await until(
+        () => {
+          return peer.heard.length > 0;
+        },
+        `the OPEN at depth ${String(depth)}`
+      );
+
+      const opener = peer.heard[0]?.opener ?? new Uint8Array(8);
+
+      void peer.adapter.publish({ payload: acceptOf(opener), topic: INBOX });
+
+      for (let count = 0; count < depth; count += 1) {
+        await Promise.resolve();
+      }
+
+      const [connected] = await Promise.all([connecting, client[Symbol.asyncDispose]()]);
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+
+      // closed either way, never open again past its dispose
+      expect([depth, client.isClosed(), client.socket]).toEqual([depth, true, null]);
+      expect(await sendRefusalOf(client)).toEqual([
+        'DisconnectError',
+        undefined,
+        'the transport client is closed, not open',
+      ]);
+
+      if (connected === 'opened') {
+        // opened before the dispose came, which closed it cleanly: a CLOSE sent, one close told
+        outcomes.add('opened');
+        await until(
+          () => {
+            return peer.heard.some(({ kind }) => {
+              return kind === ParcelKind.CLOSE;
+            });
+          },
+          `the CLOSE at depth ${String(depth)}`
+        );
+        expect([depth, closes]).toEqual([depth, [[true, false]]]);
+      } else {
+        // failed by the dispose's own words, its pair let go by a RESET, no close told
+        expect(connected).toMatchObject({
+          message: 'the transport client was disposed as it connected',
+          name: 'ConnectError',
+        });
+        outcomes.add('disposed');
+        await until(
+          () => {
+            return peer.heard.some(({ kind }) => {
+              return kind === ParcelKind.RESET;
+            });
+          },
+          `the RESET at depth ${String(depth)}`
+        );
+        expect([depth, closes]).toEqual([depth, []]);
+      }
+
+      await ada.stop();
+      await peer.adapter.stop();
+    }
+
+    // the sweep crossed the window: the dispose came before the connect opened, and after it
+    expect([...outcomes].toSorted()).toEqual(['disposed', 'opened']);
+  });
+
   test('is refused as built over what is no participant of this package', () => {
     const participant = createBrokerParticipant({
       adapter: createMemoryBroker().adapter({ id: 'ada' }),

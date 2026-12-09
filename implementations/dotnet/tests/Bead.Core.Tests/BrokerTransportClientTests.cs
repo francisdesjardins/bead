@@ -39,7 +39,7 @@ public sealed class BrokerTransportClientTests
     }
 
     [Fact]
-    public async Task Resets_a_connection_that_opens_before_its_disposed_connect_continuation_settles()
+    public async Task A_dispose_between_the_open_and_the_end_of_connect_is_not_undone()
     {
         var scheduler = new SerialScheduler();
         var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
