@@ -50,9 +50,11 @@ This repository holds the protocol and its implementations, side by side:
 
 **Each release publishes its libraries through Git and its GitHub Release.** The TypeScript tarball
 and the C# packages are attached with SHA-256 sums and build provenance; Rust is consumed by its
-Git tag ([Install](#install)). No library goes to a package registry. beadc's image goes to
-GitHub's container registry, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and
-a team pins it by its digest ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+Git tag ([Install](#install),
+[0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+No library goes to a package registry. beadc's image goes to GitHub's container registry,
+`ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and a team pins it by its digest
+([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
 Before 1.0.0, the wire, the names and the API change freely, and a minor may break. The libraries
 are published per release so that a team pins the version it builds against. Bead has not run in
 production.
@@ -1336,10 +1338,12 @@ are pushed at once, and the release then dispatches it on the tag.
 The same tag starts [`packages.yml`](.github/workflows/packages.yml). It packs the TypeScript
 tarball and every packable C# project in Release, checks every archive's version against the tag,
 writes `SHA256SUMS`, attests the archives and the manifest, and uploads them to the tag's GitHub
-Release. It creates the Release with generated notes when none is present. Rust is consumed by
-Git tag. This workflow is separate from the image's because the libraries are release attachments
-and need no container registry permissions. Both workflows run on the tag's own commit and refuse
-a tag off `main`.
+Release
+([0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+It creates the Release with generated notes when none is present. Rust is consumed by Git tag.
+This workflow is separate from the image's because the libraries are release attachments and need
+no container registry permissions. Both workflows run on the tag's own commit and refuse a tag off
+`main`.
 
 After the push, check that the packages run succeeds and the release holds all nine archives,
 `SHA256SUMS` and their attestations ([Install](#install)). If no run starts, dispatch it on the tag

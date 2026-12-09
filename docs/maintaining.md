@@ -499,10 +499,12 @@ file, a key or a property was added
     that failed once its index was pushed, at the attestation, the signature or the verification,
     takes `gh run rerun <run> --failed`: a new dispatch refuses the version the registry holds.
 12. **The libraries.** The tag also starts [`packages.yml`](../.github/workflows/packages.yml),
-    separately from the image. It packs the TypeScript tarball and all eight packable C# projects
-    at the tag's version, checks the archives' versions, writes `SHA256SUMS`, attests each archive
-    and the manifest, and attaches them to the tag's GitHub Release, creating it with generated
-    notes when needed. Rust uses a Cargo Git dependency at the tag and uploads nothing. Follow
+    separately from the image
+    ([0061](decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+    It packs the TypeScript tarball and all eight packable C# projects at the tag's version, checks
+    the archives' versions, writes `SHA256SUMS`, attests each archive and the manifest, and attaches
+    them to the tag's GitHub Release, creating it with generated notes when needed. Rust uses a Cargo
+    Git dependency at the tag and uploads nothing. Follow
     `gh run list --workflow packages.yml --branch vX.Y.Z --limit 1`. If no run starts, dispatch
     `gh workflow run packages.yml --ref vX.Y.Z -f tag=vX.Y.Z`: both the run's ref and its input must
     name that tag. A rerun replaces the attachments and their sums. Check the release's nine
