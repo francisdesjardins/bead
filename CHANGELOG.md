@@ -80,6 +80,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0 to 16,777,214. Any other value fails with `PROCEDURE_FAILED` on every side, where the sides
   answered at once, waited weeks, or answered an empty string. The C# and Rust interop servers
   read `login`'s and `register`'s timeouts as given, and the Rust one rounds them once.
+- `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
+  most, where a passing 502 stopped it before its deletions.
 
 ## [0.18.1] - 2026-12-07
 
