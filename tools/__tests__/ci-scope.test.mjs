@@ -836,7 +836,7 @@ describe('the local commands', () => {
         [
           'node ../../builder/src/cli.ts generate --check',
           'node ../../builder/src/cli.ts generate',
-          'git diff --exit-code',
+          'git diff --exit-code -- .',
           '$YARN check',
         ],
       ],
@@ -880,7 +880,7 @@ describe('the local commands', () => {
           [
             { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate --check' },
             { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate' },
-            { folder: 'examples/hello', command: 'git diff --exit-code' },
+            { folder: 'examples/hello', command: 'git diff --exit-code -- .' },
           ]
         );
         assert.equal(steps[4].command, 'yarn install --immutable');

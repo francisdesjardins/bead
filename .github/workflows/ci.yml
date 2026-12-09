@@ -1204,7 +1204,7 @@ jobs:
         run: |
           node ../../builder/src/cli.ts generate --check
           node ../../builder/src/cli.ts generate
-          git diff --exit-code
+          git diff --exit-code -- .
       - run: $YARN install --immutable
         working-directory: examples/hello/typescript
       - name: hello's .proto, buf's lint and layout

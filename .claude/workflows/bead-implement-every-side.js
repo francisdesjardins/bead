@@ -80,6 +80,7 @@ const readsOf = (key) => {
 const COMMON = `
 You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You implement ${DESIGN}, the settled design: where it is silent, keep to the spec and the records, and say what you chose. CLAUDE.md's rules are injected; these are the ones a stage most often misses:
 - **Do not stage, commit, branch or push.**
+- ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
 - Temporary files go under ${OUT}/ and nowhere else; run builds and tests with \`${TMP}\`: cargo never empties \`target/*/incremental\`, and each feature set a Rust gate builds piles up there. \`${VENV}\` runs \`spec/check.py\` and the generators; the toolchain: ${TOOLCHAIN}.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Read little of what a tool prints: \`node tools/ci-scope.mjs --run --quiet\` shows a line for each gate that passes and the end of one that fails; while you build and fix, \`cargo build|clippy|test -q --message-format short\`, \`dotnet build -v q -clp:NoSummary\` and \`yarn test <files> --reporter=dot\`, the whole output read only for a failure they do not explain.

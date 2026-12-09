@@ -956,7 +956,7 @@ export const LOCAL = Object.freeze({
     step('.', 'node tools/check-examples.mjs'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate --check'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate'),
-    step('examples/hello', 'git diff --exit-code'),
+    step('examples/hello', 'git diff --exit-code -- .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
     step('examples/hello/typescript', 'yarn build && yarn build:external'),

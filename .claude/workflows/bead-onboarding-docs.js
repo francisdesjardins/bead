@@ -38,6 +38,7 @@ Rules every stage holds:
 - A snippet's comments follow CLAUDE.md's comment tags (\`!\`, \`?\`, \`TODO\`, \`*\`, or plain).
 - Temporary files and the proving project live under ${OUT}/, never in the repository; the toolchain: ${TOOLCHAIN}. Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Do not stage, commit, branch or push.
+- ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 The scenario the guides build: ${SCENARIO}
 ${ARGS.notes ? `${ARGS.notes}\n` : ''}`;
