@@ -72,6 +72,33 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Refuses_simultaneous_invalid_AMQP_options_in_its_sides_order()
+    {
+        var options = new AmqpBrokerAdapterOptions { Id = "", IdleTimeout = TimeSpan.Zero, Uri = new Uri("https://broker.invalid/path") };
+
+        foreach (var invalid in new[] { options, options with { IdleTimeout = TimeSpan.FromSeconds(1) } })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(invalid);
+            });
+
+            Assert.StartsWith("an AMQP 1.0 broker is reached by amqp or amqps, not https", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Names_a_refused_AMQP_scheme_as_its_side_does()
+    {
+        var error = Assert.Throws<ArgumentException>(() =>
+        {
+            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = "ada", Uri = new Uri("https://broker.invalid/path") });
+        });
+
+        Assert.Equal("an AMQP 1.0 broker is reached by amqp or amqps, not https (Parameter 'options')", error.Message);
+    }
+
+    [Fact]
     public async Task A_fixture_subscription_binds_its_own_exclusive_queue_and_reports_its_messages_under_the_requested_topic()
     {
         await using var adapter = AdapterOf();

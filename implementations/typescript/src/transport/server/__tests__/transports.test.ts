@@ -1461,7 +1461,10 @@ const placedOf = async (
  */
 const playBrokerCase = async (
   testCase: ICase,
-  { transport }: { transport: 'amqp' | 'broker' | 'mqtt' }
+  {
+    transport,
+    inspectTwinNames,
+  }: { transport: 'amqp' | 'broker' | 'mqtt'; inspectTwinNames?: boolean }
 ): Promise<void> => {
   const { limits, options = {}, peers: ids = ['peer'], role, steps } = testCase;
   const isClient = role === 'client';
@@ -1635,6 +1638,25 @@ const playBrokerCase = async (
         wills: options.wills === true ? willsOf(brokerSteps) : undefined,
       }
     );
+
+    if (inspectTwinNames === true) {
+      await server?.transport.stop();
+      const probe = await world.adapterOf('probe');
+
+      try {
+        await probe.start();
+        for (const name of options.names ?? ['interop']) {
+          expect(
+            await probe.publish({ topic: ['bead', 's', name], payload: new Uint8Array([7]) })
+          ).toBe(BROKER_PUBLISHED.TAKEN);
+          const message = await twin?.next('twin', { within: PATIENCE });
+
+          expect(Array.from(message?.payload ?? []), name).toEqual([7]);
+        }
+      } finally {
+        await probe.stop();
+      }
+    }
 
     for (const [index, step] of brokerSteps.entries()) {
       const at = `step ${String(index + 1)}`;
@@ -2323,6 +2345,18 @@ test.describe('the transports', () => {
         })
     );
   });
+});
+
+test('subscribes its case twin to every served name', async () => {
+  await playBrokerCase(
+    {
+      name: 'twin names',
+      transport: 'broker',
+      options: { group: true, names: ['interop', 'other'], twin: 'twin' },
+      steps: [],
+    },
+    { transport: 'broker', inspectTwinNames: true }
+  );
 });
 
 test.describe('the transports, over MQTT 5', () => {
