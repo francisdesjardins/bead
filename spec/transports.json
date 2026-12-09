@@ -2216,6 +2216,263 @@
       ]
     },
     {
+      "name": "an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it",
+      "clauses": [
+        "15.12"
+      ],
+      "transport": "http",
+      "steps": [
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 99999999\r\nconnection: close\r\n\r\n"
+          },
+          "on": "refused"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": "malformed"
+            },
+            "body": "",
+            "told": {
+              "status": 400,
+              "reason": "malformed",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "refused"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "connect"
+        },
+        {
+          "expect": {
+            "status": 201,
+            "fields": {
+              "bead-connection-token": {
+                "capture": "token",
+                "shape": "token"
+              },
+              "bead-listen": null
+            }
+          },
+          "on": "connect"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 0\r\n\r\n"
+          },
+          "on": "kept"
+        },
+        {
+          "expect": {
+            "status": 201
+          },
+          "on": "kept"
+        },
+        {
+          "behind": [
+            {
+              "head": "POST /elsewhere HTTP/1.1\r\nhost: {host}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            }
+          ],
+          "on": "kept"
+        },
+        {
+          "expect": {
+            "status": 404,
+            "fields": {
+              "bead-refusal": "path-unknown"
+            },
+            "body": "",
+            "told": {
+              "status": 404,
+              "reason": "path-unknown",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "kept"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "kept"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 0\r\n\r\n"
+          },
+          "on": "empty"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": "malformed"
+            },
+            "body": "",
+            "told": {
+              "status": 400,
+              "reason": "malformed",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "empty"
+        },
+        {
+          "behind": [
+            {
+              "head": "POST /elsewhere HTTP/1.1\r\nhost: {host}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            }
+          ],
+          "on": "empty"
+        },
+        {
+          "expect": {
+            "status": 404,
+            "fields": {
+              "bead-refusal": "path-unknown"
+            },
+            "body": "",
+            "told": {
+              "status": 404,
+              "reason": "path-unknown",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "empty"
+        },
+        {
+          "expect": {
+            "end": true
+          },
+          "on": "empty"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\nconnection: close\r\n\r\n"
+          },
+          "on": "unframed"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": "malformed"
+            },
+            "body": "",
+            "told": {
+              "status": 400,
+              "reason": "malformed",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "unframed"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 00\r\nconnection: close\r\n\r\n"
+          },
+          "on": "zeros"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": "malformed"
+            },
+            "body": "",
+            "told": {
+              "status": 400,
+              "reason": "malformed",
+              "authority": "{host}",
+              "origin": null,
+              "address": "127.0.0.1",
+              "port": "{port}"
+            }
+          },
+          "on": "zeros"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.0\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 15\r\nconnection: close\r\n\r\n",
+            "body": "A1 10 00 03  00 00 00 03  00 01 00 01 | 22 7A 22"
+          },
+          "on": "old"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "content-type": "application/prs.bead"
+            },
+            "envelope": {
+              "kind": 17,
+              "callId": 3,
+              "payload": "22 7A 22"
+            }
+          },
+          "on": "old"
+        },
+        {
+          "send": {
+            "head": "POST /bead HTTP/1.1\r\nhost: {host}\r\nbead-connection-token: {token}\r\ncontent-type: application/prs.bead\r\nexpect: 100-continue\r\ncontent-length: 15\r\nconnection: close\r\n\r\n"
+          },
+          "on": "admitted"
+        },
+        {
+          "expect": {
+            "status": 100,
+            "fields": {
+              "bead-refusal": null
+            },
+            "body": ""
+          },
+          "on": "admitted"
+        },
+        {
+          "send": {
+            "body": "A1 10 00 03  00 00 00 05  00 01 00 01 | 22 77 22"
+          },
+          "on": "admitted"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "content-type": "application/prs.bead"
+            },
+            "envelope": {
+              "kind": 17,
+              "callId": 5,
+              "payload": "22 77 22"
+            }
+          },
+          "on": "admitted"
+        }
+      ]
+    },
+    {
       "name": "a host the server does not take is refused 403, marked",
       "clauses": [
         "15.6.5",

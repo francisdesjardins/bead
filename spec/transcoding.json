@@ -12235,6 +12235,100 @@
       ]
     },
     {
+      "name": "an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it",
+      "clauses": [
+        "7.7",
+        "7.7.7",
+        "10.1",
+        "10.1.10",
+        "spec:15.12"
+      ],
+      "options": {
+        "maximumBodyBytes": 16
+      },
+      "steps": [
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nexpect: 100-continue\r\ncontent-length: 5000\r\nconnection: close\r\n\r\n"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 413,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/problem+json",
+              "bead-refusal": "too-large"
+            },
+            "body": "{\"detail\":\"a body declared past maximumBodyBytes 16\",\"status\":413,\"title\":\"Content Too Large\",\"type\":\"about:blank\"}"
+          },
+          "on": "a"
+        },
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echo HTTP/1.0\r\nhost: {host}\r\ncontent-type: application/json\r\nexpect: 100-continue\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+            "body": "7B 7D"
+          },
+          "on": "b"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/json",
+              "content-length": "2",
+              "bead-refusal": null
+            },
+            "body": "{}"
+          },
+          "on": "b"
+        },
+        {
+          "send": {
+            "head": "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\nexpect: 100-continue\r\ncontent-length: 2\r\nconnection: close\r\n\r\n"
+          },
+          "on": "c"
+        },
+        {
+          "expect": {
+            "status": 100,
+            "fields": {
+              "bead-refusal": null
+            },
+            "body": ""
+          },
+          "on": "c"
+        },
+        {
+          "send": {
+            "body": "7B 7D"
+          },
+          "on": "c"
+        },
+        {
+          "expect": {
+            "status": 200,
+            "fields": {
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+              "vary": "Origin",
+              "content-type": "application/json",
+              "content-length": "2",
+              "bead-refusal": null
+            },
+            "body": "{}"
+          },
+          "on": "c"
+        }
+      ]
+    },
+    {
       "name": "a host it does not take, 403",
       "clauses": [
         "7.7",

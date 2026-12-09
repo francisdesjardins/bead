@@ -3944,6 +3944,22 @@ EXCHANGES = [
               {'expect': {'status': 204, 'fields': {**CALL_FIELDS, 'bead-refusal': None}, 'body': ''}, 'on': 'a'}]),
     exchange("an EventSource's GET of a procedure marked NO_SIDE_EFFECTS", ['3.2', '8.1'],
              [send('GET', '/api/Transcoding/ticks?from=1', [EVENT_STREAM]), stream_answer(counted(1))]),
+    # * step 10 and spec 15.12: a request whose Expect is 100-continue alone meets every gate before
+    # any 100, so a length past maximumBodyBytes reads its 413 first; HTTP/1.0's Expect is ignored, its
+    # answer read first; an admitted head reads its 100, then sends its body and reads its answer
+    exchange("an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it",
+             ['10.1', '10.1.10', '7.7', 'spec:15.12'],
+             [send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-continue',
+                                                   'content-length: 5000']),
+              refused_own(413, 'too-large', 'a body declared past maximumBodyBytes 16'),
+              framed_by([('expect', '100-continue'), '2'], on='b', http='HTTP/1.0'),
+              answered('{}', on='b'),
+              send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-continue',
+                                                   'content-length: 2'], on='c'),
+              {'expect': {'status': 100, 'fields': {'bead-refusal': None}, 'body': ''}, 'on': 'c'},
+              {'send': {'body': hexadecimal(b'{}')}, 'on': 'c'},
+              answered('{}', on='c')],
+             options={'maximumBodyBytes': 16}),
     exchange("a host it does not take, 403", ['10.1', '10.1.2', '7.7'],
              [send('GET', '/v1/books/2', ['host: evil.example']),
               refused_own(403, 'host-refused', 'a host it does not take')]),

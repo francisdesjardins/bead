@@ -199,6 +199,9 @@ def answered(on, envelope):
 
 
 ECHO = request(1, 'echo', '"x"')
+EXPECT_CASE = 'an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it'
+# the envelope a request that expects 100 sends once its 100 is read
+ADMITTED = request(5, 'echo', '"w"')
 # a request of 100 bytes, whose POST declares them all and sends its 12-byte header alone
 TRICKLED = request(1, 'echo', '"' + 'x' * 86 + '"')
 TRICKLED_PREFIX = ' '.join(TRICKLED.replace('|', ' ').split()[:12])
@@ -488,6 +491,39 @@ cases = [
          send('listen', 'GET', fields=[('bead-connection-token', '{token}'), ('bead-after', '0'), ('bead-wait', '0')],
               length='00'),
          expect('listen', 204, body='')]),
+    # 15.12: a request whose Expect is 100-continue alone meets every gate before any 100. Each step
+    # that must see no 100 reads its final response first, so a stray 100 fails its expect. A request
+    # that declares no body, a connect, an empty envelope, no length or 00, gets none and keeps its
+    # socket; HTTP/1.0's Expect is ignored; an admitted body is sent once its 100 is read
+    (EXPECT_CASE, ['15.12'], None, [
+        send('refused', 'POST', fields={'content-type': BEAD, 'expect': '100-continue'}, length=99999999),
+        refused('refused', 400, 'malformed'),
+        *drawn(),
+        send('kept', 'POST', fields={'content-type': BEAD, 'expect': '100-continue'}, length=0, close=False),
+        expect('kept', 201),
+        behind('kept', [send('kept', 'POST', '/elsewhere')]),
+        refused('kept', 404, 'path-unknown'),
+        {'expect': {'end': True}, 'on': 'kept'},
+        send('empty', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                      ('expect', '100-continue')], length=0, close=False),
+        refused('empty', 400, 'malformed'),
+        behind('empty', [send('empty', 'POST', '/elsewhere')]),
+        refused('empty', 404, 'path-unknown'),
+        {'expect': {'end': True}, 'on': 'empty'},
+        send('unframed', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                         ('expect', '100-continue')], length=[]),
+        refused('unframed', 400, 'malformed'),
+        send('zeros', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                      ('expect', '100-continue')], length='00'),
+        refused('zeros', 400, 'malformed'),
+        send('old', 'POST', http='HTTP/1.0', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                                     ('expect', '100-continue')], body=request(3, 'echo', '"z"')),
+        answered('old', result(3, '"z"')),
+        send('admitted', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                         ('expect', '100-continue')], length=length_of(ADMITTED)),
+        expect('admitted', 100, fields={'bead-refusal': None}, body=''),
+        rest('admitted', ADMITTED),
+        answered('admitted', result(5, '"w"'))]),
     ('a host the server does not take is refused 403, marked', ['15.6.5', '15.12'], {'hosts': ['bead.test']}, [
         connect(host='elsewhere.test'), refused('connect', 403, 'host-refused'),
         connect('taken', host='bead.test'), expect('taken', 201)]),
