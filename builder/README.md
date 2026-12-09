@@ -344,7 +344,9 @@ ignores: what the service needs before it runs, and the commands that build and 
 **Its dependencies** are the least its choices need, each at the floor its side states, held by
 `tools/check-examples.mjs`. Bead's own libraries come at beadc's version, the release's way: the
 TypeScript tarball, or the C# packages, downloaded into `bead-release/` and checked by the release's
-`SHA256SUMS`; the Rust crates by the release's git tag.
+`SHA256SUMS`, which shows a download whole, not who made it. The root README's
+[Check the release's archives](../README.md#check-the-releases-archives) checks who made them. The
+Rust crates come by the release's git tag.
 
 **What each part answers:**
 
