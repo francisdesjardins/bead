@@ -89,9 +89,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     private static readonly Lazy<X509Certificate2> Certificate = new(CertificateOf);
 
-    // * an idle span's bound, as every side's timing twins hold it: no end before 900 ms of a
-    // HeadersTimeout of 1000 counted from where its count starts, and an end within 5000 ms, so a
-    // slow handshake on a CI runner stays far within it (spec 15.12)
+    // * an idle span's bound: no end before 900 ms of a HeadersTimeout of 1000, counted from where
+    // its count starts, and an end within 5000 ms, the conformance cases' within at that timeout
+    // (spec 15.12); each test that takes them says why its end falls there
     private static readonly TimeSpan IdleBound = TimeSpan.FromSeconds(1);
 
     private static readonly TimeSpan NoEndBefore = TimeSpan.FromMilliseconds(900);
@@ -2538,7 +2538,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
             Assert.Equal(201, head.Status);
 
-            // nothing more read: its end past its time from its answer, and within 5 seconds of it
+            // nothing more read: its end past its time from its answer, on Kestrel's heartbeat, up to
+            // 2 seconds past its time, and later as the heartbeat runs late (docs/support.md), so
+            // within the cases' 5 seconds
             Assert.True(await wire.IsClosed(), $"secure: {isSecure}");
             Assert.InRange(idle.Elapsed, NoEndBefore, EndWithin);
         }
@@ -2551,7 +2553,8 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         using var wire = await Wire.Open(_port);
         var silent = Stopwatch.StartNew();
 
-        // no ClientHello written: nothing read, its end past its time from its open
+        // no ClientHello written: nothing read, its end past its time from its open, on the
+        // handshake's own timer, within the cases' 5 seconds
         Assert.True(await wire.IsClosed());
         Assert.InRange(silent.Elapsed, NoEndBefore, EndWithin);
         Assert.Empty(_connections);
@@ -2580,6 +2583,8 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         await stop.CancelAsync();
         await dribbling;
         Assert.Equal(408, head.Status);
+        // its 408 on Kestrel's heartbeat, up to 2 seconds past its time, and later as the heartbeat
+        // runs late (docs/support.md), so within the cases' 5 seconds
         Assert.InRange(took, TimeSpan.Zero, EndWithin);
 
         // nothing handed on
@@ -5706,20 +5711,18 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Answers_408_a_head_that_does_not_come_whole_within_headersTimeout_at_its_address_and_its_WebSocket_s_past_it_and_within_2_seconds_of_it()
+    public async Task Answers_408_a_head_that_does_not_come_whole_within_headersTimeout_at_its_address_and_its_WebSocket_s_past_it_on_Kestrel_s_heartbeat()
     {
-        var timeout = TimeSpan.FromSeconds(1);
+        await Start(new HttpTransportServerOptions { HeadersTimeout = IdleBound });
 
-        await Start(new HttpTransportServerOptions { HeadersTimeout = timeout });
-
-        await using var webSocket = new WebSockets.WebSocketTransportServer(new WebSockets.WebSocketTransportServerOptions { HeadersTimeout = timeout });
+        await using var webSocket = new WebSockets.WebSocketTransportServer(new WebSockets.WebSocketTransportServerOptions { HeadersTimeout = IdleBound });
         var webSocketPort = (await webSocket.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
         var wirePorts = new List<int>();
 
         foreach (var (port, start) in new[] { (_port, "POST /bead HTTP/1.1"), (webSocketPort, "GET / HTTP/1.1") })
         {
-            using var wire = await Wire.Open(port);
             var watch = Stopwatch.StartNew();
+            using var wire = await Wire.Open(port);
 
             wirePorts.Add(wire.Port);
 
@@ -5730,11 +5733,13 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
             // HTTP's own: unmarked, none of the path's fields, its body empty, its socket closed
             Assert.Equal((408, (string?)null, (string?)null, 0), (head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader), head.Headers.GetValueOrDefault("cache-control"), body.Length));
-            // ! Kestrel arms its timeout a heartbeat late, and checks it each heartbeat, a second: a
-            // connection's first head is answered 1 to 2 seconds past its time, as spec 15.12
-            // allows, then 2 more for the real clock under load; no sooner than 100 ms short of it,
-            // as the transports' file holds its cases
-            Assert.InRange(watch.Elapsed, timeout - TimeSpan.FromMilliseconds(100), timeout + TimeSpan.FromSeconds(2) + TimeSpan.FromSeconds(2));
+            // ! Kestrel answers on its heartbeat, from a deadline it sets once the socket is open, so
+            // past its time on a watch started before the dial; up to 2 seconds past its time, and
+            // later as the heartbeat runs late (docs/support.md), so within the cases' 5 seconds
+            var took = watch.Elapsed;
+
+            Assert.True(took > IdleBound, $"{start}: {took}");
+            Assert.True(took <= EndWithin, $"{start}: {took}");
             Assert.True(await wire.IsClosed());
         }
 
