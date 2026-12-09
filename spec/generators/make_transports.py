@@ -225,15 +225,17 @@ def preflight(on, method, *, origin=PAGE, fields=None, target='/bead', host='{ho
 
 # a bearer credential, RFC 6750's own example, its auth-scheme included
 BEARER = 'Bearer mF_9.B5f-4.1JqM'
-# a head's 408, played on the real clock: its headersTimeout; the soonest it comes, 100 ms short of
-# its time, which its server counts from its accept, before the step starts; and the latest, past its
-# time and within 2 seconds of it (spec 15.12), then 2 seconds more for the real clock under load.
-# ! Kestrel sets a head's deadline a heartbeat past its time (TimeoutControl.AssignTimeout) and fires
-# on the first heartbeat after it (CheckForTimeout), a heartbeat each second, so a connection's first
-# head is answered 1 to 2 seconds past its time; Node checks each second, so within one
+# a head's 408 and an idle socket's close, played on the real clock: its headersTimeout; the
+# soonest it comes, HEAD_408_EARLY short of its time, for a server whose count starts before the
+# step does, at its accept or at its last answer's end; and the latest, spec 15.12's 2 seconds past
+# its time, then REAL_CLOCK_MARGIN more for the real clock. How late each platform answers is a row
+# of docs/support.md
 HEAD_TIMEOUT = 1000
-HEAD_408_AFTER = HEAD_TIMEOUT - 100
-HEAD_408_WITHIN = HEAD_TIMEOUT + 2000 + 2000
+HEAD_408_EARLY = 100
+HEAD_408_AFTER = HEAD_TIMEOUT - HEAD_408_EARLY
+HEAD_408_LATE = 2000
+REAL_CLOCK_MARGIN = 2000
+HEAD_408_WITHIN = HEAD_TIMEOUT + HEAD_408_LATE + REAL_CLOCK_MARGIN
 # what a 503 busy carries besides its mark
 BUSY ={'retry-after': {'shape': 'delay-seconds'}}
 # what SESSION_REQUIRED's detail says of an ELSEWHERE whose transport carried nothing (9.2, step 6),
@@ -1012,14 +1014,15 @@ cases = [
          {'expect': {'end': True}, 'on': 'slow'},
          post('again', request(3, 'echo', '"y"')), answered('again', result(3, '"y"'))]),
     # played on the real clock: the platform's parser holds a head, which no Bead code sees until it is
-    # whole, and answers it past its time and within 2 seconds of it, as its platform checks it
-    # (HEAD_408_AFTER, HEAD_408_WITHIN)
+    # whole, and answers it past its time, within spec 15.12's 2 seconds or as late as its
+    # platform's row says (HEAD_408_AFTER, HEAD_408_WITHIN)
     ('a request whose head does not come whole within headersTimeout is answered 408, unmarked, and told by none',
      ['15.12', '15.12.14'], {'headersTimeout': HEAD_TIMEOUT}, [
          {'send': {'head': 'POST /bead HTTP/1.1\r\nhost: {host}\r\n'}, 'on': 'slow'},
          {**unmarked_as('slow', 408), 'after': HEAD_408_AFTER, 'within': HEAD_408_WITHIN}]),
-    # played on the real clock: a socket kept alive and idle closes past headersTimeout, within 2
-    # seconds of it, nothing written past its answer (HEAD_408_AFTER, HEAD_408_WITHIN)
+    # played on the real clock: a socket kept alive and idle closes past headersTimeout, within spec
+    # 15.12's 2 seconds or as late as its platform's row says, nothing written past its answer
+    # (HEAD_408_AFTER, HEAD_408_WITHIN)
     ('an HTTP socket kept alive with no head and no answer under way closes past headersTimeout, nothing written',
      ['15.12', '15.12.14'], {'headersTimeout': HEAD_TIMEOUT}, [
          send('idle', 'POST', fields={'content-type': BEAD}, close=False),
@@ -3688,6 +3691,7 @@ document = {
         "Over a broker, until names a gauge of the transport under test: connections, those its router was told; halfOpen, those answered by an ACCEPT whose third leg has not come; partsBytes, what its participant holds in parts; names, the names its broker holds a subscription to, from its SUBACK to its UNSUBACK over MQTT 5, from its receiver's ATTACH to its DETACH over AMQP 1.0; departures, the peers' departures its participant subscribes; or unsettled, the messages its adapter handed its participant and it has not acknowledged. stop stops the server's transport under test, its participant's link kept, crossing a publish where it gives one: published in the turn the stop begins, before it. participant stops the participant under test in place, or starts it again, its stop or its start settled, crossing a publish where its stop gives one: published in the turn its stop begins, before it. wait waits that many milliseconds on the real clock, in a case marked realTime. options, over a broker, are also those of section 15.23 by their names, heartbeat its participant's, in either role; timeout, in the client role, its connect's time (spec 15.15); twin, a participant beside the peers that serves the server's names in their group, reading every OPEN its broker hands it and answering none; wills true, each peer's link leaving a will, the GONE of its id and of the incarnation its OPENs name; and maximumQueuedMessages, the messages the in-memory broker holds for each subscriber, published to it and not yet handed on, past which it drops one, as a broker whose queue is full does.",
         "lose loses the link of that participant, the one under test or a peer, without a clean end: in memory its adapter's lose, over MQTT 5 and AMQP 1.0 its relay cut, its broker publishing its will where it leaves one. takeover takes the link of the participant under test over by another link of its id: in memory its adapter's takeOver, its subscriptions dropped and its will published; over MQTT 5 a link of the player's own under its id, which subscribes nothing, stopped clean once the case ends; no case over AMQP 1.0 asks one. leave has a peer let its inbox go, its unsubscription settled, over AMQP 1.0 its inbox deleted through its broker's management, so that the next parcel to it finds no subscriber. expect placed reads that each OPEN of the openers given, their halves, reached the server under test or the participant with, its twin, never both and never neither: the server's ACCEPT read on the opener's inbox, the twin's OPEN read on the name. expect lives reads what the side under test asked its adapter of each publication's life, by an adapter the player wraps around the side's, in milliseconds on the clock given, exactly: open, an OPEN's; credential, a DATA's that carries a credential; other, every other parcel's, null for none.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
+        f"Each realTime case on a headersTimeout of {HEAD_TIMEOUT:,} ms takes after {HEAD_408_AFTER:,} and within {HEAD_408_WITHIN:,}: {HEAD_408_EARLY:,} ms before its time, for a server whose count starts before the step does, at its accept or at its last answer's end, and {REAL_CLOCK_MARGIN:,} ms past spec 15.12's {HEAD_408_LATE // 1000} seconds, for the real clock. How late each platform answers a head or closes an idle socket is a row of docs/support.md.",
         'Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language\'s platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from.',
     ],
     'specVersion': spec_version(),
