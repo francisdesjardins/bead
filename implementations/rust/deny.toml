@@ -16,6 +16,7 @@ yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0649", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
     { id = "RUSTSEC-2026-0650", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
+    { id = "RUSTSEC-2026-0659", reason = "no JSON text is read into a map with bool keys: the proto JSON reader is Bead's own; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
 ]
 
 [licenses]

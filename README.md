@@ -236,7 +236,7 @@ procedures, each under a version of its own. Beside them:
 | [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                         |
 | [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                             |
 | [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 107 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 108 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
 | [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                      |
 | [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                               |
 | [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                             |
@@ -1279,9 +1279,17 @@ deletes nothing. It never pushes
 `main` or a tag, and refuses a `release/*` or a `hotfix/*` branch, which
 [Releasing](#releasing) finishes. `--dry-run` fetches, makes every check and says what it would do.
 
+`--local` finishes a branch without GitHub. The branch must be checked out in a worktree, and
+`develop` may be ahead of `origin/develop` but never behind it. The tool merges `develop` into the
+branch in its worktree; a conflict aborts that merge and leaves the branch as it was. It runs
+`tools/ci-scope.mjs --run` there on what the branch changes, then merges the branch into `develop`
+with `--no-ff` and deletes its worktree and local branch. It pushes nothing: `develop` is pushed
+afterwards, and the branch on `origin`, if any, is deleted once CI passes on `develop`.
+
 ```sh
 node tools/flow.mjs finish feature/<name> --dry-run
 node tools/flow.mjs finish feature/<name>
+node tools/flow.mjs finish feature/<name> --local
 ```
 
 ## Releasing

@@ -1323,7 +1323,8 @@ export const createRouterCore = <Handle extends string>(
   };
 
   // the refusal that makes twice maximumAnsweringCalls in a row closes the connection behind it, as
-  // HTTP/2 may answer a flood of resets ENHANCE_YOUR_CALM (RFC 9113 §10.5; spec 9.2, step 3)
+  // RFC 9113 §10.5 lets an HTTP/2 endpoint treat "activity that is suspicious as a connection
+  // error" of type ENHANCE_YOUR_CALM (spec 9.2, step 3)
   const refusePastTracked = (dispatched: IDispatched<Handle>, envelope: Envelope): void => {
     const { connectionHandle } = dispatched;
     const tracked = 2 * limits.maximumAnsweringCalls;

@@ -617,6 +617,18 @@ test.describe('an HTTP server and client', () => {
     }
   });
 
+  // spec 15.12
+  test('answers an exchange when twice its waiting exchanges pass 2³¹ − 1', async () => {
+    // its transport takes maximumWaitingExchanges from its router's maximumAnsweringCalls
+    await using connected = await connectHTTP({
+      server: { limits: { maximumAnsweringCalls: 1_073_741_824 } },
+    });
+
+    await expect(
+      connected.client.services.getRequest(openSession, { serializer: text })('me')()
+    ).resolves.toBe('opened');
+  });
+
   test('build its router with the pacing its options give', async () => {
     await using server = createHTTPServer({
       pacing: { maximumQueuedNotifications: 3 },

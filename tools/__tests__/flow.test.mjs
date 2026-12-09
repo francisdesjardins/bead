@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { after, describe, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { finish } from '../flow.mjs';
+import { finish, finishLocal } from '../flow.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../flow.mjs', import.meta.url));
 const BRANCH = 'feature/x';
@@ -548,6 +548,136 @@ describe('finish', () => {
     );
     assert.ok(
       calls.every((call) => call.startsWith('run list') && call.includes('--branch feature/x'))
+    );
+  });
+});
+
+// ── Finish, locally ───────────────────────────────────────────────────────────
+
+// finishLocal on a fixture, its check stood in for: each worktree it ran in, and the code it gives
+const runLocal = (fixture, options = {}) => {
+  const lines = [];
+  const checked = [];
+  const { code = 0, ...rest } = options;
+  const promise = finishLocal(fixture.clone, {
+    branch: BRANCH,
+    log: (line) => {
+      lines.push(line);
+    },
+    check: (path) => {
+      checked.push(path);
+      return code;
+    },
+    cwd: fixture.base,
+    ...rest,
+  });
+  return { lines, checked, promise };
+};
+
+// develop one local commit past origin's, which the feature branch lacks
+const developAhead = (fixture) => {
+  write(fixture.clone, { 'c.txt': 'three\n' });
+  git(fixture.clone, 'add', '-A');
+  git(fixture.clone, 'commit', '-qm', 'feat: three');
+  return git(fixture.clone, 'rev-parse', 'develop');
+};
+
+describe('finish --local', () => {
+  test('a branch behind develop is brought up by a merge, checked in its worktree, merged with --no-ff, its worktree and local branch deleted, and nothing pushed', async () => {
+    const fixture = flowing();
+    const develop = developAhead(fixture);
+    const origin = git(fixture.origin, 'for-each-ref', '--format=%(refname) %(objectname)');
+    const { lines, checked, promise } = runLocal(fixture);
+    const result = await promise;
+
+    const merge = git(fixture.clone, 'rev-parse', 'develop');
+    assert.equal(result.merge, merge);
+    assert.equal(
+      git(fixture.clone, 'log', '-1', '--format=%s', merge),
+      "Merge branch 'feature/x' into develop"
+    );
+    assert.equal(git(fixture.clone, 'rev-parse', `${merge}^1`), develop);
+    const updated = git(fixture.clone, 'rev-parse', `${merge}^2`);
+    assert.equal(
+      git(fixture.clone, 'log', '-1', '--format=%s', updated),
+      "Merge branch 'develop' into feature/x"
+    );
+    assert.equal(git(fixture.clone, 'rev-parse', `${updated}^1`), fixture.feature);
+    assert.equal(git(fixture.clone, 'rev-parse', `${updated}^2`), develop);
+    assert.equal(checked.length, 1);
+    assert.match(checked[0], /[\/]wt$/);
+    assert.equal(git(fixture.origin, 'for-each-ref', '--format=%(refname) %(objectname)'), origin);
+    assert.equal(git(fixture.clone, 'for-each-ref', 'refs/heads/feature'), '');
+    assert.equal(existsSync(fixture.worktree), false);
+    assert.equal(lines.at(-2), 'origin: feature/x stays until develop is pushed and its CI passes');
+    assert.equal(
+      lines.at(-1),
+      `develop: ${merge.slice(0, 7)}, unpushed; push it when nothing holds publishing back`
+    );
+  });
+
+  test('a branch already up to develop is merged without a merge of develop into it', async () => {
+    const fixture = flowing();
+    const { lines, promise } = runLocal(fixture);
+    const result = await promise;
+    assert.equal(git(fixture.clone, 'rev-parse', `${result.merge}^2`), fixture.feature);
+    assert.ok(lines.every((line) => !line.startsWith('updated:')));
+  });
+
+  test('a failed check merges nothing into develop and deletes nothing', async () => {
+    const fixture = flowing();
+    const develop = git(fixture.clone, 'rev-parse', 'develop');
+    await assert.rejects(runLocal(fixture, { code: 3 }).promise, {
+      message: 'feature/x: the local check failed (exit 3); nothing merged',
+    });
+    assert.equal(git(fixture.clone, 'rev-parse', 'develop'), develop);
+    assert.equal(git(fixture.clone, 'rev-parse', BRANCH), fixture.feature);
+    assert.equal(existsSync(fixture.worktree), true);
+  });
+
+  test('a conflict with develop is refused before anything changes, and the check never runs', async () => {
+    const fixture = flowing();
+    write(fixture.worktree, { 'a.txt': 'branch\n' });
+    git(fixture.worktree, 'commit', '-qam', 'feat: branch side');
+    write(fixture.clone, { 'a.txt': 'develop\n' });
+    git(fixture.clone, 'commit', '-qam', 'feat: develop side');
+    const before = snapshot(fixture);
+    const { checked, promise } = runLocal(fixture);
+    await assert.rejects(promise, /^Error: merging feature\/x into develop conflicts in a\.txt/);
+    assert.deepEqual(checked, []);
+    assert.deepEqual(snapshot(fixture), before);
+  });
+
+  test('develop behind origin/develop, or a branch in no worktree, is refused', async () => {
+    const behind = flowing();
+    const develop = git(behind.clone, 'rev-parse', 'develop');
+    developAhead(behind);
+    git(behind.clone, 'push', '-q', 'origin', 'develop');
+    git(behind.clone, 'reset', '-q', '--hard', develop);
+    await assert.rejects(
+      runLocal(behind).promise,
+      /lacks origin\/develop's \w{7}: git pull --ff-only first$/
+    );
+
+    const loose = flowing();
+    git(loose.clone, 'worktree', 'remove', '--force', loose.worktree);
+    await assert.rejects(
+      runLocal(loose).promise,
+      /^Error: feature\/x is checked out in no worktree/
+    );
+  });
+
+  test('--local --dry-run makes every check, says what it would do, and changes nothing', async () => {
+    const fixture = flowing();
+    developAhead(fixture);
+    const before = cloneState(fixture);
+    const { lines, checked, promise } = runLocal(fixture, { dryRun: true });
+    assert.equal((await promise).dryRun, true);
+    assert.deepEqual(cloneState(fixture), before);
+    assert.deepEqual(checked, []);
+    assert.match(
+      lines.at(-1),
+      /^dry run: would merge develop into feature\/x in .+, then run tools\/ci-scope\.mjs --run there, merge feature\/x into develop with --no-ff, then delete the worktree .+ and the local feature\/x; nothing pushed$/
     );
   });
 });

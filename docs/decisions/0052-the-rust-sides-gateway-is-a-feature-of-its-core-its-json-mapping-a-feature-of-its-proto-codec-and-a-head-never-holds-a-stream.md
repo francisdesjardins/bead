@@ -293,6 +293,10 @@ calling each other side's and each other side's client calling it.
   form, and a result read the other way. Ahead: `JsonForm` writes a typed request's JSON in place
   through the reflection beadc's messages carry, the codec's refusals kept; the read's half stays, as
   Buffa generates no mutable reflection of an owned message. The bench measures the hop.
+- **The player's workers have 8 MiB**: the Rust player of `spec/transcoding.json` builds its
+  runtime with `thread_stack_size` at 8 MiB, so a debug build reads the exchange nested 100
+  deep, as [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s
+  bullet on a typed read's stack asks.
 - **Four rows of Differences, of kind platform**, name what hyper's request and response show a
   mounted gateway, and what the caller takes: `A mounted gateway's send pace`, `A body read before a
   mounted gateway that its request shows unread`, `An untouched chunked body that came empty at a

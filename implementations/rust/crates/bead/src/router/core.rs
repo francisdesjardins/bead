@@ -1836,8 +1836,8 @@ pub(crate) fn refuse<S: Side>(state: &mut S, (failure, dispatch): (Failure, &Arc
 // a request past the calls its connection has this side answer and those whose resolvers outlive
 // them, refused; once its connection was refused so `tracked_most` requests in a row, nothing
 // settling between, the close is reported and, once the last refusal is handed to its transport,
-// the connection closed in a later turn, as an HTTP/2 endpoint MAY treat suspicious activity as a
-// connection error of type ENHANCE_YOUR_CALM (RFC 9113 §10.5)
+// the connection closed in a later turn, as RFC 9113 §10.5 lets an HTTP/2 endpoint treat "activity
+// that is suspicious as a connection error" of type ENHANCE_YOUR_CALM
 fn refuse_past_tracked<S: Side>(state: &mut S, (dispatch, tracked_most): (&Arc<Dispatch>, u64)) {
     let handle = Arc::clone(&dispatch.connection_handle);
     let core = state.core();

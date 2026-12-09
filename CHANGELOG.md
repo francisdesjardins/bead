@@ -9,16 +9,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `tools/flow.mjs finish --local` finishes a feature branch without GitHub. It merges `develop`
+  into the branch in its worktree, checks what the branch changes with
+  `tools/ci-scope.mjs --run`, merges it into `develop` with `--no-ff`, and deletes its worktree and
+  local branch. It pushes nothing.
 - On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
   or the root README's Install, that pins a version other than the release's: the image's tag, the
   release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
   refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
   release owes before the finish.
+- `spec/transcoding.json` plays a message nested 100 deep through a gateway, on every side. The
+  Rust side's README says that a typed `proto` read recurses on its caller's stack, that a stack
+  too small for the message ends the process, and how an application sizes that stack for each
+  kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
+  debug and a release build.
+
+### Removed
+
+- The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
+  the bar's mark stays plain from section to section. The demo and the DevTools panel keep theirs.
 
 ### Fixed
 
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
   deadline and before its start resumes.
+- Spec 9.2 step 3 quotes RFC 9113 §10.5 for the close that follows a run of refusals, where its
+  `MAY` read as a key word of Bead's own. The three router comments quote the same words.
+- The C# side answers when twice `MaximumAnsweringCalls`, or twice an HTTP server's
+  `MaximumWaitingExchanges`, passes 2³¹ − 1. A router refused every request there with
+  `CAPACITY_EXCEEDED`, naming a negative bound, and an HTTP server answered every exchange 429.
 
 ### Changed
 

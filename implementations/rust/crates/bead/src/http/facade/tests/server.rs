@@ -1143,6 +1143,39 @@ async fn give_its_transport_maximum_waiting_exchanges_from_its_router_s_maximum_
     }
 }
 
+// spec 15.12
+#[tokio::test]
+async fn answers_an_exchange_when_twice_its_waiting_exchanges_pass_2_31_1() {
+    // its transport takes maximumWaitingExchanges from its router's maximumAnsweringCalls
+    let connected = connect_http(Given {
+        server: Some(HttpServerOptions {
+            server: Some(ServerOptions {
+                limits: Some(RouterLimitsOptions {
+                    maximum_answering_calls: Some(1_073_741_824),
+                    ..RouterLimitsOptions::default()
+                }),
+                ..ServerOptions::default()
+            }),
+            ..HttpServerOptions::default()
+        }),
+        ..Given::default()
+    })
+    .await;
+
+    assert_eq!(
+        ask(
+            &connected.client,
+            (&open_session(), "me"),
+            &RequestOptions::default()
+        )
+        .await
+        .ok(),
+        Some("opened".to_owned()),
+        "answered"
+    );
+    connected.end().await;
+}
+
 #[tokio::test]
 async fn build_its_router_with_the_pacing_its_options_give() {
     let server = HttpServer::new(&HttpServerOptions {

@@ -1655,7 +1655,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         {
             // a bound on what one connection has under way, cancels included, well past what its
             // waiting requests may be: those are refused at their prefix
-            if (connection.Open >= 2 * _options.MaximumWaitingExchanges)
+            if (connection.Open >= 2L * _options.MaximumWaitingExchanges)
             {
                 waiting = null;
             }
