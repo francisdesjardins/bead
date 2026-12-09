@@ -980,19 +980,22 @@ pub fn read_failure(
     else {
         return Err(malformed(
             side,
-            format!("a failure's record is {RECORD_BYTES} bytes at least"),
+            format!(
+                "a failure's record is {RECORD_BYTES} bytes at least, not {}",
+                payload.len()
+            ),
         ));
     };
     let Some(code) = NonZeroU16::new(code) else {
-        return Err(malformed(side, "a failure is never of code 0".to_owned()));
+        return Err(malformed(side, "a failure's code is never 0".to_owned()));
     };
 
     if flags & !APPLICATION != 0 {
         return Err(malformed(
             side,
             format!(
-                "a failure's record carries no flag 0x{:x}",
-                flags & !APPLICATION
+                "a failure's record carries no flag {}",
+                hexadecimal_of(flags & !APPLICATION)
             ),
         ));
     }

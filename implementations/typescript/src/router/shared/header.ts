@@ -123,7 +123,8 @@ const viewOf = (bytes: Uint8Array): DataView => {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 };
 
-const hexadecimalOf = (value: number): string => {
+/** A byte in hexadecimal: `0x`, then two lower-case digits. */
+export const hexadecimalOf = (value: number): string => {
   return `0x${value.toString(16).padStart(2, '0')}`;
 };
 
