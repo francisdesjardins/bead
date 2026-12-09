@@ -178,7 +178,7 @@ export interface IVectors {
   envelopes: (INamed & { chunkBytes?: number; envelope: IEnvelopeVector })[];
   /** A failure's record, and its detail as the message of the error that is that failure writes it. */
   escapedDetails: { clauses: string[]; escaped: string; name: string; record: string }[];
-  failureRefusals: { code: ProtocolCode; name: string; record: string }[];
+  failureRefusals: { code: ProtocolCode; detail: string; name: string; record: string }[];
   failures: {
     failure: IReceivedFailure;
     maximumDetailBytes?: number;

@@ -25,6 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   debug and a release build.
 - `spec/vectors.json` pins the refusal of a header with a `CREDENTIAL` block that runs past its
   message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
+- Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
+  citing 7.2. A side writes those words (spec 7.6). The schema requires that detail, never empty.
 
 ### Changed
 
@@ -43,6 +45,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   1.2's name, on every side and in `spec/vectors.json`.
 - `spec/vectors.json`'s header refusal "a JWT running past the message" is named "a JWT running
   past the header's length and the message", for the two lengths it runs past.
+- A failure's record refused for its flags names the flag in two digits, "a failure's record
+  carries no flag 0x02", as every other detail writes a byte. A code of 0 is refused with "a
+  failure's code is never 0", in section 7.2's words. A record under 4 bytes is refused with the
+  count it has: "a failure's record is 4 bytes at least, not 3". This holds on every side.
 
 ### Removed
 
