@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
 - Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
   citing 7.2. A side writes those words (spec 7.6). The schema requires that detail, never empty.
+- Decision 0061 states how each release attaches its libraries to its GitHub Release. The
+  TypeScript tarball and the eight C# packages are summed and attested by `packages.yml`, and
+  Rust is taken by its tag. It names what is ahead: reproducible packs, a Release attached once
+  from a checked draft, and a check by the tag's commit and cosign.
 
 ### Changed
 
