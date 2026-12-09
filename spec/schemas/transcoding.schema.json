@@ -393,8 +393,12 @@
             ],
             "properties": {
               "send": {
+                "description": "A request written on a socket of its own, its head and its body; or, with no head, the rest of a body written on the socket of the exchange named, awaited, before the next step: exactly what the head of the send that opened it declared in its content-length, less what that send wrote, as spec/check.py holds it, which opens no socket and counts as no request.",
                 "type": "object",
-                "required": ["head"],
+                "oneOf": [
+                  { "required": ["head"] },
+                  { "required": ["body"], "not": { "required": ["head"] } }
+                ],
                 "additionalProperties": false,
                 "properties": {
                   "head": {

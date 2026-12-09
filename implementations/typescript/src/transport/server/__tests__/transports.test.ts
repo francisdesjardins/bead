@@ -164,6 +164,11 @@ interface IRequest {
   head: string;
 }
 
+/** The rest of a body, written on the socket of the HTTP exchange its head opened. */
+interface IRest {
+  body: string;
+}
+
 /** What the peer writes on a WebSocket. */
 interface IMessage {
   binary?: string;
@@ -184,7 +189,7 @@ interface IStep {
   report?: number | 'exception';
   /** The words the next error its transport reported of the connection named holds. */
   reported?: string[];
-  send?: IMessage | IRequest;
+  send?: IMessage | IRequest | IRest;
   stop?: true;
   until?: { gauge: string; is: number } | { timer: number };
   wait?: number;
@@ -2182,6 +2187,9 @@ test.describe('the transports', () => {
               step.on ?? '',
               openExchange({ answersPings, host: HOST, port }, requestOf(step.send, values))
             );
+          } else if (step.send !== undefined && 'body' in step.send) {
+            // * the rest of a body its head declared, over HTTP: awaited, a refused write failing it
+            await exchangeOf(step.on, at).writeWhole(fromHexadecimal(step.send.body));
           } else if (step.send !== undefined) {
             exchangeOf(step.on, at).send(framesOf(step.send));
           }

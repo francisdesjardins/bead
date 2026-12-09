@@ -158,7 +158,13 @@ internal static partial class Exchanges
         {
             foreach (var step in entry.GetProperty("steps").EnumerateArray())
             {
-                if (step.TryGetProperty("send", out var send))
+                if (step.TryGetProperty("send", out var send) && !send.TryGetProperty("head", out _))
+                {
+                    // * the rest of a body on the socket its exchange's send opened, awaited: no
+                    // request of its own, and a write its socket refuses parts the exchange
+                    await sockets[step.GetProperty("on").GetString()!].Rest(Hex(StringOf(send, "body")!));
+                }
+                else if (step.TryGetProperty("send", out send))
                 {
                     var on = step.GetProperty("on").GetString()!;
                     var head = Substituted(send.GetProperty("head").GetString()!, (host, captured));
@@ -211,10 +217,17 @@ internal static partial class Exchanges
                         continue;
                     }
 
-                    // * the next response, in the order of the requests written on its socket
-                    if (!opened.Methods.TryDequeue(out var method))
+                    // * the next response, in the order of the requests written on its socket; an
+                    // interim one, a 1xx other than a 101, answers no request, so its request's
+                    // response is read after it
+                    if (!opened.Methods.TryPeek(out var method))
                     {
                         throw new InvalidOperationException("a response past the requests written on its socket");
+                    }
+
+                    if (!IsInterim(expect.GetProperty("status").GetInt32()))
+                    {
+                        opened.Methods.Dequeue();
                     }
 
                     var parts = await Expect(expect, (opened.Reader, method, captured)).WaitAsync(Patience);
@@ -273,6 +286,12 @@ internal static partial class Exchanges
                 opened.Socket.Dispose();
             }
         }
+    }
+
+    // an interim response (RFC 9110, section 15.2): a 101 is the answer to an upgrade
+    private static bool IsInterim(int status)
+    {
+        return status is >= 100 and < 200 and not 101;
     }
 
     private static string Substituted(string text, (string Host, Dictionary<string, string> Captured) with)
@@ -390,6 +409,14 @@ internal static partial class Exchanges
         public void Behind(byte[] octets)
         {
             _written = WriteAfter((_written, octets));
+        }
+
+        // the rest of a request's body, after any write behind, awaited: a write its socket
+        // refuses throws
+        public async Task Rest(byte[] octets)
+        {
+            await _written;
+            await Socket.SendAsync(octets);
         }
 
         private async Task WriteAfter((Task Before, byte[] Octets) write)

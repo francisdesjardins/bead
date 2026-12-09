@@ -83,6 +83,8 @@ export interface IExchange {
    * or requests pipelined behind the one it sent.
    */
   write(bytes: Uint8Array): void;
+  /** Writes `bytes` on its socket, and settles once it took them; rejects where it refuses them. */
+  writeWhole(bytes: Uint8Array): Promise<void>;
 }
 
 // types
@@ -637,6 +639,23 @@ export const openExchange = (
       if (socket.writable) {
         socket.write(bytes);
       }
+    },
+    writeWhole: (bytes) => {
+      return new Promise((resolve, reject) => {
+        if (!socket.writable) {
+          return (reject(new Error('the socket takes no more writes')), undefined);
+        }
+
+        socket.write(bytes, (error) => {
+          if (error === undefined || error === null) {
+            resolve();
+          } else {
+            reject(error);
+          }
+        });
+
+        return undefined;
+      });
     },
     next: (within) => {
       const first = heard.shift();
