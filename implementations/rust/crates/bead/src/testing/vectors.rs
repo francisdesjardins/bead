@@ -219,6 +219,8 @@ pub struct FailureRefusalVector {
     pub record: String,
     /// The protocol code a reader answers with.
     pub code: u16,
+    /// The detail every side writes.
+    pub detail: String,
 }
 
 /// A failure's record, and its detail escaped as the failure's message writes it (spec 7.7).

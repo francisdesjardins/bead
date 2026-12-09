@@ -124,7 +124,9 @@ internal static partial class EnvelopeCodec
 
         if (payload.Length < RecordBytes)
         {
-            throw MalformedOf(options.Side, $"a failure's record is {RecordBytes} bytes at least");
+            throw MalformedOf(
+                options.Side,
+                $"a failure's record is {RecordBytes} bytes at least, not {payload.Length}");
         }
 
         var code = BinaryPrimitives.ReadUInt16BigEndian(payload);
@@ -132,14 +134,14 @@ internal static partial class EnvelopeCodec
 
         if (code == 0)
         {
-            throw MalformedOf(options.Side, "a failure is never of code 0");
+            throw MalformedOf(options.Side, "a failure's code is never 0");
         }
 
         if ((flags & ~Application) != 0)
         {
             throw MalformedOf(
                 options.Side,
-                $"a failure's record carries no flag 0x{flags & ~Application:x}");
+                $"a failure's record carries no flag {HexadecimalOf(flags & ~Application)}");
         }
 
         var detail = payload[RecordBytes..];

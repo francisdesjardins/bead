@@ -109,6 +109,7 @@ fn refuses_a_failure() {
         )
         .expect_err(&vector.name);
         refusal(&failure, (vector.code, RouterSide::Server));
+        assert_eq!(failure.detail(), vector.detail, "{}", vector.name);
     }
 }
 
