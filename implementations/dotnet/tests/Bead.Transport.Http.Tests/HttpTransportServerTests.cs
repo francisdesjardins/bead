@@ -191,8 +191,10 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         return X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pfx), null);
     }
 
-    // a client over TLS that trusts the tests' certificate alone, as the TypeScript side's trusts its fixture's
-    private static HttpClient SecureClient()
+    // a client over TLS that trusts the tests' certificate alone, as the TypeScript side's trusts its
+    // fixture's; a request that expects 100 sends its body once one came, or once the wait given
+    // passed, a second by default
+    private static HttpClient SecureClient(TimeSpan? expect100ContinueTimeout = null)
     {
         var policy = new X509ChainPolicy { RevocationMode = X509RevocationMode.NoCheck, TrustMode = X509ChainTrustMode.CustomRootTrust };
 
@@ -202,7 +204,36 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         {
             AllowAutoRedirect = false,
             SslOptions = new SslClientAuthenticationOptions { CertificateChainPolicy = policy },
+            Expect100ContinueTimeout = expect100ContinueTimeout ?? TimeSpan.FromSeconds(1),
         });
+    }
+
+    // each request answered by its result, as a router would
+    private void AnswersEachRequest()
+    {
+        _server.Message += (message, connectionHandle) =>
+        {
+            _ = _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, BinaryPrimitives.ReadUInt32BigEndian(message.Bytes.Span[4..])), false), connectionHandle);
+        };
+    }
+
+    // whether nothing came on a socket for the window given, on the real clock, polled: an
+    // abandoned read would take what comes after it
+    private static async Task<bool> IsSilentFor(Wire wire, TimeSpan window)
+    {
+        var watch = Stopwatch.StartNew();
+
+        while (watch.Elapsed < window)
+        {
+            if (wire.Available > 0)
+            {
+                return false;
+            }
+
+            await Task.Delay(20, Cancelled);
+        }
+
+        return wire.Available == 0;
     }
 
     private static HttpRequestMessage Over(HttpRequestMessage request, Version version)
@@ -4747,6 +4778,154 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         Assert.Equal(404, (await coming.ReadHead()).Status);
         Assert.True(await after.IsClosed());
+    }
+
+    // createHTTPTransportServer, a request's Expect
+
+    // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the platform row "A 100 over HTTP/2"
+    [Fact]
+    public async Task Sends_100_over_HTTP_2_to_an_admitted_request_that_expects_it_in_any_case_before_its_body_comes_and_to_one_whose_content_length_is_0_until_its_stream_ends()
+    {
+        // ! a bodyGracePeriod of 5 seconds given here, whatever the default: the 100 owed goes as the
+        // body is awaited, at once, and no 408 comes before the client's own bound of 10 seconds
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, BodyGracePeriod = TimeSpan.FromSeconds(5) });
+        AnswersEachRequest();
+
+        // * a client that sends its body only after a 100, however long it waits
+        using var http = SecureClient(Timeout.InfiniteTimeSpan);
+
+        async Task<string> Drawn()
+        {
+            using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+
+            return HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+        }
+
+        // its body withheld, its stream left open: a 100 read, in any case of the expectation
+        foreach (var expectation in new[] { "100-continue", "100-Continue" })
+        {
+            await using var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+            var answer = await wire.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "12"), ("expect", expectation)]);
+
+            Assert.Equal((expectation, 100), (expectation, answer.Status));
+        }
+
+        // the body sent only once a 100 came, then answered
+        using (var bound = CancellationTokenSource.CreateLinkedTokenSource(Cancelled))
+        {
+            bound.CancelAfter(Patience);
+
+            using var request = Over(PostOf(SecureUrl, (await Drawn(), EnvelopeOf(EnvelopeKind.Request, (1, 4)))), HttpVersion.Version20);
+
+            request.Headers.ExpectContinue = true;
+
+            using var answered = await http.SendAsync(request, bound.Token);
+
+            Assert.Equal(
+                (200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
+                ((int)answered.StatusCode, Convert.ToHexString(await answered.Content.ReadAsByteArrayAsync(bound.Token))));
+        }
+
+        // ! a content-length of 0, its stream open: Kestrel awaits the stream's end as a body, so a
+        // 100 goes first, where spec 15.12 says such a request declares no body and is sent none;
+        // its refusal comes once the stream ends
+        await using (var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
+        {
+            var answer = await wire.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
+            var ended = await wire.EndOpen();
+
+            Assert.Equal((new TlsAnswer(100, null, null), new TlsAnswer(400, HttpRefusals.Malformed, null)), (answer, ended));
+        }
+
+        // its stream ended with its head: its refusal the first response, no 100 before it
+        await using (var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2)))
+        {
+            var answer = await wire.Ask([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, await Drawn()), ("content-length", "0"), ("expect", "100-continue")]);
+
+            Assert.Equal(new TlsAnswer(400, HttpRefusals.Malformed, null), answer);
+        }
+    }
+
+    // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the platform row "An admitted request that
+    // expects 100 and sent its body with its head"
+    [Fact]
+    public async Task Sends_no_100_to_an_admitted_request_that_expects_it_and_sent_its_body_with_its_head_then_answers_it()
+    {
+        await Start();
+        AnswersEachRequest();
+
+        var (connectionToken, _) = await Connect();
+        var envelope = EnvelopeOf(EnvelopeKind.Request, 1);
+        using var wire = await Wire.Open(_port);
+
+        // * its head and its body in one write: Kestrel sends 100 only where a read of the body waits
+        await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: 100-continue\r\nContent-Length: {envelope.Length}")), .. envelope]);
+
+        var (head, body) = await wire.Read();
+
+        Assert.Equal((200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))), (head.Status, Convert.ToHexString(body)));
+    }
+
+    // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the open row "An `Expect` other than
+    // `100-continue` alone"
+    [Fact]
+    public async Task Ignores_an_Expect_other_than_100_continue_alone_and_sends_100_to_two_lines_only_when_the_first_is_100_continue()
+    {
+        // ! a bodyGracePeriod of 5 seconds given here, whatever the default: a body withheld 2
+        // seconds, past Kestrel's one-second heartbeat, stays under it, so no 408 comes first
+        await Start(new HttpTransportServerOptions { BodyGracePeriod = TimeSpan.FromSeconds(5) });
+        AnswersEachRequest();
+
+        var (connectionToken, _) = await Connect();
+        var window = TimeSpan.FromSeconds(2);
+        var callId = 1u;
+        var came = new List<(string Expect, bool IsContinued, int Status, string Body)>();
+
+        // another value, its body with its head: served
+        using (var wire = await Wire.Open(_port))
+        {
+            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
+
+            await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: 200-ok\r\nContent-Length: {envelope.Length}")), .. envelope]);
+
+            var (head, body) = await wire.Read();
+
+            came.Add(("200-ok", false, head.Status, Convert.ToHexString(body)));
+        }
+
+        // its body withheld: a 100 read where one comes, its absence awaited 2 seconds where none does
+        foreach (var (expectation, lines, isContinued) in new[]
+        {
+            ("100-continue, foo", "Expect: 100-continue, foo", false),
+            ("100-continue then foo", "Expect: 100-continue\r\nExpect: foo", true),
+            ("foo then 100-continue", "Expect: foo\r\nExpect: 100-continue", false),
+        })
+        {
+            using var wire = await Wire.Open(_port);
+
+            callId += 2;
+
+            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
+
+            await wire.Write(PostHead(connectionToken, $"{lines}\r\nContent-Length: {envelope.Length}"));
+
+            var isContinuedNow = isContinued ? (await wire.ReadHead()).Status == 100 : !await IsSilentFor(wire, window);
+
+            await wire.Write(envelope);
+
+            var (head, body) = await wire.Read();
+
+            came.Add((expectation, isContinuedNow, head.Status, Convert.ToHexString(body)));
+        }
+
+        Assert.Equal(
+            [
+                ("200-ok", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
+                ("100-continue, foo", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 3))),
+                ("100-continue then foo", true, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 5))),
+                ("foo then 100-continue", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 7))),
+            ],
+            came);
     }
 
     // createHTTPTransportServer, CORS
