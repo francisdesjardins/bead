@@ -29,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
   seconds to a row of the support matrix. The transports' conformance file says why its
   real-clock `headersTimeout` cases take 900 to 5,000 ms.
+- The C# twin of a head's 408 holds it past its time and within the conformance cases' 5
+  seconds, and its title says it comes on Kestrel's heartbeat.
 
 ### Removed
 
