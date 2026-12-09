@@ -630,7 +630,7 @@ const readBlocks = (
     total = readUint53(view, offset);
 
     if (total === undefined) {
-      throw malformedOf(failures, 'a total is below 2⁵³');
+      throw malformedOf(failures, "a transfer's total is below 2⁵³");
     }
 
     offset += 8;

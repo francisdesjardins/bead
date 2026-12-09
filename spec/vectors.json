@@ -871,7 +871,7 @@
       ],
       "bytes": "A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00",
       "code": 1,
-      "detail": "a total is below 2⁵³"
+      "detail": "a transfer's total is below 2⁵³"
     },
     {
       "name": "a total not counted in the header length",
@@ -1470,7 +1470,7 @@
       "detail": "a 0x10 header of flags 0x08 holds its credential's head: 16 bytes at least, not 12"
     },
     {
-      "name": "a JWT running past the message",
+      "name": "a JWT running past the header's length and the message",
       "clauses": [
         "4.3",
         "4.4",

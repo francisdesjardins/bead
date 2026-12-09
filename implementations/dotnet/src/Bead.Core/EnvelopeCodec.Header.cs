@@ -438,7 +438,7 @@ internal static partial class EnvelopeCodec
 
         if ((flags & EnvelopeFlags.Transfer) != 0)
         {
-            total = ReadUint53(bytes[offset..]) ?? throw MalformedOf(side, "a total is below 2⁵³");
+            total = ReadUint53(bytes[offset..]) ?? throw MalformedOf(side, "a transfer's total is below 2⁵³");
             offset += 8;
         }
 

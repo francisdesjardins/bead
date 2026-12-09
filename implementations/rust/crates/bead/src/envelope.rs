@@ -780,7 +780,10 @@ fn read_blocks(
 
     if flags & EnvelopeFlag::TRANSFER.bits() != 0 {
         let Some(total) = read_u53(bytes, offset) else {
-            return Err(malformed(side, "a total is below 2⁵³".to_owned()));
+            return Err(malformed(
+                side,
+                "a transfer's total is below 2⁵³".to_owned(),
+            ));
         };
 
         blocks.total = Some(total);

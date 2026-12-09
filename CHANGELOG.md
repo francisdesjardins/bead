@@ -37,6 +37,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, the twin of a head's 408 holds it past its time, and the twin of a
   kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
   in clear and under TLS.
+- A transfer's total of 2⁵³ or more is refused with "a transfer's total is below 2⁵³", section
+  1.2's name, on every side and in `spec/vectors.json`.
+- `spec/vectors.json`'s header refusal "a JWT running past the message" is named "a JWT running
+  past the header's length and the message", for the two lengths it runs past.
 
 ### Removed
 
