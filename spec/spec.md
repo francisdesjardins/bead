@@ -1864,7 +1864,8 @@ platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#sec
 socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within
 `headersTimeout` is closed without a word. A head's own time counts from its first byte at the
 latest; a platform that counts it from the start of the time above is a row of
-[`docs/support.md`](../docs/support.md). The close of such a socket closes no Bead connection.
+[`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
+socket, later than 2 seconds past its time. The close of such a socket closes no Bead connection.
 
 A body is held, on the server's clock, to come at `minimumBodyBytesPerSecond` once `bodyGracePeriod`
 passed since its head: one that has brought _R_ bytes and none more by its head's reading plus

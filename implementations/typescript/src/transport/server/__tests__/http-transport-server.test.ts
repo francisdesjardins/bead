@@ -328,6 +328,11 @@ test.describe('createHTTPTransportServer', () => {
     await using secure = await startSecure({ headersTimeout: 1_000 });
     const idleEndOf = async ({ read, socket }: { read: IRead; socket: Socket }) => {
       try {
+        // its close is timed from its answer's first byte
+        const answeredAt = once(socket, 'data').then(() => {
+          return performance.now();
+        });
+
         socket.write(rawConnectOf(host));
         await expect
           .poll(() => {
@@ -336,7 +341,10 @@ test.describe('createHTTPTransportServer', () => {
           .toBe(true);
         expect(read.text).toMatch(/^HTTP\/1\.1 201 /u);
         const answer = read.text;
-        const elapsed = await closedAfter(socket);
+        const polledAt = performance.now();
+        const closedIn = await closedAfter(socket);
+        const elapsed =
+          closedIn === undefined ? undefined : polledAt - (await answeredAt) + closedIn;
 
         return { elapsed, isAnswerAlone: read.text === answer };
       } finally {
@@ -351,6 +359,8 @@ test.describe('createHTTPTransportServer', () => {
 
     for (const { elapsed, isAnswerAlone } of ends) {
       expectIdleEnd(elapsed);
+      // within spec 15.12's 2 seconds past its headersTimeout, from its answer
+      expect(elapsed).toBeLessThanOrEqual(1_000 + 2_000);
       expect(isAnswerAlone).toBe(true);
     }
   });
@@ -5730,8 +5740,10 @@ test.describe('createHTTPTransportServer, its bounds', () => {
         [portOf(started.url), `POST /bead HTTP/1.1\r\nHost: ${host}\r\n`],
         [webSocketPort, `GET / HTTP/1.1\r\nHost: ${host}\r\n`],
       ] as const) {
+        // timed from before its dial, since Node counts a socket's first head from its open, so its
+        // 408 comes strictly past its time
+        const startedAt = performance.now();
         const { read, socket } = await rawSocketOn(port);
-        const sentAt = Date.now();
 
         socket.write(head);
         await expect
@@ -5743,11 +5755,11 @@ test.describe('createHTTPTransportServer, its bounds', () => {
           )
           .toBe(true);
 
-        const tookFor = Date.now() - sentAt;
+        const tookFor = performance.now() - startedAt;
 
         expect(read.text.split('\r\n')[0], head).toBe('HTTP/1.1 408 Request Timeout');
         expect(read.text, head).not.toContain('bead-refusal');
-        expect(tookFor, head).toBeGreaterThanOrEqual(450);
+        expect(tookFor, head).toBeGreaterThan(500);
         expect(tookFor, head).toBeLessThan(500 + 1_000 + 500);
         socket.destroy();
       }

@@ -24,6 +24,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
   debug and a release build.
 
+### Changed
+
+- Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
+  seconds to a row of the support matrix. The transports' conformance file says why its
+  real-clock `headersTimeout` cases take 900 to 5,000 ms.
+- The C# twin of a head's 408 holds it past its time and within the conformance cases' 5
+  seconds, and its title says it comes on Kestrel's heartbeat.
+- On the TypeScript side, the twin of a head's 408 holds it past its time, and the twin of a
+  kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
+  in clear and under TLS.
+- On the Rust side, the twin of a head's 408 holds it past its time, and the twin of a
+  kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
+  in clear and under TLS.
+
 ### Removed
 
 - The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
@@ -41,6 +55,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The TypeScript HTTP transport and gateway judge an `Expect: 100-continue` request's head before
   sending 100, send none to a request that declares no body, and over HTTP/2 take `100-continue`
   in any case, where they answered 417 (spec 15.12).
+- The support matrix, decision 0033 and the C# servers' `HeadersTimeout` docs say that Kestrel
+  answers a head, and closes an idle HTTP/1.1 socket, on its heartbeat: up to 2 seconds past its
+  time, and later as the heartbeat runs late, which passes spec 15.12's 2 seconds in ordinary
+  runs. They said 1 to 2 seconds.
 
 ## [0.18.1] - 2026-12-07
 
