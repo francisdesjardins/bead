@@ -347,12 +347,32 @@ AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@ty
 ### C#, from a folder feed
 
 The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
-to one another at that version. From the application's folder, create a local NuGet configuration
-and add the checked archives' folder as a feed, alongside nuget.org for third-party dependencies:
+to one another at that version. Save this file as `nuget.config` in the application's folder. It
+takes every `Bead.*` package from the checked archives' folder alone, and every other package from
+nuget.org:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="bead-release" value="bead-release-X.Y.Z" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="bead-release">
+      <package pattern="Bead.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+Then add the packages the application calls, and build:
 
 ```sh
-dotnet new nugetconfig
-dotnet nuget add source bead-release-X.Y.Z --name bead-release --configfile nuget.config
 dotnet add package Bead.Core --version X.Y.Z
 dotnet build
 ```
@@ -360,7 +380,10 @@ dotnet build
 The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
 `Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
 Add the ones the application calls; NuGet restores the others they need from the same folder.
-No Bead package is fetched from a registry.
+A `Bead.*` package or version the folder lacks fails restore with NU1102 and is never taken from
+nuget.org. No `dotnet` command writes a source mapping, which NuGet reads from 6.0 on, so the file
+is written by hand. A package already in the machine's global packages folder is taken from there
+without a lookup. No Bead package is fetched from a registry.
 
 ### Rust, from Git
 
