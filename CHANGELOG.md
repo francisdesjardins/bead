@@ -27,6 +27,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
 - Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
   citing 7.2. A side writes those words (spec 7.6). The schema requires that detail, never empty.
+- Decision 0061 states how each release attaches its libraries to its GitHub Release. The
+  TypeScript tarball and the eight C# packages are summed and attested by `packages.yml`, and
+  Rust is taken by its tag. It names what is ahead: reproducible packs, a Release attached once
+  from a checked draft, and a check by the tag's commit and cosign.
 
 ### Changed
 
@@ -54,6 +58,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
   the bar's mark stays plain from section to section. The demo and the DevTools panel keep theirs.
+- The root README and the TypeScript side's README no longer offer an install by the release's
+  URL, which checked neither the sum nor the attestation. The tarball installs by path, once
+  checked.
 
 ### Fixed
 
@@ -85,6 +92,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of what it drew: a RESET of its broker pair, `bead-close` on its port (spec 15.15).
 - `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
   most, where a passing 502 stopped it before its deletions.
+- The root README's and the getting-started guide's NuGet configuration take every `Bead.*`
+  package from the release's folder alone, by a package source mapping, as `beadc init`'s does.
+  With nuget.org beside that folder and no mapping, a `Bead.*` version the folder lacked could
+  restore from nuget.org.
+- `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
+  whole, not who made it, and the root README's check shows who made it. The TODO said it
+  followed that check while it ran the sums alone.
 
 ## [0.18.1] - 2026-12-07
 

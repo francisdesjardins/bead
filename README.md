@@ -50,9 +50,11 @@ This repository holds the protocol and its implementations, side by side:
 
 **Each release publishes its libraries through Git and its GitHub Release.** The TypeScript tarball
 and the C# packages are attached with SHA-256 sums and build provenance; Rust is consumed by its
-Git tag ([Install](#install)). No library goes to a package registry. beadc's image goes to
-GitHub's container registry, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and
-a team pins it by its digest ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+Git tag ([Install](#install),
+[0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+No library goes to a package registry. beadc's image goes to GitHub's container registry,
+`ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and a team pins it by its digest
+([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
 Before 1.0.0, the wire, the names and the API change freely, and a minor may break. The libraries
 are published per release so that a team pins the version it builds against. Bead has not run in
 production.
@@ -329,12 +331,6 @@ Node 24.9 or later. Install the checked tarball by path from the application's f
 npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
 ```
 
-The release's URL also serves as an npm dependency:
-
-```sh
-npm install --save-exact https://github.com/francisdesjardins/bead/releases/download/vX.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
-```
-
 The package is `@francisdesjardins/bead`; import a subpath such as
 `@francisdesjardins/bead/service`. It carries JavaScript and TypeScript declarations. Install the
 optional peer needed by the chosen features: `@bufbuild/protobuf` for protobuf and transcoding,
@@ -345,12 +341,32 @@ AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@ty
 ### C#, from a folder feed
 
 The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
-to one another at that version. From the application's folder, create a local NuGet configuration
-and add the checked archives' folder as a feed, alongside nuget.org for third-party dependencies:
+to one another at that version. Save this file as `nuget.config` in the application's folder. It
+takes every `Bead.*` package from the checked archives' folder alone, and every other package from
+nuget.org:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="bead-release" value="bead-release-X.Y.Z" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="bead-release">
+      <package pattern="Bead.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+Then add the packages the application calls, and build:
 
 ```sh
-dotnet new nugetconfig
-dotnet nuget add source bead-release-X.Y.Z --name bead-release --configfile nuget.config
 dotnet add package Bead.Core --version X.Y.Z
 dotnet build
 ```
@@ -358,7 +374,10 @@ dotnet build
 The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
 `Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
 Add the ones the application calls; NuGet restores the others they need from the same folder.
-No Bead package is fetched from a registry.
+A `Bead.*` package or version the folder lacks fails restore with NU1102 and is never taken from
+nuget.org. No `dotnet` command writes a source mapping, which NuGet reads from 6.0 on, so the file
+is written by hand. A package already in the machine's global packages folder is taken from there
+without a lookup. No Bead package is fetched from a registry.
 
 ### Rust, from Git
 
@@ -1336,10 +1355,12 @@ are pushed at once, and the release then dispatches it on the tag.
 The same tag starts [`packages.yml`](.github/workflows/packages.yml). It packs the TypeScript
 tarball and every packable C# project in Release, checks every archive's version against the tag,
 writes `SHA256SUMS`, attests the archives and the manifest, and uploads them to the tag's GitHub
-Release. It creates the Release with generated notes when none is present. Rust is consumed by
-Git tag. This workflow is separate from the image's because the libraries are release attachments
-and need no container registry permissions. Both workflows run on the tag's own commit and refuse
-a tag off `main`.
+Release
+([0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+It creates the Release with generated notes when none is present. Rust is consumed by Git tag.
+This workflow is separate from the image's because the libraries are release attachments and need
+no container registry permissions. Both workflows run on the tag's own commit and refuse a tag off
+`main`.
 
 After the push, check that the packages run succeeds and the release holds all nine archives,
 `SHA256SUMS` and their attestations ([Install](#install)). If no run starts, dispatch it on the tag

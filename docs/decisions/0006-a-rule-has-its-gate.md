@@ -128,6 +128,13 @@ image at a release's tag, each platform natively, its test stage first, and push
 version, attested and signed ([0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)). It refuses a tag that is no release's, a version off the tag
 and a version the registry holds; CI's image legs are the gate, on every push.
 
+**A release's libraries are attached, never as a gate.** `.github/workflows/packages.yml` packs
+them at a release's tag, writes their sums, attests them and attaches them to its GitHub Release
+([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+It refuses a tag that is no release's, a tag whose commit is not the run's or is off `main`, and a
+version off the tag. CI's init job, which packs them from the working tree and builds each init
+project from them, is the gate.
+
 **A gate guards itself against finding nothing.** A floor says what it must have found: the comment
 budget fails under 40 blocks in 10 files; Microsoft.Testing.Platform fails a run where no test ran,
 with exit code 8, and Playwright one that found no test; `BEAD_INTEROP_REQUIRED=1` turns an interop

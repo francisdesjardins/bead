@@ -255,7 +255,12 @@ that meets the Tenth Man:
   `tools/check-init.mjs` that runs a client of `beadc init` against a hostile stub;
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
-  [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+  [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md));
+  each release's libraries packed reproducibly, attached once from a draft checked before it is
+  published, under immutable releases, with the attestation's bundle, and checked by the tag's
+  commit and cosign as well as GitHub's CLI; and beadc's image's signature weighed against its
+  attestation
+  ([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
 
 A part that lands leaves this list, and brings its gates to [0006](0006-a-rule-has-its-gate.md)'s
 table.
@@ -366,15 +371,16 @@ table.
 
 ### How the repository decides
 
-| #                                                                                               | Decision                                                                                                                     | Status   |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------- |
-| [0006](0006-a-rule-has-its-gate.md)                                                             | A rule has its gate, or it is a preference                                                                                   | accepted |
-| [0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)                                 | The repository follows Conventional Commits, git-flow and Keep a Changelog, and what the languages share meets the Tenth Man | accepted |
-| [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md) | beadc's image is published on GitHub's container registry at each release, under beadc's version, attested and signed        | accepted |
+| #                                                                                                                  | Decision                                                                                                                     | Status   |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | -------- |
+| [0006](0006-a-rule-has-its-gate.md)                                                                                | A rule has its gate, or it is a preference                                                                                   | accepted |
+| [0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)                                                    | The repository follows Conventional Commits, git-flow and Keep a Changelog, and what the languages share meets the Tenth Man | accepted |
+| [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)                    | beadc's image is published on GitHub's container registry at each release, under beadc's version, attested and signed        | accepted |
+| [0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md) | The libraries are attached to each GitHub Release, summed and attested, and Rust is taken by its tag                         | accepted |
 
 ## Writing one
 
-The next decision is 0061. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0062. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

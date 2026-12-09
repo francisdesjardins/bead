@@ -436,22 +436,42 @@ nuget.org and npm.
 
 ## 6. Write the C# server
 
-The server is a console project in `dotnet/`. Write its project file with its properties, then,
-from `dotnet/`, add the release's folder as a NuGet feed beside nuget.org, and the two packages it
-calls:
+The server is a console project in `dotnet/`. Write its project file with its properties, and
+`dotnet/nuget.config` by hand, since no `dotnet` command writes a source mapping. The file takes
+every `Bead.*` package from the release's folder alone, and every other package from nuget.org:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="bead-release" value="../bead-release-0.18.1" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="bead-release">
+      <package pattern="Bead.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+A `Bead.*` package or version the folder lacks then fails restore with NU1102, and none comes from
+nuget.org. The source is a relative path, so the file names no folder of one machine's. Then, from
+`dotnet/`, add the two packages the server calls:
 
 ```sh
 cd dotnet
-dotnet new nugetconfig
-dotnet nuget add source ../bead-release-0.18.1 --name bead-release --configfile nuget.config
 dotnet add package Bead.Transport.WebSockets --version 0.18.1
 dotnet add package Bead.Protobuf --version 0.18.1
 ```
 
 `Bead.Transport.WebSockets` brings `Bead.Core` from the same folder, and ASP.NET Core's framework
 with it. `Bead.Protobuf` is what the generated codecs and validators call, and it brings
-`Google.Protobuf` 3.36.2, the floor the generated header names, from nuget.org. The source is a
-relative path, so the file names no folder of one machine's.
+`Google.Protobuf` 3.36.2, the floor the generated header names, from nuget.org.
 
 `dotnet/StationServer.csproj`, once `dotnet add package` has written its references:
 
@@ -470,20 +490,6 @@ relative path, so the file names no folder of one machine's.
     <PackageReference Include="Bead.Transport.WebSockets" Version="0.18.1" />
   </ItemGroup>
 </Project>
-```
-
-`dotnet/nuget.config`, as `dotnet new nugetconfig` and `dotnet nuget add source` wrote it:
-
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <!--To inherit the global NuGet package sources remove the <clear/> line below -->
-    <clear />
-    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
-    <add key="bead-release" value="../bead-release-0.18.1" />
-  </packageSources>
-</configuration>
 ```
 
 ### The resolvers
