@@ -253,7 +253,7 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
 
         // * the second ceiling first: the transfers received and those whose call's resolver outlives
         // the call (spec 12.3)
-        if (connection.Transfers + OutlivingOn(connectionHandle) >= 2L * _limits.MaximumTransfers)
+        if ((long)connection.Transfers + OutlivingOn(connectionHandle) >= 2L * _limits.MaximumTransfers)
         {
             return Refused(
                 ProtocolCode.CapacityExceeded,
