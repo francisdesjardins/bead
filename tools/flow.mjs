@@ -47,6 +47,10 @@ const BUFFER = 64 * 1024 * 1024;
 // tool gives up on it
 const INTERVAL = 30_000;
 const APPEARANCES = 20;
+// a poll that GitHub's API answers with a server error is tried again at the next tick, ten times
+// in a row at most
+const UNAVAILABLE = /HTTP 5\d\d/;
+const RETRIES = 10;
 // the conclusions of a job that did not fail
 const PASSED = new Set(['success', 'skipped', 'neutral']);
 
@@ -227,6 +231,21 @@ const viewOf = (context, id) => {
   return JSON.parse(context.gh(['run', 'view', String(id), '--json', `${FIELDS},jobs`]));
 };
 
+// a run read again, through GitHub's passing server errors
+const polled = async (context, id) => {
+  for (let missed = 0; ; missed += 1) {
+    try {
+      return viewOf(context, id);
+    } catch (error) {
+      if (!UNAVAILABLE.test(error.message) || missed === RETRIES) {
+        throw error;
+      }
+      context.log(`retrying: ${error.message}`);
+      await context.sleep(context.interval);
+    }
+  }
+};
+
 // a run, awaited by its id until it completes
 const settled = async (context, run) => {
   let current = run;
@@ -239,7 +258,7 @@ const settled = async (context, run) => {
       said = true;
     }
     await context.sleep(context.interval);
-    current = viewOf(context, current.databaseId);
+    current = await polled(context, current.databaseId);
   }
   return current;
 };

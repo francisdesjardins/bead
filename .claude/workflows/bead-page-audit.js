@@ -65,7 +65,8 @@ The page is written for a hiring reader. It must hold in every point, today: wha
 ${ARGS.notes ? `${ARGS.notes}\n` : ''}`;
 
 const READ_ONLY =
-  '- Change nothing in the repository; do not stage, commit or branch. Write only under the folder above.';
+  '- Change nothing in the repository; do not stage, commit or branch. Write only under the folder above.' +
+  "\n- ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.";
 
 const audit = (batch) => {
   return agent(

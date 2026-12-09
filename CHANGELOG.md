@@ -83,6 +83,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker or Web Worker client transport disposed after its server's
   answer and before its connect ends no longer opens. The connect fails as disposed and lets go
   of what it drew: a RESET of its broker pair, `bead-close` on its port (spec 15.15).
+- `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
+  most, where a passing 502 stopped it before its deletions.
 
 ## [0.18.1] - 2026-12-07
 
