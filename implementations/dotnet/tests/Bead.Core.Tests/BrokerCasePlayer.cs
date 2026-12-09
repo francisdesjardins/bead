@@ -274,6 +274,27 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
         await played.NothingMore();
     }
 
+    /// <summary>Checks that the twin receives each name after the case's server stops.</summary>
+    public static async Task ProbeTwinNames(JsonElement entry, Func<BrokerCaseSetup, IBrokerCaseBroker> brokerOf)
+    {
+        await using var played = await Of((entry, brokerOf));
+
+        Assert.NotNull(played._transport);
+        Assert.NotNull(played._twin);
+        await played._transport.Stop();
+
+        foreach (var name in NamesOf(entry))
+        {
+            var published = await played._peers["peer"].Adapter.Publish(new BrokerPublication { Topic = [RootToken, "s", name], Payload = new byte[] { 7 } });
+
+            Assert.Equal(BrokerPublished.Taken, published);
+            var message = await NextOf((played._twin.Heard, Patience));
+
+            Assert.NotNull(message);
+            Assert.Equal(new byte[] { 7 }, message.Payload.ToArray());
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         // ! every participant of the case stopped clean, whatever its end: a link of the same id
@@ -470,7 +491,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
 
     // the case's broker and peers, each linked with its inbox subscribed, and, in the client role,
     // the server's name and the client's departure; its twin, where it names one, subscribed to the
-    // name in its group; in the server role its stranger, where it names one, linked and refused
+    // names in their groups; in the server role its stranger, where it names one, linked and refused
     // each name both ways; the server under test started
     private static async Task<BrokerCasePlayer> Of((JsonElement Entry, Func<BrokerCaseSetup, IBrokerCaseBroker> Broker) played)
     {
@@ -514,7 +535,11 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
             {
                 player._twin = PeerOf(player._broker.AdapterOf(twin.GetString()!));
                 await player._twin.Adapter.Start();
-                await player._twin.Adapter.Subscribe([RootToken, "s", player.ServedName], new BrokerSubscription { Group = player.ServedName });
+
+                foreach (var name in NamesOf(entry))
+                {
+                    await player._twin.Adapter.Subscribe([RootToken, "s", name], new BrokerSubscription { Group = name });
+                }
             }
 
             if (player._transport is { } transport)

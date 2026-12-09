@@ -1893,7 +1893,19 @@ fn trials() -> Result<Vec<Trial>, String> {
         .cloned()
         .map(Arc::new)
         .collect();
-    let mut trials = Vec::new();
+    let mut trials = vec![Trial::test(
+        "subscribes its case twin to every served name",
+        move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?;
+
+            runtime
+                .block_on(probe_twin_names(wall))
+                .map_err(Failed::from)
+        },
+    )];
     // each case's name, and whether a row of the support matrix excuses this side from it
     let mut excusals = Vec::new();
     // the same of each case over MQTT 5
@@ -2113,6 +2125,46 @@ fn reads_each_batch_failure_detail() -> Result<(), String> {
         socket::batch_of(&batch, Some(&expected)) == Value::from(altered),
         || format!("{:?}", socket::batch_of(&batch, Some(&expected))),
     )
+}
+
+async fn probe_twin_names(wall: SystemTime) -> Result<(), String> {
+    let entry = json!({
+        "name": "twin names", "transport": "broker",
+        "options": { "group": true, "names": ["interop", "other"], "twin": "twin" },
+        "steps": []
+    });
+    let played = case_of((&entry, wall)).await?;
+    let outcome = async {
+        let (_, transport) = played.server.as_ref().ok_or("no server")?;
+
+        transport.stop().await.map_err(|error| error.to_string())?;
+        let twin = played.twin.as_ref().ok_or("no twin")?;
+        let peer = played.peer("peer")?;
+
+        for name in ["interop", "other"] {
+            let published = peer
+                .adapter
+                .publish(BrokerPublication::new(
+                    topic_of([ROOT, "s", name]),
+                    Bytes::from_static(&[7]),
+                ))
+                .await
+                .map_err(|error| error.to_string())?;
+
+            hold(published == BrokerPublished::Taken, || {
+                format!("{name}: {published:?}")
+            })?;
+            hold(
+                next_of(twin, (false, PATIENCE)).await == Some(Bytes::from_static(&[7])),
+                || format!("the twin receives {name}"),
+            )?;
+        }
+        Ok(())
+    }
+    .await;
+    let stopped = played.stop().await;
+
+    outcome.and(stopped)
 }
 
 fn main() -> ExitCode {

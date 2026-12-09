@@ -301,6 +301,25 @@ const brokerUrl = (): string => {
 // definition
 
 test.describe('createAmqpBrokerAdapter', () => {
+  test('refuses simultaneous invalid AMQP options in its side’s order', () => {
+    expect(() => {
+      return createAmqpBrokerAdapter({
+        id: '',
+        idleTimeout: 0,
+        url: 'https://broker.invalid/path',
+      });
+    }).toThrow('idleTimeout');
+    expect(() => {
+      return createAmqpBrokerAdapter({ id: '', url: 'https://broker.invalid/path' });
+    }).toThrow('an AMQP 1.0 adapter\'s id is the user its broker authenticates, not ""');
+  });
+
+  test('names a refused AMQP scheme as its side does', () => {
+    expect(() => {
+      return createAmqpBrokerAdapter({ id: ID, url: 'https://broker.invalid/path' });
+    }).toThrow("an AMQP 1.0 adapter's url is amqp or amqps, not https://broker.invalid/path");
+  });
+
   test.describe.configure({ timeout: 20_000 });
 
   let script: IAmqpScript;
