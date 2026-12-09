@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `tools/flow.mjs finish --local` finishes a feature branch without GitHub. It merges `develop`
+  into the branch in its worktree, checks what the branch changes with
+  `tools/ci-scope.mjs --run`, merges it into `develop` with `--no-ff`, and deletes its worktree and
+  local branch. It pushes nothing.
 - On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
   or the root README's Install, that pins a version other than the release's: the image's tag, the
   release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
