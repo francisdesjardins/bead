@@ -714,7 +714,8 @@ _Transcoding: `spec/transcoding.json`._
    past its bounds (section 10.3), 503 `busy`, `retry-after: 1`; a request that would open a stream
    and carries `Last-Event-ID`, 204 (section 8.3);
 10. its body as it comes: one read before it by the server it is mounted on, wholly or in part,
-    500, a failure of its own (section 7.6), judged before it awaits its body's first byte; past
+    500, a failure of its own (section 7.6), judged before it awaits its body's first byte; then,
+    where its request expects 100 (section 15.12 of `spec.md`), 100 as that byte is awaited; past
     `maximumBodyBytes`, 413 `too-large`; past `bodyBytesBudget`, 503 `busy`; slower than its rate,
     408 `too-slow`, as section 15.12 of `spec.md` holds one;
 11. its credential (section 2.4), a token its block cannot hold 431; its binding (section 4), its

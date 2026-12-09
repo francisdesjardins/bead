@@ -501,3 +501,44 @@ export const postHeadOf = (connectionToken: string, length: number): string => {
     `${CONNECTION_TOKEN_HEADER}: ${connectionToken}\r\nContent-Length: ${String(length)}\r\n\r\n`
   );
 };
+
+// how long a client waits for a 100 owed, or for its socket's close after it: past it, it fails
+const CONTINUE_PATIENCE = 10_000;
+
+/**
+ * Writes `head` on a raw socket to `port`, its body withheld until a 100 comes, then `body`, and
+ * gives what came by the socket's close, as text. Neither within 10 seconds fails it, rather than
+ * wait for the server's own bound.
+ */
+export const continuedOn = async (
+  port: number,
+  { body, head }: { body: Uint8Array | string; head: string }
+): Promise<string> => {
+  const { read, socket } = await rawSocketOn(port);
+
+  try {
+    socket.write(head, 'latin1');
+    await expect
+      .poll(
+        () => {
+          return read.text.includes('\r\n\r\n') || read.isClosed;
+        },
+        { timeout: CONTINUE_PATIENCE }
+      )
+      .toBe(true);
+    expect(statusesOf(read.text)[0], 'the first response').toBe('100');
+    socket.write(typeof body === 'string' ? Buffer.from(body, 'latin1') : body);
+    await expect
+      .poll(
+        () => {
+          return read.isClosed;
+        },
+        { timeout: CONTINUE_PATIENCE }
+      )
+      .toBe(true);
+
+    return read.text;
+  } finally {
+    socket.destroy();
+  }
+};

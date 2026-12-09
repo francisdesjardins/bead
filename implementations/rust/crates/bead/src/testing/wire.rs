@@ -1015,6 +1015,16 @@ impl Exchange {
         drop(behind);
     }
 
+    /// Writes `bytes` on its socket, awaited, as the rest of a body its request's head declared:
+    /// what a server that sent 100 reads next (RFC 9110 §10.1.1).
+    ///
+    /// # Errors
+    ///
+    /// What the platform refuses the write with, or a socket ended already.
+    pub async fn write(&self, bytes: &[u8]) -> io::Result<()> {
+        self.shared.write_bytes(bytes).await
+    }
+
     /// The next thing its server sends on its WebSocket, or none within `within`.
     pub async fn next(&self, within: Duration) -> Option<Heard> {
         self.until((|read: &mut Read| read.heard.pop_front(), within))

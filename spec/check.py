@@ -729,19 +729,50 @@ for group in ('conversations', 'transports', 'exits'):
 # requests written on it; a behind writes on the socket of an exchange a send opened before it,
 # BEHIND_BOUND octets at most, each value put in counted as PUT_IN, within what a host's socket takes;
 # and on an exchange it wrote on, no expect is orLost or told null, which no response could be matched
-# to, and an end comes once each request was answered
+# to, and an end comes once each request was answered.
+# A send of body alone writes on an exchange a send with a head opened, exactly the rest of the body
+# that head declared in its one content-length of digits, once for that head. An expect of 100 reads
+# an interim response, which answers no request, so it does not count against the requests written,
+# and its exchange reads a final status, orLost among them, or its end after it (RFC 9110 §15.2)
+INTERIM = 100
+
 for group, entries in (('transports', named['transports']), ('transcoding: exchanges', named['transcoding/exchanges'])):
     for entry in entries:
         steps = entry['steps']
         behind = {step['on'] for step in steps if 'behind' in step}
         written, read = {}, {}
+        # per exchange, the length its last head declared, what its send wrote of that body and whether
+        # a send of body alone wrote the rest; and the step of a 100 no final status followed yet
+        declared, rested, interim = {}, {}, {}
 
         for number, step in enumerate(steps, 1):
             on, where = step.get('on'), f'{group}: {entry["name"]!r}, step {number},'
             expectation = step.get('expect') if isinstance(step.get('expect'), dict) else {}
+            sent = step.get('send') if isinstance(step.get('send'), dict) else {}
 
-            if isinstance(step.get('send'), dict) and 'head' in step['send']:
+            if 'body' in sent and 'head' not in sent:
+                octets = len(sent['body'].replace('|', ' ').split())
+
+                if not written.get(on):
+                    problems.append(f'{where} sends the rest of a body on {on!r}, which no send with a head opened '
+                                    'before it')
+                elif declared.get(on) is None:
+                    problems.append(f'{where} sends the rest of a body on {on!r}, whose last head declares no one '
+                                    'content-length of digits')
+                elif rested.get(on):
+                    problems.append(f'{where} sends the rest of a body on {on!r} a second time for the same head')
+                elif declared[on][1] + octets != declared[on][0]:
+                    problems.append(f'{where} sends {octets} octets of a body on {on!r}, where its head declared '
+                                    f'{declared[on][0]} and its send wrote {declared[on][1]}')
+
+                rested[on] = True
+            elif 'head' in sent:
                 written[on] = written.get(on, 0) + 1
+                lengths = [line.split(':', 1)[1].strip(' \t') for line in sent['head'].split('\r\n')[1:]
+                           if line.lower().startswith('content-length:')]
+                body = len(sent.get('body', '').replace('|', ' ').split())
+                declared[on] = (int(lengths[0]), body) if len(lengths) == 1 and lengths[0].isdigit() else None
+                rested[on] = False
             elif 'behind' in step:
                 octets = octets_written(step['behind'], put_in=PUT_IN)
 
@@ -752,7 +783,11 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
                                     f'{PUT_IN}, past {BEHIND_BOUND}')
 
                 written[on] = written.get(on, 0) + len(step['behind'])
+                declared[on] = None
+            elif expectation.get('status') == INTERIM:
+                interim.setdefault(on, number)
             elif 'status' in expectation:
+                interim.pop(on, None)
                 read[on] = read.get(on, 0) + 1
 
                 if read[on] > written.get(on, 0):
@@ -761,9 +796,16 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
                 if on in behind and (expectation.get('orLost') or ('told' in expectation and expectation['told'] is None)):
                     problems.append(f'{where} expects on {on!r}, which a behind writes on, a response orLost or told '
                                     'null, which no response could be matched to')
-            elif expectation.get('end') and on in behind and read.get(on, 0) != written.get(on, 0):
-                problems.append(f'{where} reads the end of {on!r} once {read.get(on, 0)} of the '
-                                f'{written.get(on, 0)} requests written on it were answered')
+            elif expectation.get('end'):
+                interim.pop(on, None)
+
+                if on in behind and read.get(on, 0) != written.get(on, 0):
+                    problems.append(f'{where} reads the end of {on!r} once {read.get(on, 0)} of the '
+                                    f'{written.get(on, 0)} requests written on it were answered')
+
+        for on, number in interim.items():
+            problems.append(f'{group}: {entry["name"]!r}, step {number}, reads a 100 on {on!r}, which no later '
+                            'expect of a final status, orLost or end follows')
 
 # reported reads what a WebSocket's or a broker's transport reported of its own; no player of a case
 # over HTTP reads it

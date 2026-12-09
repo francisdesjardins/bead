@@ -144,7 +144,8 @@ interface IExchangeEntry extends IEntry {
         }
       | { end: true };
     on?: string;
-    send?: { body?: string; head: string };
+    /** A request on a socket of its own; or, with no head, the rest of a body its head declared. */
+    send?: { body?: string; head?: string };
     until?: Record<string, number>;
   }[];
 }
@@ -592,7 +593,8 @@ test('reads consecutive responses from their own bytes', async () => {
     socket,
     received: [
       Buffer.from(
-        'HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none' +
+        'HTTP/1.1 100 Continue\r\n\r\n' +
+          'HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none' +
           'HTTP/1.1 201 Created\r\ntransfer-encoding: chunked\r\n\r\n3\r\ntwo\r\n0\r\nx-end: yes\r\n\r\n' +
           'HTTP/1.1 204 No Content\r\n\r\n',
         'latin1'
@@ -606,10 +608,13 @@ test('reads consecutive responses from their own bytes', async () => {
   };
 
   try {
+    const interim = await readOn(peer, {});
     const first = await readOn(peer, {});
     const second = await readOn(peer, {});
     const third = await readOn(peer, {});
 
+    // * a 100 is a head with no content, the response after it read on the same socket
+    expect([interim.status, interim.body.toString()]).toEqual([100, '']);
     expect([first.status, first.body.toString()]).toEqual([200, 'one']);
     expect([second.status, second.body.toString()]).toEqual([201, 'two']);
     expect([third.status, third.body.toString()]).toEqual([204, '']);
@@ -860,7 +865,7 @@ test.describe('plays transcoding.json', () => {
             `step ${String(index + 1)}: the acts it holds`
           ).toHaveLength(1);
 
-          if (step.send !== undefined && step.on !== undefined) {
+          if (step.send?.head !== undefined && step.on !== undefined) {
             peers.set(
               step.on,
               openPeer(fixture.port, {
@@ -868,6 +873,32 @@ test.describe('plays transcoding.json', () => {
                 head: headOf(step.send.head),
               })
             );
+          } else if (step.send !== undefined && step.on !== undefined) {
+            const peer = peers.get(step.on);
+            const rest = fromHexadecimal(step.send.body ?? '');
+
+            if (peer === undefined) {
+              throw new Error(`no exchange ${step.on}`);
+            }
+
+            // * the rest of a body its head declared: awaited, a write its socket refuses failing it
+            await new Promise<void>((resolve, reject) => {
+              if (!peer.socket.writable) {
+                return (
+                  reject(new Error(`${step.on}: its socket takes no more writes`)), undefined
+                );
+              }
+
+              peer.socket.write(rest, (error) => {
+                if (error === undefined || error === null) {
+                  resolve();
+                } else {
+                  reject(error);
+                }
+              });
+
+              return undefined;
+            });
           } else if (step.behind !== undefined && step.on !== undefined) {
             const peer = peers.get(step.on);
 

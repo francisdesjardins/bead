@@ -16,6 +16,7 @@ import {
   WAIT_HEADER,
 } from '../http-transport-server';
 import {
+  continueBody,
   countOf,
   hasBody,
   headerOf,
@@ -26,10 +27,12 @@ import {
   joinedOf,
   linesOf,
   listeningOf,
+  routeExpectations,
 } from '../http-server-fields';
 import type {
   IHTTPRequestLike,
   IHTTPResponseLike,
+  IHTTPServerLike,
   TransportServerConnectionHandle,
 } from '../types';
 import {
@@ -1063,6 +1066,133 @@ test.describe('the fields a request carries', () => {
         return isBeadBody(requestLikeOf(fields as [string, string][]));
       })
     ).toEqual([true, true, false, false, false, false]);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('routeExpectations owes a 100 only to a request that declares a body: none to no length, to 00, or to an HTTP/2 length of 0', () => {
+    const server = new EventEmitter();
+    const handed: object[] = [];
+
+    server.on('request', (request: object) => {
+      handed.push(request);
+    });
+    routeExpectations(server as unknown as IHTTPServerLike);
+    routeExpectations(server as unknown as IHTTPServerLike);
+    // a server with no emit of its own, which a test's fake may be, is left as it is
+    routeExpectations({ on: server.on.bind(server) } as unknown as IHTTPServerLike);
+    expect(
+      [server.listenerCount('checkContinue'), server.listenerCount('checkExpectation')],
+      'its listeners, a second call and a server with no emit registering none'
+    ).toEqual([1, 1]);
+
+    // what a request of `fields` meets as `event` fires: whether it is handed on, what its response
+    // is written, its body awaited twice, its status, and Node's mark of a 100 still owed
+    const metOn = (
+      event: 'checkContinue' | 'checkExpectation',
+      {
+        fields,
+        stream,
+      }: { fields: [string, string][]; stream?: { endAfterHeaders: boolean } | undefined }
+    ) => {
+      const written: string[] = [];
+      const request = {
+        ...requestLikeOf(fields),
+        ...(stream === undefined ? {} : { httpVersion: '2.0', httpVersionMajor: 2, stream }),
+      };
+      const response = {
+        _expect_continue: true,
+        statusCode: 200,
+        end: () => {
+          written.push('end');
+        },
+        writeContinue: () => {
+          written.push('100');
+        },
+        writeHead: (status: number) => {
+          written.push(`head ${String(status)}`);
+        },
+      } as unknown as IHTTPResponseLike & { _expect_continue: boolean; statusCode: number };
+
+      server.emit(event, request, response);
+
+      const isHanded = handed.includes(request);
+
+      if (isHanded) {
+        continueBody({ request, response });
+        continueBody({ request, response });
+      }
+
+      return {
+        isHanded,
+        isOwed: response._expect_continue,
+        status: response.statusCode,
+        written,
+      };
+    };
+    const continuing = ['Expect', '100-continue'] as [string, string];
+    const open = { endAfterHeaders: false };
+
+    // over HTTP/1.1: one 100 to a length past 0 or a coding, none to no length or 00, which keeps
+    // its socket
+    expect(
+      [
+        [continuing, ['Content-Length', '8']],
+        [continuing, ['Transfer-Encoding', 'chunked']],
+        [continuing],
+        [continuing, ['Content-Length', '00']],
+      ].map((fields) => {
+        return metOn('checkContinue', { fields: fields as [string, string][] });
+      })
+    ).toEqual([
+      { isHanded: true, isOwed: true, status: 200, written: ['100'] },
+      { isHanded: true, isOwed: true, status: 200, written: ['100'] },
+      { isHanded: true, isOwed: false, status: 200, written: [] },
+      { isHanded: true, isOwed: false, status: 200, written: [] },
+    ]);
+
+    // over HTTP/2: one 100 to a stream left open with no length or one past 0, in any case; none
+    // to a length of 0 or a stream its HEADERS ended
+    expect([
+      metOn('checkContinue', { fields: [continuing], stream: open }),
+      metOn('checkExpectation', {
+        fields: [
+          ['Expect', '100-Continue'],
+          ['Content-Length', '8'],
+        ],
+        stream: open,
+      }),
+      metOn('checkContinue', { fields: [continuing, ['Content-Length', '0']], stream: open }),
+      metOn('checkContinue', { fields: [continuing], stream: { endAfterHeaders: true } }),
+    ]).toEqual([
+      { isHanded: true, isOwed: true, status: 200, written: ['100'] },
+      { isHanded: true, isOwed: true, status: 200, written: ['100'] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
+    ]);
+
+    // any other value, 417 as Node writes it when nothing listens: over HTTP/1, by its head; over
+    // HTTP/2, by its status
+    expect([
+      metOn('checkExpectation', { fields: [['Expect', '200-ok']] }),
+      metOn('checkExpectation', { fields: [['Expect', '100-continue, foo']], stream: open }),
+    ]).toEqual([
+      { isHanded: false, isOwed: true, status: 200, written: ['head 417', 'end'] },
+      { isHanded: false, isOwed: true, status: 417, written: ['end'] },
+    ]);
+
+    // an application's own listener answers the event: the request is not handed on, nor owed
+    const own: object[] = [];
+
+    server.on('checkContinue', (request: object) => {
+      own.push(request);
+    });
+    expect(metOn('checkContinue', { fields: [continuing, ['Content-Length', '8']] })).toEqual({
+      isHanded: false,
+      isOwed: true,
+      status: 200,
+      written: [],
+    });
+    expect(own).toHaveLength(1);
   });
 });
 

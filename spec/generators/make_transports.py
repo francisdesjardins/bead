@@ -150,6 +150,12 @@ def behind(on, sent):
     return {'behind': [step['send'] for step in sent], 'on': on}
 
 
+def rest(on, body):
+    """The rest of a body, written on the socket of the exchange named, whose send declared its
+    length: what a client sends once it read a 100 (spec 15.12)."""
+    return {'send': {'body': body}, 'on': on}
+
+
 def expect(on, status, *, fields=None, **body):
     return {'expect': {'status': status, **({'fields': fields} if fields else {}), **body}, 'on': on}
 
@@ -193,6 +199,9 @@ def answered(on, envelope):
 
 
 ECHO = request(1, 'echo', '"x"')
+EXPECT_CASE = 'an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it'
+# the envelope a request that expects 100 sends once its 100 is read
+ADMITTED = request(5, 'echo', '"w"')
 # a request of 100 bytes, whose POST declares them all and sends its 12-byte header alone
 TRICKLED = request(1, 'echo', '"' + 'x' * 86 + '"')
 TRICKLED_PREFIX = ' '.join(TRICKLED.replace('|', ' ').split()[:12])
@@ -484,6 +493,39 @@ cases = [
          send('listen', 'GET', fields=[('bead-connection-token', '{token}'), ('bead-after', '0'), ('bead-wait', '0')],
               length='00'),
          expect('listen', 204, body='')]),
+    # 15.12: a request whose Expect is 100-continue alone meets every gate before any 100. Each step
+    # that must see no 100 reads its final response first, so a stray 100 fails its expect. A request
+    # that declares no body, a connect, an empty envelope, no length or 00, gets none and keeps its
+    # socket; HTTP/1.0's Expect is ignored; an admitted body is sent once its 100 is read
+    (EXPECT_CASE, ['15.12'], None, [
+        send('refused', 'POST', fields={'content-type': BEAD, 'expect': '100-continue'}, length=99999999),
+        refused('refused', 400, 'malformed'),
+        *drawn(),
+        send('kept', 'POST', fields={'content-type': BEAD, 'expect': '100-continue'}, length=0, close=False),
+        expect('kept', 201),
+        behind('kept', [send('kept', 'POST', '/elsewhere')]),
+        refused('kept', 404, 'path-unknown'),
+        {'expect': {'end': True}, 'on': 'kept'},
+        send('empty', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                      ('expect', '100-continue')], length=0, close=False),
+        refused('empty', 400, 'malformed'),
+        behind('empty', [send('empty', 'POST', '/elsewhere')]),
+        refused('empty', 404, 'path-unknown'),
+        {'expect': {'end': True}, 'on': 'empty'},
+        send('unframed', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                         ('expect', '100-continue')], length=[]),
+        refused('unframed', 400, 'malformed'),
+        send('zeros', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                      ('expect', '100-continue')], length='00'),
+        refused('zeros', 400, 'malformed'),
+        send('old', 'POST', http='HTTP/1.0', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                                     ('expect', '100-continue')], body=request(3, 'echo', '"z"')),
+        answered('old', result(3, '"z"')),
+        send('admitted', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                         ('expect', '100-continue')], length=length_of(ADMITTED)),
+        expect('admitted', 100, fields={'bead-refusal': None}, body=''),
+        rest('admitted', ADMITTED),
+        answered('admitted', result(5, '"w"'))]),
     ('a host the server does not take is refused 403, marked', ['15.6.5', '15.12'], {'hosts': ['bead.test']}, [
         connect(host='elsewhere.test'), refused('connect', 403, 'host-refused'),
         connect('taken', host='bead.test'), expect('taken', 201)]),
@@ -3474,6 +3516,15 @@ responses = [
      [(204, {'cache-control': 'no-store'}, ''),
       (404, {'bead-refusal': 'path-unknown', 'content-length': '0'}, ''),
       (200, {'content-type': BEAD, 'content-length': '3'}, '01 02 03')]),
+    # an interim response, which answers no request, then the final one (RFC 9112 §6.3, spec 15.12)
+    ('a 100, then its final response, in one read',
+     [text('HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/prs.bead\r\n'
+           'Content-Length: 3\r\n\r\n') + ' 01 02 03'],
+     [(100, {}, ''), (200, {'content-type': BEAD, 'content-length': '3'}, '01 02 03')]),
+    ('a 100 cut across reads, then its final response cut across reads',
+     [text('HTTP/1.1 100 Cont'), text('inue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: appl'),
+      text('ication/prs.bead\r\nContent-Length: 3\r\n\r\n') + ' 01 02 03'],
+     [(100, {}, ''), (200, {'content-type': BEAD, 'content-length': '3'}, '01 02 03')]),
 ]
 
 
@@ -3593,7 +3644,8 @@ def tell(steps, options):
 
         expectation = step.get('expect', {})
 
-        if 'status' not in expectation:
+        # a 100 answers no request: the request's answer is the next status read on its exchange
+        if 'status' not in expectation or expectation['status'] == 100:
             continue
 
         written = heads.get(step['on'], [])
@@ -3673,8 +3725,8 @@ document = {
     '$schema': 'schemas/transports.schema.json',
     '$comment': [
         "Bead's transports' cases: what a server of the interop service (its blueprint, interop-blueprint.json, and what it does, interop-service.json) does at its transport's edge, over HTTP, over WebSocket and over a broker, in memory, over MQTT 5 or over AMQP 1.0, with what a peer of the test's own sends it, played by every implementation's tests against its own server; and, over a broker, what a client's transport does with what the peers that play its acceptors send it.",
-        'A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report, reported. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server\'s host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host\'s socket takes, since a case holds a server\'s outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.',
-        'expect reads the next response on the exchange it names, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {"shape"} for a value of that shape, {"capture", "shape"} to keep it under that name; its body, exactly, in hexadecimal; or envelope, the one envelope it holds, as conversations.json expects one; or batch, the envelopes of a batch in order. told, on a marked refusal, is what the server\'s transport tells of it (spec 15.1): its status, its reason, the request\'s authority and origin as they came, or null, the client\'s address and the port it sent from, {port}, the local port of the socket the exchange was sent on, {host} put in as in a head; null where it tells nothing, as of the 404 that ends an exchange or a listen already taken as its connection closes (spec 15.7). On an exchange a behind wrote on, each told is the next refusal told on it, in order. A response is read by its content-length, or de-chunked, as responses checks every reader, several on one socket among them, each read whole after the one before. orLost true lets the exchange be lost instead, its socket ending before any status, as a request handed on may be when its connection closes (spec 15.7). No expect of an exchange a behind wrote on is orLost or told null: a refusal told names its socket, not its request, so neither could be matched to one response. An expect of end, once its responses were read, reads that its server ended its side of the socket, as an answer written before its body is whole has it (spec 15.12), and that nothing came past those responses. The cut that follows a head is no step\'s to read: an exchange of that connection after its close, refused 404 connection-unknown, stands for it.',
+        'A step is what the test does — send, behind, close, until, wait — or what the server under test does next — expect, report, reported. send writes a request to a socket of its own, opened for the exchange it names with on: head, its octets as text, in which {host} is the server\'s host and port, an IP literal, which every server takes, and {token}, or any other name a field captured, the value captured under it, each of its characters one octet, its code point (ISO-8859-1), so that a character past U+007F is an octet past ASCII, and one without its last CRLF a head that never comes whole; body, its octets in hexadecimal, a content-length given past them leaving the body to come. Over HTTP, a send of body alone, on an exchange a send opened whose head declared a content-length, writes exactly the rest of that body on its socket, awaited, before the next step; it opens no socket, and a write refused fails the step. close drops that socket. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the HTTP exchange it names, which a send opened: it never opens a socket. A behind is never awaited: the next step starts as it is written, the player writing it from a task of its own, without waiting for its socket to take it. Each of its heads is whole, of no HEAD and no CONNECT, and carries no upgrade or expect, so that each response is framed by its status and its fields alone (RFC 9112, section 6.3); one behind writes 65,536 octets at most, each value put in counted as 128, within what a host\'s socket takes, since a case holds a server\'s outcome, never what it reads ahead. On a socket its server ended, a behind writes what the platform takes, and a write refused fails no step.',
+        'expect reads the next response on the exchange it names, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {"shape"} for a value of that shape, {"capture", "shape"} to keep it under that name; its body, exactly, in hexadecimal; or envelope, the one envelope it holds, as conversations.json expects one; or batch, the envelopes of a batch in order. An expect of 100 reads an interim response, which answers no request: the request\'s answer is the next expect on its exchange, on the same socket. A 101 is the answer to an upgrade. told, on a marked refusal, is what the server\'s transport tells of it (spec 15.1): its status, its reason, the request\'s authority and origin as they came, or null, the client\'s address and the port it sent from, {port}, the local port of the socket the exchange was sent on, {host} put in as in a head; null where it tells nothing, as of the 404 that ends an exchange or a listen already taken as its connection closes (spec 15.7). On an exchange a behind wrote on, each told is the next refusal told on it, in order. A response is read by its content-length, or de-chunked, as responses checks every reader, several on one socket among them, each read whole after the one before. orLost true lets the exchange be lost instead, its socket ending before any status, as a request handed on may be when its connection closes (spec 15.7). No expect of an exchange a behind wrote on is orLost or told null: a refusal told names its socket, not its request, so neither could be matched to one response. An expect of end, once its responses were read, reads that its server ended its side of the socket, as an answer written before its body is whole has it (spec 15.12), and that nothing came past those responses. The cut that follows a head is no step\'s to read: an exchange of that connection after its close, refused 404 connection-unknown, stands for it.',
         'Over WebSocket, an exchange answered 101 keeps its socket as a WebSocket. send then writes a message: binary, in hexadecimal; text; frames, each with its opcode, its fin and its payload, and, where given, its length, the one its head announces, past the payload, which alone follows the head; or close and its code; every frame masked, as a client\'s is, and the frames of one send written in one write. expect then reads the next thing the server sends on it: envelope, one binary message holding that envelope; binary, its bytes; close, a close frame and its code; ping, a ping; end, the socket ended. The peer answers every ping with a pong, unless its case says answersPings false. within bounds an expect\'s wait, and after is the soonest what it reads may come, each in milliseconds from its step\'s start. stop stops the server under test. wait waits that many milliseconds on the real clock, in a case marked realTime. A case marked realTime plays on the real clock what no clock given reaches.',
         'until waits, on the real clock and within a patience, for a gauge of the transport, which both sides name alike, to reach its value: over WebSocket, messageBytes is what its server holds of messages partway against messageBytesBudget, what their frames bring from a message\'s first head to the end of its last frame, each byte of payload as it is read, control frames\' between them among it, and each frame\'s head once whole, its bytes and 128 more, a charge of n deciding as n charges of one (spec 15.12). report is the next thing the server reports to its application, as in conversations.json. reported, over WebSocket, reads an error its transport reported of its own (spec 15.1), as over a broker, its message holding each of the words given: the first one it reported of the connection of the exchange on names, or, where on is absent, the next of any connection.',
         "Before each send, behind and close, and at the end, the server reported nothing, over WebSocket its transport's own errors among it, and told no refusal, that a case does not expect.",

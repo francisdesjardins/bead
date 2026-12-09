@@ -52,6 +52,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side answers when twice `MaximumAnsweringCalls`, or twice an HTTP server's
   `MaximumWaitingExchanges`, passes 2³¹ − 1. A router refused every request there with
   `CAPACITY_EXCEEDED`, naming a negative bound, and an HTTP server answered every exchange 429.
+- The TypeScript HTTP transport and gateway judge an `Expect: 100-continue` request's head before
+  sending 100, send none to a request that declares no body, and over HTTP/2 take `100-continue`
+  in any case, where they answered 417 (spec 15.12).
 - The support matrix, decision 0033 and the C# servers' `HeadersTimeout` docs say that Kestrel
   answers a head, and closes an idle HTTP/1.1 socket, on its heartbeat: up to 2 seconds past its
   time, and later as the heartbeat runs late, which passes spec 15.12's 2 seconds in ordinary

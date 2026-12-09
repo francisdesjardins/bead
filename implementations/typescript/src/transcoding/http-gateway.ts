@@ -63,6 +63,7 @@ import {
 import {
   authorityNamedBy,
   closingOf,
+  continueBody,
   headerOf,
   type IExchangeIn,
   inTurn,
@@ -77,6 +78,7 @@ import {
   HTTP_REFUSALS,
   refuseMalformed,
   RESPONSE_HEADERS,
+  routeExpectations,
 } from '../transport/server/http-server-fields';
 import {
   answerBeforeClose,
@@ -151,9 +153,15 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /**
    * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
    * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
-   * The gateway sets its `headersTimeout` and its `keepAliveTimeout` to its own `headersTimeout`,
-   * its `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second, where the server
-   * has them, and times each HTTP/2 session and each TLS handshake to its `headersTimeout` itself.
+   * Mounted, it leaves `Expect` to the server it is mounted on: Node's server sends 100 before the
+   * gateway judges the request and answers 417 to another expectation, and a server that listens to
+   * `checkContinue` writes its own 100. The gateway sets its `headersTimeout` and its
+   * `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
+   * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
+   * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
+   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
+   * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
+   * listener hands on the response it is given, the same object: the 100 owed is kept against it.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -951,6 +959,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
    */
   const readBody = (exchange: IExchange): Promise<Uint8Array | undefined> => {
     const { request } = exchange;
+
+    // * every gate before it passed: a 100 owed goes now, as its body's first byte is awaited
+    continueBody(exchange);
 
     return new Promise((resolve) => {
       // * a body that came empty and ended before it, whatever read it: its `end` came already
@@ -2088,6 +2099,10 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
           },
           { address: host }
         );
+
+        // * no 100 before the gateway judged a request's head (10.1, spec 15.12)
+        routeExpectations(instance);
+
         let isBound = false;
         const release = (): void => {
           listening.delete(instance);

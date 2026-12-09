@@ -1998,6 +1998,13 @@ reset `PROTOCOL_ERROR` over HTTP/2, before anything else of the request is judge
 URI leaves out, `\`, `|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a
 page's browser sends them unencoded
 ([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)).
+Over HTTP/1.1 and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged
+by every gate before its body first: a refusal one of them gives is answered with no 100 before
+it, and a request they admit is sent 100 as its body's first byte is awaited, unless it declares
+no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). Over
+HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
+request's `Expect` is ignored, and no 1xx is sent to it
+([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
 An empty `Host` is a host, and so is a name of invalid punycode. It takes the hosts a request may
 name besides those every server takes, `hosts`, and the origins an exchange may come from besides
 its own, `origins`, none when not given. Its own is its request's authority under `http` or `https`,

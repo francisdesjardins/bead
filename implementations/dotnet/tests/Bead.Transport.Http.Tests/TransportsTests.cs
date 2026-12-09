@@ -1040,7 +1040,20 @@ public sealed class TransportsTests
             if (step.TryGetProperty("send", out var send))
             {
                 NothingMore();
-                await (send.TryGetProperty("head", out _) ? Send((send, on)) : Write((send, on)));
+
+                if (send.TryGetProperty("head", out _))
+                {
+                    await Send((send, on));
+                }
+                else if (send.TryGetProperty("body", out var rest))
+                {
+                    // over HTTP, the rest of a body on the socket its exchange's send opened
+                    await _exchanges[on].Rest(BytesOf(rest.GetString()!));
+                }
+                else
+                {
+                    await Write((send, on));
+                }
             }
             else if (step.TryGetProperty("expect", out var expected))
             {
@@ -1323,7 +1336,7 @@ public sealed class TransportsTests
         {
             var (response, on, timing) = step;
             var exchange = _exchanges[on];
-            var next = exchange.Next();
+            var next = await exchange.Next();
             var expected = new List<string> { $"status {response.GetProperty("status").GetInt32()}" };
             Head head;
 
@@ -1477,7 +1490,7 @@ public sealed class TransportsTests
             var exchange = _exchanges[on];
 
             // * over HTTP, its end is read once asked, past the responses read
-            exchange.Ending();
+            await exchange.Ending();
 
             var came = await exchange.NextWithin(timing.Wait);
             var cameAt = timing.Elapsed;
@@ -1630,8 +1643,11 @@ public sealed class TransportsTests
     /// <summary>A frame the peer sends: its opcode, whether it ends its message, its payload, and the length its head announces where it is past that payload.</summary>
     private sealed record PeerFrame(int Opcode, bool IsFinal, byte[] Payload, ulong? Announced);
 
-    /// <summary>A response on an exchange's socket: its head, then its body, each read as it comes.</summary>
-    private sealed record Response(Task<Head> Head, Task<byte[]> Body)
+    /// <summary>
+    /// A response on an exchange's socket: its head, then its body, each read as it comes; and, once
+    /// it is an interim response, the response to the same request read after it, none otherwise.
+    /// </summary>
+    private sealed record Response(Task<Head> Head, Task<byte[]> Body, Task<Response?> Final)
     {
         // its body within a wait; none when its socket was cut before it came whole
         public async Task<byte[]?> BodyWithin(TimeSpan wait)
@@ -1715,6 +1731,9 @@ public sealed class TransportsTests
         // the responses of the requests written on it that no expect read yet, in their order
         private readonly Queue<Response> _responses = new();
 
+        // the last response an expect read, after which, an interim one, its request's next comes
+        private Response? _given;
+
         // what the peer writes on it, a frame at a time: its own, and its pongs
         private readonly SemaphoreSlim _writing = new(1, 1);
 
@@ -1748,10 +1767,10 @@ public sealed class TransportsTests
             _reader = reader;
             _head = reader.ReadHead();
 
-            var first = new Response(_head, BodyAfter((reader, _head)));
+            var first = ResponseOf(_head);
 
             _responses.Enqueue(first);
-            _read = first.Body;
+            _read = ReadOf(first);
             _ = HearAfter(reader);
         }
 
@@ -1791,13 +1810,23 @@ public sealed class TransportsTests
             }
         }
 
-        // the next response no expect read yet; one past the requests written on it fails its case
-        public Response Next()
+        // the next response no expect read yet: after an interim one, the response to the same
+        // request, then the next request's; one past the requests written on it fails its case
+        public async Task<Response> Next()
         {
+            if (await FinalOf(_given) is { } final)
+            {
+                _given = final;
+
+                return final;
+            }
+
             if (!_responses.TryDequeue(out var response))
             {
                 throw new InvalidOperationException("a response past the requests written on its socket");
             }
+
+            _given = response;
 
             return response;
         }
@@ -1809,26 +1838,39 @@ public sealed class TransportsTests
         {
             for (var index = 0; index < requests.Count; index += 1)
             {
-                var head = HeadAfter(_read);
-                var response = new Response(head, BodyAfter((_reader, head)));
+                var response = ResponseOf(HeadAfter(_read));
 
                 _responses.Enqueue(response);
-                _read = response.Body;
+                _read = ReadOf(response);
             }
 
             _written = WriteAfter((_written, requests.Octets));
         }
 
         // over HTTP, its end expected: read once its responses were, as HearAfter reads it; a
-        // response no expect read fails it, as what comes past them does
-        public void Ending()
+        // response no expect read fails it, the one after an interim response among them, as what
+        // comes past them does
+        public async Task Ending()
         {
+            if (await FinalOf(_given) is not null)
+            {
+                throw new InvalidOperationException("the response after an interim one no expect read before its end");
+            }
+
             if (_responses.Count > 0)
             {
                 throw new InvalidOperationException($"{_responses.Count} responses no expect read before its end");
             }
 
             _ending.TrySetResult();
+        }
+
+        // over HTTP, the rest of a request's body on its socket, after any write behind: awaited, a
+        // write its socket refuses failing its step, and no request of its own
+        public async Task Rest(byte[] octets)
+        {
+            await _written;
+            await _stream.WriteAsync(octets, Cancelled);
         }
 
         // frames of the peer's, in one write, after any other it writes
@@ -1880,6 +1922,54 @@ public sealed class TransportsTests
         private static async Task<byte[]> BodyAfter((Reader Reader, Task<Head> Head) response)
         {
             return await response.Reader.ReadBody(await response.Head);
+        }
+
+        // * an interim response, a 1xx other than a 101 (RFC 9110, section 15.2), answers no
+        // request: its request's response is the next head on the socket, a 101 the answer to an
+        // upgrade
+        private static bool IsInterim(int status)
+        {
+            return status is >= 100 and < 200 and not 101;
+        }
+
+        // a response of the head given: its body read after it, then, an interim response, its
+        // request's next
+        private Response ResponseOf(Task<Head> head)
+        {
+            var body = BodyAfter((_reader, head));
+
+            return new Response(head, body, FinalAfter((head, body)));
+        }
+
+        private async Task<Response?> FinalAfter((Task<Head> Head, Task<byte[]> Body) response)
+        {
+            if (!IsInterim((await response.Head).Status))
+            {
+                return null;
+            }
+
+            await response.Body;
+
+            return ResponseOf(_reader.ReadHead());
+        }
+
+        // the response after one an expect read, an interim one; none after any other, nor after
+        // one whose head never came
+        private static async Task<Response?> FinalOf(Response? given)
+        {
+            return given is { Head.IsCompletedSuccessfully: true } ? await given.Final : null;
+        }
+
+        // ! a request's responses read whole, an interim one's next among them, before the next
+        // request's head is read
+        private static async Task ReadOf(Response response)
+        {
+            await response.Body;
+
+            if (await response.Final is { } final)
+            {
+                await ReadOf(final);
+            }
         }
 
         // ! a head read once the response before it was read whole: one reader, one read at a time

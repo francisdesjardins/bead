@@ -327,7 +327,20 @@
             "required": ["transport"],
             "properties": { "transport": { "const": "websocket" } }
           },
-          "then": { "properties": { "steps": { "items": { "not": { "required": ["behind"] } } } } }
+          "then": {
+            "properties": {
+              "steps": {
+                "items": {
+                  "not": {
+                    "anyOf": [
+                      { "required": ["behind"] },
+                      { "required": ["send"], "properties": { "send": { "$ref": "#/$defs/rest" } } }
+                    ]
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -366,7 +379,13 @@
           "type": "integer",
           "minimum": 0
         },
-        "send": { "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/message" }] },
+        "send": {
+          "oneOf": [
+            { "$ref": "#/$defs/request" },
+            { "$ref": "#/$defs/rest" },
+            { "$ref": "#/$defs/message" }
+          ]
+        },
         "behind": {
           "description": "Requests written in their order and in one write on the socket of the HTTP exchange named, which a send opened, never awaited; one behind writes 65,536 octets at most, each value put in counted as 128, as spec/check.py holds it.",
           "type": "array",
@@ -432,6 +451,13 @@
         },
         "body": { "$ref": "common.schema.json#/$defs/bytes" }
       }
+    },
+    "rest": {
+      "description": "The rest of a request's body, written on the socket of the HTTP exchange named, awaited, before the next step: exactly what the head of the send that opened it declared in its content-length, less what that send wrote, as spec/check.py holds it. It opens no socket and counts as no request, and a write the socket refuses fails the step.",
+      "type": "object",
+      "required": ["body"],
+      "additionalProperties": false,
+      "properties": { "body": { "$ref": "common.schema.json#/$defs/bytes" } }
     },
     "pipelined": {
       "description": "A request a behind writes: a request's head, whole, of no HEAD and no CONNECT in any case, and with no upgrade or expect field, so that its response is framed by its status and its fields alone (RFC 9112 §6.3); and its body.",

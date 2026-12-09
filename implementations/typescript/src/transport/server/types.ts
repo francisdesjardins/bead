@@ -824,6 +824,8 @@ export interface IHTTPResponseLike {
   /** Node's over HTTP/1: whether it frames a body of no length in chunks, which HTTP/1.0 has not. */
   readonly useChunkedEncodingByDefault?: boolean | undefined;
   write(chunk: Uint8Array): unknown;
+  /** Sends 100 once the request head admits its body (RFC 9110 §10.1.1). */
+  writeContinue?(): void;
   writeHead(statusCode: number, headers?: Record<string, string>): unknown;
 }
 
@@ -894,7 +896,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * `127.0.0.1` then `::1`, so every server it builds is to be configured alike — a certificate
    * rotated by `setSecureContext`, an SNI context added, a timeout, a `tlsClientError` listener —
    * since one kept alone serves one loopback. A port drawn again listens again on the servers it
-   * built, never calling it again.
+   * built, never calling it again. A server that listens to `checkContinue` or `checkExpectation`
+   * itself answers `Expect` itself, the transport leaving it each event; otherwise the transport
+   * takes both, and hands each request to `listener` once. A request listener hands on the response
+   * it is given, the same object: the 100 owed is kept against it.
    */
   createServer: (listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike;
   /**

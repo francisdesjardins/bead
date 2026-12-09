@@ -6,6 +6,7 @@ import type { IClock, TimeoutId } from '../shared/clock';
 import type { ITransportMessage } from '../shared/types';
 import { credentialOf } from './hosts-and-origins';
 import {
+  continueBody,
   endWith,
   ENVELOPE_KINDS,
   ENVELOPE_PREFIX,
@@ -206,6 +207,9 @@ export const createHTTPRequestExchange = <Connection>(
     if (!port.admitExchange(connection)) {
       return (port.finish(exchange, BUSY_EXCHANGES), undefined);
     }
+
+    // * its head admitted: a 100 owed goes now, as its body's first byte is awaited
+    continueBody(exchange);
 
     const state = port.createExchange(exchange);
     const body: IBody = {

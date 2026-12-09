@@ -1,5 +1,10 @@
 import { EventEmitter, once } from 'node:events';
-import { createServer, type IncomingHttpHeaders } from 'node:http';
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 import {
   type ClientHttp2Session,
   connect as connectHTTP2,
@@ -86,6 +91,7 @@ import {
   closedAfter,
   closingAnswerOf,
   connect,
+  continuedOn,
   envelopeOf,
   expectIdleEnd,
   fieldsOf,
@@ -6063,5 +6069,353 @@ test.describe('createHTTPTransportServer, its head’s delay', () => {
     } finally {
       late.socket.destroy();
     }
+  });
+});
+
+test.describe('createHTTPTransportServer, on a request’s Expect', () => {
+  // how long a client waits for what it expects before it fails: past every bound of the server's
+  const EXPECT_PATIENCE = 10_000;
+
+  // * past a client's own patience, so that a 100 that never comes fails by its poll
+  test.describe.configure({ timeout: 3 * EXPECT_PATIENCE });
+
+  /** A POST's head on a connection, its `Expect` lines in their order, closing its connection. */
+  const expectingHeadOf = (
+    connectionToken: string,
+    { expects, length }: { expects: readonly string[]; length: number }
+  ): string => {
+    return [
+      'POST /bead HTTP/1.1',
+      `Host: ${host}`,
+      `Content-Type: ${BEAD_MEDIA_TYPE}`,
+      `${CONNECTION_TOKEN_HEADER}: ${connectionToken}`,
+      ...expects.map((value) => {
+        return `Expect: ${value}`;
+      }),
+      `Content-Length: ${String(length)}`,
+      'Connection: close',
+      '',
+      '',
+    ].join('\r\n');
+  };
+
+  /** What `octets`, written at once on a raw socket to `port`, brought back by its close. */
+  const closedTextOf = async (port: number, octets: string | Uint8Array): Promise<string> => {
+    const { read, socket } = await rawSocketOn(port);
+
+    try {
+      socket.write(typeof octets === 'string' ? Buffer.from(octets, 'latin1') : octets);
+      await expect
+        .poll(
+          () => {
+            return read.isClosed;
+          },
+          { timeout: EXPECT_PATIENCE }
+        )
+        .toBe(true);
+
+      return read.text;
+    } finally {
+      socket.destroy();
+    }
+  };
+
+  /** A transport under TLS, HTTP/2 and HTTP/1.1 on one port, and an HTTP/2 session to it. */
+  const startOverHTTP2 = async () => {
+    const started = await startTransport({
+      createServer: (listener) => {
+        return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
+          listener(request, response);
+        });
+      },
+    });
+    const session = connectHTTP2(`https://${host}:${String(portOf(started.url))}`, {
+      ca: TLS_FIXTURE.cert,
+    });
+
+    session.on('error', () => {});
+
+    return {
+      session,
+      started,
+      [Symbol.asyncDispose]: async () => {
+        session.close();
+        await started[Symbol.asyncDispose]();
+      },
+    };
+  };
+
+  /** The token of a connection drawn over HTTP/2. */
+  const drawnOverHTTP2 = async (session: ClientHttp2Session): Promise<string> => {
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': '/bead',
+      'content-type': BEAD_MEDIA_TYPE,
+      'content-length': '0',
+    });
+    const [headers] = (await Promise.all([
+      once(stream, 'response'),
+      new Promise((resolve) => {
+        stream.on('data', () => {});
+        stream.once('close', resolve);
+        stream.end();
+      }),
+    ])) as [Record<string, unknown>[], unknown];
+
+    return String(headers[0]?.[CONNECTION_TOKEN_HEADER]);
+  };
+
+  /**
+   * An exchange over HTTP/2 that expects 100, its body withheld: each status heard in order, 100 for
+   * a `continue`, and its stream's code once it closed.
+   */
+  const expectingOverHTTP2 = (session: ClientHttp2Session, headers: Record<string, string>) => {
+    const heard: string[] = [];
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': '/bead',
+      'content-type': BEAD_MEDIA_TYPE,
+      ...headers,
+    });
+    const closed = new Promise<number>((resolve) => {
+      stream.once('close', () => {
+        resolve(stream.rstCode);
+      });
+    });
+
+    stream.on('continue', () => {
+      heard.push('100');
+    });
+    stream.on('response', (fields) => {
+      heard.push(String(fields[':status']));
+    });
+    stream.on('data', () => {});
+    stream.on('error', () => {});
+
+    return {
+      closed,
+      heard,
+      stream,
+      until: async (count: number): Promise<void> => {
+        await expect
+          .poll(
+            () => {
+              return heard.length >= count;
+            },
+            { timeout: EXPECT_PATIENCE }
+          )
+          .toBe(true);
+      },
+    };
+  };
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('sends 100 over HTTP/2 to an admitted request that expects it, in any case, before its body comes, and none to one whose content-length is 0', async () => {
+    await using over = await startOverHTTP2();
+    const { session } = over;
+    const connectionToken = await drawnOverHTTP2(session);
+
+    for (const [index, value] of ['100-continue', '100-Continue'].entries()) {
+      const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 3 + index });
+      const exchange = expectingOverHTTP2(session, {
+        [CONNECTION_TOKEN_HEADER]: connectionToken,
+        'content-length': String(cancel.length),
+        expect: value,
+      });
+
+      // * the body goes once the 100 came, never before: with none, the poll fails at its bound
+      await exchange.until(1);
+      expect(exchange.heard, value).toEqual(['100']);
+      exchange.stream.end(cancel);
+      await exchange.until(2);
+      expect(exchange.heard, value).toEqual(['100', '204']);
+    }
+
+    // a stream its HEADERS frame did not end, of a length of 0: the answer is the first status
+    const empty = expectingOverHTTP2(session, {
+      [CONNECTION_TOKEN_HEADER]: connectionToken,
+      'content-length': '0',
+      expect: '100-continue',
+    });
+
+    // * its end in a frame of its own, after its HEADERS
+    if (empty.stream.pending) {
+      await once(empty.stream, 'ready');
+    }
+
+    empty.stream.end();
+    await empty.until(1);
+    expect(empty.heard).toEqual(['400']);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('sends 100 to an admitted request that expects it and sent its body with its head, then answers it', async () => {
+    await using started = await startTransport();
+    const { connectionToken } = await connect(started.url, started.server);
+    const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 5 });
+    const text = await closedTextOf(
+      portOf(started.url),
+      Buffer.concat([
+        Buffer.from(
+          expectingHeadOf(connectionToken, { expects: ['100-continue'], length: cancel.length }),
+          'latin1'
+        ),
+        cancel,
+      ])
+    );
+
+    expect(statusesOf(text)).toEqual(['100', '204']);
+  });
+
+  // spec 15.12
+  test('hands a request that expects 100 to the listener the application’s createServer wraps', async () => {
+    let seen = 0;
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          if (request.headers.expect !== undefined) {
+            seen += 1;
+          }
+
+          listener(request, response);
+        });
+      },
+    });
+    const port = portOf(started.url);
+    const { connectionToken } = await connect(started.url, started.server);
+    const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 7 });
+    const statuses: string[][] = [
+      statusesOf(
+        await closedTextOf(
+          port,
+          rawConnectOf(host, 'Expect: 100-continue\r\nConnection: close\r\n')
+        )
+      ),
+    ];
+
+    for (const value of ['100-continue', '100-Continue', '100-continue, foo']) {
+      const head = expectingHeadOf(connectionToken, { expects: [value], length: cancel.length });
+
+      statuses.push(
+        statusesOf(await closedTextOf(port, Buffer.concat([Buffer.from(head, 'latin1'), cancel])))
+      );
+    }
+
+    expect(statuses).toEqual([['201'], ['100', '204'], ['100', '204'], ['100', '204']]);
+    expect(seen, 'the requests its listener saw').toBe(4);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('leaves Expect to an application whose server listens to checkContinue itself, its listener added before or after start: one 100, the request handed on once', async () => {
+    for (const isLate of [false, true]) {
+      let viaCheck = 0;
+      let viaRequest = 0;
+      let addLate = (): void => {};
+      await using started = await startTransport({
+        createServer: (listener) => {
+          const server = createServer((request, response) => {
+            if (request.headers.expect !== undefined) {
+              viaRequest += 1;
+            }
+
+            listener(request, response);
+          });
+          // * as Node's documentation shows it: the application writes its own 100
+          const own = (request: IncomingMessage, response: ServerResponse): void => {
+            viaCheck += 1;
+            response.writeContinue();
+            listener(request, response);
+          };
+
+          if (isLate) {
+            addLate = () => {
+              server.on('checkContinue', own);
+            };
+          } else {
+            server.on('checkContinue', own);
+          }
+
+          return server;
+        },
+      });
+
+      addLate();
+
+      const { connectionToken } = await connect(started.url, started.server);
+      const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 43 });
+      const text = await continuedOn(portOf(started.url), {
+        body: cancel,
+        head: expectingHeadOf(connectionToken, {
+          expects: ['100-continue'],
+          length: cancel.length,
+        }),
+      });
+
+      // * read once the answer is read and the socket ended: a second hand-on comes in the same turn
+      expect(statusesOf(text), isLate ? 'added after start' : 'added before').toEqual([
+        '100',
+        '204',
+      ]);
+      expect(viaCheck + viaRequest, 'the times the transport took the request').toBe(1);
+      expect(namesOf(started.events, 'message')).toHaveLength(1);
+    }
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1; RFC 9113 §8.1
+  test('answers 417 to an Expect without 100-continue, judges a list or two lines that hold it as 100-continue over HTTP/1.1, and answers 417 to them over HTTP/2, its stream not reset', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const { connectionToken } = await connect(started.url, started.server);
+    // * what Node's own server writes when nothing listens to checkExpectation, its date aside
+    const control = createServer(() => {});
+
+    await new Promise<void>((resolve) => {
+      control.listen(0, host, resolve);
+    });
+
+    try {
+      const address = control.address();
+      const controlPort = typeof address === 'object' && address !== null ? address.port : 0;
+      const refused = rawConnectOf(host, 'Expect: 200-ok\r\nConnection: close\r\n');
+      const undated = (text: string): string => {
+        return text.replace(/^date: [^\r]*\r\n/imu, '');
+      };
+      const answered = undated(await closedTextOf(port, refused));
+
+      expect(statusesOf(answered)).toEqual(['417']);
+      expect(answered).toBe(undated(await closedTextOf(controlPort, refused)));
+    } finally {
+      await new Promise((resolve) => {
+        control.close(resolve);
+      });
+    }
+
+    for (const expects of [
+      ['100-continue, foo'],
+      ['100-continue', 'foo'],
+      ['foo', '100-continue'],
+    ]) {
+      const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 9 });
+      const text = await continuedOn(port, {
+        body: cancel,
+        head: expectingHeadOf(connectionToken, { expects, length: cancel.length }),
+      });
+
+      expect(statusesOf(text), expects.join(' | ')).toEqual(['100', '204']);
+    }
+
+    // over HTTP/2, a list is no 100-continue alone: 417, and the stream takes its body after it
+    await using over = await startOverHTTP2();
+    const { session } = over;
+    const listed = expectingOverHTTP2(session, {
+      [CONNECTION_TOKEN_HEADER]: await drawnOverHTTP2(session),
+      'content-length': '8',
+      expect: '100-continue, foo',
+    });
+
+    await listed.until(1);
+    expect(listed.heard).toEqual(['417']);
+    listed.stream.end(envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 11 }));
+    expect(await listed.closed).toBe(http2Constants.NGHTTP2_NO_ERROR);
   });
 });
