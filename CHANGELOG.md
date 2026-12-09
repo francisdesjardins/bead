@@ -101,6 +101,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   followed that check while it ran the sums alone.
 - On a desktop, a block of code in one of the page's folds ends inside the fold's border, where it
   ran 13 px past it.
+- A diagram of the page wider than its box opens on its first node. On a phone, the drawing of
+  the way to each language's code opened on an empty corner, its first node out of view.
 
 ## [0.18.1] - 2026-12-07
 
