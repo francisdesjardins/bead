@@ -199,7 +199,7 @@ header_refusals = [
     ('the reserved bit 0x80 on a request', ['4.1', '4.2', '4.2.1'], 'A1 10 80 03  00 00 00 03  00 02 00 01', MALFORMED, 'a 0x10 envelope carries no flag 0x80'),
     ('a request paced that opens no subscription', ['4.8'], 'A1 10 20 03  00 00 00 03  00 02 00 01', MALFORMED,
      'a request paced opens a subscription'),
-    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, 'a total is below 2⁵³'),
+    ('a total of 2^53, no safe integer', ['1.2'], 'A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00', MALFORMED, "a transfer's total is below 2⁵³"),
     ('a total not counted in the header length', ['4.3'], 'A1 10 04 03  00 00 00 03  00 02 00 01  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x10 header of flags 0x04 is 20 bytes, not 12 of 20'),
     ('a total on a failure', ['4.2.3'], 'A1 12 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x12 envelope carries no flag 0x04'),
     ('a total on a notification', ['4.2.4'], 'A1 13 04 04  00 00 00 03  00 00 00 00 00 00 00 00', MALFORMED, 'a 0x13 envelope carries no flag 0x04'),
@@ -237,10 +237,12 @@ header_refusals = [
      f'a 0x10 header of flags 0x00 is 12 bytes, not {int(words, 16) * 4} of 16')
     for words in ('00', '01', '02', '04')
 ] + [
-    # TODO split 4.3's check on every side, then pin these two in its run-past words: each side
-    # gives their length as the fault, and their length is their kind's and flags'
-    ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED, None),
-    ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED, None),
+    ('a header running past the message', ['4.3'], 'A1 10 00 03  00 00 00 03  00 02', MALFORMED,
+     'a 0x10 header of 12 bytes runs past its message of 10'),
+    ('a destination running past the message', ['4.3'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00', MALFORMED,
+     'a 0x10 header of 16 bytes runs past its message of 14'),
+    ('a credential header running past the message', ['4.3'], 'A1 10 08 05  00 00 00 03  00 02 00 01  00 02 00 01', MALFORMED,
+     'a 0x10 header of 20 bytes runs past its message of 16'),
     ('a destination of 0', ['4.5'], 'A1 10 02 04  00 00 00 03  00 02 00 01  00 00 00 00', MALFORMED, 'a destination id is never 0'),
     ('a procedure of 0', ['4.7'], 'A1 10 00 03  00 00 00 03  00 02 00 00', MALFORMED, 'a procedure id is never 0'),
     # the CREDENTIAL block: a scheme on a kind that does not take it
@@ -287,7 +289,7 @@ header_refusals = [
     ("a block whose head the header's length does not hold, though the message does", ['4.3'],
      'A1 10 08 03  00 00 00 03  00 02 00 01 | 00 03 00 00',
      MALFORMED, "a 0x10 header of flags 0x08 holds its credential's head: 16 bytes at least, not 12"),
-    ('a JWT running past the message', ['4.3', '4.4'], 'A1 10 08 06  00 00 00 03  00 02 00 01  00 02 00 64  61 62 63 64  65 66 67 68',
+    ("a JWT running past the header's length and the message", ['4.3', '4.4'], 'A1 10 08 06  00 00 00 03  00 02 00 01  00 02 00 64  61 62 63 64  65 66 67 68',
      MALFORMED, 'a 0x10 header of flags 0x08 is 116 bytes, not 24 of 24'),
     ("a JWT running past the header's length, within the message", ['4.3', '4.4'],
      parted(header_of(0x10, 0x08, 3, '00 02 00 01', block(JWT, b'abcdefghijklmnopqrstuvwxyz012345'), words=6), 24),
@@ -1137,13 +1139,9 @@ def step_seven(clauses, code, detail):
     return [*clauses, '5.2'] if code == MALFORMED and '5.1.5' not in clauses and detail is not None else clauses
 
 
-# the two header refusals of step 7 with no detail, beside their TODO
-RUN_PAST = {'a header running past the message', 'a destination running past the message'}
-
-# ! every other header refusal of step 7 gives the detail that says which check failed (5.2)
-assert RUN_PAST <= {name for name, *_ in header_refusals}
+# ! every header refusal of step 7 gives the detail that says which check failed (5.2)
 for name, clauses, _, code, detail in header_refusals:
-    assert code != MALFORMED or '5.1.5' in clauses or (detail is None) == (name in RUN_PAST), name
+    assert code != MALFORMED or '5.1.5' in clauses or detail is not None, name
 
 
 document = {

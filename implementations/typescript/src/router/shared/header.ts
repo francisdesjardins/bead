@@ -494,8 +494,8 @@ const checkPrefix = (
 
 /**
  * The flags of a header of `kind`, and its length. Throws for a flag its kind does not carry, then
- * for a length that is not its blocks', to the end of its credential's padding, or that runs past
- * the message.
+ * for a length, byte 3 times 4, that runs past the message, then for one that does not hold its
+ * credential's head, then for one that is not its blocks', to the end of its credential's padding.
  */
 const checkLength = (
   bytes: Uint8Array,
@@ -522,18 +522,18 @@ const checkLength = (
     );
   };
 
-  if (!hasCredential && (headerBytes !== fixedBytes || headerBytes > bytes.length)) {
+  if (headerBytes > bytes.length) {
+    throw malformedOf(
+      failures,
+      `a ${hexadecimalOf(kind)} header of ${byteCountOf(headerBytes)} runs past its message of ${String(bytes.length)}`
+    );
+  }
+
+  if (!hasCredential && headerBytes !== fixedBytes) {
     throw lengthOf(fixedBytes);
   }
 
   if (hasCredential) {
-    if (headerBytes > bytes.length) {
-      throw malformedOf(
-        failures,
-        `a ${hexadecimalOf(kind)} header of ${byteCountOf(headerBytes)} runs past its message of ${String(bytes.length)}`
-      );
-    }
-
     // the credential's head states its length, which the header's own must hold before it is read
     if (headerBytes < fixedBytes + CREDENTIAL_HEAD_BYTES) {
       throw malformedOf(
@@ -630,7 +630,7 @@ const readBlocks = (
     total = readUint53(view, offset);
 
     if (total === undefined) {
-      throw malformedOf(failures, 'a total is below 2⁵³');
+      throw malformedOf(failures, "a transfer's total is below 2⁵³");
     }
 
     offset += 8;
@@ -751,8 +751,9 @@ const headerOf = (
  * skipped. Read in the order `writeHeader` writes it — the prefix, the flags and the length, the
  * blocks, then the header — and checked in that order, so the failure raised is the first one met:
  * a layout it does not read, a kind it does not take, or a header that does not hold together — a
- * call id of 0, a flag its kind does not carry, a length that is not its blocks', a credential that
- * is not its scheme's or its kind's, or a field that names nothing.
+ * call id of 0, a flag its kind does not carry, a length that runs past the message, a length that
+ * is not its blocks', a credential that is not its scheme's or its kind's, or a field that names
+ * nothing.
  */
 export const readHeader = (bytes: Uint8Array, failures: ReadFailures): IReadHeader | undefined => {
   const prefix = checkPrefix(bytes, failures);

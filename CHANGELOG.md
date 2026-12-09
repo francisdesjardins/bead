@@ -23,6 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   too small for the message ends the process, and how an application sizes that stack for each
   kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
   debug and a release build.
+- `spec/vectors.json` pins the refusal of a header with a `CREDENTIAL` block that runs past its
+  message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
 
 ### Changed
 
@@ -37,6 +39,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, the twin of a head's 408 holds it past its time, and the twin of a
   kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
   in clear and under TLS.
+- A transfer's total of 2⁵³ or more is refused with "a transfer's total is below 2⁵³", section
+  1.2's name, on every side and in `spec/vectors.json`.
+- `spec/vectors.json`'s header refusal "a JWT running past the message" is named "a JWT running
+  past the header's length and the message", for the two lengths it runs past.
 
 ### Removed
 
@@ -45,6 +51,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Every side refuses a header whose length runs past its message as a check of its own. The detail
+  reads as it did with a `CREDENTIAL` block: "a 0x10 header of 12 bytes runs past its message of
+  10". Without that block, it named the length check, which holds ("is 12 bytes, not 12 of 10").
+  `spec/vectors.json` pins those words for its two run-past vectors, citing 5.2.
 - The C# AMQP adapter reports its start's connect timeout when its connection ends after that
   deadline and before its start resumes.
 - Spec 9.2 step 3 quotes RFC 9113 §10.5 for the close that follows a run of refusals, where its
