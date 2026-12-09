@@ -27,6 +27,10 @@ public static class InteropHandlers
     private const int FewestCharacters = 1;
     private const int MostCharacters = 3;
 
+    // the most letters bytes answers: the longest string whose JSON answer, its length and two
+    // quotation marks, a server's maximumPayloadBytes takes by default, 16,777,216 (spec 12.2)
+    private const int MostLetters = 16_777_214;
+
     private static readonly ViolationRule NamesRequired = new() { RuleId = "required", Message = "value is required" };
 
     private static readonly ViolationRule MaxItems =
@@ -212,7 +216,7 @@ public static class InteropHandlers
 
     // a duration a payload gives, in milliseconds, held as spec 1.4 holds one given: rounded, and
     // refused under a millisecond or past 2³¹ − 1, as given, by a throw its server answers with
-    // PROCEDURE_FAILED; none when not given. JSON writes no never, so -1, .NET's, is refused too
+    // PROCEDURE_FAILED; none when not given
     private static TimeSpan? DurationOf(JsonElement payload, string name)
     {
         if (!payload.TryGetProperty(name, out var given))
@@ -220,7 +224,28 @@ public static class InteropHandlers
             return null;
         }
 
-        return Clocks.AssertHeldFinite((name, name), TimeSpan.FromMilliseconds(given.GetDouble()));
+        return HeldOf(given, name);
+    }
+
+    // a number of milliseconds a payload gives, held as spec 1.4 holds a duration: the double must lie
+    // from 1 to 2³¹ − 1 as given, before a TimeSpan takes it, and is rounded to the nearest whole
+    // millisecond, a half up. Any other value, null and no number included, is a throw its server
+    // answers with PROCEDURE_FAILED (decision 0004)
+    private static TimeSpan HeldOf(JsonElement given, string name)
+    {
+        if (given.ValueKind != JsonValueKind.Number)
+        {
+            throw new ArgumentException($"{name} is a number of milliseconds", name);
+        }
+
+        var milliseconds = given.GetDouble();
+
+        if (!(milliseconds >= 1 && milliseconds <= int.MaxValue))
+        {
+            throw new ArgumentOutOfRangeException(name, $"{name} is a number of milliseconds from 1 to 2147483647");
+        }
+
+        return Clocks.AssertHeldFinite((name, name), TimeSpan.FromMilliseconds(milliseconds));
     }
 
     // definition
@@ -289,10 +314,17 @@ public static class InteropHandlers
         // cancelled first, it answers all the same, an answer its router must not send; it waits on
         // its server's clock. Deaf, heeds false, it waits on its timer alone and counts no
         // cancellation; answersFirst, it answers at once, then waits before it settles, its resolver
-        // outliving its call (spec 9.2, step 3); any other member is ignored
+        // outliving its call (spec 9.2, step 3); any other member is ignored. Its milliseconds are
+        // held first, before it answers or waits, and the held number is what it waits and answers
         interop.On(InteropProcedures.Slow, async (request, response) =>
         {
-            var milliseconds = request.Payload.GetProperty("milliseconds").GetInt64();
+            if (!request.Payload.TryGetProperty("milliseconds", out var given))
+            {
+                throw new ArgumentException("slow takes its pause as {\"milliseconds\"}, a number of milliseconds");
+            }
+
+            var held = HeldOf(given, "milliseconds");
+            var milliseconds = (long)held.TotalMilliseconds;
             var isHeeding = !(request.Payload.TryGetProperty("heeds", out var heeds) && heeds.ValueKind == JsonValueKind.False);
             var isAnsweringFirst = request.Payload.TryGetProperty("answersFirst", out var answersFirst) && answersFirst.ValueKind == JsonValueKind.True;
 
@@ -303,7 +335,7 @@ public static class InteropHandlers
 
             try
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), router.Clock, isHeeding ? request.Signal : CancellationToken.None);
+                await Task.Delay(held, router.Clock, isHeeding ? request.Signal : CancellationToken.None);
             }
             catch (OperationCanceledException)
             {
@@ -342,9 +374,18 @@ public static class InteropHandlers
             throw new InvalidOperationException("this procedure breaks, on purpose");
         });
 
+        // its length checked before it builds its answer: its router hands the payload in its
+        // canonical form, so 3.0 and 3e0 come as 3, and -0 as 0 (spec 17.6)
         interop.On(InteropProcedures.Bytes, (request, response) =>
         {
-            var length = request.Payload.GetProperty("length").GetInt32();
+            if (!request.Payload.TryGetProperty("length", out var given)
+                || given.ValueKind != JsonValueKind.Number
+                || !given.TryGetInt32(out var length)
+                || length < 0
+                || length > MostLetters)
+            {
+                throw new ArgumentException("bytes takes {\"length\"}, a whole number from 0 to 16,777,214");
+            }
 
             return response.Answer(JsonSerializer.SerializeToElement(new string('x', length)));
         });

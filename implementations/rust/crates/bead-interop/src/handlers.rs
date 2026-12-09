@@ -134,29 +134,58 @@ fn callback_of<
     Arc::new(callback)
 }
 
-fn duration_of(name: &str, given: Option<&Value>) -> Result<Option<Duration>, ProgrammerError> {
-    let Some(given) = given else {
-        return Ok(None);
-    };
-    let milliseconds = given
-        .as_f64()
-        .filter(|milliseconds| milliseconds.is_finite() && *milliseconds >= 0.0)
-        .ok_or_else(|| {
-            ProgrammerError::new(format!("{name} is a number of milliseconds, not {given}"))
-        })?;
+// the longest string whose JSON answer, n + 2 bytes, a server's maximumPayloadBytes takes by
+// default, 16,777,216 (spec 12.2)
+const MOST_LETTERS: u64 = 16_777_214;
 
-    let duration = Duration::try_from_secs_f64(milliseconds / 1_000.0).map_err(|_range| {
-        ProgrammerError::new(format!(
-            "{name} is a representable duration in milliseconds, not {given}"
-        ))
-    })?;
-
-    hold_finite(name, duration).map(Some)
+// the whole double from 0 to 2⁵³ − 1 it is given, as a u64
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a whole double from 0 to 2⁵³ − 1 is a u64 exactly"
+)]
+const fn whole_of(value: f64) -> u64 {
+    value as u64
 }
 
-// the C# handler reads an Int32; reserve the accepted bytes fallibly before filling them
+// a duration in milliseconds, held as spec 1.4 holds one: a number from 1 to 2³¹ − 1 as given,
+// rounded once to the nearest whole millisecond, a half up
+fn held_of(name: &str, given: &Value) -> Result<Duration, ProgrammerError> {
+    let milliseconds = given
+        .as_f64()
+        .filter(|milliseconds| (1.0..=2_147_483_647.0).contains(milliseconds))
+        .ok_or_else(|| {
+            ProgrammerError::new(format!(
+                "{name} is a number of milliseconds from 1 to 2147483647, not {given}"
+            ))
+        })?;
+
+    // f64::round takes a half away from zero, up for a number from 1
+    hold_finite(name, Duration::from_millis(whole_of(milliseconds.round())))
+}
+
+fn duration_of(name: &str, given: Option<&Value>) -> Result<Option<Duration>, ProgrammerError> {
+    given.map(|given| held_of(name, given)).transpose()
+}
+
+// `slow`'s pause, which it requires
+fn pause_of(payload: &Value) -> Result<Duration, ProgrammerError> {
+    let given = payload.get("milliseconds").ok_or_else(|| {
+        ProgrammerError::new("milliseconds is a number of milliseconds, and required")
+    })?;
+
+    held_of("milliseconds", given)
+}
+
+// a length of at most MOST_LETTERS, its bytes reserved fallibly before they are filled
 fn bytes_of(length: u64) -> Result<String, ResolverError> {
-    let length = i32::try_from(length).map_err(ResolverError::other)?;
+    if length > MOST_LETTERS {
+        return Err(ResolverError::other(format!(
+            "length is a whole number from 0 to {MOST_LETTERS}, not {length}"
+        )));
+    }
+
     let length = usize::try_from(length).map_err(ResolverError::other)?;
     let mut value = String::new();
 
@@ -375,18 +404,20 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
             &procedures_of.slow,
             callback_of(move |request, response| {
                 let kept = Arc::clone(&kept);
-                let milliseconds = request
-                    .payload
-                    .get("milliseconds")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
+                // * its pause is held before it answers or arms anything
+                let held = match pause_of(&request.payload) {
+                    Ok(held) => held,
+                    Err(refusal) => return Box::pin(async move { Err(failed(refusal)) }),
+                };
+                // held under 2³¹ milliseconds, it fits
+                let milliseconds = u64::try_from(held.as_millis()).unwrap_or(u64::MAX);
                 let is_heeding = request.payload.get("heeds") != Some(&Value::Bool(false));
                 let is_answering_first =
                     request.payload.get("answersFirst") == Some(&Value::Bool(true));
                 let (woken, wait) = oneshot::channel::<()>();
                 let mut woken = Some(woken);
                 let timer = clock.arm(
-                    Schedule::Once(Duration::from_millis(milliseconds)),
+                    Schedule::Once(held),
                     Box::new(move || {
                         if let Some(woken) = woken.take() {
                             woken.send(()).ok();
@@ -475,11 +506,14 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
     interop.on(
         &procedures_of.bytes,
         callback_of(|request, response| {
-            let length = request
-                .payload
-                .get("length")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
+            // a whole number from 0, however JSON writes it: the reader made it an integer
+            let Some(length) = request.payload.get("length").and_then(Value::as_u64) else {
+                return Box::pin(async {
+                    Err(ResolverError::other(format!(
+                        "length is a whole number from 0 to {MOST_LETTERS}, and required"
+                    )))
+                });
+            };
 
             match bytes_of(length) {
                 Ok(value) => response.result(Value::String(value)),

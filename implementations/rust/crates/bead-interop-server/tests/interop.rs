@@ -1105,6 +1105,7 @@ enum Which {
     Jwt,
     Elsewhere,
     Durations,
+    SlowAndBytes,
     Transfer,
     Group,
     Copied,
@@ -1114,7 +1115,7 @@ enum Which {
 }
 
 impl Which {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Echo,
         Self::OutsideAscii,
         Self::Bytes,
@@ -1133,6 +1134,7 @@ impl Which {
         Self::Jwt,
         Self::Elsewhere,
         Self::Durations,
+        Self::SlowAndBytes,
         Self::Transfer,
         Self::Group,
         Self::Copied,
@@ -1180,6 +1182,9 @@ impl Which {
             Self::Durations => {
                 "login_and_register_hold_a_duration_as_section_1_4_does_a_fraction_rounded_one_under_a_millisecond_or_past_2_31_minus_1_refused_with_procedure_failed_nothing_opened_or_registered"
             }
+            Self::SlowAndBytes => {
+                "slow_holds_a_duration_as_login_does_and_bytes_a_whole_length_up_to_16_777_214_any_other_refused_with_procedure_failed"
+            }
             Self::Transfer => {
                 "a_payload_that_goes_as_a_transfer_comes_back_as_one_and_so_does_a_result_too_large_for_one_envelope"
             }
@@ -1224,7 +1229,8 @@ impl Which {
             | Self::Presented
             | Self::Jwt
             | Self::Elsewhere
-            | Self::Durations => true,
+            | Self::Durations
+            | Self::SlowAndBytes => true,
         }
     }
 
@@ -1248,6 +1254,7 @@ impl Which {
             Self::Jwt => jwt(case).await,
             Self::Elsewhere => elsewhere(case).await,
             Self::Durations => durations(case).await,
+            Self::SlowAndBytes => slow_and_bytes(case).await,
             Self::Transfer => transfer(case).await,
             Self::Group => group(case).await,
             Self::Copied => copied(case).await,
@@ -1865,6 +1872,65 @@ async fn durations(case: &Case) -> Result<(), String> {
     }
 
     equal(&code, &Some(ProtocolCode::SESSION_REQUIRED.get()))
+}
+
+// slow's pause and bytes' length held before either acts: a refusal is a throw, answered
+// PROCEDURE_FAILED; each call settles within 2 ms on the real clock, and no timer outlives it
+async fn slow_and_bytes(case: &Case) -> Result<(), String> {
+    let none = RequestOptions::default();
+    let procedures = &case.procedures;
+
+    for (milliseconds, held) in [(json!(1.499_999_9), json!(1)), (json!(1.5), json!(2))] {
+        equal(
+            &case
+                .answer(
+                    (&procedures.slow, json!({ "milliseconds": milliseconds })),
+                    &none,
+                )
+                .await?,
+            &held,
+        )?;
+    }
+
+    // ! on the real clock, a 0 or 0.4 armed fires at once: its refusal shows slow held its number
+    // before it armed anything
+    for refused in [
+        json!({ "milliseconds": 0 }),
+        json!({ "milliseconds": 0.4 }),
+        json!({ "milliseconds": 2_147_483_647.4 }),
+        json!({ "milliseconds": -1 }),
+        json!({ "milliseconds": "1000" }),
+        json!({}),
+        json!({ "answersFirst": true, "heeds": false, "milliseconds": 0.4 }),
+    ] {
+        is_code(
+            &case.failure((&procedures.slow, refused), &none).await?,
+            ProtocolCode::PROCEDURE_FAILED,
+        )?;
+    }
+
+    for (length, answered) in [(0, ""), (3, "xxx")] {
+        equal(
+            &case
+                .answer((&procedures.bytes, json!({ "length": length })), &none)
+                .await?,
+            &json!(answered),
+        )?;
+    }
+
+    for refused in [
+        json!({ "length": -1 }),
+        json!({ "length": 0.5 }),
+        json!({ "length": 16_777_215 }),
+        json!({ "length": "3" }),
+    ] {
+        is_code(
+            &case.failure((&procedures.bytes, refused), &none).await?,
+            ProtocolCode::PROCEDURE_FAILED,
+        )?;
+    }
+
+    Ok(())
 }
 
 async fn transfer(case: &Case) -> Result<(), String> {

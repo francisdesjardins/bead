@@ -52,9 +52,9 @@ ends at its end, when the application ends it, or with its connection
 ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)).
 
 **The interop service follows.** `login` takes `sessionTimeout` and `connectionTimeout`, in
-milliseconds, and `register` its timeout, each held as spec 1.4 holds a duration, by the assertion
-of each side; a value refused fails the procedure, `PROCEDURE_FAILED`, and opens or registers
-nothing.
+milliseconds, and `register` its timeout, each held as spec 1.4 holds a duration. A value
+refused fails the procedure and opens or registers nothing, as the interop service refuses a
+number it cannot hold ([0004](0004-one-behaviour-in-every-language.md)).
 
 ## Consequences
 
