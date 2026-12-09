@@ -684,6 +684,59 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
     [InlineData(Mqtt, Skip = NoBroker, SkipUnless = nameof(IsMqttInterop), Traits = ["transport", "MQTT"])]
     [InlineData(RustMqtt, Skip = NoRustMqtt, SkipUnless = nameof(IsRustMqttInterop), Traits = ["server", "Rust", "transport", "MQTT"])]
     [InlineData(Amqp, Skip = NoAmqpBroker, SkipUnless = nameof(IsAmqpInterop), Traits = ["transport", "AMQP"])]
+    public async Task Slow_holds_a_duration_as_login_does_and_bytes_a_whole_length_up_to_16_777_214_any_other_refused_with_PROCEDURE_FAILED(string transport)
+    {
+        await using var client = await ConnectedOver(transport);
+
+        async Task<string> Answered(BoundCall<JsonElement> requester)
+        {
+            return (await requester().WaitAsync(Patience, Cancelled)).GetRawText();
+        }
+
+        async Task<ushort> CodeOf(BoundCall<JsonElement> requester)
+        {
+            return (await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return requester().WaitAsync(Patience, Cancelled);
+            })).Code;
+        }
+
+        // the held number answered, rounded once; a refusal comes before any timer is armed, so a
+        // 0 or a 0.4 the real clock would wait at once is refused all the same
+        Assert.Equal("1", await Answered(client.Interop.Slow(JsonOf("{\"milliseconds\":1.4999999}"))));
+        Assert.Equal("2", await Answered(client.Interop.Slow(JsonOf("{\"milliseconds\":1.5}"))));
+
+        foreach (var refused in new[]
+        {
+            "{\"milliseconds\":0}",
+            "{\"milliseconds\":0.4}",
+            "{\"milliseconds\":2147483647.4}",
+            "{\"milliseconds\":-1}",
+            "{\"milliseconds\":\"1000\"}",
+            "{}",
+            "{\"milliseconds\":0.4,\"answersFirst\":true,\"heeds\":false}",
+        })
+        {
+            Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.Interop.Slow(JsonOf(refused))));
+        }
+
+        Assert.Equal("\"\"", await Answered(client.Interop.Bytes(JsonOf("{\"length\":0}"))));
+        Assert.Equal("\"xxx\"", await Answered(client.Interop.Bytes(JsonOf("{\"length\":3}"))));
+
+        foreach (var refused in new[] { "{\"length\":-1}", "{\"length\":0.5}", "{\"length\":16777215}", "{\"length\":\"3\"}" })
+        {
+            Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.Interop.Bytes(JsonOf(refused))));
+        }
+    }
+
+    [Theory(Skip = Reason, SkipUnless = nameof(IsInterop))]
+    [InlineData(WebSocket)]
+    [InlineData(Http)]
+    [InlineData(RustWebSocket, Skip = NoRust, SkipUnless = nameof(IsRustInterop), Traits = ["server", "Rust"])]
+    [InlineData(RustHttp, Skip = NoRust, SkipUnless = nameof(IsRustInterop), Traits = ["server", "Rust"])]
+    [InlineData(Mqtt, Skip = NoBroker, SkipUnless = nameof(IsMqttInterop), Traits = ["transport", "MQTT"])]
+    [InlineData(RustMqtt, Skip = NoRustMqtt, SkipUnless = nameof(IsRustMqttInterop), Traits = ["server", "Rust", "transport", "MQTT"])]
+    [InlineData(Amqp, Skip = NoAmqpBroker, SkipUnless = nameof(IsAmqpInterop), Traits = ["transport", "AMQP"])]
     public async Task A_JWT_presented_by_default_runs_in_its_credential_s_session_whoami_answers_its_sub_and_logout_is_refused_ACCESS_DENIED(string transport)
     {
         await using var client = await ConnectedOver(transport);
