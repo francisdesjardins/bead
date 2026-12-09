@@ -2161,6 +2161,123 @@ async fn answers_a_request_that_carries_close_with_its_own_answer_and_reads_noth
     started.stop().await;
 }
 
+// how long a test that sees no 100 waits for one, on the real clock: past every platform's
+// one-second granularity, and under the 5 seconds of `body_grace_period` its server sets, so that a
+// 100 owed would come and no 408 comes first
+const NO_CONTINUE: Duration = Duration::from_secs(2);
+
+// the options of a server that waits 5 seconds for a body withheld, whatever the default
+fn waiting_for_bodies() -> HttpTransportServerOptions {
+    HttpTransportServerOptions {
+        body_grace_period: Some(Duration::from_secs(5)),
+        ..HttpTransportServerOptions::default()
+    }
+}
+
+// a `POST` on `token` whose head declares a cancel's length and carries a line of `Expect` for each
+// of `expects`, its body left to come
+fn expecting_head_of(port: u16, (token, expects): (&str, &[&str])) -> Vec<u8> {
+    let mut lines = vec![
+        format!("Content-Type: {BEAD_MEDIA_TYPE}"),
+        format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+    ];
+
+    lines.extend(expects.iter().map(|expect| format!("Expect: {expect}")));
+    lines.push(format!(
+        "Content-Length: {}",
+        envelope_of(CANCEL, (1, 0)).len()
+    ));
+
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+
+    head_of(("POST", "/bead"), (port, &lines)).into_bytes()
+}
+
+// spec 15.12; RFC 9110 §10.1.1: hyper sends 100 as the body is first read, even one that came with
+// its head
+#[tokio::test]
+async fn sends_100_to_an_admitted_request_that_expects_it_and_sent_its_body_with_its_head_then_answers_it()
+ {
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let (_, token) = connect(&started).await;
+    let mut request = expecting_head_of(port, (&token, &["100-continue"]));
+
+    request.extend_from_slice(&envelope_of(CANCEL, (1, 0)));
+
+    let exchange = exchange_of(port, &request).await;
+    let interim = exchange.response(PATIENCE).await.unwrap();
+
+    assert_eq!(
+        (interim.head.status, interim.body),
+        (100, Vec::new()),
+        "its 100 first"
+    );
+    exchange.pass();
+
+    let answer = exchange.response(PATIENCE).await.unwrap();
+
+    assert_eq!(refusal_of(&answer.head), (204, None), "then its answer");
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9110 §10.1.1: hyper takes the last line of `Expect` alone, and compares it whole
+#[tokio::test]
+async fn ignores_an_expect_other_than_100_continue_alone_and_sends_100_to_two_lines_only_when_the_last_is_100_continue()
+ {
+    let started = started(&waiting_for_bodies()).await;
+    let port = started.port;
+    let (_, token) = connect(&started).await;
+    let mut request = expecting_head_of(port, (&token, &["200-ok"]));
+
+    request.extend_from_slice(&envelope_of(CANCEL, (1, 0)));
+
+    let served = exchange_of(port, &request).await.response(PATIENCE).await;
+
+    assert_eq!(
+        served.map(|served| refusal_of(&served.head)),
+        Ok((204, None)),
+        "200-ok: served, its answer first"
+    );
+
+    for (expects, sends_100, call_id) in [
+        (&["100-continue, foo"][..], false, 3),
+        (&["foo", "100-continue"][..], true, 5),
+        (&["100-continue", "foo"][..], false, 7),
+    ] {
+        let exchange = exchange_of(port, &expecting_head_of(port, (&token, expects))).await;
+
+        if sends_100 {
+            let interim = exchange.response(PATIENCE).await.unwrap();
+
+            assert_eq!(interim.head.status, 100, "{expects:?}: its 100");
+            exchange.pass();
+        } else {
+            let early = exchange.head(NO_CONTINUE).await;
+
+            assert!(
+                early.is_err(),
+                "{expects:?}: nothing before its body, {early:?}"
+            );
+        }
+
+        exchange
+            .write(&envelope_of(CANCEL, (call_id, 0)))
+            .await
+            .unwrap();
+
+        let answer = exchange.response(PATIENCE).await.unwrap();
+
+        assert_eq!(
+            refusal_of(&answer.head),
+            (204, None),
+            "{expects:?}: its answer"
+        );
+    }
+
+    started.stop().await;
+}
+
 #[tokio::test]
 async fn refuses_a_request_on_a_call_id_already_waiting_409() {
     let started = started(&HttpTransportServerOptions::default()).await;

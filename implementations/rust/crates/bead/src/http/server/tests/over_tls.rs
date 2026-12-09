@@ -3,6 +3,7 @@
 //! `HttpTransportServerTests`' over HTTP/2.
 
 use core::fmt::Write as _;
+use core::future::poll_fn;
 use std::collections::BTreeMap;
 
 use super::tls_wire::*;
@@ -1378,6 +1379,75 @@ async fn draws_a_connection_over_http_2_before_its_empty_body_ends() {
 
     assert_eq!(drew.status().as_u16(), 201, "drawn before its stream ends");
     sending.send_data(Bytes::new(), true).ok();
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9110 §10.1.1: hyper's HTTP/2 server writes no interim response, a Platform row
+#[tokio::test]
+async fn sends_no_100_over_http_2_hyper_s_server_having_no_interim_response_and_answers_the_body_once_it_comes()
+ {
+    let started = started_secure(&waiting_for_bodies()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let (drew, fields, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(drew, 201, "drawn");
+
+    let token = fields[CONNECTION_TOKEN_HEADER].as_str();
+    let length = envelope_of(CANCEL, (1, 0)).len().to_string();
+
+    for (expect, call_id) in [("100-continue", 1), ("100-Continue", 3)] {
+        let request = request_of(
+            ("POST", port),
+            &[
+                ("content-type", BEAD_MEDIA_TYPE),
+                (CONNECTION_TOKEN_HEADER, token),
+                ("content-length", length.as_str()),
+                ("expect", expect),
+            ],
+        );
+        // ! its informational heads polled alone: a response awaited whole skips them, and the test
+        // could not fail
+        let (mut response, mut sending) = sent(&session, (request, false)).await;
+        let early = patience(
+            NO_CONTINUE,
+            poll_fn(|context| response.poll_informational(context)),
+        )
+        .await;
+
+        // a 100, or a final answer before the body, fails it alike
+        assert!(
+            early.is_err(),
+            "{expect}: nothing before its body, {early:?}"
+        );
+        sending
+            .send_data(Bytes::from(envelope_of(CANCEL, (call_id, 0))), true)
+            .unwrap();
+
+        let interim = patience(
+            PATIENCE,
+            poll_fn(|context| response.poll_informational(context)),
+        )
+        .await
+        .expect("its stream answered within patience");
+
+        assert!(interim.is_none(), "{expect}: no 100 at all, {interim:?}");
+
+        let answer = patience(PATIENCE, response)
+            .await
+            .expect("its answer within patience")
+            .unwrap();
+
+        assert_eq!(answer.status().as_u16(), 204, "{expect}: its answer");
+    }
+
     started.stop().await;
 }
 
