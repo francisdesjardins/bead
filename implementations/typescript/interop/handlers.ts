@@ -34,6 +34,10 @@ interface IHold {
 export const QUESTION = 'What time is it where you are?';
 const CLOCK_MILLISECONDS = 10_000;
 
+// the most letters `bytes` answers: the longest string whose JSON answer, its length and two
+// quotation marks, a server's `maximumPayloadBytes` takes by default, 16,777,216
+const MOST_LETTERS = 16_777_214;
+
 // the rules of `checked`, as spec/interop-service.json states them: 50 names at most, each of 1 to 3
 // characters, counted as code points
 const MAXIMUM_NAMES = 50;
@@ -250,25 +254,28 @@ export const offerInterop = (
   // cancelled first, it answers all the same, an answer its router must not send; it waits on its
   // server's clock, which its router runs on. Deaf, `heeds: false`, it waits on its timer alone and
   // counts no cancellation; `answersFirst`, it answers at once, then waits before it settles, its
-  // resolver outliving its call (spec 9.2, step 3); any other member is ignored
+  // resolver outliving its call (spec 9.2, step 3); any other member is ignored. Its pause is held
+  // as spec 1.4 holds a duration, 0 refused too, before it answers or arms a timer; it answers the
+  // held pause, never the number as given
   interop.on('slow', async (request, response) => {
     const { answersFirst, heeds, milliseconds } = request.payload as {
       answersFirst?: unknown;
       heeds?: unknown;
-      milliseconds: number;
+      milliseconds?: unknown;
     };
+    const held = assertHeldFinite('milliseconds', milliseconds);
     const { clock: serverClock } = router;
     const isHeeding = heeds !== false;
     const isAnsweringFirst = answersFirst === true;
 
     if (isAnsweringFirst) {
-      await response(milliseconds);
+      await response(held);
     }
 
     await new Promise((resolve) => {
       const timer = serverClock.setTimeout(() => {
         resolve(undefined);
-      }, milliseconds);
+      }, held);
 
       if (!isHeeding) {
         return;
@@ -294,7 +301,7 @@ export const offerInterop = (
     });
 
     if (!isAnsweringFirst) {
-      await response(milliseconds);
+      await response(held);
     }
   });
 
@@ -310,8 +317,21 @@ export const offerInterop = (
     throw new Error('this procedure breaks, on purpose');
   });
 
+  // its length a whole number up to MOST_LETTERS, checked before its answer is built: `repeat`
+  // would read "3", true or null as a number and cut 0.5 down
   interop.on('bytes', (request, response) => {
-    const { length } = request.payload as { length: number };
+    const { length } = request.payload as { length?: unknown };
+
+    if (
+      typeof length !== 'number' ||
+      !Number.isInteger(length) ||
+      length < 0 ||
+      length > MOST_LETTERS
+    ) {
+      throw new Error(
+        `bytes takes a whole length from 0 to ${String(MOST_LETTERS)}, not ${String(length)}`
+      );
+    }
 
     return response('x'.repeat(length));
   });

@@ -69,6 +69,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answers a head, and closes an idle HTTP/1.1 socket, on its heartbeat: up to 2 seconds past its
   time, and later as the heartbeat runs late, which passes spec 15.12's 2 seconds in ordinary
   runs. They said 1 to 2 seconds.
+- The interop service's `slow` holds its milliseconds as `login` and `register` hold theirs
+  (spec 1.4), refuses 0, and answers the milliseconds it held. `bytes` takes a whole length from
+  0 to 16,777,214. Any other value fails with `PROCEDURE_FAILED` on every side, where the sides
+  answered at once, waited weeks, or answered an empty string. The C# and Rust interop servers
+  read `login`'s and `register`'s timeouts as given, and the Rust one rounds them once.
 
 ## [0.18.1] - 2026-12-07
 

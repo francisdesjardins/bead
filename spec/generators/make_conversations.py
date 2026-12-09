@@ -1,4 +1,5 @@
 """Writes spec/conversations.json: what a server of the interop service does with what a client sends."""
+import itertools
 import json
 import os
 import re
@@ -31,6 +32,48 @@ SLOW = '{"milliseconds":3600000}'
 # on deaf until its timer (interop-service.json): each a resolver that outlives its call (9.2, step 3)
 DEAF = '{"milliseconds":1000,"heeds":false}'
 FIRST_DEAF = '{"milliseconds":1000,"heeds":false,"answersFirst":true}'
+
+# slow's milliseconds and login's and register's timeouts, each held as section 1.4 holds a duration,
+# take the outcomes of a timeout's place of durations.json: slow refuses 0 as a timeout does, by the
+# fixture's own choice (interop-service.json)
+DURATIONS = json.load(open(ROOT + 'durations.json', encoding='utf8'))
+TIMEOUT = next(place for place in DURATIONS['places'] if place['id'] == 'router.transferInactivityTimeout')
+assert TIMEOUT['kind'] == 'timeout' and TIMEOUT['observed'] == 'held', TIMEOUT['id']
+
+# the inputs JSON writes, as a number of milliseconds or as a value; its differs are left out, since
+# the fixture reads a JSON number, which every side holds as given
+WRITTEN = [each for each in DURATIONS['inputs'] if 'milliseconds' in each or 'json' in each]
+
+
+def held_at(place):
+    """What a place makes of each input JSON writes: its outcome, and the milliseconds it holds."""
+    outcomes = {outcome['input']: outcome for outcome in place['outcomes']}
+    return [(outcomes[each['name']]['outcome'], outcomes[each['name']].get('held')) for each in WRITTEN]
+
+
+# ! every timeout's place observed held makes of them what the one taken makes: a place observed by its
+# refusal writes taken where it writes held, and two of those refuse the ceiling, their own being lower
+for place in DURATIONS['places']:
+    if place['kind'] == 'timeout' and place['observed'] == 'held':
+        assert held_at(place) == held_at(TIMEOUT), f'{place["id"]} holds otherwise than {TIMEOUT["id"]}'
+
+assert {outcome for outcome, _ in held_at(TIMEOUT)} == {'held', 'refused'}
+
+# a number of milliseconds as a request writes it, and what is held of it, None where it is refused;
+# then the extras, each dropped once the table holds it: under a millisecond by a hair, a half that is
+# not one, a number a double holds past every bound, null, and the member left out, LEFT_OUT
+LEFT_OUT = None
+MILLISECONDS = [(json.dumps(each['milliseconds'] if 'milliseconds' in each else each['json']), held)
+                for each, (_, held) in zip(WRITTEN, held_at(TIMEOUT))]
+MILLISECONDS += [extra for extra in [(json.dumps(0.9999999999), None), (json.dumps(1.4999999), 1),
+                                     (json.dumps(1e300), None), ('null', None), (LEFT_OUT, None)]
+                 if extra[0] not in {written for written, _ in MILLISECONDS}]
+REFUSED_MILLISECONDS = [written for written, held in MILLISECONDS if held is None]
+HELD_MILLISECONDS = [(written, held) for written, held in MILLISECONDS if held is not None]
+
+# the longest string bytes answers: its JSON answer, its length and two quotation marks, is what a
+# server's maximumPayloadBytes takes by default, 16,777,216 (12.2)
+MOST_LETTERS = 16_777_214
 
 # a backslash, which opens a JSON escape, and a JSON string outside ASCII with what a lenient writer escapes
 BACKSLASH = chr(92)
@@ -900,6 +943,66 @@ def answering_calls_conversations():
     ]
 
 
+def refused_by_its_resolver(call_id, procedure, value):
+    # a number the interop service cannot hold fails its procedure by a throw in its resolver
+    # (decision 0004): PROCEDURE_FAILED with no detail, and reported (9.5)
+    return [json_request(call_id, procedure, value), failure(call_id, PROCEDURE_FAILED, detail=''), report('exception')]
+
+
+def slow_of(written, besides=''):
+    return '{}' if written is LEFT_OUT else '{"milliseconds":%s%s}' % (written, besides)
+
+
+def slow_refused():
+    # each number the table refuses, then four with both switches besides: none answers before the check
+    payloads = [slow_of(written) for written in REFUSED_MILLISECONDS] + [
+        slow_of(written, ',"answersFirst":true,"heeds":false')
+        for written in ['0', json.dumps(0.9999999999), json.dumps(2147483647.4), '"1000"']]
+    return [step for index, payload in enumerate(payloads)
+            for step in refused_by_its_resolver(1 + 2 * index, 'slow', payload)]
+
+
+def slow_held():
+    # the test clock steps to the due at once, the ceiling's among them
+    return [step for index, (written, held) in enumerate(HELD_MILLISECONDS)
+            for step in (json_request(1 + 2 * index, 'slow', slow_of(written)), armed(held), advance(held),
+                         result(1 + 2 * index, str(held)))]
+
+
+def bytes_refused():
+    # under CHUNKED maximumPayloadBytes keeps its default: a side without the bound would report
+    # PAYLOAD_TOO_LARGE for MOST_LETTERS + 1, never exception
+    payloads = ['{"length":-1}', '{"length":0.5}', '{"length":%d}' % (MOST_LETTERS + 1), '{"length":1e300}',
+                '{"length":"3"}', '{"length":true}', '{"length":null}', '{}']
+    return [step for index, payload in enumerate(payloads)
+            for step in refused_by_its_resolver(1 + 2 * index, 'bytes', payload)]
+
+
+def login_timeouts():
+    calls = itertools.count(1, 2)
+    # a member left out is no timeout, which login takes as none: null is refused all the same
+    steps = [step for written in REFUSED_MILLISECONDS if written is not LEFT_OUT
+             for step in refused_by_its_resolver(next(calls), 'login', '{"name":"ada","sessionTimeout":%s}' % written)]
+    steps += [step for written in [json.dumps(0.9999999999), json.dumps(2147483647.00001)]
+              for step in refused_by_its_resolver(next(calls), 'login', '{"name":"ada","connectionTimeout":%s}' % written)]
+    whoami = next(calls)
+    steps += [json_request(whoami, 'whoami', 'null'), failure(whoami, SESSION_REQUIRED)]
+
+    # each held timeout's timer fires, ending its session, so the next login arms its own
+    for written, held in HELD_MILLISECONDS:
+        call_id = next(calls)
+        steps += [json_request(call_id, 'login', '{"name":"ada","sessionTimeout":%s}' % written),
+                  result(call_id, '"ada"', OPENED), armed(held), advance(held)]
+
+    # the timer that fires is the session's: it ends the session and its subscription
+    call_id, subscription, after = next(calls), next(calls), next(calls)
+    return steps + [
+        json_request(call_id, 'login', '{"name":"ada","sessionTimeout":%s}' % json.dumps(1.4999999)),
+        result(call_id, '"ada"', OPENED), subscribe(subscription), result(subscription, 'null'), armed(1), advance(1),
+        failure(subscription, SESSION_REQUIRED, credential=ENDED),
+        json_request(after, 'whoami', 'null'), failure(after, SESSION_REQUIRED)]
+
+
 conversations = [
     # 9.2: a request routed, admitted and answered
     ('echo answers with its request\'s payload', ['9.2.9', '9.3'], None, [
@@ -927,6 +1030,14 @@ conversations = [
     # detail of it (9.0)
     ('a resolver that throws before it answers is answered PROCEDURE_FAILED, and reported', ['9.0', '9.5'], None, [
         json_request(1, 'broken', 'null'), failure(1, PROCEDURE_FAILED, detail=''), report('exception')]),
+    # slow checks its number before it answers or arms a timer: its 0 refused is the fixture's own, the
+    # rest 1.4's; and bytes checks its length before it builds its answer (decision 0004)
+    ('slow refuses a number of milliseconds that, as given, is under 1 or past 2³¹ − 1, or no number, before it answers: PROCEDURE_FAILED, reported',
+     ['1.4', '9.0', '9.5'], None, slow_refused()),
+    ('slow holds its milliseconds as login holds its timeouts, rounded once to the nearest, a half up, and answers what it held',
+     ['1.4'], None, slow_held()),
+    ('bytes refuses a length that is no whole number from 0 to 16,777,214 before it builds its answer: PROCEDURE_FAILED, reported',
+     ['9.0', '9.5', '12.2'], CHUNKED, bytes_refused()),
     # 9.0: a call the server's application makes from its report listener goes behind what the
     # reporting turn answers
     with_listener('report', ('a call the report listener makes goes behind what the reporting turn answers', ['9.0'], None, [
@@ -1074,6 +1185,8 @@ conversations = [
         result(3, 'null', ENDED), json_request(5, 'whoami', 'null'), failure(5, SESSION_REQUIRED)]),
     ('a session opened again is announced again, its token drawn anew', ['13.2', '13.3'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), login(3, 'bob'), result(3, '"bob"', OPENED)]),
+    ('login holds its timeouts as section 1.4 holds a timeout: one refused opens no session, and one held arms its timer rounded once',
+     ['1.4', '13.7'], None, login_timeouts()),
     ('a session that ends ends its connection\'s subscriptions, the first answer to go out announcing it', ['13.6'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
         json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED), result(5, 'null'),
@@ -1328,6 +1441,17 @@ conversations = [
     ('a cancel ends the transfer of a result, and a credit after it is dropped in silence', ['12.7', '12.9.5'], CHUNKED, [
         json_request(1, 'bytes', '{"length":98}'), result_opening(1, RESULT_100[:28], 100),
         cancel(1), credit_in(1, 100)]),
+    # 17.6: a reader hands its resolver the value, so -0 is the whole number 0 and 3.0 is 3; the longest
+    # answer opens its transfer, 28 bytes of it, and announces its whole total, which no step carries
+    ('bytes answers a whole length however written, up to 16,777,214, whose answer of 16,777,216 bytes goes as a transfer',
+     ['12.2', '12.3', '17.6'], CHUNKED, [
+         json_request(1, 'bytes', '{"length":0}'), result(1, '""'),
+         json_request(3, 'bytes', '{"length":-0}'), result(3, '""'),
+         json_request(5, 'bytes', '{"length":3}'), result(5, '"xxx"'),
+         json_request(7, 'bytes', '{"length":3.0}'), result(7, '"xxx"'),
+         json_request(9, 'bytes', '{"length":3e0}'), result(9, '"xxx"'),
+         json_request(11, 'bytes', '{"length":%d}' % MOST_LETTERS),
+         result_opening(11, ('"' + 'x' * 27).encode('utf-8'), MOST_LETTERS + 2), cancel(11)]),
     # 12.7 to 12.9: a transfer's inactivity, on the server's clock. A restart shows by an advance past
     # the first due and short of the second, then a send, before which nothing more went. The first
     # keeps the 30 s by default; the others set their own, apart from every other timer they arm
@@ -1474,6 +1598,20 @@ conversations += [
         on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
         armed(2_000), advance(2_000),
         on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),
+    # a refused register registers nothing: had one registered the destination, the one held would fail
+    # REGISTERED_ALREADY
+    sharing_leg_b(('register holds its timeout as section 1.4 holds a timeout: one refused registers nothing, and leg B waits the one held, rounded once',
+     ['1.4', '14.4', '14.5.5'], None, [
+         opened('client'), opened('device'), *logged_in(),
+         *[on(step, 'device') for step in refused_by_its_resolver(
+             1, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(0.9999999999)))],
+         *[on(step, 'device') for step in refused_by_its_resolver(
+             3, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(2147483647.00001)))],
+         on(json_request(5, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(1.4999999))), 'device'),
+         on(result(5, str(DEVICE)), 'device'),
+         on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
+         armed(1), advance(1),
+         on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),
     # 14.5: a result leg B brings as a transfer waits for the relay's budget, which the client's upload
     # holds, as any result's does; past half its inactivity leg B ends once its transport had it
     sharing_leg_b(('a result leg B brings that the relay\'s budget does not admit within its wait ends leg B, cancelled, and leg A is answered DESTINATION_LOST',

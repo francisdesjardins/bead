@@ -30,8 +30,8 @@
     },
     {
       "procedureName": "slow",
-      "request": "{\"milliseconds\":n}, with optionally \"heeds\":false and \"answersFirst\":true among its members; any other member ignored",
-      "answers": "n, once n milliseconds passed; cancelled first, it counts one cancellation for its connection, then answers n all the same, an answer that must not go out. With heeds false it hears no cancel: it answers n once n milliseconds passed on its server's clock, whatever its signal, and counts no cancellation. With answersFirst true it answers n at once, then waits n milliseconds on its server's clock before it settles, ending its wait on its signal unless heeds is false"
+      "request": "{\"milliseconds\":n}, with optionally \"heeds\":false and \"answersFirst\":true among its members; any other member ignored. n is a pause, held as section 1.4 holds a duration: a number from 1 to 2³¹ − 1, as given, rounded to the nearest whole millisecond, a half up. Its 0 is refused as well, as the ELSEWHERE verifier's after leaves 0 out. Any other n (0, a number under a millisecond or past 2³¹ − 1 as given, no number at all, null included, or none) fails it before it answers or arms a timer, which its server answers with PROCEDURE_FAILED and reports (section 9.5), as the interop service refuses a number it cannot hold (decision 0004)",
+      "answers": "the held n, once the held n milliseconds passed; cancelled first, it counts one cancellation for its connection, then answers the held n all the same, an answer that must not go out. With heeds false it hears no cancel: it answers the held n once that many milliseconds passed on its server's clock, whatever its signal, and counts no cancellation. With answersFirst true it answers the held n at once, then waits that many milliseconds on its server's clock before it settles, ending its wait on its signal unless heeds is false"
     },
     {
       "procedureName": "cancellations",
@@ -51,8 +51,8 @@
     },
     {
       "procedureName": "bytes",
-      "request": "{\"length\":n}",
-      "answers": "a string of n letters x"
+      "request": "{\"length\":n}, n a whole number from 0 to 16,777,214, in any form JSON writes it: the longest string whose JSON answer, n + 2 bytes, a server's maximumPayloadBytes takes by default, 16,777,216 (section 12.2). Any other n (a fraction, a negative, a number past 16,777,214, no number at all, or none) fails it before it builds its answer, which its server answers with PROCEDURE_FAILED and reports (section 9.5), as the interop service refuses a number it cannot hold (decision 0004)",
+      "answers": "a string of n letters x. One its server's limits do not let go is answered PROCEDURE_FAILED and reported PAYLOAD_TOO_LARGE: past its maximumPayloadBytes, or past one envelope where its result goes whole, from a server that sends no transfer or to a request that opens a subscription (sections 9.0, 11.6, 12.1 and 12.2)"
     },
     {
       "procedureName": "ask",
@@ -78,7 +78,7 @@
     {
       "procedureName": "login",
       "request": "{\"name\":s}, with \"sessionTimeout\":t, \"connectionTimeout\":c, or both, in milliseconds",
-      "answers": "s, once it opened a new session for its connection, whatever its call presents, s its data, its session timeout t and its connection timeout c, each held as section 1.4 holds a duration and without end when not given (section 13.7); a t or c under a millisecond or past 2³¹ − 1, as given, opens no session and fails it, which its server answers with PROCEDURE_FAILED and reports"
+      "answers": "s, once it opened a new session for its connection, whatever its call presents, s its data, its session timeout t and its connection timeout c, each held as section 1.4 holds a duration and without end when not given (section 13.7); a t or c under a millisecond or past 2³¹ − 1, as given, or no number at all, null included, opens no session and fails it, which its server answers with PROCEDURE_FAILED and reports"
     },
     {
       "procedureName": "logout",
@@ -95,7 +95,7 @@
     {
       "procedureName": "register",
       "request": "{\"destination\":n}, with \"audience\":a, \"timeout\":t, or both",
-      "answers": "n, once it registered its caller's connection as the destination n, with the audience a, which that destination verifies, when given, and with none otherwise (section 14.1), leg B waiting t milliseconds at most for its answer when given, t held as section 1.4 holds a duration; a t under a millisecond or past 2³¹ − 1, as given, registers nothing and fails it, which its server answers with PROCEDURE_FAILED and reports; a destination registered already whose connection is open, or that is no connection of the server's, fails it, an application failure: code 8, detail \"that destination is registered already\", and one whose connection closed it registers anew, in its place at once (section 14.1). It checks nobody: any connection registers any destination, as section 14.1 leaves it to the application"
+      "answers": "n, once it registered its caller's connection as the destination n, with the audience a, which that destination verifies, when given, and with none otherwise (section 14.1), leg B waiting t milliseconds at most for its answer when given, t held as section 1.4 holds a duration; a t under a millisecond or past 2³¹ − 1, as given, or no number at all, null included, registers nothing and fails it, which its server answers with PROCEDURE_FAILED and reports; a destination registered already whose connection is open, or that is no connection of the server's, fails it, an application failure: code 8, detail \"that destination is registered already\", and one whose connection closed it registers anew, in its place at once (section 14.1). It checks nobody: any connection registers any destination, as section 14.1 leaves it to the application"
     },
     {
       "procedureName": "unregister",

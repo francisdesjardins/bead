@@ -9,10 +9,10 @@ mod server;
 
 #[test]
 fn bounds_the_interop_bytes_before_allocating_and_reserves_them_fallibly() {
-    for length in [2_147_483_648, 1_u64 << 40, u64::MAX] {
-        super::bytes_of(length).expect_err("outside the C# handler's Int32 range");
+    for length in [16_777_215, 2_147_483_648, 1_u64 << 40, u64::MAX] {
+        super::bytes_of(length).expect_err("past the longest answer a server takes by default");
     }
-    for length in [0, 1, 1_000, 3 * 1_048_576] {
+    for length in [0, 1, 1_000, 3 * 1_048_576, 16_777_214] {
         let value = super::bytes_of(length).expect("a held length");
         assert_eq!(u64::try_from(value.len()).expect("the length fits"), length);
         assert!(
@@ -29,7 +29,12 @@ fn refuses_an_interop_duration_outside_its_range_without_panicking() {
         serde_json::json!(-1),
         Value::Null,
         serde_json::json!(0),
+        serde_json::json!(0.999_999_999_9),
+        serde_json::json!(2_147_483_647.000_01),
+        serde_json::json!(2_147_483_647.4),
         serde_json::json!(2_147_483_648_u64),
+        serde_json::json!("1000"),
+        serde_json::json!(true),
     ] {
         let refusal =
             super::duration_of("timeout", Some(&given)).expect_err("outside the duration's range");
@@ -39,14 +44,36 @@ fn refuses_an_interop_duration_outside_its_range_without_panicking() {
         );
     }
     assert_eq!(super::duration_of("timeout", None).expect("absent"), None);
-    assert_eq!(
-        super::duration_of("timeout", Some(&serde_json::json!(1.5))).expect("rounded"),
-        Some(core::time::Duration::from_millis(2))
-    );
+    for (given, held) in [(1.499_999_9, 1), (1.5, 2), (2.5, 3)] {
+        assert_eq!(
+            super::duration_of("timeout", Some(&serde_json::json!(given))).expect("rounded once"),
+            Some(core::time::Duration::from_millis(held))
+        );
+    }
     assert_eq!(
         super::duration_of("timeout", Some(&serde_json::json!(2_147_483_647_u64)))
             .expect("the ceiling"),
         Some(core::time::Duration::from_millis(2_147_483_647))
+    );
+}
+
+#[test]
+fn refuses_an_interop_pause_without_its_milliseconds_or_outside_its_range() {
+    for payload in [
+        serde_json::json!({}),
+        serde_json::json!({ "milliseconds": 0 }),
+        serde_json::json!({ "milliseconds": 0.4 }),
+        serde_json::json!({ "milliseconds": null }),
+    ] {
+        let refusal = super::pause_of(&payload).expect_err("no pause held");
+        assert!(
+            refusal.message().starts_with("milliseconds is "),
+            "the pause is named"
+        );
+    }
+    assert_eq!(
+        super::pause_of(&serde_json::json!({ "milliseconds": 1.499_999_9 })).expect("rounded once"),
+        core::time::Duration::from_millis(1)
     );
 }
 
