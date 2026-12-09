@@ -99,6 +99,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
   whole, not who made it, and the root README's check shows who made it. The TODO said it
   followed that check while it ran the sums alone.
+- On a desktop, a block of code in one of the page's folds ends inside the fold's border, where it
+  ran 13 px past it.
 
 ## [0.18.1] - 2026-12-07
 
