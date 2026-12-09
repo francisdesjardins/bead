@@ -24,6 +24,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
   debug and a release build.
 
+### Changed
+
+- Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
+  seconds to a row of the support matrix. The transports' conformance file says why its
+  real-clock `headersTimeout` cases take 900 to 5,000 ms.
+
 ### Removed
 
 - The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
@@ -38,11 +44,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side answers when twice `MaximumAnsweringCalls`, or twice an HTTP server's
   `MaximumWaitingExchanges`, passes 2³¹ − 1. A router refused every request there with
   `CAPACITY_EXCEEDED`, naming a negative bound, and an HTTP server answered every exchange 429.
-
-### Changed
-
-- The transports' conformance file states the real-clock margins of its three `headersTimeout`
-  cases. The C# 408 twin holds the spec's two-second bound with a 100 ms observation margin.
 
 ## [0.18.1] - 2026-12-07
 
