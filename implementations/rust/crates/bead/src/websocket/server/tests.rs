@@ -5287,20 +5287,21 @@ async fn casts_off_with_1013_the_connections_whose_messages_hold_the_most_when_a
     );
 
     let mut errors = recorder.errors(2).await;
-
-    errors.sort();
-    assert_eq!(
-        errors,
-        [&handles[0], &handles[3]]
-            .map(|handle| (
+    let mut expected = [&handles[0], &handles[3]]
+        .map(|handle| {
+            (
                 format!(
                     "{handle} is closed with 1013: the messages partway would pass messageBytesBudget, 500 bytes"
                 ),
-                Some(Arc::clone(handle))
-            ))
-            .to_vec(),
-        "each reported, naming its bound"
-    );
+                Some(Arc::clone(handle)),
+            )
+        })
+        .to_vec();
+
+    // ! both sorted: a handle names its ephemeral port, so ada's may sort after dave's
+    errors.sort();
+    expected.sort();
+    assert_eq!(errors, expected, "each reported, naming its bound");
     stopped(&server).await;
 }
 
