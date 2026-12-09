@@ -21,7 +21,7 @@ import {
   type IAuthority,
 } from './hosts-and-origins';
 import { lingerOn } from './server-bounds';
-import type { IHTTPRequestLike, IHTTPResponseLike } from './types';
+import type { IHTTPRequestLike, IHTTPResponseLike, IHTTPServerLike } from './types';
 
 // interfaces
 
@@ -37,6 +37,31 @@ export interface IEnd {
   /** The reason a refusal of the transport's own is marked with; none for a 201 or a 204. */
   reason?: string | undefined;
   status: number;
+}
+
+// a request over HTTP/2, Node's compatibility one: its stream, which says whether its HEADERS frame
+// ended it
+interface IHTTP2RequestLike extends IHTTPRequestLike {
+  readonly stream?: { readonly endAfterHeaders?: boolean | undefined } | undefined;
+}
+
+// a response Node hands to `checkContinue` or `checkExpectation`: its status, and over HTTP/1 the
+// field that says a 100 is still owed
+interface IExpectedResponseLike extends IHTTPResponseLike {
+  _expect_continue?: boolean | undefined;
+  statusCode: number;
+}
+
+// the part of a server its `Expect` events reach: Node's `EventEmitter`, which a server of a test's
+// may lack
+interface IExpectingServerLike {
+  // oxlint-disable-next-line bead/options-last -- Node's own, `emit(event, ...args)`
+  emit(event: 'request', request: IHTTPRequestLike, response: IHTTPResponseLike): boolean;
+  listenerCount?(event: 'checkContinue' | 'checkExpectation'): number;
+  on(
+    event: 'checkContinue' | 'checkExpectation',
+    listener: (request: IHTTPRequestLike, response: IExpectedResponseLike) => void
+  ): unknown;
 }
 
 // the part of an HTTP/1 socket its read's bound touches: Node's `net.Socket` has each, a test's fake
@@ -215,6 +240,108 @@ export const joinedOf = (request: IHTTPRequestLike, name: string): string | unde
   const lines = linesOf(request, name);
 
   return lines.length === 0 ? undefined : lines.join(', ');
+};
+
+// whether a request's `Expect` is `100-continue` alone: its lines joined, trimmed of OWS, compared
+// in any case; a list, a parameter or two lines is not
+const isLoneContinue = (request: IHTTPRequestLike): boolean => {
+  return (
+    joinedOf(request, 'expect')
+      ?.replace(/^[\t ]+|[\t ]+$/gu, '')
+      .toLowerCase() === '100-continue'
+  );
+};
+
+// whether a request declares a body (spec 15.12): over HTTP/1, as `hasBody` reads it; over HTTP/2,
+// a stream its HEADERS frame did not end, with no `content-length` that reads as 0
+const declaresBody = (request: IHTTPRequestLike): boolean => {
+  const { stream } = request as IHTTP2RequestLike;
+
+  if (stream === undefined) {
+    return hasBody(request);
+  }
+
+  const length = headerOf(request, 'content-length');
+
+  return stream.endAfterHeaders !== true && (length === undefined || Number(length) > 0);
+};
+
+/**
+ * Sends the 100 a request is owed as its body's first byte is awaited, every gate before it passed,
+ * and once at most (spec 15.12, RFC 9110 §10.1.1). A request owes none that `routeExpectations` did
+ * not mark: one without `Expect: 100-continue`, one that declares no body, or one an application's
+ * own listener answered.
+ */
+export const continueBody = ({ response }: IExchangeIn): void => {
+  if (expectingContinue.delete(response)) {
+    response.writeContinue?.();
+  }
+};
+
+/**
+ * Takes a server's `checkContinue` and `checkExpectation` (spec 15.12), once per server, so that
+ * no 100 goes before the transport judged the request's head. A request whose `Expect` is
+ * `100-continue` alone, or over HTTP/1.1 a list that holds it, is handed on as any request, marked
+ * as owed a 100 where it declares a body; any other is answered 417, by the calls Node makes when
+ * nothing listens. An event that another listener of the application's own hears is left to it.
+ */
+export const routeExpectations = (instance: IHTTPServerLike): void => {
+  // * its `on` overloads name none of the events taken here, which Node's servers emit all the same
+  const server = instance as unknown as Partial<IExpectingServerLike>;
+  const { emit, on } = server;
+
+  if (routedServers.has(instance) || typeof on !== 'function' || typeof emit !== 'function') {
+    return undefined;
+  }
+
+  routedServers.add(instance);
+
+  // judged as the event fires, an application's listener added after this one among them
+  const isAlone = (event: 'checkContinue' | 'checkExpectation'): boolean => {
+    return (server.listenerCount?.(event) ?? 1) <= 1;
+  };
+
+  const take = (request: IHTTPRequestLike, response: IExpectedResponseLike): void => {
+    if (declaresBody(request)) {
+      expectingContinue.add(response);
+    } else if (request.httpVersionMajor === 1) {
+      // ! Node's own and undocumented: set before `checkContinue`, it closes the socket of a final
+      // status no 100 went before. A request that declares no body keeps its socket (RFC 9112
+      // §9.5); the case's `kept` and `empty` steps fail if Node renames it
+      response._expect_continue = false;
+    }
+
+    emit.call(server, 'request', request, response);
+  };
+
+  on.call(server, 'checkContinue', (request, response) => {
+    if (isAlone('checkContinue')) {
+      take(request, response);
+    }
+  });
+  on.call(server, 'checkExpectation', (request, response) => {
+    if (!isAlone('checkExpectation')) {
+      return undefined;
+    }
+
+    if (isLoneContinue(request)) {
+      return (take(request, response), undefined);
+    }
+
+    // * the bytes Node writes when nothing listens: over HTTP/1, its server writes the head; over
+    // HTTP/2, its layer sets the status
+    if (request.httpVersionMajor === 1) {
+      response.writeHead(417);
+    } else {
+      response.statusCode = 417;
+    }
+
+    response.end();
+
+    return undefined;
+  });
+
+  return undefined;
 };
 
 // whether a body is sent as it is (spec 15.12): a Content-Encoding that lists no coding, or
@@ -420,6 +547,12 @@ export const refuseMalformed = ({ request, response }: IExchangeIn): void => {
 
   return undefined;
 };
+
+// the responses owed a 100, each until it is written, so that one goes out at most
+const expectingContinue = new WeakSet<object>();
+
+// the servers whose `Expect` events are taken, each once
+const routedServers = new WeakSet<object>();
 
 // the requests each HTTP/1 socket holds unserved, by its socket
 const unserved = new WeakMap<object, IUnserved>();

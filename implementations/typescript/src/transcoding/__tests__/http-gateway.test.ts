@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   createServer as createNodeServer,
   type IncomingMessage,
   type Server,
+  type ServerResponse,
   request as httpRequest,
   type IncomingHttpHeaders,
   type OutgoingHttpHeaders,
@@ -37,6 +39,7 @@ import { NeedsSchema } from './generated/transcoding-required_pb';
 import {
   closedAfter,
   closingAnswerOf,
+  continuedOn,
   expectIdleEnd,
   MOST_TAKEN,
   rawAnswerOf,
@@ -5675,5 +5678,155 @@ test('drops on its own listener a response its reader stalls past its deadline, 
     expect(received).toBeLessThan(document.length);
   } finally {
     socket.destroy();
+  }
+});
+
+// spec 15.12; RFC 9110 §10.1.1
+test('leaves Expect to an application whose server listens to checkContinue itself, its listener added before or after start: one 100, the request handed on once', async () => {
+  // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll
+  test.setTimeout(30_000);
+  for (const isLate of [false, true]) {
+    let viaCheck = 0;
+    let viaRequest = 0;
+    let addLate = (): void => {};
+    await using fixture = await startTranscoding({
+      createServer: (listener) => {
+        const server = createNodeServer((request, response) => {
+          if (request.headers.expect !== undefined) {
+            viaRequest += 1;
+          }
+
+          listener(request, response);
+        });
+        // * as Node's documentation shows it: the application writes its own 100
+        const own = (request: IncomingMessage, response: ServerResponse): void => {
+          viaCheck += 1;
+          response.writeContinue();
+          listener(request, response);
+        };
+
+        if (isLate) {
+          addLate = () => {
+            server.on('checkContinue', own);
+          };
+        } else {
+          server.on('checkContinue', own);
+        }
+
+        return server;
+      },
+    });
+
+    addLate();
+
+    const text = await continuedOn(fixture.port, {
+      body: '{}',
+      head: [
+        'POST /api/Transcoding/echo HTTP/1.1',
+        `host: 127.0.0.1:${String(fixture.port)}`,
+        'content-type: application/json',
+        'expect: 100-continue',
+        'content-length: 2',
+        'connection: close',
+        '',
+        '',
+      ].join('\r\n'),
+    });
+
+    // * read once the answer is read and the socket ended: a second hand-on comes in the same turn
+    expect(statusesOf(text), isLate ? 'added after start' : 'added before').toEqual(['100', '200']);
+    expect(text.endsWith('{}')).toBe(true);
+    expect(viaCheck + viaRequest, 'the times the gateway took the request').toBe(1);
+  }
+});
+
+// spec 15.12
+test('hands a request that expects 100 to the listener the application’s createServer wraps', async () => {
+  let seen = 0;
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer((request, response) => {
+        if (request.headers.expect !== undefined) {
+          seen += 1;
+        }
+
+        listener(request, response);
+      });
+    },
+  });
+  const own = `host: 127.0.0.1:${String(fixture.port)}`;
+  const echoOf = (expect: string): string => {
+    return [
+      'POST /api/Transcoding/echo HTTP/1.1',
+      own,
+      'content-type: application/json',
+      `expect: ${expect}`,
+      'content-length: 2',
+      'connection: close',
+      '',
+      '{}',
+    ].join('\r\n');
+  };
+  const statuses: string[][] = [];
+
+  for (const octets of [
+    `GET /v1/books/2 HTTP/1.1\r\n${own}\r\nexpect: 100-continue\r\nconnection: close\r\n\r\n`,
+    echoOf('100-continue'),
+    echoOf('100-Continue'),
+    echoOf('100-continue, foo'),
+  ]) {
+    const socket = opened(fixture.port, octets);
+    const chunks: Buffer[] = [];
+
+    socket.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    await once(socket, 'close');
+    statuses.push(statusesOf(Buffer.concat(chunks).toString('latin1')));
+  }
+
+  expect(statuses).toEqual([['200'], ['100', '200'], ['100', '200'], ['100', '200']]);
+  expect(seen, 'the requests its listener saw').toBe(4);
+});
+
+// spec 15.12; transcoding 10.1
+test('mounted on a server that does not listen to checkContinue, leaves Expect to it: one 100, then its refusal', async () => {
+  // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll
+  test.setTimeout(30_000);
+  await using fixture = await startTranscoding();
+  await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createNodeServer((request, response) => {
+    mounted.listener(request, response);
+  });
+
+  await new Promise<void>((resolve) => {
+    application.listen(0, '127.0.0.1', resolve);
+  });
+
+  try {
+    const address = application.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    // * Node's server sends its 100 as the head comes; the gateway reads the body after it, and
+    // refuses what its binding cannot read, its own 100 never sent
+    const text = await continuedOn(port, {
+      body: '{x',
+      head: [
+        'POST /api/Transcoding/echo HTTP/1.1',
+        `host: 127.0.0.1:${String(port)}`,
+        'content-type: application/json',
+        'expect: 100-continue',
+        'content-length: 2',
+        'connection: close',
+        '',
+        '',
+      ].join('\r\n'),
+    });
+
+    expect(statusesOf(text)).toEqual(['100', '400']);
+  } finally {
+    application.closeAllConnections();
+    await new Promise((resolve) => {
+      application.close(resolve);
+    });
   }
 });

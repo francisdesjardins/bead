@@ -95,6 +95,7 @@ import {
   RESPONSE_HEADERS,
   sendHead,
   targetOf,
+  routeExpectations,
   UNKNOWN_CONNECTION,
 } from './http-server-fields';
 import type {
@@ -1188,6 +1189,9 @@ export const createHTTPTransportServer = (
             }
 
             const instance = createServer(onExchange, { address: host });
+
+            // * no 100 before the transport judged a request's head (spec 15.12)
+            routeExpectations(instance);
 
             // * its head within `headersTimeout`, judged each second, its 408 the server's own; a
             // kept-alive socket, an HTTP/2 session and a TLS handshake idle no longer than that; no
