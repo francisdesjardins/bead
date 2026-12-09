@@ -80,6 +80,7 @@ You review Bead, at ${REPO}. What is reviewed:
 ${SCOPE}
 CLAUDE.md's rules are injected; these are the ones a stage most often misses:
 - **Change nothing in the repository**, and do not stage, commit, branch or push: write only under ${OUT}/.
+- ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
 - **Start no agent of your own**: no sub-agent, no workflow, no fork. You are one of a counted few; the user pays for each.
 - Temporary files and probes go under ${OUT}/ and nowhere else; run builds and tests with \`TMP=${SCRATCH}/tmp TEMP=${SCRATCH}/tmp CARGO_INCREMENTAL=0\`. \`${VENV}\` runs \`spec/check.py\` and the generators.
 - The toolchain: ${TOOLCHAIN}.

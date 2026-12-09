@@ -83,8 +83,9 @@ const flowing = () => {
 
 // gh as the tool calls it: `list(branch)` gives a branch's runs, the newest first, read when called;
 // `view` gives a run by its id, each run of `going` reading in progress that many times first, and a
-// run listed as going then passing
-const standIn = ({ list, going = {} }) => {
+// run listed as going then passing; each run of `unavailable` answers a server error that many
+// times first
+const standIn = ({ list, going = {}, unavailable = {} }) => {
   const calls = [];
   const known = new Map();
   const gh = (args) => {
@@ -104,6 +105,10 @@ const standIn = ({ list, going = {} }) => {
     }
     if (noun === 'run' && verb === 'view') {
       const run = known.get(Number(args[2]));
+      if ((unavailable[run.databaseId] ?? 0) > 0) {
+        unavailable[run.databaseId] -= 1;
+        throw new Error(`gh run view failed: HTTP 502: Server Error`);
+      }
       if ((going[run.databaseId] ?? 0) > 0) {
         going[run.databaseId] -= 1;
         return JSON.stringify({ ...run, status: 'in_progress', conclusion: '' });
@@ -465,6 +470,61 @@ describe('finish', () => {
     assert.ok(lines.includes(`CI: run 23 passed for develop at ${newer.head.slice(0, 7)}`));
     assert.equal(git(fixture.origin, 'for-each-ref', 'refs/heads/feature'), '');
     assert.equal(existsSync(fixture.worktree), false);
+  });
+
+  test('a poll that GitHub answers with a server error is tried again, and the branch finished', async () => {
+    const fixture = flowing();
+    const { gh } = standIn({
+      list: (branch) => {
+        return branch === BRANCH
+          ? [passed(11, fixture.feature)]
+          : [
+              {
+                databaseId: 21,
+                headSha: developOf(fixture.origin),
+                status: 'queued',
+                conclusion: '',
+              },
+            ];
+      },
+      going: { 21: 1 },
+      unavailable: { 21: 2 },
+    });
+    const { lines, promise } = run(fixture, { gh });
+    const result = await promise;
+
+    assert.equal(result.merge, developOf(fixture.origin));
+    assert.equal(git(fixture.origin, 'for-each-ref', 'refs/heads/feature'), '');
+    assert.deepEqual(
+      lines.filter((line) => {
+        return line.startsWith('retrying: ');
+      }),
+      [
+        'retrying: gh run view failed: HTTP 502: Server Error',
+        'retrying: gh run view failed: HTTP 502: Server Error',
+      ]
+    );
+  });
+
+  test('a server error past ten retries is refused, and nothing deleted', async () => {
+    const fixture = flowing();
+    const { gh } = standIn({
+      list: (branch) => {
+        return branch === BRANCH
+          ? [passed(11, fixture.feature)]
+          : [
+              {
+                databaseId: 21,
+                headSha: developOf(fixture.origin),
+                status: 'queued',
+                conclusion: '',
+              },
+            ];
+      },
+      unavailable: { 21: 11 },
+    });
+    await assert.rejects(run(fixture, { gh }).promise, /HTTP 502: Server Error/);
+    assert.notEqual(git(fixture.origin, 'for-each-ref', 'refs/heads/feature'), '');
   });
 
   test('a develop run cancelled with no newer run is refused, and nothing deleted', async () => {
