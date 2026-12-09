@@ -94,6 +94,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   package from the release's folder alone, by a package source mapping, as `beadc init`'s does.
   With nuget.org beside that folder and no mapping, a `Bead.*` version the folder lacked could
   restore from nuget.org.
+- `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
+  whole, not who made it, and the root README's check shows who made it. The TODO said it
+  followed that check while it ran the sums alone.
 
 ## [0.18.1] - 2026-12-07
 
