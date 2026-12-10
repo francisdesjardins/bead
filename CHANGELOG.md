@@ -26,6 +26,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   too small for the message ends the process, and how an application sizes that stack for each
   kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
   debug and a release build.
+- Spec 15.12 states how a server answers `Expect: 100-continue` over HTTP/1.1 and HTTP/2: every
+  gate judges the request before its body, a refusal goes with no 100 before it, and an admitted
+  request gets 100 as its body's first byte is awaited, unless it declares no body. An HTTP/1.0
+  request's `Expect` is ignored. Transcoding 10.1 step 10 sends that 100 at a gateway.
+- A step of `spec/transports.json` and `spec/transcoding.json` can send the rest of a body on the
+  socket of the exchange it names, and an exchange can expect a 100 before its answer.
 - `spec/vectors.json` pins the refusal of a header with a `CREDENTIAL` block that runs past its
   message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
 - Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
