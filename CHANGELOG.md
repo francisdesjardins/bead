@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
+
 ### Fixed
 
 - The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop

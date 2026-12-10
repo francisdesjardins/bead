@@ -16,6 +16,7 @@ describe('check-plan-words', () => {
       'Read `.claude/local/plan.md`.',
       'See `_scratch/round/design.md` and `handoff/report.md`.',
       'A plan item, its stop condition, a Codex queue.',
+      'A plan line, a plan box; `verify/probe.out` and `verified.md`.',
     ].join('\n');
 
     assert.deepEqual(
@@ -31,6 +32,10 @@ describe('check-plan-words', () => {
         'spec/b.md:4: "plan item"',
         'spec/b.md:4: "stop condition"',
         'spec/b.md:4: "Codex"',
+        'spec/b.md:5: "plan line"',
+        'spec/b.md:5: "plan box"',
+        'spec/b.md:5: "verify/"',
+        'spec/b.md:5: "verified.md"',
       ]
     );
   });
@@ -39,6 +44,7 @@ describe('check-plan-words', () => {
     const text = [
       'An M8 objection, a 1.4 timeout, 15m of wait, an m-dash, mqtt5 and the m.room event.',
       'Its own plan turns it on; a draft plan; the planner.',
+      'Verify the line; a verified box; a plan-box drawing; a planned line.',
     ].join('\n');
 
     assert.deepEqual(problemsOf(text, 'docs/c.md'), []);
