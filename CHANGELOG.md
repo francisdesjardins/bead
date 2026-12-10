@@ -23,6 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed
   at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
   surrogate alone.
+- The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
+  as the C# side does. They wrote `parcel`, which reads as no kind's name.
 
 ## [0.18.2] - 2026-12-10
 
