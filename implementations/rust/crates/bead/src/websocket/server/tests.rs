@@ -2485,6 +2485,56 @@ async fn refuses_an_upgrade_403_before_its_handshake_marked_host_refused_for_a_h
     stopped(&server).await;
 }
 
+// docs/support.md, "An Expect at a WebSocket's address": Node answers it before the TypeScript
+// side's judgement
+#[tokio::test]
+async fn ignores_an_expect_and_sends_no_100_answering_403_host_refused_to_a_host_it_does_not_take_and_426_upgrade_required_to_a_request_that_asks_no_websocket()
+ {
+    let (server, recorder, port) = started(&judging(&["bead.test"], &[])).await;
+    let mut no_upgrade = NO_UPGRADE.to_vec();
+
+    no_upgrade.push("Expect: foo");
+
+    // an upgrade from a host it does not take, which expects 100 or another value
+    expect_answered(
+        port,
+        (
+            &refused_with("403 Forbidden", ("host-refused", &[])),
+            &[
+                request_of(
+                    "GET / HTTP/1.1",
+                    &["Host: elsewhere.test", "Expect: 100-continue"],
+                ),
+                request_of("GET / HTTP/1.1", &["Host: elsewhere.test", "Expect: foo"]),
+            ],
+        ),
+    )
+    .await;
+    // a request from a host it takes that asks no WebSocket
+    expect_answered(
+        port,
+        (
+            &refused_with(
+                "426 Upgrade Required",
+                ("upgrade-required", &["upgrade: websocket"]),
+            ),
+            &[request_of("GET / HTTP/1.1", &no_upgrade)],
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        recorder
+            .refusals()
+            .iter()
+            .map(|refusal| refusal.reason.as_str())
+            .collect::<Vec<_>>(),
+        ["host-refused", "host-refused", "upgrade-required"],
+        "each told"
+    );
+    stopped(&server).await;
+}
+
 #[tokio::test]
 async fn takes_an_upgrade_with_no_origin_from_its_own_origin_and_from_one_among_those_it_takes() {
     let (server, _, port) = started(&judging(&["bead.test"], &["https://bead.example"])).await;
