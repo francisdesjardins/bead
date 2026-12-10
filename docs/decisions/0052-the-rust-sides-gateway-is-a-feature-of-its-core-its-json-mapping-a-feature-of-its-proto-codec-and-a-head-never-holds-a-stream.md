@@ -287,7 +287,7 @@ calling each other side's and each other side's client calling it.
 
 - **A build with `gateway` needs aws-lc-rs's C compiler**, as one with `http` does; one with
   `transcoding` alone does not, and checks for the browser's target.
-- **The Rust side owns a second strict JSON reader**, beside `bead::json`, held by the 192 readings,
+- **The Rust side owns a second strict JSON reader**, beside `bead::json`, held by the 197 readings,
   the conformance suite's JSON tests and the fuzz twin `json-form`.
 - **The caller hops through binary**: a typed request is encoded by its codec, then written by its
   form, and a result read the other way. Ahead: `JsonForm` writes a typed request's JSON in place

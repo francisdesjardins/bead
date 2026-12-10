@@ -18,7 +18,7 @@ import json
 import math
 import re
 import struct
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from fractions import Fraction
 
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool, duration_pb2, empty_pb2  # noqa: F401
@@ -716,8 +716,17 @@ NOT_AN_INTEGER = Fraction(1, 2)
 
 def exact_of(text):
     """A JSON number's value read exactly from its digits, or one that is no integer where its
-    magnitude could hold none of any type's range, so that no exponent builds a number of its own."""
-    number = Decimal(text)
+    magnitude could hold none of any type's range, so that no exponent builds a number of its own; one
+    whose exponent is past Decimal's range, read by its significand and its exponent's sign."""
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        significand, _, exponent = text.lstrip('-').lower().partition('e')
+
+        if set(significand) <= {'0', '.'}:
+            return Fraction(0)
+
+        return NOT_AN_INTEGER if exponent.startswith('-') else Fraction(2 ** 80)
 
     if number == 0:
         return Fraction(0)
@@ -2630,6 +2639,12 @@ READINGS = [
     reading('an int32 that is no integer', SCALAR + ['5.3', '5.3.1'], '{"anInt32":0.5}'),
     reading('an int32 as a string with a space', SCALAR + ['5.3', '5.3.1'], '{"anInt32":" 5"}'),
     reading('an int32 past its range', SCALAR + ['5.3', '5.3.1'], '{"anInt32":2147483648}'),
+    reading('an int32 as a string of an exponent of 2^32', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e4294967296"}'),
+    reading('a fixed32 as a string of an exponent past 2^40', SCALAR + ['5.3', '5.3.1'], '{"aFixed32":"1e372036854775807"}'),
+    reading('an int32 as a string of an exponent past 2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e9999999999999999999"}'),
+    reading('an int32 of 0 as a string of an exponent past 2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"0e9999999999999999999"}'),
+    reading('an int32 as a string of an exponent under -2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e-9999999999999999999"}',
+            parts="it reads a 32-bit integer's string through a double, one under the smallest double as 0"),
     reading('an int32 of -0', SCALAR + ['5.3', '5.3.1'], '{"anInt32":-0}'),
     reading('a uint32 of -1', SCALAR + ['5.3', '5.3.1'], '{"aUint32":-1}'),
     reading('an int32 in hexadecimal', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"0x10"}'),

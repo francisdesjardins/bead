@@ -12,6 +12,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
   value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
   `connectionTimeout` rounded once until the connection closes.
+- `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
+  as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
+  −2⁶³ as no integer.
 
 ### Changed
 
