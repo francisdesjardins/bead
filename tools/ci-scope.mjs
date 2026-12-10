@@ -211,6 +211,7 @@ export const RULES = Object.freeze([
       ...tool(
         'check-commits',
         'check-links',
+        'check-plan-words',
         'check-citations',
         'check-details',
         'check-byte-counts',
@@ -732,6 +733,7 @@ export const LOCAL = Object.freeze({
   commits: [
     step('.', 'node tools/check-commits.mjs {base}..{head}'),
     step('.', 'node tools/check-links.mjs'),
+    step('.', 'node tools/check-plan-words.mjs'),
     step('.', 'node tools/check-citations.mjs', {
       note: 'check-citations and check-details read the files git lists: `git add -N` a new one',
     }),

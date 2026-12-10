@@ -1586,6 +1586,10 @@ jobs:
           node tools/check-commits.mjs "$@"
       - name: Check the links
         run: node tools/check-links.mjs
+      # The records, the spec and the guides point at nothing git does not keep: a clone's plan,
+      # its items, its scratch folders, an agent's queue (decision 0009).
+      - name: Check the plan words
+        run: node tools/check-plan-words.mjs
       # Every test docs/support.md cites, by its file, its class or method, its function or its
       # title, wherever it stands, is one a side's tests declare, an entry a harness names at run
       # time, a case's label or a row, or a literal the tool lists with its reason (decision 0006).
