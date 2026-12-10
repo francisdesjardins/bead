@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
+  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
+  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
+  surrogate alone.
+
 ## [0.18.2] - 2026-12-10
 
 ### Added
@@ -84,10 +91,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
-  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
-  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
-  surrogate alone.
 - Every side refuses a header whose length runs past its message as a check of its own. The detail
   reads as it did with a `CREDENTIAL` block: "a 0x10 header of 12 bytes runs past its message of
   10". Without that block, it named the length check, which holds ("is 12 bytes, not 12 of 10").
