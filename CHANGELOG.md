@@ -101,6 +101,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a broker or Web Worker client transport disposed after its server's
   answer and before its connect ends no longer opens. The connect fails as disposed and lets go
   of what it drew: a RESET of its broker pair, `bead-close` on its port (spec 15.15).
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
 - `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
   most, where a passing 502 stopped it before its deletions.
 - The root README's and the getting-started guide's NuGet configuration take every `Bead.*`

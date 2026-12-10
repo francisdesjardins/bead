@@ -13,6 +13,10 @@ use crate::{calling, serving};
 // what a run given other arguments exits with, as the other halves exit
 const USAGE_EXIT: u8 = 2;
 
+// ! each runtime's worker stack: a typed proto read recurses on it, up to 100 levels, and a stack
+// too small ends the process, as the Rust side's README says in "The runtime"
+pub(crate) const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+
 // a port, its digits alone, at most 65535, as the C# side's `ushort.TryParse` reads one: `u16`'s
 // own reading takes a sign, which the other halves refuse
 fn port_of(text: &str) -> Option<u16> {
