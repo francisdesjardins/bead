@@ -43,6 +43,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
 - Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
   seconds to a row of the support matrix. The transports' conformance file says why its
   real-clock `headersTimeout` cases take 900 to 5,000 ms.

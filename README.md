@@ -1146,7 +1146,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node tools/check-links.mjs`: every relative link of the repository's Markdown resolves, to a file
   or a folder git keeps, and its anchor to a heading of the file it names. Given files, those alone.
 - `node tools/check-plan-words.mjs`: no Markdown file under `docs/` or `spec/` points at what git
-  does not keep: a clone's plan, its items (`m16`), its scratch folders, an agent's queue. Code
+  does not keep: a clone's plan, its items (`m16`) and lines, its scratch folders, a round's proofs
+  (`verify/`, `verified.md`), an agent's queue. Code
   spans count as prose. Given files, those alone.
 - `node tools/check-citations.mjs`: every test `docs/support.md` cites, wherever it stands — a
   file, a C# class or method, a Rust function or trial, a title — is one its side's tests declare,
