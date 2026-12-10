@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
+  9.5. The conversation citing 1.4 holds 1.4's refusals alone.
 - On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
   minor at least when one of its conformance files holds what its last release's schemas refuse,
   judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
