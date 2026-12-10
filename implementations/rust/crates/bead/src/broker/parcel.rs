@@ -221,19 +221,28 @@ pub(crate) fn hex_of_byte(byte: u8) -> String {
     format!("0x{byte:02X}")
 }
 
-/// A kind as a report names it, its article before it: `an OPEN`, `a DATA`; `a parcel` for none.
-pub(crate) fn kind_named(kind: u8) -> &'static str {
+/// A kind's name, as 15.17 gives it: `OPEN`, `DATA`; none for a byte it does not name.
+pub(crate) const fn kind_name(kind: u8) -> Option<&'static str> {
     match kind {
-        kinds::OPEN => "an OPEN",
-        kinds::ACCEPT => "an ACCEPT",
-        kinds::REFUSE => "a REFUSE",
-        kinds::DATA => "a DATA",
-        kinds::PING => "a PING",
-        kinds::PONG => "a PONG",
-        kinds::CLOSE => "a CLOSE",
-        kinds::RESET => "a RESET",
-        kinds::GONE => "a GONE",
-        _ => "a parcel",
+        kinds::OPEN => Some("OPEN"),
+        kinds::ACCEPT => Some("ACCEPT"),
+        kinds::REFUSE => Some("REFUSE"),
+        kinds::DATA => Some("DATA"),
+        kinds::PING => Some("PING"),
+        kinds::PONG => Some("PONG"),
+        kinds::CLOSE => Some("CLOSE"),
+        kinds::RESET => Some("RESET"),
+        kinds::GONE => Some("GONE"),
+        _ => None,
+    }
+}
+
+/// A kind as a report names it, its article before it: `an OPEN`, `a DATA`; `a parcel` for none.
+pub(crate) fn kind_named(kind: u8) -> String {
+    match kind_name(kind) {
+        None => "a parcel".to_owned(),
+        Some(name) if name.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {name}"),
+        Some(name) => format!("a {name}"),
     }
 }
 
