@@ -45,6 +45,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.20.0 (`spec-v0.20.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.10.0 (`transcoding-v0.10.0`); `spec/debugging.md` stays 0.12.0.
 - Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
   seconds to a row of the support matrix. The transports' conformance file says why its
   real-clock `headersTimeout` cases take 900 to 5,000 ms.
