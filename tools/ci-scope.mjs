@@ -224,6 +224,7 @@ export const RULES = Object.freeze([
         'release',
         'flow',
         'git-floor',
+        'check-unchanged',
         'caches',
         'bench-compare',
         'bench-release',
@@ -754,12 +755,15 @@ export const LOCAL = Object.freeze({
     }),
   ],
   spec: [
+    step('.', 'node tools/check-unchanged.mjs --take spec', {
+      note: 'the tree before the generators, so they are held to it, uncommitted work included, not to the index',
+    }),
     ...GENERATORS.map((name, index) => {
       return step('.', `python spec/generators/make_${name}.py`, {
         note: index === 0 ? 'python: the virtual environment of spec/requirements.txt' : undefined,
       });
     }),
-    step('.', 'git diff --exit-code -- spec'),
+    step('.', 'node tools/check-unchanged.mjs spec'),
     step('.', 'python spec/check.py'),
   ],
   playwright: [],
@@ -959,8 +963,9 @@ export const LOCAL = Object.freeze({
   examples: [
     step('.', 'node tools/check-examples.mjs'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate --check'),
+    step('examples/hello', 'node ../../tools/check-unchanged.mjs --take .'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate'),
-    step('examples/hello', 'git diff --exit-code -- .'),
+    step('examples/hello', 'node ../../tools/check-unchanged.mjs .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
     step('examples/hello/typescript', 'yarn build && yarn build:external'),
