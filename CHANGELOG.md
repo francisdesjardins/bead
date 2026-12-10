@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
+  value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
+  `connectionTimeout` rounded once until the connection closes.
+
 ### Changed
 
 - On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its

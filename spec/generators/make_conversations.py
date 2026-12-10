@@ -61,17 +61,25 @@ for place in DURATIONS['places']:
 
 assert {outcome for outcome, _ in held_at(TIMEOUT)} == {'held', 'refused'}
 
-# a number of milliseconds as a request writes it, and what is held of it, None where it is refused;
-# then the extras, each dropped once the table holds it: under a millisecond by a hair, a half that is
-# not one, a number a double holds past every bound, null, and the member left out, LEFT_OUT
+# the member left out; then the extras, each with its outcome and what it holds, dropped once the table
+# holds it: under a millisecond by a hair, a half that is not one, a number a double holds past every
+# bound, and null
 LEFT_OUT = None
-MILLISECONDS = [(json.dumps(each['milliseconds'] if 'milliseconds' in each else each['json']), held)
-                for each, (_, held) in zip(WRITTEN, held_at(TIMEOUT))]
-MILLISECONDS += [extra for extra in [(json.dumps(0.9999999999), None), (json.dumps(1.4999999), 1),
-                                     (json.dumps(1e300), None), ('null', None), (LEFT_OUT, None)]
-                 if extra[0] not in {written for written, _ in MILLISECONDS}]
-REFUSED_MILLISECONDS = [written for written, held in MILLISECONDS if held is None]
-HELD_MILLISECONDS = [(written, held) for written, held in MILLISECONDS if held is not None]
+EXTRAS = [(json.dumps(0.9999999999), 'refused', None), (json.dumps(1.4999999), 'held', 1),
+          (json.dumps(1e300), 'refused', None), ('null', 'refused', None)]
+
+
+def milliseconds_at(place):
+    """Each number of milliseconds as a request writes it, its outcome at a place and the milliseconds it
+    holds there, then each extra the table lacks."""
+    written = [(json.dumps(each['milliseconds'] if 'milliseconds' in each else each['json']), outcome, held)
+               for each, (outcome, held) in zip(WRITTEN, held_at(place))]
+    return written + [extra for extra in EXTRAS if extra[0] not in {each for each, _, _ in written}]
+
+
+# a member left out is no timeout, which login and register take as none
+TIMEOUTS_REFUSED = [written for written, outcome, _ in milliseconds_at(TIMEOUT) if outcome == 'refused']
+TIMEOUTS_HELD = [(written, held) for written, outcome, held in milliseconds_at(TIMEOUT) if outcome == 'held']
 
 # the longest string bytes answers: its JSON answer, its length and two quotation marks, is what a
 # server's maximumPayloadBytes takes by default, 16,777,216 (12.2)
@@ -952,7 +960,7 @@ def slow_of(written, besides=''):
 
 def slow_refused():
     # each number the table refuses, then four with both switches besides: none answers before the check
-    payloads = [slow_of(written) for written in REFUSED_MILLISECONDS] + [
+    payloads = [slow_of(written) for written in TIMEOUTS_REFUSED + [LEFT_OUT]] + [
         slow_of(written, ',"answersFirst":true,"heeds":false')
         for written in ['0', json.dumps(0.9999999999), json.dumps(2147483647.4), '"1000"']]
     return [step for index, payload in enumerate(payloads)
@@ -961,7 +969,7 @@ def slow_refused():
 
 def slow_held():
     # the test clock steps to the due at once, the ceiling's among them
-    return [step for index, (written, held) in enumerate(HELD_MILLISECONDS)
+    return [step for index, (written, held) in enumerate(TIMEOUTS_HELD)
             for step in (json_request(1 + 2 * index, 'slow', slow_of(written)), armed(held), advance(held),
                          result(1 + 2 * index, str(held)))]
 
@@ -977,16 +985,16 @@ def bytes_refused():
 
 def login_timeouts():
     calls = itertools.count(1, 2)
-    # a member left out is no timeout, which login takes as none: null is refused all the same
-    steps = [step for written in REFUSED_MILLISECONDS if written is not LEFT_OUT
+    # null is refused all the same
+    steps = [step for written in TIMEOUTS_REFUSED
              for step in refused_by_its_resolver(next(calls), 'login', '{"name":"ada","sessionTimeout":%s}' % written)]
-    steps += [step for written in [json.dumps(0.9999999999), json.dumps(2147483647.00001)]
+    steps += [step for written in TIMEOUTS_REFUSED
               for step in refused_by_its_resolver(next(calls), 'login', '{"name":"ada","connectionTimeout":%s}' % written)]
     whoami = next(calls)
     steps += [json_request(whoami, 'whoami', 'null'), failure(whoami, SESSION_REQUIRED)]
 
     # each held timeout's timer fires, ending its session, so the next login arms its own
-    for written, held in HELD_MILLISECONDS:
+    for written, held in TIMEOUTS_HELD:
         call_id = next(calls)
         steps += [json_request(call_id, 'login', '{"name":"ada","sessionTimeout":%s}' % written),
                   result(call_id, '"ada"', OPENED), armed(held), advance(held)]
@@ -1184,6 +1192,10 @@ conversations = [
         login(1, 'ada'), result(1, '"ada"', OPENED), login(3, 'bob'), result(3, '"bob"', OPENED)]),
     ('login holds its timeouts as section 1.4 holds a timeout: one refused opens no session, and one held arms its timer rounded once',
      ['1.4', '13.7'], None, login_timeouts()),
+    ('login holds its connection timeout as section 1.4 holds a timeout, rounded once, and the connection silent past it is closed',
+     ['1.4', '13.7'], None, [
+         json_request(1, 'login', '{"name":"ada","connectionTimeout":%s}' % json.dumps(1.4999999)),
+         result(1, '"ada"', OPENED), armed(1), advance(1), server_closes()]),
     ('a session that ends ends its connection\'s subscriptions, the first answer to go out announcing it', ['13.6'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
         json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED), result(5, 'null'),
@@ -1600,12 +1612,11 @@ conversations += [
     sharing_leg_b(('register holds its timeout as section 1.4 holds a timeout: one refused registers nothing, and leg B waits the one held, rounded once',
      ['1.4', '14.4', '14.5.5'], None, [
          opened('client'), opened('device'), *logged_in(),
-         *[on(step, 'device') for step in refused_by_its_resolver(
-             1, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(0.9999999999)))],
-         *[on(step, 'device') for step in refused_by_its_resolver(
-             3, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(2147483647.00001)))],
-         on(json_request(5, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(1.4999999))), 'device'),
-         on(result(5, str(DEVICE)), 'device'),
+         *[on(step, 'device') for index, written in enumerate(TIMEOUTS_REFUSED) for step in refused_by_its_resolver(
+             1 + 2 * index, 'register', '{"destination":%d,"timeout":%s}' % (DEVICE, written))],
+         on(json_request(1 + 2 * len(TIMEOUTS_REFUSED), 'register',
+                         '{"destination":%d,"timeout":%s}' % (DEVICE, json.dumps(1.4999999))), 'device'),
+         on(result(1 + 2 * len(TIMEOUTS_REFUSED), str(DEVICE)), 'device'),
          on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
          armed(1), advance(1),
          on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),

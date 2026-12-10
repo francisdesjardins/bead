@@ -2815,7 +2815,7 @@
           "report": "exception"
         },
         {
-          "send": "A1 10 00 03  00 00 00 1B  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 30 2E 39 39 39 39 39 39 39 39 39 39 7D"
+          "send": "A1 10 00 03  00 00 00 1B  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 30 7D"
         },
         {
           "expect": {
@@ -2833,7 +2833,7 @@
           "report": "exception"
         },
         {
-          "send": "A1 10 00 03  00 00 00 1D  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 30 30 30 30 31 7D"
+          "send": "A1 10 00 03  00 00 00 1D  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 65 2D 30 35 7D"
         },
         {
           "expect": {
@@ -2851,12 +2851,210 @@
           "report": "exception"
         },
         {
-          "send": "A1 10 00 03  00 00 00 1F  00 01 00 0E | 6E 75 6C 6C"
+          "send": "A1 10 00 03  00 00 00 1F  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 30 2E 35 7D"
         },
         {
           "expect": {
             "kind": 18,
             "callId": 31,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 21  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 30 30 30 30 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 33,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 23  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 34 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 35,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 25  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 35 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 37,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 27  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 2D 32 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 39,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 29  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 2D 31 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 41,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 2B  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 22 31 30 30 30 22 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 43,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 2D  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 74 72 75 65 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 45,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 2F  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 30 2E 39 39 39 39 39 39 39 39 39 39 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 47,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 31  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 65 2B 33 30 30 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 49,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 33  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 6E 75 6C 6C 7D"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 51,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": "exception"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 35  00 01 00 0E | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 53,
             "failure": {
               "code": 32,
               "scope": 0,
@@ -2865,12 +3063,12 @@
           }
         },
         {
-          "send": "A1 10 00 03  00 00 00 21  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 7D"
+          "send": "A1 10 00 03  00 00 00 37  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 33,
+            "callId": 55,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2884,12 +3082,12 @@
           "advance": 1
         },
         {
-          "send": "A1 10 00 03  00 00 00 23  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 7D"
+          "send": "A1 10 00 03  00 00 00 39  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 35,
+            "callId": 57,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2903,12 +3101,12 @@
           "advance": 1
         },
         {
-          "send": "A1 10 00 03  00 00 00 25  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 35 7D"
+          "send": "A1 10 00 03  00 00 00 3B  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 35 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 37,
+            "callId": 59,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2922,12 +3120,12 @@
           "advance": 2
         },
         {
-          "send": "A1 10 00 03  00 00 00 27  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 2E 35 7D"
+          "send": "A1 10 00 03  00 00 00 3D  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 2E 35 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 39,
+            "callId": 61,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2941,12 +3139,12 @@
           "advance": 3
         },
         {
-          "send": "A1 10 00 03  00 00 00 29  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 7D"
+          "send": "A1 10 00 03  00 00 00 3F  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 41,
+            "callId": 63,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2960,12 +3158,12 @@
           "advance": 2147483647
         },
         {
-          "send": "A1 10 00 03  00 00 00 2B  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D"
+          "send": "A1 10 00 03  00 00 00 41  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 43,
+            "callId": 65,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
@@ -2979,23 +3177,23 @@
           "advance": 1
         },
         {
-          "send": "A1 10 00 03  00 00 00 2D  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D"
+          "send": "A1 10 00 03  00 00 00 43  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 73 65 73 73 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 45,
+            "callId": 67,
             "payload": "22 61 64 61 22",
             "credential": "OPAQUE"
           }
         },
         {
-          "send": "A1 10 10 03  00 00 00 2F  00 01 00 0A | 6E 75 6C 6C"
+          "send": "A1 10 10 03  00 00 00 45  00 01 00 0A | 6E 75 6C 6C"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 47,
+            "callId": 69,
             "payload": "6E 75 6C 6C"
           }
         },
@@ -3010,7 +3208,7 @@
         {
           "expect": {
             "kind": 18,
-            "callId": 47,
+            "callId": 69,
             "failure": {
               "code": 32,
               "scope": 0,
@@ -3020,18 +3218,49 @@
           }
         },
         {
-          "send": "A1 10 00 03  00 00 00 31  00 01 00 0E | 6E 75 6C 6C"
+          "send": "A1 10 00 03  00 00 00 47  00 01 00 0E | 6E 75 6C 6C"
         },
         {
           "expect": {
             "kind": 18,
-            "callId": 49,
+            "callId": 71,
             "failure": {
               "code": 32,
               "scope": 0,
               "relays": 0
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "login holds its connection timeout as section 1.4 holds a timeout, rounded once, and the connection silent past it is closed",
+      "clauses": [
+        "1.4",
+        "13.7"
+      ],
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0C | 7B 22 6E 61 6D 65 22 3A 22 61 64 61 22 2C 22 63 6F 6E 6E 65 63 74 69 6F 6E 54 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D"
+        },
+        {
+          "expect": {
+            "kind": 17,
+            "callId": 1,
+            "payload": "22 61 64 61 22",
+            "credential": "OPAQUE"
+          }
+        },
+        {
+          "until": {
+            "timer": 1
+          }
+        },
+        {
+          "advance": 1
+        },
+        {
+          "closed": true
         }
       ]
     },
@@ -10216,7 +10445,7 @@
           "on": "client"
         },
         {
-          "send": "A1 10 00 03  00 00 00 01  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 30 2E 39 39 39 39 39 39 39 39 39 39 7D",
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 30 7D",
           "on": "device"
         },
         {
@@ -10237,7 +10466,7 @@
           "on": "device"
         },
         {
-          "send": "A1 10 00 03  00 00 00 03  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 30 30 30 30 31 7D",
+          "send": "A1 10 00 03  00 00 00 03  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 31 65 2D 30 35 7D",
           "on": "device"
         },
         {
@@ -10258,13 +10487,244 @@
           "on": "device"
         },
         {
-          "send": "A1 10 00 03  00 00 00 05  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D",
+          "send": "A1 10 00 03  00 00 00 05  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 30 2E 35 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 5,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 07  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 30 30 30 30 31 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 7,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 09  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 34 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 9,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0B  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 32 31 34 37 34 38 33 36 34 37 2E 35 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 11,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0D  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 2D 32 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 13,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 0F  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 2D 31 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 15,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 11  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 22 31 30 30 30 22 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 17,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 13  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 74 72 75 65 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 19,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 15  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 30 2E 39 39 39 39 39 39 39 39 39 39 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 21,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 17  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 31 65 2B 33 30 30 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 23,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 19  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 6E 75 6C 6C 7D",
+          "on": "device"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 25,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          },
+          "on": "device"
+        },
+        {
+          "report": "exception",
+          "on": "device"
+        },
+        {
+          "send": "A1 10 00 03  00 00 00 1B  00 01 00 0F | 7B 22 64 65 73 74 69 6E 61 74 69 6F 6E 22 3A 31 32 2C 22 74 69 6D 65 6F 75 74 22 3A 31 2E 34 39 39 39 39 39 39 7D",
           "on": "device"
         },
         {
           "expect": {
             "kind": 17,
-            "callId": 5,
+            "callId": 27,
             "payload": "31 32"
           },
           "on": "device"
