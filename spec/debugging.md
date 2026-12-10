@@ -325,16 +325,26 @@ its client families.
 
 _Metrics: `spec/metrics.json`._
 
-8.1. A registry writes nine families. They take OpenTelemetry's semantic conventions for RPC
-([Release Candidate](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-metrics/)), named as a
-Prometheus name is written, `bead` in place of `rpc`; their started counters follow gRPC's
-[A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md), and their notifications part
-by role, as OpenTelemetry's messaging conventions do. They part from the RPC conventions in three
-places: their buckets are A66's (section 11.3), their histograms carry no `error.type`, which `code`
-carries on the counters alone (section 8.4), and no family carries `rpc.system.name`. Their
-`_handled_total` families take the shape of grpc-ecosystem's
-[`go-grpc-middleware`](https://github.com/grpc-ecosystem/go-grpc-middleware). Each has its type, the
-unit it counts, its labels and its help:
+8.1. A registry writes nine families. Its two histograms take OpenTelemetry's semantic conventions
+for RPC, Stable at
+[1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/rpc-metrics.md):
+`rpc.client.call.duration` and `rpc.server.call.duration`, named as a Prometheus name is written,
+`bead` in place of `rpc`. The started counters follow gRPC's
+[A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md), and the `_handled_total`
+families take the shape of grpc-ecosystem's
+[`go-grpc-middleware`](https://github.com/grpc-ecosystem/go-grpc-middleware). The notifications sent
+and heard part by role, as OpenTelemetry's messaging conventions do, which are in Development at
+1.45.0. A subscription dropped counts once at each of its ends, in one family with no label for the
+end. Where each end has a registry of its own, the target a series came from tells the ends apart;
+one registry given to both ends sums them (section 7.1), 2 for one subscription. The histograms
+part from the RPC conventions in four places. Their buckets are A66's (section 11.3), the ones the
+conventions give gRPC in place of their general ones. They carry no `rpc.system.name`, since the
+`bead` prefix names the system. `rpc.method` is two labels, `service` and `procedure` (section
+8.3), a split that 1.45.0 deprecates for one fully-qualified `rpc.method`. They carry neither
+`error.type` nor `rpc.status_code`: a failure's `code` is on the handled counters alone, and
+`outcome` tells the other exits apart (section 8.4). The conventions ask the client's histogram for
+`server.address` where it is available, and a router has none: it is given a transport, never an
+address. Each family has its type, the unit it counts, its labels and its help:
 
 | Family                              | Type      | Unit          | Labels                                            | Help                                                                                 |
 | ----------------------------------- | --------- | ------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -371,10 +381,12 @@ ever a connection, a session, a call id, a destination or a credential.
 
 8.4. `outcome` says how a call ended, `result`, `failure`, `timeout` (a call made alone),
 `cancelled`, `closed` or `error`, by section 9's exits, and what became of a notification, `sent` or
-`failed`. `code`, OpenTelemetry's `error.type`, is set on `failure` alone and on a subscription
-dropped by a failure: a protocol code by its name in `spec.md` section 8, `ACCESS_DENIED`; a code
-that section names none of, `_OTHER`; a procedure's own failure, `application`. A label left out is
-written nowhere, as Prometheus reads an empty one.
+`failed`. `code` is set on `failure` alone and on a subscription dropped by a failure: a protocol
+code by its name in `spec.md` section 8, `ACCESS_DENIED`; a code that section names none of,
+`_OTHER`; a procedure's own failure, `application`. On a call's failure, `code` holds what
+OpenTelemetry's `rpc.status_code` and `error.type` both hold. OpenTelemetry also sets `error.type`
+on a call that ends `timeout`, `cancelled`, `closed` or `error`, which `outcome` alone tells apart.
+A label left out is written nowhere, as Prometheus reads an empty one.
 
 8.5. What is under way is a started count less the handled counts of its `service`, `procedure` and
 `type`, exact within each series at its reading: a registry reads the counts of each `service`,

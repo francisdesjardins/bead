@@ -134,8 +134,8 @@ internal sealed class CredentialResolver
 
     /// <summary>
     /// Refuses limits a side that takes or presents a JWT cannot hold by: its chunk and its envelope
-    /// under 1,024 bytes, which a header of 1,020 bytes and the byte of payload an opening carries
-    /// need (spec 12.2), as limits that do not hold together, an <see cref="ArgumentException"/>.
+    /// under 1,024 bytes, past the 1,021 that a header of 1,020 bytes and the byte of payload an
+    /// opening carries need (spec 12.2), as limits that do not hold together, an <see cref="ArgumentException"/>.
     /// </summary>
     public static void AssertLimits(RouterLimits limits, bool isJwt)
     {

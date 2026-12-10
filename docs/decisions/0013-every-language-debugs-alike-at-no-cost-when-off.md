@@ -99,7 +99,7 @@ constants.
 
 How to cut the families: one family a measure, a `direction` label parting the calls a side makes
 from those it answers, mixes round trips with handling times, and counts a failure twice.
-OpenTelemetry's semantic conventions for RPC, a Release Candidate, keep `rpc.client.call.duration`
+OpenTelemetry's semantic conventions for RPC, Stable at 1.45.0, keep `rpc.client.call.duration`
 and `rpc.server.call.duration` apart, and gRPC's A66 counts `grpc.client.attempt.started` and
 `grpc.server.call.started`, so that what is under way is what started less what ended. Notifications
 part the same way, by role: OpenTelemetry's messaging conventions keep
@@ -118,12 +118,12 @@ stands for. A side's procedures are known as it is built, and a C side's once it
 Chosen: a declaration past the ceiling refused as it is made, so `_OTHER` means a value not known,
 never a bound reached.
 
-How fine: OpenTelemetry's recommended buckets start at 5 ms, and the trace's whole milliseconds, a
-fraction dropped, put every call under 2 ms in the first bucket and add nothing to `_sum` for a call
-under one: a 1 kHz loop reads a mean of 0 s. Node and .NET read the monotonic clock finer than that;
+How fine: OpenTelemetry's general buckets for RPC run by 1, 2.5 and 5 from 100 µs to 10 s, then 30
+and 60 s, and its conventions for gRPC take A66's in their place. The trace's whole milliseconds, a
+fraction dropped, add nothing to `_sum` for a call under one: a 1 kHz loop reads a mean of 0 s. Node and .NET read the monotonic clock finer than that;
 a browser coarsens it to 100 µs, or 5 µs once cross-origin isolated ([W3C High Resolution
 Time](https://www.w3.org/TR/hr-time-3/)). Two lists from 10 µs were weighed: a 1, 2.5, 5 progression
-to 10 s, 19 bounds, as Prometheus's own default runs above 5 ms; and A66's, 41 bounds from 0 to 100
+to 10 s, 19 bounds, as the general list runs from 100 µs and Prometheus's own default above 5 ms; and A66's, 41 bounds from 0 to 100
 s, which has a bound at 1, 2, 3, 4, 5, 6, 8 and 10 ms where the first has 1, 2.5, 5 and 10. Both
 count a 1 kHz loop's overruns past 1 ms exactly; A66's alone has a loop at 500 Hz or 250 Hz find its
 period among its bounds, and estimates a quantile near 1 ms within 200 µs, where the first does
@@ -226,12 +226,13 @@ is a pattern the filter reads.
 its text itself, with no dependency ([0005](0005-a-toolchain-per-language.md)). Each of its choices
 has its reason:
 
-- **its families** take OpenTelemetry's semantic conventions for RPC ([Release
-  Candidate](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-metrics/)), named as a Prometheus
-  name is written, `bead` in place of `rpc` so they never meet an application's own `rpc_*` families
-  in one scrape; the started counters follow gRPC's
-  [A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md); and the notifications part
-  by role, three families, as OpenTelemetry's messaging conventions do, so a sum over every label of
+- **its families** take OpenTelemetry's semantic conventions for RPC where those define one, the
+  two call durations
+  ([Stable at 1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/rpc-metrics.md)),
+  named as a Prometheus name is written, `bead` in place of `rpc` so they never meet an
+  application's own `rpc_*` families in one scrape; the started counters follow gRPC's
+  [A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md); and the notifications sent
+  and heard part by role, as OpenTelemetry's messaging conventions do, so a sum over every label of
   a family means something (debugging 8 and 10);
 - **client and server are a call's roles**, as OpenTelemetry's span kinds are: `bead_client_*`
   counts the calls a side makes, and `bead_server_*` those it answers, whatever the side;
@@ -351,9 +352,10 @@ and turning the trace on is a cost an application chooses.
 
 **A registry on each side, its bytes held alike.** Each side writes the text itself, with no
 dependency ([0005](0005-a-toolchain-per-language.md)). A dashboard made for OpenTelemetry's RPC
-metrics reads Bead's families once its queries are rewritten: `bead` for `rpc`, `service` and
-`procedure` for `rpc_method`, and its failure ratio read from `bead_*_call_handled_total` by
-`outcome` and `code`, since Bead's histograms carry no `error_type`. One made for an application's
+metrics reads Bead's families once its queries are rewritten: `bead` for `rpc` and no
+`rpc_system_name`, `service` and `procedure` for `rpc_method`, and its failure ratio read from `bead_*_call_handled_total` by
+`outcome` and `code`, since Bead's histograms carry no `error_type`
+or `rpc_status_code`. One made for an application's
 0.0.4 scrape reads them appended. An application whose scrape is OpenMetrics, or whose platform
 publishes through `System.Diagnostics.Metrics`, scrapes Bead's text apart; a `Meter` beside the
 registry on the C# side is a decision of its own, which meets the Tenth Man.
@@ -390,8 +392,9 @@ demo's page reads them so.
 
 **A subscription dropped counts at each of its ends.** Each family of notifications sums to one
 meaning; a sum of `bead_subscriptions_dropped_total` over a fleet counts a subscription once at each
-end whose router has a registry, and the target a series came from tells the two ends apart. Each
-end counts it under the code of the failure that ended it, whatever that code: the side that
+end whose router has a registry. Where each end has a registry of its own, the target a series came
+from tells the two ends apart. One registry given to both ends sums them (debugging 7.1): it writes 2
+for one subscription, and nothing tells the ends apart. Each end counts it under the code of the failure that ended it, whatever that code: the side that
 notifies ends one with the failure its application chooses (spec 11.7, item 2), as the side that
 hears receives one, so both ends' series take every code and the count follows the wire.
 
@@ -646,3 +649,26 @@ The round judged round 6's revision, its design, rationale and patch, with T1 de
 `spec/debugging.md` 13.5, 13.8 and 13.10, `spec/spec.md` 15.18, 15.21 and the MQTT binding,
 `docs/support.md`, `CHANGELOG.md`, record 0013, the stops, let-gos, `left`, `rejoin`, `join_one` and
 reports on the three sides, the in-memory adapters' loss, and `spec/check.py`'s twins rule.
+
+### On a parcel of kind 0x00 in the trace
+
+The trace of a parcel whose kind byte is 0x00, which every side writes `0x00`, met one dissenter
+at xhigh effort. There were seven objections, each checked against a probe or the code: six
+accepted, one in part, none refused. No decision was left to the user. Each objection, with the
+answer that holds:
+
+| Objection                                                                                                                                                                                                                                                       | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The sentence proposed for 13.2, "a kind 15.17 does not name is written as its byte, `0x` and two upper-case digits", sits beside "`advisory` and its byte", so it reads `advisory 0x80` where three twins pin `advisory 128`. It reopens what 0026 keeps ahead. | In part. Accepted: 13.2 does not move. TypeScript and Rust write `0x00`, as C# does, and the twins pin it. 0026 ("On the spec's words brought to what every side does") keeps how 13.2 writes an advisory kind ahead, whole. Refused: that 13.2 cannot state a form below 0x80 without the advisory one, since 0026's answer puts only the advisory form ahead. A sentence below 0x80 is set aside for other reasons. It owes the companion's minor in a release where the companion takes a patch, and it leans the advisory byte toward hexadecimal. The form of every byte 15.17 does not name, the advisory kinds included, is ahead, in one notation, by a round of its own. |
+| With a sentence in 13.2, a side writing `parcel` conforms to the companion's 0.12.0 and must change, so the companion owes its minor, while the release gives it a patch.                                                                                       | Accepted. 13.2 is unchanged, so its text makes no conforming side change: the companion stays at 0.12.0 and takes a patch. The round that writes the field's form takes the minor, as 0008 gives it when "an implementation that conforms to the last version must change".                                                                                                                                                                                                                                                                                                                                                                                                       |
+| The mapper twin alone would pin 0x00, on C# through a state no received parcel of kind 0 reaches. No twin plays 0x00 through reading, judgment and trace, and 0x7F and 0xFF are pinned nowhere.                                                                 | Accepted. The mapper twin gains 0x00, 0x7F and 0xFF on every side. The end-to-end twin gains a parcel of kind 0x00 on a held connection, its byte written over an encoded PING's: `does-not-read`, connection 1, CLOSE 1002, one report and `kind` `0x00`. Its kind to come asserts `0x0A`. No title moves.                                                                                                                                                                                                                                                                                                                                                                       |
+| By 15.17's words, "a kind 15.17 does not name" leaves out 0x00, which is never a kind, and takes in the advisory range.                                                                                                                                         | Accepted. The sentence leaves the change. When 13.2 writes the field's form, it speaks of the byte: the name for 0x01 to 0x09, the advisory form from 0x80, and the byte for any other, 0x00 among them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| TypeScript and Rust were to take `kind == 0 \|\| kind > GONE`, the condition of C#'s report namer, and keep stripping the article from the reports' prose, while C#'s trace reads `NameOf`.                                                                     | Accepted. Every side's trace reads a name or the byte. TypeScript reads `KIND_NAMES[kind] ?? hexOfByte(kind)` below 0x80. Rust gains `kind_name`, the nine bare names, which `kind_named` and the trace both read. The stripping goes, the reports keep their texts, and no public member moves.                                                                                                                                                                                                                                                                                                                                                                                  |
+| A byte form in upper case, beside "in hexadecimal" for the opener and the incarnation, would state one case and leave the other to the code. No twin's sample holds a letter.                                                                                   | Accepted. The mapper twin's opener sample holds letters, `0a0b0c0d0e0f1011`, on every side, and pins the lower case every side writes. 13.2 states their case when it states the kind's byte.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| C#'s doc comment on `Kind` gives no byte form, and TypeScript's `kind` member has none.                                                                                                                                                                         | Accepted. Both read as Rust's: the kind's name, hexadecimal byte, or `advisory` and its byte.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+Judged: the proposal that 13.2 write a byte 15.17 does not name as `0x` and two upper-case digits,
+and that TypeScript and Rust trace kind 0x00 as C# does, over `spec/debugging.md` 13.2,
+`spec/spec.md` 15.17 and 15.19, records 0008 and 0026, the three sides' trace mappers, kind namers
+and held connections' reads, their mapper and end-to-end twins, and the DevTools panel's Kind
+column, at `1e42280d`. The dissent: Opus 5.5 (`claude-opus-5-5`), effort xhigh.
