@@ -374,7 +374,7 @@ public sealed class ParticipantDebugEventTests
     [Fact]
     public async Task Traces_malformed_held_parcels_copies_and_gaps_of_a_kind_to_come_and_a_layout_to_come_before_their_connection_ends()
     {
-        foreach (var scenario in new[] { "malformed", "next-kind", "gap-kind", "next-layout" })
+        foreach (var scenario in new[] { "malformed", "kind-zero", "next-kind", "gap-kind", "next-layout" })
         {
             await using var pair = await TracePair.Of();
             pair.Events.Clear();
@@ -394,12 +394,20 @@ public sealed class ParticipantDebugEventTests
             {
                 payload[3] = 1;
             }
+            if (scenario == "kind-zero")
+            {
+                payload[1] = 0;
+            }
             await pair.Send(payload);
             var rx = pair.Events.Where(IsIncoming).ToArray();
             ParcelVerdict?[] expected = scenario == "next-kind" ? [ParcelVerdict.Copy, ParcelVerdict.DoesNotRead] : [scenario == "gap-kind" ? ParcelVerdict.Loss : scenario == "next-layout" ? ParcelVerdict.Taken : ParcelVerdict.DoesNotRead];
             Assert.Equal(expected, rx.Select((item) => { return item.Verdict; }));
             Assert.Equal(scenario == "next-layout" ? (byte)0xFF : (byte)0, rx[^1].Flags);
             Assert.Equal(1L, rx[^1].Connection);
+            if (scenario is "kind-zero" or "next-kind")
+            {
+                Assert.Equal(scenario == "kind-zero" ? "0x00" : "0x0A", rx[^1].Kind);
+            }
             var close = Assert.Single(pair.Events, (item) => { return item.Direction == "tx" && item.Kind == "CLOSE"; });
             Assert.Equal(scenario == "gap-kind" ? 4000 : 1002, close.Code);
             Assert.Single(pair.Events, (item) => { return item.Event == "report"; });
@@ -445,7 +453,7 @@ public sealed class ParticipantDebugEventTests
             Layout = 0xB1,
             Kind = BrokerParcelKinds.Open,
             Flags = 7,
-            Opener = 0x0102030405060708,
+            Opener = 0x0A0B0C0D0E0F1011,
             Acceptor = 0x0807060504030201,
             Sequence = 3,
             Id = "ada",
@@ -457,7 +465,7 @@ public sealed class ParticipantDebugEventTests
             Answers = 2,
             Code = 1000,
         };
-        foreach (var kind in new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0A, 0x80 })
+        foreach (var kind in new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0A, 0x7F, 0x80, 0xFF })
         {
             await pair.Scheduler.Run(() =>
             {
@@ -465,11 +473,12 @@ public sealed class ParticipantDebugEventTests
                 return Task.CompletedTask;
             });
             var item = pair.Events.Last();
-            Assert.Equal("0102030405060708", item.Opener);
+            Assert.Equal("0a0b0c0d0e0f1011", item.Opener);
             Assert.Equal(3UL, item.Sequence);
             Assert.Equal((byte)7, item.Flags);
             Assert.Equal(kind switch
             {
+                0 => "0x00",
                 1 => "OPEN",
                 2 => "ACCEPT",
                 3 => "REFUSE",
@@ -479,8 +488,11 @@ public sealed class ParticipantDebugEventTests
                 7 => "CLOSE",
                 8 => "RESET",
                 9 => "GONE",
+                0x0A => "0x0A",
+                0x7F => "0x7F",
                 0x80 => "advisory 128",
-                _ => "0x0A",
+                0xFF => "advisory 255",
+                _ => null,
             }, item.Kind);
             Assert.Equal(kind is 1 or 2 or 9 ? "ada" : null, item.Id);
             Assert.Equal(kind is 1 or 2 or 9 ? string.Concat(Enumerable.Repeat("01", 16)) : null, item.Incarnation);

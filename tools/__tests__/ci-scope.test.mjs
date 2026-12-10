@@ -874,17 +874,18 @@ describe('the local commands', () => {
       for (const gates of [false, true]) {
         const steps = stepsOf(['examples'], [], { platform, gates });
         assert.deepEqual(
-          steps.slice(1, 4).map(({ folder, command }) => {
+          steps.slice(1, 5).map(({ folder, command }) => {
             return { folder, command };
           }),
           [
             { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate --check' },
+            { folder: 'examples/hello', command: 'node ../../tools/check-unchanged.mjs --take .' },
             { folder: 'examples/hello', command: 'node ../../builder/src/cli.ts generate' },
-            { folder: 'examples/hello', command: 'git diff --exit-code -- .' },
+            { folder: 'examples/hello', command: 'node ../../tools/check-unchanged.mjs .' },
           ]
         );
-        assert.equal(steps[4].command, 'yarn install --immutable');
-        assert.equal(steps[5].command, 'yarn check');
+        assert.equal(steps[5].command, 'yarn install --immutable');
+        assert.equal(steps[6].command, 'yarn check');
       }
     }
   });

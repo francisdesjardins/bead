@@ -55,6 +55,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
   bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
   digit pairs with spaces and bars aside.
+- The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
+  as the C# side does. They wrote `parcel`, which reads as no kind's name.
 
 ## [0.18.2] - 2026-12-10
 
