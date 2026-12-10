@@ -67,7 +67,10 @@ conformance runner by `tools/protobuf-conformance/runner.json`, its sha512,
 fuzzer by `tools/fuzz/fuzzer.json`, its SHA-256, and `builder/tools/fetch-protoc.mjs` protoc by
 `builder/protoc.json`, its sha256, into a folder git ignores, with no manifest and no lockfile
 ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md)).
-The spec's are Python 3.14's: its check, `spec/check.py`, needs `jsonschema`, and two of its
+Two run the spec's own Python through the interpreter they are given: `tools/release.mjs`, the
+generators and `spec/check.py`, and `tools/check-versions.mjs`, `spec/check.py --refused-by`.
+CI's commits job installs `spec/requirements.txt` for the versions' gate. The spec's are Python
+3.14's: its check, `spec/check.py`, needs `jsonschema`, and two of its
 generators a library each, `make_validations.py` `google-re2`, RE2 itself, and
 `make_transcoding.py` `protobuf`, protobuf's own Python library; `spec/requirements.in` names the
 three and `spec/requirements.txt` locks them with every hash, installed with
@@ -84,7 +87,7 @@ the builder and the examples are by
 ## Consequences
 
 - A contributor installs the toolchains of the languages they touch, Node for the root's tools, and
-  Python for the spec's. The interop asks for the TypeScript and C# runtimes
+  Python for the spec's, which a release's versions gate runs too. The interop asks for the TypeScript and C# runtimes
   ([0004](0004-one-behaviour-in-every-language.md)), and so do CI's `dotnet`, `mqtt` and `amqp`
   jobs.
 - The house style is stated once per language, in that language's own terms: the TypeScript side's

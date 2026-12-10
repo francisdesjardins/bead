@@ -20,6 +20,7 @@ import {
   modeOf,
   readChangelog,
   readText,
+  refusalsBy,
   successorsOf,
   unversioned,
 } from '../check-versions.mjs';
@@ -612,6 +613,234 @@ describe('a release: each version moves as its changes owe', () => {
   });
 });
 
+// ── The floor of the last release's schemas ───────────────────────────────────
+
+// the first Python whose `import jsonschema` works: BEAD_PYTHON, then python3, then python; or null
+const PYTHON = [process.env.BEAD_PYTHON, 'python3', 'python'].find((python) => {
+  if (python === undefined || python === '') {
+    return false;
+  }
+  const probe = spawnSync(python, ['-c', 'import jsonschema'], { stdio: 'ignore' });
+  return probe.error === undefined && probe.status === 0;
+});
+
+// ! a test that runs spec/check.py skips where no Python imports jsonschema, and fails there
+// instead under BEAD_PYTHON_REQUIRED=1, as CI's commits job sets it: a skip in CI would pass silently
+const withPython = (context) => {
+  if (PYTHON !== undefined) {
+    return PYTHON;
+  }
+  const why =
+    'no Python imports jsonschema: give BEAD_PYTHON, or put one on PATH as python3 or python';
+  if (process.env.BEAD_PYTHON_REQUIRED === '1') {
+    assert.fail(`${why} (BEAD_PYTHON_REQUIRED=1)`);
+  }
+  context.skip(why);
+  return null;
+};
+
+describe("the floor of the last release's schemas", () => {
+  test("a conformance file the last release's schemas refuse holds the move to the minor", () => {
+    const fixture = releasing(released(), { product: '0.2.0', spec: '0.1.1', changes: RELEASED });
+    fixture.write({
+      'spec/vectors.json': json({ specVersion: '0.1.1', headers: ['a', 'b', 'c'] }),
+    });
+    const received = [];
+    const refusedBy = (facts) => {
+      received.push(facts);
+      return [{ path: 'spec/vectors.json', places: ['/headers/1', '/headers/2'] }];
+    };
+    const { problems, skipped } = checkVersions(fixture.root, { refusedBy });
+    assert.deepEqual(problems, [
+      "spec/spec.md: 0.1.1, a patch, where spec/vectors.json holds what v0.1.0's schemas refuse, at /headers/1 and 1 more place, owes at least its minor, 0.2.0 (decision 0008)",
+    ]);
+    assert.deepEqual(skipped, []);
+    // the last release's schemas, as it holds them, and the changed files alone, as the tree does
+    assert.equal(received.length, 1);
+    const template = files();
+    assert.deepEqual(
+      received[0].schemas,
+      new Map(
+        [
+          'spec/schemas/common.schema.json',
+          'spec/schemas/metrics.schema.json',
+          'spec/schemas/vectors.schema.json',
+        ].map((path) => [path, template[path]])
+      )
+    );
+    assert.deepEqual(
+      received[0].files,
+      new Map([['spec/vectors.json', json({ specVersion: '0.1.1', headers: ['a', 'b', 'c'] })]])
+    );
+    // a file the last release does not hold is an addition of its own, never judged by its schemas
+    fixture.write({ 'spec/codecs.json': json({ specVersion: '0.1.1', payloads: [] }) });
+    received.length = 0;
+    checkVersions(fixture.root, { refusedBy });
+    assert.deepEqual([...received[0].files.keys()], ['spec/vectors.json']);
+    // the minor passes
+    fixture.write({
+      ...files({ product: '0.2.0', spec: '0.2.0', changes: RELEASED }),
+      'spec/vectors.json': json({ specVersion: '0.2.0', headers: ['a', 'b', 'c'] }),
+      'spec/codecs.json': json({ specVersion: '0.2.0', payloads: [] }),
+    });
+    assert.deepEqual(checkVersions(fixture.root, { refusedBy }).problems, []);
+  });
+
+  test("a strict run that cannot judge the last release's schemas names the files it skipped", () => {
+    const fixture = releasing(released(), { product: '0.2.0', spec: '0.2.0', changes: RELEASED });
+    // no conformance file changed: nothing is judged, and nothing is skipped
+    assert.deepEqual(checkVersions(fixture.root).skipped, []);
+    fixture.write({ 'spec/vectors.json': json({ specVersion: '0.2.0', headers: ['a'] }) });
+    const { problems, skipped } = checkVersions(fixture.root);
+    assert.deepEqual(problems, []);
+    assert.deepEqual(skipped, [{ since: 'v0.1.0', paths: ['spec/vectors.json'] }]);
+    // a judge that can judge nothing here skips the floor the same way
+    assert.deepEqual(checkVersions(fixture.root, { refusedBy: () => null }).skipped, skipped);
+    // on develop, the floor is never reached
+    assert.deepEqual(checkVersions(fixture.root, { ref: 'develop' }).skipped, []);
+  });
+
+  test('a judge that fails is a problem of the gate, never a pass', () => {
+    const fixture = releasing(released(), { product: '0.2.0', spec: '0.1.1', changes: RELEASED });
+    fixture.write({ 'spec/vectors.json': json({ specVersion: '0.1.1', headers: ['a'] }) });
+    const { problems, skipped } = checkVersions(fixture.root, {
+      refusedBy: () => {
+        throw new Error('spec/check.py --refused-by: exit 1');
+      },
+    });
+    assert.deepEqual(problems, [
+      "the floor of v0.1.0's schemas: spec/check.py --refused-by: exit 1",
+    ]);
+    assert.deepEqual(skipped, []);
+  });
+
+  test('a property moved within a schema counts as added, read by its place', () => {
+    // a release whose vectors' schema holds a oneOf, each branch with a property
+    const schema = (branches) => {
+      return json({
+        type: 'object',
+        properties: { specVersion: {}, headers: {} },
+        oneOf: branches.map((name) => ({ properties: { [name]: {} } })),
+      });
+    };
+    const { root, git, commit, tagAt } = repository();
+    commit({ ...files(), 'spec/schemas/vectors.schema.json': schema(['a', 'b']) }, 'feat: one');
+    git('tag', '-a', 'v0.1.0', '-m', 'v0.1.0');
+    tagAt('spec-v0.1.0', 'v0.1.0^{commit}');
+    tagAt('debugging-v0.1.0', 'v0.1.0^{commit}');
+    git('checkout', '-q', '-b', 'develop');
+    const fixture = releasing(root, { product: '0.2.0', spec: '0.1.1', changes: RELEASED });
+    // the same branches, in the other order: the files unchanged, so no file is judged
+    fixture.write({ 'spec/schemas/vectors.schema.json': schema(['b', 'a']) });
+    const refusedBy = () => {
+      assert.fail('no conformance file changed, so none is judged');
+    };
+    assert.deepEqual(checkVersions(fixture.root, { refusedBy }).problems, [
+      "spec/spec.md: 0.1.1, a patch, where spec/schemas/vectors.schema.json's property /oneOf/0/properties/b, added since v0.1.0, owes at least its minor, 0.2.0 (decision 0008)",
+    ]);
+  });
+
+  test("spec/check.py --refused-by refuses a value the last release's schemas never took, and takes a narrowed schema's files", (context) => {
+    const python = withPython(context);
+    if (python === null) {
+      return;
+    }
+    const DIALECT = 'https://json-schema.org/draft/2020-12/schema';
+    // the vectors' schema: each property an array, its items as given
+    const vectors = (items) => {
+      return json({
+        $schema: DIALECT,
+        type: 'object',
+        properties: {
+          specVersion: { type: 'string' },
+          ...Object.fromEntries(
+            Object.entries(items).map(([name, item]) => [name, { type: 'array', items: item }])
+          ),
+        },
+      });
+    };
+    const RELEASED_ITEMS = {
+      picked: { enum: ['a'] },
+      narrowed: { enum: ['a', 'b'] },
+      bounded: { type: 'string' },
+      negated: { not: { type: 'number' } },
+      either: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+    };
+    // a tree of this case's own: every schema names its dialect, and every property's is an object
+    const tree = ({ items = RELEASED_ITEMS, values = {}, ...options } = {}) => {
+      const { spec = '0.1.0' } = options;
+      return {
+        ...files(options),
+        'spec/vectors.json': json({
+          specVersion: spec,
+          picked: ['a'],
+          narrowed: ['a'],
+          bounded: ['abc'],
+          negated: ['x'],
+          either: ['x'],
+          ...values,
+        }),
+        'spec/schemas/vectors.schema.json': vectors(items),
+        'spec/schemas/metrics.schema.json': json({
+          $schema: DIALECT,
+          type: 'object',
+          properties: { debuggingVersion: { type: 'string' }, expositions: { type: 'array' } },
+        }),
+        'spec/schemas/common.schema.json': json({
+          $schema: DIALECT,
+          $defs: { name: { type: 'string' } },
+        }),
+      };
+    };
+    const { root, git, commit, tagAt } = repository();
+    commit(tree(), 'feat: one');
+    git('tag', '-a', 'v0.1.0', '-m', 'v0.1.0');
+    tagAt('spec-v0.1.0', 'v0.1.0^{commit}');
+    tagAt('debugging-v0.1.0', 'v0.1.0^{commit}');
+    git('checkout', '-q', '-b', 'develop');
+    const refusedBy = refusalsBy(python);
+    // a patch, the spec's schema and its file changed as a case gives them
+    const patched = (change) => {
+      const fixture = repository(root);
+      fixture.git('checkout', '-q', '-b', 'release/0.2.0', 'develop');
+      fixture.write(tree({ product: '0.2.0', spec: '0.1.1', changes: RELEASED, ...change }));
+      return checkVersions(fixture.root, { refusedBy });
+    };
+    // refused: a value the last release's enum never took
+    const widened = patched({
+      items: { ...RELEASED_ITEMS, picked: { enum: ['a', 'b'] } },
+      values: { picked: ['a', 'b'] },
+    });
+    assert.deepEqual(widened.problems, [
+      "spec/spec.md: 0.1.1, a patch, where spec/vectors.json holds what v0.1.0's schemas refuse, at /picked/1, owes at least its minor, 0.2.0 (decision 0008)",
+    ]);
+    // taken: a schema narrowed, bounded, negated more or reordered, with a file the old one takes
+    const taken = {
+      'an enum narrowed': {
+        items: { ...RELEASED_ITEMS, narrowed: { enum: ['a'] } },
+        values: { narrowed: ['a', 'a'] },
+      },
+      'a maxLength added': {
+        items: { ...RELEASED_ITEMS, bounded: { type: 'string', maxLength: 3 } },
+        values: { bounded: ['abc', 'de'] },
+      },
+      'a not gaining a member': {
+        items: { ...RELEASED_ITEMS, negated: { not: { type: 'number', minimum: 0 } } },
+        values: { negated: ['x', 'y'] },
+      },
+      'a oneOf reordered': {
+        items: { ...RELEASED_ITEMS, either: { oneOf: [{ type: 'number' }, { type: 'string' }] } },
+        values: { either: ['x', 1] },
+      },
+    };
+    for (const [name, change] of Object.entries(taken)) {
+      const { problems, skipped } = patched(change);
+      assert.deepEqual(problems, [], name);
+      assert.deepEqual(skipped, [], name);
+    }
+  });
+});
+
 // ── The probes ────────────────────────────────────────────────────────────────
 
 describe("the Tenth Man's probes", () => {
@@ -835,5 +1064,43 @@ describe('the command line', () => {
     assert.match(run('--ref', 'feature/x', '--base', 'main').stdout, /^versions \(release\)/);
     assert.match(run('--ref', 'develop', '--base', '').stdout, /^versions \(develop\)/);
     assert.equal(run('--bogus').status, 2);
+  });
+
+  test('--python names the interpreter that judges; one that cannot is a problem', (context) => {
+    const { root, write } = releasing(released(), {
+      product: '0.2.0',
+      spec: '0.2.0',
+      changes: RELEASED,
+    });
+    write({ 'spec/vectors.json': json({ specVersion: '0.2.0', headers: ['a'] }) });
+    const run = (...args) => {
+      return spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8' });
+    };
+    const absent = join(root, 'no-such-python');
+    const failed = run('--python', absent);
+    assert.equal(failed.status, 1);
+    assert.equal(
+      failed.stderr,
+      `versions: the floor of v0.1.0's schemas: ${absent}: no Python with jsonschema to judge by the last release's schemas: give the virtual environment of spec/requirements.txt\n`
+    );
+    const skipped = run();
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.equal(
+      skipped.stdout,
+      "versions: skipped: the floor of v0.1.0's schemas over spec/vectors.json (no --python); CI's commits job holds it\nversions (release): product 0.2.0, spec 0.2.0, debugging 0.1.0\n"
+    );
+    // a Python with jsonschema judges, here by schemas that name no dialect, which it cannot load:
+    // the gate names the failure
+    const python = withPython(context);
+    if (python === null) {
+      return;
+    }
+    const judged = run('--python', python);
+    assert.equal(judged.status, 1);
+    assert.match(
+      judged.stderr,
+      /^versions: the floor of v0\.1\.0's schemas: .* spec\/check\.py --refused-by: exit 1\n/
+    );
+    assert.match(judged.stderr, /refused-by: .*common\.schema\.json: /);
   });
 });

@@ -199,7 +199,7 @@ beadc.yaml                    the interop's code, generated from its blueprint b
 docs/
   decisions/                  the decision records, and their index
   support.md                  the support matrix: each feature in each language, and its test
-tools/                        repository checks, a feature's finish, the release, the coverage report, bench-release.mjs, bench-compare.mjs and fuzz.mjs, the brokers' fixtures, mqtt-broker.mjs, amqp-broker.mjs and broker-fixture.mjs, verify-image.mjs, which runs a document's verify block for beadc's image, Node without dependencies
+tools/                        repository checks, a feature's finish, the release, the coverage report, bench-release.mjs, bench-compare.mjs and fuzz.mjs, the brokers' fixtures, mqtt-broker.mjs, amqp-broker.mjs and broker-fixture.mjs, verify-image.mjs, which runs a document's verify block for beadc's image, Node without dependencies; check-versions.mjs runs the spec's check through the Python it is given
   fuzz/                       fuzzer.json, the pin of the C# side's fuzzer and of its instrumenter
   protobuf-conformance/       runner.json, the pin of protobuf's conformance runner and its floor, and the testees' service.proto
   protovalidate-differential/ pin.json, the pin of protovalidate-es and the packages it needs
@@ -1207,6 +1207,11 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   release's folder and files, the tag cloned, downloaded or named by a dependency, the version
   `dotnet add package` takes, or the version a `sh` or `powershell` block sets. Each refusal gives
   its file and line. `--ref` and `--base` judge the tree as another ref, as CI does.
+  `--python <path>` names a Python with `spec/requirements.txt` installed. On a release, the gate
+  runs `spec/check.py --refused-by` through it to judge the floor of the last release's schemas:
+  a conformance file that changed and that those schemas refuse holds its document to its minor
+  at least. Without `--python`, the gate skips that floor and prints a line saying so, which
+  names CI's commits job, where the floor is judged.
 - `node tools/check-format.mjs`: the root's own files — the README to the CI, the spec's texts and
   schemas, the tools, the workflows, an example's files outside its halves — in the layout the
   TypeScript side's formatter gives them; with `--staged`, the staged ones alone. It needs the
@@ -1285,7 +1290,9 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node --test "tools/__tests__/*.test.mjs"`: the root's tools' own tests, in Node's runner, each in
   repositories it makes under the system's temporary folder. Those of `check-a11y.mjs` skip,
   saying why, where the TypeScript side or its Chromium is not installed; `BEAD_A11Y_REQUIRED=1`
-  fails them there instead.
+  fails them there instead. Those of `check-versions.mjs` that run `spec/check.py` skip, saying
+  why, where no Python imports jsonschema (`BEAD_PYTHON`, then `python3`, then `python`);
+  `BEAD_PYTHON_REQUIRED=1` fails them there instead, as CI's commits job sets it.
 
 Two run before each commit, once a clone opts in with `git config core.hooksPath .githooks`:
 `pre-commit` holds the staged root files to their format, when the TypeScript side is installed,
@@ -1336,9 +1343,11 @@ each C# project's `PublicAPI.Unshipped.txt` into its `PublicAPI.Shipped.txt`, a 
 taking its symbol out, so the next change is read against what the release ships; it runs the
 generators, dates the CHANGELOG's version and links it, then runs the gate as a release,
 `spec/check.py` and the root's format check, naming any whose tool is absent with the CI job that
-holds it.
+holds it. The gate judges the floor of the last release's schemas through `--python`; a Python
+without jsonschema skips the floor, with a line that names CI's commits job, which judges it.
 `tools/release.mjs tag`, after the finish, tags each document whose version no tag names yet at the
-release's `v*`, runs the gate as `main`'s run will, and prints the one push:
+release's `v*`, runs the gate as `main`'s run will, the floor of the last release's schemas
+aside, which `prepare` and CI judged on the release branch, and prints the one push:
 
 ```sh
 git flow release start 0.2.0
@@ -1409,7 +1418,8 @@ its minor, and a release of fixes alone its patch
 ([0008](docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)). A document
 whose files changed takes `--spec`, `--debugging` or `--transcoding`: `minor` when an
 implementation must change to keep passing, `patch` when a conforming one passes unchanged, and
-`minor` at least when a file, a key or a property was added
+`minor` at least when a conformance file, a top-level key of one or a property of its schemas was
+added, or when a conformance file holds what its last release's schemas refuse
 ([0008](docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)). Nothing is
 staged, committed, tagged or pushed except by these commands. If `tag` reports an entry the
 back-merge filed under the released version, it goes back under `[Unreleased]` in a commit on
