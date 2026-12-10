@@ -24,9 +24,9 @@
 # stage holds its Node to NODE_VERSION. A release bumps the frontend and both of the base's digests
 # by hand, and with them shellcheck's in ci.yml and BuildKit's and buildx's in image.yml
 ARG BASE=gcr.io/distroless/nodejs26-debian13
-ARG BASE_DIGEST=sha256:a84242e747fbb5aaaa0180c273b6f7130ca34b3300082192ef58eea96089eb3c
-ARG DEBUG_DIGEST=sha256:401369b7178ceba4ff2c63bc75a12ad8412de57dbadc78986b51ede62fd9f28f
-ARG NODE_VERSION=26.13.1
+ARG BASE_DIGEST=sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
+ARG DEBUG_DIGEST=sha256:0b8e72afa2da20b180318b83a3cc85e1303d31da9a5aac6e8c3a36df93e3892e
+ARG NODE_VERSION=26.15.0
 # ! the licences of what the image adds to its base, its label's expression, which
 # tools/licenses.mjs holds every package to; the base's own are its, under base.name, Node's at
 # /nodejs/LICENSE and the rest under /usr/share/doc

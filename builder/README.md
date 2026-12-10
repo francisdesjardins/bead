@@ -456,7 +456,7 @@ BEADC_IMAGE=beadc:local yarn test                    # from builder/: each wrapp
 ```
 
 Its base is Google's distroless `gcr.io/distroless/nodejs26-debian13:nonroot`, pinned by its
-digest: Node 26.13.1, which the test stage holds to the pin, on Debian 13's C and C++ runtimes,
+digest: Node 26.15.0, which the test stage holds to the pin, on Debian 13's C and C++ runtimes,
 with no shell, no package manager, no npm and no Corepack. The image adds beadc as this folder holds
 it, with its production packages, run by Node as written; buf, protoc-gen-es, protoc at its pin with
 its well-known types, protoc-gen-buffa at its pin, `bead/options.proto`, the files of `spec/` beadc

@@ -85,9 +85,9 @@ does not keep.
   CHANGELOG is missing from the release it ships in.
 - The TypeScript side's comment budget refuses a comment in its sources that narrates the past;
   elsewhere, looking forward is held by review.
-- `tools/check-plan-words.mjs` holds the records, the spec and the guides to what git keeps, in
-  CI's `commits` job: a word that points at a clone's own plan, its items, its scratch folders or
-  an agent's queue fails the run with its file and line.
+- `tools/check-plan-words.mjs` holds every Markdown file git lists under `docs/` and `spec/` to
+  what git keeps, in CI's `commits` job: a word that points at a clone's own plan, its items, its
+  scratch folders or an agent's queue fails the run with its file and line.
 - A change that reaches across the languages takes one round of dissent more than any other change,
   and the dissent is written down: a decision that survives it is one the next reader need not argue
   again.

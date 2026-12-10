@@ -839,7 +839,7 @@ export const mountPackages = (): void => {
         if (count > 1) {
           note('warn', [
             code(output.folder),
-            ` has ${String(count)} transports of the type ${TRANSPORT_TYPES[type]}: a join takes no two of one type, so they are two routers (decision 0036).`,
+            ` has ${String(count)} transports of the type ${TRANSPORT_TYPES[type]}: a join takes no two of one type, so they are two routers (decision 0062).`,
           ]);
         }
       }
