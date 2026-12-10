@@ -21,6 +21,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Spec 12.2 says that 1,024 bytes, the least chunk and envelope of a side that takes or presents a
   `JWT`, is past the 1,021 that a header of 1,020 bytes and an opening's byte of payload need,
   where it gave 1,024 as the need. The C# `CredentialResolver.AssertLimits` doc says the same.
+- The debugging companion's 8.1 cites OpenTelemetry's RPC metrics at 1.45.0, where they are
+  Stable, and says that its two histograms take them. It called them a Release Candidate and gave
+  all nine families to them. It names each place the histograms part from them: A66's buckets,
+  which the conventions give gRPC; no `rpc.system.name`; `rpc.method` as `service` and
+  `procedure`; no `error.type` or `rpc.status_code`. 8.4 says that a failure's `code` holds what
+  `rpc.status_code` and `error.type` hold, where it called `code` `error.type`. Decision 0013 says
+  the same.
+- The debugging companion's 8.1 says that a subscription dropped counts once at each of its ends,
+  with no label for the end, and that one registry given to both ends writes 2 for it. It said
+  every notification family parted by role.
 
 ## [0.18.2] - 2026-12-10
 
