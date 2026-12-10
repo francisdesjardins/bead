@@ -374,10 +374,12 @@ dotnet build
 The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
 `Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
 Add the ones the application calls; NuGet restores the others they need from the same folder.
-A `Bead.*` package or version the folder lacks fails restore with NU1102 and is never taken from
-nuget.org. No `dotnet` command writes a source mapping, which NuGet reads from 6.0 on, so the file
-is written by hand. A package already in the machine's global packages folder is taken from there
-without a lookup. No Bead package is fetched from a registry.
+No `Bead.*` package is taken from nuget.org: one the folder lacks fails restore with NU1101, and a
+version above the folder's with NU1102. A version below it resolves to the folder's with the
+warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
+mapping, which NuGet reads from 6.0 on, so the file is written by hand. A package already in the
+machine's global packages folder is taken from there without a lookup. No Bead package is fetched
+from a registry.
 
 ### Rust, from Git
 

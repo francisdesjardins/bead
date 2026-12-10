@@ -69,6 +69,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   records' rounds leave. Decision 0036 keeps the in-memory transport under a new name. Decision
   0062 takes its second decision: a server that takes several transports through one, and a
   list's refusals judged rule by rule.
+- The guides for teams take 0.18.2's image, tarball and packages, and quote what its beadc prints,
+  spec 0.20.0 among it. Their scenario is built and run again against them.
 
 ### Removed
 
@@ -113,7 +115,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The root README's and the getting-started guide's NuGet configuration take every `Bead.*`
   package from the release's folder alone, by a package source mapping, as `beadc init`'s does.
   With nuget.org beside that folder and no mapping, a `Bead.*` version the folder lacked could
-  restore from nuget.org.
+  restore from nuget.org. Under the mapping, a `Bead.*` package the folder lacks fails restore with
+  NU1101 and a version above the folder's with NU1102. A version below it resolves to the folder's
+  with the warning NU1603, an error under `TreatWarningsAsErrors`.
+- The real-time recipes cite spec 15.3 for the heartbeat, where they cited 15.2.
 - `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
   whole, not who made it, and the root README's check shows who made it. The TODO said it
   followed that check while it ran the sums alone.
