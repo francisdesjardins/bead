@@ -1987,8 +1987,9 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     </li>
     <li>
       <strong>The spec’s conformance files are its executable form</strong
-      ><span>Each side plays those files, not a copy of its own. The Rust side’s AMQP 1.0 binding
-        is ahead, and the files’ AMQP 1.0 cases with it.</span>
+      ><span>Each side plays those files, not a copy of its own. Where a side does not play an
+        entry, a row of the support matrix says why. The Rust side’s AMQP 1.0 binding is ahead, and
+        the files’ AMQP 1.0 cases with it.</span>
     </li>
   </ul>
   <p class="space">
@@ -2036,7 +2037,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     any language.
     <code>beadc check</code> judges it by its rules, each refusal at its line and column. Each
     language’s target then writes its code from it, and <code>beadc breaking</code> holds it to
-    <a href="#versions">the last release</a>. <code>beadc</code> runs in a Docker image, published
+    <a href="#versions">an earlier release</a>. <code>beadc</code> runs in a Docker image, published
     on GitHub’s container registry at each release, attested and signed. One
     contract gives several packages, each with its own selection of procedures.
     <a href="/playground/#packages">The demo’s Packages tab</a> cuts a blueprint into packages
@@ -2099,17 +2100,20 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     Each procedure a client calls answers at
     <code>POST /api/&lt;Service&gt;/&lt;procedure&gt;</code>. It also answers <code>GET</code> when
     the <code>.proto</code> marks it <code>idempotency_level = NO_SIDE_EFFECTS</code>, the Connect
-    protocol’s rule. Each <code>google.api.http</code> rule of its method also adds a REST route
-    beside the default ones. Those rules are the standard grpc-gateway and Envoy read. An unknown
-    path receives 404, a method refused 405.
+    protocol’s rule. There is no such <code>GET</code> when the request holds a field a query string
+    cannot carry, such as a map or a repeated message. Each <code>google.api.http</code> rule of its
+    method also adds a REST route beside the default ones. Those rules are the standard
+    grpc-gateway and Envoy read. An unknown path receives 404, a method refused 405.
   </p>
   <details class="more">
     <summary>The matching, the binding and the OpenAPI document</summary>
     <p>
       The path is read raw, with no normalization. When two routes match, a literal goes before
       <code>*</code>, and <code>*</code> before <code>**</code>. A request binds from its variables,
-      its query string and its body, and a field set twice is refused. A <code>PATCH</code> with no
-      <code>update_mask</code> gets one from its body’s keys, as AIP-134 has it.
+      its query string and its body, and a field set twice is refused. A route whose body is the
+      whole request, such as a default route’s <code>POST</code>, takes no query parameter. A
+      request to a <code>PATCH</code> rule whose body names a message field gets an
+      <code>update_mask</code> from that body’s keys when it sets none, as AIP-134 has it.
     </p>
     <p>
       <code>beadc</code> writes the route table of each side. It also writes one OpenAPI 3.1.1
@@ -2138,7 +2142,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     failure arose: what the caller can mend gives a 4xx, and what it cannot, in the server, in the
     gateway or between them, a 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application’s failure</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; what is said only between the gateway and its server; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange’s connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call’s timeout, 5 s by default</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application’s failure</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange’s connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call’s timeout, 5 s by default</td></tr></tbody></table></div>
   <p class="space">
     A <code>PAYLOAD_INVALID</code> gives a 422 whose <code>errors</code> place each violation:
     <code>pointer</code> into the body, or <code>parameter</code> for a variable of the path or of
@@ -2229,7 +2233,8 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   </p>
   <h3 id="versions-contrat">Your contract</h3>
   <p>
-    <code>beadc breaking</code> holds a <code>.proto</code> to its last release and lists what
+    <code>beadc breaking</code> holds a <code>.proto</code> to the earlier release that
+    <code>--against</code> names, and lists what
     breaks: a procedure deleted, a message switched, an admission tightened, a route shadowed. Under
     <code>WIRE</code>, a peer built from the earlier release must still talk with one built from the
     current. Under <code>API</code>, the default, every <code>WIRE</code> rule holds, and code
@@ -2315,7 +2320,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Part</span></th><th scope="col">TypeScript</th><th scope="col">C#, on .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">The wire</th><td>The envelope, the headers, the failures</td><td>The same, byte for byte</td><td>The same, byte for byte, but AMQP 1.0’s messages, ahead with its binding</td></tr><tr><th scope="row">Above the wire</th><td colspan="2">The routers, the services, sessions and JWTs, a payload’s rules, subscriptions, transfers, relays, debugging and metrics</td><td>The same, but a service manager over a router of the application’s own, ahead</td></tr><tr><th scope="row">The transports</th><td>WebSocket, HTTP, Web Worker, in memory, a broker over MQTT 5 or AMQP 1.0, and joined</td><td>WebSocket, HTTP on Kestrel, in memory, a broker over MQTT 5 or AMQP 1.0, and joined; a Web Worker ahead, with its core in a page</td><td>WebSocket on tungstenite, HTTP on hyper, in memory, a broker over MQTT 5, and joined; AMQP 1.0 ahead, and a Web Worker ahead, with its core in a page</td></tr><tr><th scope="row">The HTTP/JSON gateway</th><td>On <code>node:http</code>, or mounted into a server</td><td>On Kestrel, or mounted by its <code>HttpContext</code></td><td>On hyper, or mounted by its <code>answer</code></td></tr></tbody></table></div>
   <p class="space">
     Parity holds down to the field. Where one platform cannot do what another can, the difference
-    either stays between the sides or is leveled, every side keeping to what that platform can. A
+    either stays between the sides or is leveled: every side then keeps to what that platform can. A
     64-bit field, a chunk’s offset for instance, is leveled: it stops everywhere at
     2<sup>53</sup> − 1, which a JavaScript number holds exactly.
     <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md">The support matrix</a> keeps each such limit in its
@@ -2406,8 +2411,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <p class="space">
       On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
       the clock alone. So the core also compiles for a browser’s WebAssembly,
-      <code>wasm32-unknown-unknown</code>, and CI checks that it does, though running it in a page
-      is ahead. Clippy’s
+      <code>wasm32-unknown-unknown</code>, which CI checks. Running it in a page is ahead. Clippy’s
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
     </p>
     <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-toml"><span class="tok-comment"># The core spawns, yields and keeps time through one private module, `platform`, and the clock</span>
@@ -2846,8 +2850,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>CORS, over HTTP</summary>
     <p>
       The HTTP server answers the Fetch Standard’s CORS protocol to the origins
-      <code>origins</code> names, and to no other. It never allows a cookie: no response carries
-      <code>Access-Control-Allow-Credentials</code>, since Bead’s credential is never a cookie. No
+      <code>origins</code> names, and to no other. No response carries
+      <code>Access-Control-Allow-Credentials</code>: Bead’s credential is never a cookie. No
       browser asks CORS for a WebSocket handshake, and <code>origins</code> alone judges it. A
       proxy in front of the server that appends CORS fields of its own breaks each page listed.
     </p>
@@ -2895,10 +2899,10 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection and the
-      address. Never the credential nor its claims: OWASP’s ASVS 5.0 has an authentication or
-      authorization failure logged without its secrets. A JWT refused for <code>exp</code> or
-      <code>kid</code> thus tells
-      the operator whether a clock drifted or a key rotated (§13.12).
+      address. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      operator whether a clock drifted or a key rotated (§13.12). The event never carries the
+      credential or its claims: OWASP’s ASVS 5.0 has an authentication or authorization failure
+      logged without its secrets.
     </p>
     <pre class="snippet" tabindex="0"><code class="language-typescript">server.router.on(
   <span class="tok-string">'accessRefused'</span>,
@@ -2916,7 +2920,7 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it, on the model of HTTP/2 and Kestrel, and each bound can be set.
+      what a peer holds of it, on the model of HTTP/2 and Kestrel. Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -3388,9 +3392,11 @@ message CountDownRequest {
   </p>
   <p>
     Past its credit, a notification waits in a queue. The server can give it a key. A notification
-    of the same key replaces the one waiting, so an entity’s state keeps only its latest value. If
-    an article changes forty-five times while a callback fetches its data, a client with a window of
-    one receives two notifications: the first change, then the last. Without a key, every event is kept, in order. A
+    of the same key replaces the one waiting, so an entity’s state keeps only its latest value. Say
+    a client with a window of one follows an article that changes forty-five times, each change
+    under the article’s key. The first change goes out at once. Its callback fetches the article’s
+    data while the other forty-four come, and only the last of them is kept. The client receives two
+    notifications: the first change, then the last. Without a key, every event is kept, in order. A
     full queue, 64 notifications or 1 MiB by default, ends the subscription with
     <code>CAPACITY_EXCEEDED</code>. Nothing is lost in silence: the client’s application subscribes
     again and reads the state anew.
@@ -3727,8 +3733,8 @@ message CountDownRequest {
   </p>
   <p>
     The relay terminates each leg. Leg A runs from the requester to the relay, leg B from the relay
-    to the destination, and each has its callIds, its limits and its session. Only the payload’s
-    bytes cross, undecoded, with the credential the relay forwards and the answer. Each refusal
+    to the destination, and each has its callIds, its limits and its session. Only three things
+    cross: the payload’s undecoded bytes, the credential the relay forwards, and the answer. Each refusal
     falls at the opening, and a CANCEL on leg A cancels leg B.
   </p>
   <p>
@@ -3806,7 +3812,7 @@ message CountDownRequest {
   <p class="gist">
     Over WebSocket, each envelope is a binary message, in both directions. HTTP serves where
     WebSocket cannot pass. It keeps no connection, so the transport draws one, and each
-    <code>POST</code> carries an envelope (§15.4 to §15.12).
+    <code>POST</code> carries an envelope (§15.2 to §15.12).
   </p>
   <p>
     Where its platform lets it, each end of a WebSocket sends a ping on a connection silent for
@@ -3861,8 +3867,8 @@ message CountDownRequest {
   <details class="more">
     <summary>A request’s timeouts, and WebSocket’s handshake</summary>
     <p>
-      A request’s head must come whole within 30 s, <code>headersTimeout</code>, or the HTTP server
-      answers 408 before the transport reads anything, unmarked. A socket or an HTTP/2 session with
+      A request’s head must come whole within 30 s, <code>headersTimeout</code>. Otherwise the HTTP
+      server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
       nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
       or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
@@ -3881,7 +3887,7 @@ message CountDownRequest {
 <section id="memoire">
   <h2 id="memoire-h">In memory, and several transports</h2>
   <p class="gist">
-    The in-memory transport joins a client’s router and a server’s within one process. The joined
+    The in-memory transport connects a client’s router and a server’s within one process. The joined
     transport gives a server its connections from several transports at once (§15.13, §15.14).
   </p>
   <p>
@@ -3981,7 +3987,7 @@ offerHello(server);
       The binding targets RabbitMQ 4. Each link is a fresh connection, and its inbox an exclusive
       queue that ends with it. The deployment provisions each name’s queue, and the broker delivers
       each of its messages to a single member. Each message follows a single profile, counted to the
-      byte. AMQP 1.0 has no will: Bead’s heartbeat alone says a peer went quiet. The TypeScript side
+      byte. AMQP 1.0 has no will, so Bead’s heartbeat says that a peer went quiet. The TypeScript side
       goes through rhea, the C# side through AMQPNetLite, and both are played against RabbitMQ 4. No
       page reaches an AMQP 1.0 broker.
     </p>
@@ -4333,8 +4339,9 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     </li>
     <li>
       <strong>Les fichiers de conformance sont la forme exécutable de la spécification</strong
-      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. La liaison AMQP 1.0 du côté
-        Rust est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
+      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. Là où un côté ne joue pas une
+        entrée, une ligne de la matrice de support dit pourquoi. La liaison AMQP 1.0 du côté Rust
+        est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
     </li>
   </ul>
   <p class="space">
@@ -4381,7 +4388,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
     <code>beadc check</code> le juge par ses règles, chaque refus à sa ligne et sa colonne. La
     cible de chaque langage en écrit ensuite le code, et <code>beadc breaking</code> le tient à
-    <a href="#versions">la dernière version sortie</a>. <code>beadc</code> tourne dans une image
+    <a href="#versions">une version sortie précédente</a>. <code>beadc</code> tourne dans une image
     Docker, publiée sur le registre de conteneurs de GitHub à chaque version, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
     <a href="/playground/#packages">L’onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
@@ -4444,18 +4451,22 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     Chaque procédure qu’un client appelle répond à
     <code>POST /api/&lt;Service&gt;/&lt;procédure&gt;</code>. Elle répond aussi à <code>GET</code>
     quand le <code>.proto</code> la marque <code>idempotency_level = NO_SIDE_EFFECTS</code>, la
-    règle du protocole Connect. Chaque règle <code>google.api.http</code> de sa méthode ajoute aussi
-    une route REST à côté des routes par défaut. Ces règles sont la norme que lisent grpc-gateway et
-    Envoy. Un chemin inconnu reçoit 404, une méthode refusée 405.
+    règle du protocole Connect. Ce <code>GET</code> n’existe pas quand la requête tient un champ
+    qu’une chaîne de requête ne peut porter, une map ou un message répété par exemple. Chaque règle
+    <code>google.api.http</code> de sa méthode ajoute aussi une route REST à côté des routes par
+    défaut. Ces règles sont la norme que lisent grpc-gateway et Envoy. Un chemin inconnu reçoit 404,
+    une méthode refusée 405.
   </p>
   <details class="more">
     <summary>La correspondance, la liaison et le document OpenAPI</summary>
     <p>
       Le chemin se lit brut, sans normalisation. Quand deux routes correspondent, un littéral passe
       avant <code>*</code>, et <code>*</code> avant <code>**</code>. Une requête se lie de ses
-      variables, de sa chaîne de requête et de son corps, et un champ posé deux fois est refusé. Un
-      <code>PATCH</code> sans <code>update_mask</code> le reçoit des clés de son corps, comme le
-      veut AIP-134.
+      variables, de sa chaîne de requête et de son corps, et un champ posé deux fois est refusé.
+      Une route dont le corps est la requête entière, comme le <code>POST</code> d’une route par
+      défaut, ne prend aucun paramètre de requête. Une requête à une règle <code>PATCH</code> dont le
+      corps nomme un champ message reçoit un <code>update_mask</code> des clés de ce corps quand
+      elle n’en pose aucun, comme le veut AIP-134.
     </p>
     <p>
       <code>beadc</code> écrit la table des routes de chaque côté. <code>beadc</code> écrit aussi un
@@ -4484,7 +4495,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     né : ce que l’appelant peut réparer donne un 4xx, et ce qu’il ne peut pas réparer, dans le
     serveur, dans la passerelle ou entre les deux, un 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l’a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d’un corps, d’une chaîne de requête ou d’une variable, ou d’une requête json, text ou raw ; un échec de l’application</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; ce qui ne se dit qu’entre la passerelle et son serveur ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n’a pas pu prendre ; DESTINATION_LOST, ou la connexion de l’échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d’une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l’appel, 5 s par défaut</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l’a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d’un corps, d’une chaîne de requête ou d’une variable, ou d’une requête json, text ou raw ; un échec de l’application</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n’a pas pu prendre ; DESTINATION_LOST, ou la connexion de l’échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d’une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l’appel, 5 s par défaut</td></tr></tbody></table></div>
   <p class="space">
     Un <code>PAYLOAD_INVALID</code> donne un 422 dont <code>errors</code> place chaque violation :
     <code>pointer</code> dans le corps, ou <code>parameter</code> pour une variable du chemin ou de
@@ -4575,7 +4586,8 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   </p>
   <h3 id="versions-contrat">Votre contrat</h3>
   <p>
-    <code>beadc breaking</code> tient un <code>.proto</code> à sa dernière version sortie et liste
+    <code>beadc breaking</code> tient un <code>.proto</code> à la version sortie précédente que
+    nomme <code>--against</code>, et liste
     ce qui casse : une procédure supprimée, un message remplacé par un autre, une admission
     resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version précédente
     doit encore parler avec un pair bâti sur la courante. Sous <code>API</code>, la catégorie par
@@ -4666,8 +4678,8 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <div class="table-wrap" tabindex="0"><table class="compare"><thead><tr><th scope="col"><span class="visually-hidden">Partie</span></th><th scope="col">TypeScript</th><th scope="col">C#, sur .NET 10</th><th scope="col">Rust</th></tr></thead><tbody><tr><th scope="row">Le fil</th><td>L’enveloppe, les en-têtes, les échecs</td><td>Les mêmes, octet pour octet</td><td>Les mêmes, octet pour octet, sauf les messages d’AMQP 1.0, à venir avec sa liaison</td></tr><tr><th scope="row">Au-dessus du fil</th><td colspan="2">Les routeurs, les services, les sessions et les JWT, les règles d’une charge, les abonnements, les transferts, les relais, le débogage et les métriques</td><td>Les mêmes, sauf un gestionnaire de services sur un routeur propre à l’application, à venir</td></tr><tr><th scope="row">Les transports</th><td>WebSocket, HTTP, Web Worker, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints</td><td>WebSocket, HTTP sur Kestrel, en mémoire, un courtier sur MQTT 5 ou AMQP 1.0, et joints ; un Web Worker à venir, avec son cœur dans une page</td><td>WebSocket sur tungstenite, HTTP sur hyper, en mémoire, un courtier sur MQTT 5, et joints ; AMQP 1.0 à venir, et un Web Worker à venir, avec son cœur dans une page</td></tr><tr><th scope="row">La passerelle HTTP/JSON</th><td>Sur <code>node:http</code> ou montée dans un serveur</td><td>Sur Kestrel, ou montée par son <code>HttpContext</code></td><td>Sur hyper, ou montée par son <code>answer</code></td></tr></tbody></table></div>
   <p class="space">
     La parité tient jusqu’au champ. Là où une plateforme ne peut pas ce qu’une autre peut, l’écart
-    reste entre les côtés ou il est nivelé, tous les côtés s’en tenant à ce que cette plateforme
-    peut. Un champ de 64 bits, la position d’un morceau par exemple, est nivelé : il s’arrête
+    reste entre les côtés ou il est nivelé : tous les côtés s’en tiennent alors à ce que cette
+    plateforme peut. Un champ de 64 bits, la position d’un morceau par exemple, est nivelé : il s’arrête
     partout à 2<sup>53</sup> − 1, ce qu’un nombre de JavaScript tient exactement.
     <a href="https://github.com/francisdesjardins/bead/blob/main/docs/support.md">La matrice de support</a> garde chacune de ces limites
     dans son registre « Leveled down ».
@@ -4763,8 +4775,8 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
       <code>crate::platform</code>, et par l’horloge seule. Le cœur se compile donc aussi pour le
-      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, et la CI le vérifie, mais
-      le faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
+      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
+      faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
     </p>
     <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-toml"><span class="tok-comment"># The core spawns, yields and keeps time through one private module, `platform`, and the clock</span>
@@ -5220,9 +5232,9 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>CORS, sur HTTP</summary>
     <p>
       Le serveur HTTP applique le protocole CORS du Fetch Standard aux origines que nomme
-      <code>origins</code>, et à nulle autre. Il ne permet jamais de cookie : aucune réponse ne
-      porte <code>Access-Control-Allow-Credentials</code>, car le justificatif de Bead n’est jamais
-      un cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket, et
+      <code>origins</code>, et à nulle autre. Aucune réponse ne porte
+      <code>Access-Control-Allow-Credentials</code> : le justificatif de Bead n’est jamais un
+      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket, et
       <code>origins</code> la juge seule. Un mandataire devant le serveur qui ajoute ses propres
       champs CORS casse chaque page listée.
     </p>
@@ -5270,11 +5282,10 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l’admission :
       l’étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion et
-      l’adresse. Jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
-      d’authentification ou d’autorisation soit journalisé sans ses secrets. Un JWT refusé pour
-      <code>exp</code> ou
-      <code>kid</code> dit ainsi à l’exploitant si une horloge a dérivé ou si une clé a tourné
-      (§13.12).
+      l’adresse. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      à l’exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L’évènement ne porte
+      jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
+      d’authentification ou d’autorisation soit journalisé sans ses secrets.
     </p>
     <pre class="snippet" tabindex="0"><code class="language-typescript">server.router.on(
   <span class="tok-string">'accessRefused'</span>,
@@ -5292,8 +5303,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>Ce qu’un pair tient d’un serveur</summary>
     <p>
       Un pair qui retient un serveur lui coûte de la mémoire, des sockets et du temps. Chaque côté
-      borne donc ce qu’un pair tient de lui, sur le modèle de HTTP/2 et de Kestrel, et chaque borne
-      se règle.
+      borne donc ce qu’un pair tient de lui, sur le modèle de HTTP/2 et de Kestrel. Chaque borne se
+      règle.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -5605,7 +5616,7 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
       signalé, selon ce que trouve <a href="#porte">la porte</a></span>
     </li>
   </ul>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Code</th><th scope="col">Nom</th><th scope="col">Étape</th><th scope="col">Sort</th><th scope="col">Quand</th></tr></thead><tbody><tr><td class="code-num">1</td><td><code>ENVELOPE_MALFORMED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Les octets ne forment pas une enveloppe que cette disposition lit, ou une enveloppe lisible arrive là où aucune ne peut, comme une REQUEST ou un CANCEL de la parité du récepteur, ou une REQUEST sur un callId ouvert.</td></tr><tr><td class="code-num">2</td><td><code>LAYOUT_UNSUPPORTED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Une disposition à venir, de 0xA2 à 0xAF ; le détail dit celles lues.</td></tr><tr><td class="code-num">3</td><td><code>KIND_UNSUPPORTED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-reported">signalé</span></td><td>Un genre à venir, de 0x17 à 0x7F ; une NOTIFICATION reçue par un serveur, ou un crédit de notifications reçu par un client.</td></tr><tr><td class="code-num">4</td><td><code>ENVELOPE_TOO_LARGE</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Une requête ou un résultat au-delà de chunkBytes, entiers ou une ouverture, ou une autre enveloppe au-delà de maximumEnvelopeBytes.</td></tr><tr><td class="code-num">16</td><td><code>DESTINATION_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Une destination que le relais n’a pas, ou un pair qui ne relaie rien.</td></tr><tr><td class="code-num">17</td><td><code>DESTINATION_UNREACHABLE</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>La requête n’a pas pu partir, donc rien n’a été tenté : sa destination est partie, son transport ne peut porter son justificatif, ou une autre erreur l’a arrêtée avant son départ.</td></tr><tr><td class="code-num">18</td><td><code>SERVICE_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Aucune procédure de ce service n’est enregistrée, ou le transport de cette connexion n’en prend aucune.</td></tr><tr><td class="code-num">19</td><td><code>PROCEDURE_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Le service est connu sur cette connexion, la procédure ne l’est pas.</td></tr><tr><td class="code-num">20</td><td><code>CALL_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-reported">signalé</span></td><td>Un RESULT, une FAILURE ou un CHUNK qu’aucun appel n’attend.</td></tr><tr><td class="code-num">21</td><td><code>SUBSCRIPTION_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-reported">signalé</span></td><td>Une NOTIFICATION sous aucun abonnement.</td></tr><tr><td class="code-num">22</td><td><code>SUBSCRIPTION_UNSUPPORTED</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Un abonnement sur un chemin sans notification : un relais, une connexion HTTP qui n’écoute pas.</td></tr><tr><td class="code-num">32</td><td><code>SESSION_REQUIRED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>Le justificatif ne tient pas, ou la procédure veut une session que l’appel n’a pas ; envoyé aussi quand une session finit.</td></tr><tr><td class="code-num">33</td><td><code>ACCESS_DENIED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span></td><td>L’admission refuse l’appel, sur son en-tête et sa session.</td></tr><tr><td class="code-num">34</td><td><code>PAYLOAD_TOO_LARGE</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-rejected">rejeté</span> <span class="fate fate-ended">terminé</span></td><td>La charge, ou le total d’un transfert, dépasse la limite de sa procédure ou du routeur, 16 Mio par défaut.</td></tr><tr><td class="code-num">35</td><td><code>CAPACITY_EXCEEDED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-rejected">rejeté</span> <span class="fate fate-ended">terminé</span></td><td>Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.</td></tr><tr><td class="code-num">36</td><td><code>CREDENTIAL_UNSUPPORTED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span></td><td>Un schéma de justificatif que ce pair ne prend pas ; le détail nomme les siens.</td></tr><tr><td class="code-num">48</td><td><code>CHUNK_INVALID</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-ended">terminé</span></td><td>Un morceau hors des règles : vide, mal placé, de la mauvaise taille ou au-delà du total.</td></tr><tr><td class="code-num">49</td><td><code>CREDIT_EXCEEDED</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-ended">terminé</span></td><td>Un morceau dépasse le crédit accordé.</td></tr><tr><td class="code-num">50</td><td><code>PAYLOAD_UNDECODABLE</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-ended">terminé</span></td><td>Le codec de la procédure refuse la charge.</td></tr><tr><td class="code-num">51</td><td><code>TRANSFER_STALLED</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span></td><td>Rien n’est venu pour un transfert pendant 30 s, par défaut.</td></tr><tr><td class="code-num">52</td><td><code>PAYLOAD_INVALID</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>La charge se lit, mais enfreint une règle de son message.</td></tr><tr><td class="code-num">64</td><td><code>PROCEDURE_FAILED</code></td><td><span class="stage">procédure</span></td><td><span class="fate fate-answered">répondu</span></td><td>La procédure, son admission ou le vérificateur d’un justificatif a échoué, une règle n’a pas pu juger, ou le résultat ne s’écrit pas ou est trop gros pour partir.</td></tr><tr><td class="code-num">65</td><td><code>DESTINATION_LOST</code></td><td><span class="stage">procédure</span></td><td><span class="fate fate-answered">répondu</span></td><td>Le relais a perdu sa destination après l’envoi : la procédure a peut-être tourné.</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Code</th><th scope="col">Nom</th><th scope="col">Étape</th><th scope="col">Sort</th><th scope="col">Quand</th></tr></thead><tbody><tr><td class="code-num">1</td><td><code>ENVELOPE_MALFORMED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Les octets ne forment pas une enveloppe que cette disposition lit, ou une enveloppe lisible arrive là où aucune ne peut, comme une REQUEST ou un CANCEL de la parité du récepteur, ou une REQUEST sur un callId ouvert.</td></tr><tr><td class="code-num">2</td><td><code>LAYOUT_UNSUPPORTED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Une disposition à venir, de 0xA2 à 0xAF ; le détail dit celles lues.</td></tr><tr><td class="code-num">3</td><td><code>KIND_UNSUPPORTED</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-reported">signalé</span></td><td>Un genre à venir, de 0x17 à 0x7F ; une NOTIFICATION reçue par un serveur, ou un crédit de notifications reçu par un client.</td></tr><tr><td class="code-num">4</td><td><code>ENVELOPE_TOO_LARGE</code></td><td><span class="stage">enveloppe</span></td><td><span class="fate fate-gate">porte</span></td><td>Une requête ou un résultat au-delà de chunkBytes, entiers ou une ouverture, ou une autre enveloppe au-delà de maximumEnvelopeBytes.</td></tr><tr><td class="code-num">16</td><td><code>DESTINATION_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Une destination que le relais n’a pas, ou un pair qui ne relaie rien.</td></tr><tr><td class="code-num">17</td><td><code>DESTINATION_UNREACHABLE</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>La requête n’a pas pu partir, donc rien n’a été tenté : sa destination est partie, son transport ne peut porter son justificatif, ou une autre erreur l’a arrêtée avant son départ.</td></tr><tr><td class="code-num">18</td><td><code>SERVICE_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Aucune procédure de ce service n’est enregistrée, ou le transport de cette connexion n’en prend aucune.</td></tr><tr><td class="code-num">19</td><td><code>PROCEDURE_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Le service est connu sur cette connexion, la procédure ne l’est pas.</td></tr><tr><td class="code-num">20</td><td><code>CALL_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-reported">signalé</span></td><td>Un RESULT, une FAILURE ou un CHUNK qu’aucun appel n’attend.</td></tr><tr><td class="code-num">21</td><td><code>SUBSCRIPTION_UNKNOWN</code></td><td><span class="stage">route</span></td><td><span class="fate fate-reported">signalé</span></td><td>Une NOTIFICATION sous aucun abonnement.</td></tr><tr><td class="code-num">22</td><td><code>SUBSCRIPTION_UNSUPPORTED</code></td><td><span class="stage">route</span></td><td><span class="fate fate-answered">répondu</span></td><td>Un abonnement sur un chemin sans notification : un relais, une connexion HTTP qui n’écoute pas.</td></tr><tr><td class="code-num">32</td><td><code>SESSION_REQUIRED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>Le justificatif ne tient pas, ou la procédure veut une session que l’appel n’a pas ; envoyé aussi quand une session finit.</td></tr><tr><td class="code-num">33</td><td><code>ACCESS_DENIED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span></td><td>L’admission refuse l’appel, sur son en-tête et sa session.</td></tr><tr><td class="code-num">34</td><td><code>PAYLOAD_TOO_LARGE</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-rejected">rejeté</span> <span class="fate fate-ended">terminé</span></td><td>La charge, ou le total d’un transfert, dépasse la limite de sa procédure ou du routeur, 16 Mio par défaut.</td></tr><tr><td class="code-num">35</td><td><code>CAPACITY_EXCEEDED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-rejected">rejeté</span> <span class="fate fate-ended">terminé</span></td><td>Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.</td></tr><tr><td class="code-num">36</td><td><code>CREDENTIAL_UNSUPPORTED</code></td><td><span class="stage">admission</span></td><td><span class="fate fate-answered">répondu</span></td><td>Un schéma de justificatif que ce pair ne prend pas ; le détail nomme les siens.</td></tr><tr><td class="code-num">48</td><td><code>CHUNK_INVALID</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-ended">terminé</span></td><td>Un morceau hors des règles : vide, mal placé, de la mauvaise taille ou au-delà du total.</td></tr><tr><td class="code-num">49</td><td><code>CREDIT_EXCEEDED</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-ended">terminé</span></td><td>Un morceau au-delà du crédit accordé.</td></tr><tr><td class="code-num">50</td><td><code>PAYLOAD_UNDECODABLE</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span> <span class="fate fate-ended">terminé</span></td><td>Le codec de la procédure refuse la charge.</td></tr><tr><td class="code-num">51</td><td><code>TRANSFER_STALLED</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-reported">signalé</span></td><td>Rien n’est venu pour un transfert pendant 30 s, par défaut.</td></tr><tr><td class="code-num">52</td><td><code>PAYLOAD_INVALID</code></td><td><span class="stage">charge</span></td><td><span class="fate fate-answered">répondu</span> <span class="fate fate-rejected">rejeté</span></td><td>La charge se lit, mais enfreint une règle de son message.</td></tr><tr><td class="code-num">64</td><td><code>PROCEDURE_FAILED</code></td><td><span class="stage">procédure</span></td><td><span class="fate fate-answered">répondu</span></td><td>La procédure, son admission ou le vérificateur d’un justificatif a échoué, une règle n’a pas pu juger, ou le résultat ne s’écrit pas ou est trop gros pour partir.</td></tr><tr><td class="code-num">65</td><td><code>DESTINATION_LOST</code></td><td><span class="stage">procédure</span></td><td><span class="fate fate-answered">répondu</span></td><td>Le relais a perdu sa destination après l’envoi : la procédure a peut-être tourné.</td></tr></tbody></table></div>
   <h3 id="echecs-code">Côté code</h3>
   <p>
     Côté TypeScript, le demandeur reçoit une <code>FailureError</code> : <code>isProtocol</code>
@@ -5772,9 +5783,11 @@ message CountDownRequest {
   <p>
     Au-delà de son crédit, une notification attend dans une file. Le serveur peut lui donner une
     clé. Une notification de même clé remplace celle qui attend, et l’état d’une entité ne garde
-    ainsi que sa dernière valeur. Si un article change quarante-cinq fois pendant qu’un rappel va
-    chercher ses données, un client à fenêtre d’une notification en reçoit deux : le premier
-    changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
+    ainsi que sa dernière valeur. Disons qu’un client à fenêtre d’une notification suit un article
+    qui change quarante-cinq fois, chaque changement sous la clé de l’article. Le premier changement
+    part aussitôt. Son rappel va chercher les données de l’article pendant que les quarante-quatre
+    autres arrivent, et seul le dernier d’entre eux est gardé. Le client reçoit deux notifications :
+    le premier changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
     ou 1 Mio par défaut, termine l’abonnement par <code>CAPACITY_EXCEEDED</code>. Rien ne se perd en
     silence : l’application du client se réabonne et relit l’état.
   </p>
@@ -6119,8 +6132,9 @@ message CountDownRequest {
   </p>
   <p>
     Le relais termine chaque jambe. La jambe A va du demandeur au relais, la jambe B du relais à la
-    destination, et chacune a ses callId, ses limites et sa session. Seuls traversent les octets de
-    la charge, sans décodage, le justificatif que le relais fait suivre, et la réponse. Chaque
+    destination, et chacune a ses callId, ses limites et sa session. Seules trois choses
+    traversent : les octets non décodés de la charge, le justificatif que le relais fait suivre, et
+    la réponse. Chaque
     refus tombe à l’ouverture, et un CANCEL sur la jambe A annule la jambe B.
   </p>
   <p>
@@ -6206,7 +6220,7 @@ message CountDownRequest {
   <p class="gist">
     Sur WebSocket, chaque enveloppe est un message binaire, dans les deux sens. HTTP sert là où
     WebSocket ne passe pas. Il ne garde pas de connexion, alors le transport en tire une, et chaque
-    <code>POST</code> porte une enveloppe (§15.4 à §15.12).
+    <code>POST</code> porte une enveloppe (§15.2 à §15.12).
   </p>
   <p>
     Là où sa plateforme le permet, chaque bout d’un WebSocket envoie un ping sur une connexion
@@ -6263,8 +6277,8 @@ message CountDownRequest {
   <details class="more">
     <summary>Les délais d’une requête, et la poignée de main de WebSocket</summary>
     <p>
-      La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>, sinon le
-      serveur HTTP répond 408 avant que le transport en lise quoi que ce soit, non marqué. Un socket ou une session HTTP/2
+      La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>. Sinon le
+      serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Un socket ou une session HTTP/2
       sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
       contrôle autre qu’une tabulation, ou un octet au-delà de l’ASCII, est refusé avant tout le
@@ -6285,7 +6299,7 @@ message CountDownRequest {
 <section id="memoire">
   <h2 id="memoire-h">En mémoire, et plusieurs transports</h2>
   <p class="gist">
-    Le transport en mémoire joint le routeur d’un client et celui d’un serveur dans un même
+    Le transport en mémoire connecte le routeur d’un client et celui d’un serveur dans un même
     processus. Le transport joint donne à un serveur ses connexions de plusieurs transports à la
     fois (§15.13, §15.14).
   </p>
@@ -6391,7 +6405,7 @@ offerHello(server);
       La liaison vise RabbitMQ 4. Chaque lien est une connexion neuve, et sa boîte une file exclusive
       qui finit avec elle. Le déploiement provisionne la file de chaque nom, et le courtier en remet
       chaque message à un seul membre. Chaque message suit un seul profil, compté à l’octet.
-      AMQP 1.0 n’a pas de testament : le battement de Bead dit seul qu’un pair s’est tu. Le côté
+      AMQP 1.0 n’a pas de testament, donc le battement de Bead dit qu’un pair s’est tu. Le côté
       TypeScript passe par rhea, le côté C# par AMQPNetLite, et les deux sont joués contre
       RabbitMQ 4. Aucune page n’atteint un courtier AMQP 1.0.
     </p>
