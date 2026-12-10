@@ -31,6 +31,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The debugging companion's 8.1 says that a subscription dropped counts once at each of its ends,
   with no label for the end, and that one registry given to both ends writes 2 for it. It said
   every notification family parted by role.
+- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
+  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
+  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
+  surrogate alone.
 
 ## [0.18.2] - 2026-12-10
 
