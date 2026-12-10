@@ -386,7 +386,8 @@ fn everything() -> Result<Vec<u8>, String> {
     )
     .map_err(|error| format!("{path}: {error}"))?;
 
-    file.get("writings")
+    let payload = file
+        .get("writings")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -395,9 +396,38 @@ fn everything() -> Result<Vec<u8>, String> {
                 && entry.get("body").is_some()
         })
         .and_then(|entry| entry.get("payload").and_then(Value::as_str))
-        .ok_or("transcoding.json holds no writing of Everything")?
-        .split_whitespace()
-        .map(|pair| u8::from_str_radix(pair, 16).map_err(|error| error.to_string()))
+        .ok_or("transcoding.json holds no writing of Everything")?;
+
+    octets_of(payload).map_err(|error| format!("transcoding.json's writing of Everything: {error}"))
+}
+
+// the octets a conformance file's `bytes` spells: its digit pairs, whitespace and bars set aside,
+// as `bead::testing::hexadecimal::bytes_of` reads them. Written here, so the workspace's plain
+// build leaves out `bead`'s `testing` feature
+fn octets_of(payload: &str) -> Result<Vec<u8>, String> {
+    let digits: Vec<u8> = payload
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace() && *byte != b'|')
+        .collect();
+
+    if let Some(byte) = digits.iter().find(|byte| !byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "it holds {:?}, which is no hexadecimal digit",
+            char::from(*byte)
+        ));
+    }
+
+    if !digits.len().is_multiple_of(2) {
+        return Err(format!("it holds an odd count of digits, {}", digits.len()));
+    }
+
+    digits
+        .chunks(2)
+        .map(|pair| {
+            core::str::from_utf8(pair)
+                .map_err(|error| error.to_string())
+                .and_then(|pair| u8::from_str_radix(pair, 16).map_err(|error| error.to_string()))
+        })
         .collect()
 }
 
