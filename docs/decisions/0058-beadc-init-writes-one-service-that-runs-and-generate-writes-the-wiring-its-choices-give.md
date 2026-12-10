@@ -19,7 +19,7 @@
   [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)'s;
   the layer a generated class stands on and the counter's rule
   [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s;
-  the join [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  the join [0062](0062-a-server-takes-several-transports-through-one.md)'s;
   the Rust target's layout
   [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)'s;
   beadc's image and its wrappers

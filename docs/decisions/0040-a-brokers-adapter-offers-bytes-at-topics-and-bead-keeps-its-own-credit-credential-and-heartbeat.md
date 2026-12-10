@@ -23,7 +23,7 @@
   which keeps this record's first round of the Tenth Man; parcels and parts
   [0039](0039-a-brokers-transport-numbers-its-parcels-and-sends-an-envelope-in-parts-under-its-peers-bound.md)'s;
   the in-memory transport beside the in-memory broker
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s.
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s.
 
 ## Context
 

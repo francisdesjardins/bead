@@ -9,7 +9,7 @@
   side's owner, its jobs, its panic and its handles are
   [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s; the
   in-memory transport's later turn
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s;
   a broker adapter's offer
   [0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)'s;
   a debug listener's guard and its error

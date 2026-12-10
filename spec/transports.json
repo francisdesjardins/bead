@@ -23,7 +23,7 @@
     "Each realTime case on a headersTimeout of 1,000 ms takes after 900 and within 5,000: 100 ms before its time, for a server whose count starts before the step does, at its accept or at its last answer's end, and 2,000 ms past spec 15.12's 2 seconds, for the real clock. How late each platform answers a head or closes an idle socket is a row of docs/support.md.",
     "Each item of differs names a row of docs/support.md a case crosses, which names the case, and the language it excuses: what that language's platform does otherwise before the transport reads the request. A harness plays every case but those a differs excuses its language from."
   ],
-  "specVersion": "0.19.0",
+  "specVersion": "0.20.0",
   "wallClock": "2026-01-01T00:00:00Z",
   "defaults": {
     "maximumConnections": 10000,

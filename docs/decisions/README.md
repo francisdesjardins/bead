@@ -87,6 +87,15 @@ that meets the Tenth Man:
 - what [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) keeps
   ahead of the Rust side's core: its service manager over a router of the application's own,
   through a port of the crate's own;
+- what [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) keeps
+  ahead of a typed `proto` read's stack: Buffa's generated decoder, its view and its owned
+  conversion, made iterative or small-framed, upstream; a message nested 100 deep played over a
+  Bead transport by every side; the interop server's stack set, with an interop case that sends it
+  a deep message; `beadc init`'s Rust runtime given its stack, or a comment that points at the Rust
+  README; a wasm32 build of the codec's read run 100 deep in an engine; a rule of spec 17.2 for a
+  reader whose stack is too small for its message; the revision of spec 17.9 and
+  [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md) that a decoder of
+  Bead's own needs, by a round of its own; and clippy's list closed to every way to start a thread;
 - **the core in a page and in a worker**, the Rust side's and the C# side's in one stage, with its
   executor, its clock and its tests, then what it serves there: the transports in a page, the Rust
   side's client over the page's `WebSocket` and `fetch` among them
@@ -103,12 +112,22 @@ that meets the Tenth Man:
   test holds its answer to a request HTTP/2 refuses
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
+- what [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)
+  keeps ahead of a request's `Expect`: every side answering 417 to an `Expect` other than
+  `100-continue` alone, over HTTP/1.1 and HTTP/2; a public gateway member that an application
+  registers on the server it mounts a gateway on; the TypeScript WebSocket server handing a request
+  that holds `Expect` to its own judgement, with no 100 and no 417, as a sentence of spec 15.2 or
+  15.12 states and a `websocket` case of `spec/transports.json` plays; and the C# server answering a
+  request whose `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
   vector fails one check alone; a failure's record and a header of two forbidden flags, whose
   detail names both as one value; the case of a detail's hexadecimal decided, then the remaining
   header and prefix refusals pinned, and `detail` required in `headerRefusals`;
+- what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the durations' conformance:
+  `1.4999999 ms` among the inputs of `spec/durations.json`, with the Rust side's harness rounding it
+  once, as its interop server does, or a `differs` row that names the Rust side;
 - **a relay across languages in the interop**, one side's relay in front of the other's
   destination, in the twin tests' place for a relay's two legs' limits and the session its
   requesters share ([0004](0004-one-behaviour-in-every-language.md),
@@ -164,8 +183,10 @@ that meets the Tenth Man:
   other; a close on a rate of refusals past the first count, as Kestrel's; a bound on the payload
   bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
   `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
-  what waits for every socket together, as `bodyBytesBudget` is for bodies; and a bound of its own
-  for an HTTP socket's idle span, apart from `headersTimeout`, on every side at once;
+  what waits for every socket together, as `bodyBytesBudget` is for bodies; a bound of its own for
+  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; and a probe of a
+  timer of the C# transport's own that watches a head's first byte, to learn whether it closes an
+  idle HTTP/1.1 socket within 15.12's 2 seconds;
 - what
   [0056](0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md)
   keeps ahead: the HTTP transport's `bodyBytesBudget` and a broker's `heldBytesBudget`, which refuse
@@ -200,6 +221,12 @@ that meets the Tenth Man:
   tells `Lagged`, for the TypeScript and C# sides at once with an iterator on the C# side, the Rust
   side's events being callbacks
   ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md));
+- what [0047](0047-every-side-shows-one-public-surface.md) keeps ahead of the public surface,
+  additions that break nothing: the C# side's twins of the declared defaults the TypeScript and Rust
+  sides export, and the twins of the TypeScript defaults that `tools/names.tsv` marks `alone`;
+- what
+  [0057](0057-a-wire-formats-numbers-are-named-after-their-standard-one-name-on-every-side.md)
+  keeps ahead: merging the duplicated base64 codecs;
 - **the options of `bead/options.proto` frozen at their v1**, after an adversarial review: a
   failure's deprecation message, an extension on `EnumValueOptions`; an application failure's own
   status, an option of its enum value's; and one public copy of the options' C#
@@ -256,11 +283,18 @@ that meets the Tenth Man:
 - **publication**: the packages on npm, NuGet and crates.io, and the options' number of protobuf's
   global registry ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md),
   [0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md));
-  each release's libraries packed reproducibly, attached once from a draft checked before it is
-  published, under immutable releases, with the attestation's bundle, and checked by the tag's
-  commit and cosign as well as GitHub's CLI; and beadc's image's signature weighed against its
-  attestation
-  ([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+  and what
+  [0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)
+  keeps ahead of each release's libraries: packed reproducibly by one tool, and packed again from a
+  fresh clone of the tag to be compared byte for byte; attached once, from a draft that holds every
+  file, checked, then published by its id; immutable releases, checked by the run once it
+  publishes; the dispatch on the tag alone; the attestation's one bundle attached; the README's
+  check in POSIX shell and PowerShell 7, by the tag's commit held on `main`, every sum, GitHub's CLI
+  and cosign; the README's C# part judged by what restore took, and a Rust block that checks the
+  commit `Cargo.lock` holds; the README's blocks run before publishing, and by `guides.yml` on
+  every push that changes them, beside the guide's library block; `BEADC-TODO.md` giving the
+  README's check whole; and beadc's image's signature weighed against its attestation, in a round of
+  0055's own.
 
 A part that lands leaves this list, and brings its gates to [0006](0006-a-rule-has-its-gate.md)'s
 table.
@@ -311,7 +345,8 @@ table.
 | [0025](0025-a-transport-draws-each-connections-handle-and-gives-none-twice.md)                                                    | A transport draws each connection's handle, and gives none twice                                                                                                   | accepted |
 | [0029](0029-a-listen-names-its-cursor-and-its-wait-in-fields-of-its-own.md)                                                       | A listen names its cursor and its wait in fields of its own, at the connection's one URL                                                                           | accepted |
 | [0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)                                     | A WebSocket upgrade from no page carries its credential beside every envelope of its connection, a client follows no redirect, and a connect bounds what it awaits | accepted |
-| [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)         | An in-memory transport joins two routers of one process, and a server takes several transports through one                                                         | accepted |
+| [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)                                                        | An in-memory transport connects two routers of one process                                                                                                         | accepted |
+| [0062](0062-a-server-takes-several-transports-through-one.md)                                                                     | A server takes several transports through one, and a list's refusals are judged rule by rule                                                                       | accepted |
 | [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md)                                                    | A router paces each connection's reads by what it has not taken                                                                                                    | accepted |
 | [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)                 | The Rust side's sockets are features of its core, HTTP on hyper and a WebSocket's head read by Bead, and a target is read as a page's browser writes it            | accepted |
 | [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md) | A client presents the TLS certificate and trusts the authorities its application names, in one shape on every side                                                 | accepted |
@@ -380,7 +415,7 @@ table.
 
 ## Writing one
 
-The next decision is 0062. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0063. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 
