@@ -19,22 +19,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
-  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
-  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
-  `Edges` body nested 100 deep ended a debug interop server.
+- Spec 15.12 sends to the support matrix a platform that answers a head, or closes an idle socket,
+  before its time as well as more than 2 seconds past it. Kestrel does so on a kept connection once
+  its heartbeat is held over a second. The transports' conformance comment and the matrix's rows "A
+  request's head held to `headersTimeout`, …" and "An idle socket's close" say the same, and so do
+  the C# servers' `HeadersTimeout` docs, the WebSocket server's naming a kept socket gone idle
+  beside one silent from its open.
+- Spec 13.4.2 writes the draft's and RFC 6761's sections with §, the draft's in its link, and says
+  that the draft's §5.1 allows a `localhost` name judged by the name alone only where the
+  environment is known to keep it on the loopback.
+- Spec 12.2 says that 1,024 bytes, the least chunk and envelope of a side that takes or presents a
+  `JWT`, is past the 1,021 that a header of 1,020 bytes and an opening's byte of payload need,
+  where it gave 1,024 as the need. The C# `CredentialResolver.AssertLimits` doc says the same.
+- The debugging companion's 8.1 cites OpenTelemetry's RPC metrics at 1.45.0, where they are
+  Stable, and says that its two histograms take them. It called them a Release Candidate and gave
+  all nine families to them. It names each place the histograms part from them: A66's buckets,
+  which the conventions give gRPC; no `rpc.system.name`; `rpc.method` as `service` and
+  `procedure`; no `error.type` or `rpc.status_code`. 8.4 says that a failure's `code` holds what
+  `rpc.status_code` and `error.type` hold, where it called `code` `error.type`. Decision 0013 says
+  the same.
+- The debugging companion's 8.1 says that a subscription dropped counts once at each of its ends,
+  with no label for the end, and that one registry given to both ends writes 2 for it. It said
+  every notification family parted by role.
 - The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed
   at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
   surrogate alone.
-- The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
-  as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
 - `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
   regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
   holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
   without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
   bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
   digit pairs with spaces and bars aside.
+- The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
+  as the C# side does. They wrote `parcel`, which reads as no kind's name.
 
 ## [0.18.2] - 2026-12-10
 

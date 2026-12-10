@@ -99,7 +99,7 @@ constants.
 
 How to cut the families: one family a measure, a `direction` label parting the calls a side makes
 from those it answers, mixes round trips with handling times, and counts a failure twice.
-OpenTelemetry's semantic conventions for RPC, a Release Candidate, keep `rpc.client.call.duration`
+OpenTelemetry's semantic conventions for RPC, Stable at 1.45.0, keep `rpc.client.call.duration`
 and `rpc.server.call.duration` apart, and gRPC's A66 counts `grpc.client.attempt.started` and
 `grpc.server.call.started`, so that what is under way is what started less what ended. Notifications
 part the same way, by role: OpenTelemetry's messaging conventions keep
@@ -118,12 +118,12 @@ stands for. A side's procedures are known as it is built, and a C side's once it
 Chosen: a declaration past the ceiling refused as it is made, so `_OTHER` means a value not known,
 never a bound reached.
 
-How fine: OpenTelemetry's recommended buckets start at 5 ms, and the trace's whole milliseconds, a
-fraction dropped, put every call under 2 ms in the first bucket and add nothing to `_sum` for a call
-under one: a 1 kHz loop reads a mean of 0 s. Node and .NET read the monotonic clock finer than that;
+How fine: OpenTelemetry's general buckets for RPC run by 1, 2.5 and 5 from 100 µs to 10 s, then 30
+and 60 s, and its conventions for gRPC take A66's in their place. The trace's whole milliseconds, a
+fraction dropped, add nothing to `_sum` for a call under one: a 1 kHz loop reads a mean of 0 s. Node and .NET read the monotonic clock finer than that;
 a browser coarsens it to 100 µs, or 5 µs once cross-origin isolated ([W3C High Resolution
 Time](https://www.w3.org/TR/hr-time-3/)). Two lists from 10 µs were weighed: a 1, 2.5, 5 progression
-to 10 s, 19 bounds, as Prometheus's own default runs above 5 ms; and A66's, 41 bounds from 0 to 100
+to 10 s, 19 bounds, as the general list runs from 100 µs and Prometheus's own default above 5 ms; and A66's, 41 bounds from 0 to 100
 s, which has a bound at 1, 2, 3, 4, 5, 6, 8 and 10 ms where the first has 1, 2.5, 5 and 10. Both
 count a 1 kHz loop's overruns past 1 ms exactly; A66's alone has a loop at 500 Hz or 250 Hz find its
 period among its bounds, and estimates a quantile near 1 ms within 200 µs, where the first does
@@ -226,12 +226,13 @@ is a pattern the filter reads.
 its text itself, with no dependency ([0005](0005-a-toolchain-per-language.md)). Each of its choices
 has its reason:
 
-- **its families** take OpenTelemetry's semantic conventions for RPC ([Release
-  Candidate](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-metrics/)), named as a Prometheus
-  name is written, `bead` in place of `rpc` so they never meet an application's own `rpc_*` families
-  in one scrape; the started counters follow gRPC's
-  [A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md); and the notifications part
-  by role, three families, as OpenTelemetry's messaging conventions do, so a sum over every label of
+- **its families** take OpenTelemetry's semantic conventions for RPC where those define one, the
+  two call durations
+  ([Stable at 1.45.0](https://github.com/open-telemetry/semantic-conventions/blob/v1.45.0/docs/rpc/rpc-metrics.md)),
+  named as a Prometheus name is written, `bead` in place of `rpc` so they never meet an
+  application's own `rpc_*` families in one scrape; the started counters follow gRPC's
+  [A66](https://github.com/grpc/proposal/blob/master/A66-otel-stats.md); and the notifications sent
+  and heard part by role, as OpenTelemetry's messaging conventions do, so a sum over every label of
   a family means something (debugging 8 and 10);
 - **client and server are a call's roles**, as OpenTelemetry's span kinds are: `bead_client_*`
   counts the calls a side makes, and `bead_server_*` those it answers, whatever the side;
@@ -351,9 +352,10 @@ and turning the trace on is a cost an application chooses.
 
 **A registry on each side, its bytes held alike.** Each side writes the text itself, with no
 dependency ([0005](0005-a-toolchain-per-language.md)). A dashboard made for OpenTelemetry's RPC
-metrics reads Bead's families once its queries are rewritten: `bead` for `rpc`, `service` and
-`procedure` for `rpc_method`, and its failure ratio read from `bead_*_call_handled_total` by
-`outcome` and `code`, since Bead's histograms carry no `error_type`. One made for an application's
+metrics reads Bead's families once its queries are rewritten: `bead` for `rpc` and no
+`rpc_system_name`, `service` and `procedure` for `rpc_method`, and its failure ratio read from `bead_*_call_handled_total` by
+`outcome` and `code`, since Bead's histograms carry no `error_type`
+or `rpc_status_code`. One made for an application's
 0.0.4 scrape reads them appended. An application whose scrape is OpenMetrics, or whose platform
 publishes through `System.Diagnostics.Metrics`, scrapes Bead's text apart; a `Meter` beside the
 registry on the C# side is a decision of its own, which meets the Tenth Man.
@@ -390,8 +392,9 @@ demo's page reads them so.
 
 **A subscription dropped counts at each of its ends.** Each family of notifications sums to one
 meaning; a sum of `bead_subscriptions_dropped_total` over a fleet counts a subscription once at each
-end whose router has a registry, and the target a series came from tells the two ends apart. Each
-end counts it under the code of the failure that ended it, whatever that code: the side that
+end whose router has a registry. Where each end has a registry of its own, the target a series came
+from tells the two ends apart. One registry given to both ends sums them (debugging 7.1): it writes 2
+for one subscription, and nothing tells the ends apart. Each end counts it under the code of the failure that ended it, whatever that code: the side that
 notifies ends one with the failure its application chooses (spec 11.7, item 2), as the side that
 hears receives one, so both ends' series take every code and the count follows the wire.
 
