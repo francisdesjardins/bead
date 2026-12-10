@@ -220,6 +220,16 @@ test('writes a service that compiles and whose generate --check passes, in each 
       stdout: '',
       stderr: '',
     });
+
+    // * Rust's runtime gives its workers the stack a typed proto read 100 levels deep takes
+    if (language === 'rust') {
+      expect(readFileSync(join(folder, 'src', 'main.rs'), 'utf8')).toContain(
+        [
+          '    let runtime = match tokio::runtime::Builder::new_multi_thread()',
+          '        .thread_stack_size(16 * 1024 * 1024)',
+        ].join('\n')
+      );
+    }
   }
 
   // * the TypeScript service against the side's source; the C# and Rust builds are the init job's,

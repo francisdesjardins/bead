@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   minor at least when one of its conformance files holds what its last release's schemas refuse,
   judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
   Python requirements for it (decision 0008).
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
 
 ### Fixed
 
@@ -26,6 +29,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
   bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
   digit pairs with spaces and bars aside.
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
 
 ## [0.18.2] - 2026-12-10
 
