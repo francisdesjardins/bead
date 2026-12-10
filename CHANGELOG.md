@@ -41,6 +41,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed
   at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
   surrogate alone.
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
 
 ## [0.18.2] - 2026-12-10
 
