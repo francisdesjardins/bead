@@ -7,18 +7,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
+  value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
+  `connectionTimeout` rounded once until the connection closes.
+- `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
+  as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
+  −2⁶³ as no integer.
+
 ### Changed
 
-- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
-  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
-  over every member's name ahead. `docs/maintaining.md` lists the gate.
+- `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
+  9.5. The conversation citing 1.4 holds 1.4's refusals alone.
 - On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
   minor at least when one of its conformance files holds what its last release's schemas refuse,
   judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
   Python requirements for it (decision 0008).
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
 
 ### Fixed
 
+- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
+  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
+  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
+  surrogate alone.
+- `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
+  regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
+  holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
+  without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
+  bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
+  digit pairs with spaces and bars aside.
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
+- The Rust gateway refuses a 32-bit integer string whose exponent is 2³² or more,
+  `{"anInt32":"1e4294967296"}` say, with "an int32 past its range", as the TypeScript and C#
+  gateways do. It answered "an int32 that is no integer".
 - Spec 15.12 sends to the support matrix a platform that answers a head, or closes an idle socket,
   before its time as well as more than 2 seconds past it. Kestrel does so on a kept connection once
   its heartbeat is held over a second. The transports' conformance comment and the matrix's rows "A
@@ -41,20 +69,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The debugging companion's 8.1 says that a subscription dropped counts once at each of its ends,
   with no label for the end, and that one registry given to both ends writes 2 for it. It said
   every notification family parted by role.
-- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
-  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
-  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
-  surrogate alone.
-- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
-  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
-  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
-  `Edges` body nested 100 deep ended a debug interop server.
-- `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
-  regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
-  holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
-  without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
-  bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
-  digit pairs with spaces and bars aside.
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
 

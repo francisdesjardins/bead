@@ -1246,6 +1246,71 @@
       "pointer": "#/anInt32"
     },
     {
+      "name": "an int32 as a string of an exponent of 2^32",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e4294967296\"}",
+      "refused": "an int32 past its range",
+      "pointer": "#/anInt32"
+    },
+    {
+      "name": "a fixed32 as a string of an exponent past 2^40",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"aFixed32\":\"1e372036854775807\"}",
+      "refused": "a fixed32 past its range",
+      "pointer": "#/aFixed32"
+    },
+    {
+      "name": "an int32 as a string of an exponent past 2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e9999999999999999999\"}",
+      "refused": "an int32 past its range",
+      "pointer": "#/anInt32"
+    },
+    {
+      "name": "an int32 of 0 as a string of an exponent past 2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"0e9999999999999999999\"}",
+      "payload": ""
+    },
+    {
+      "name": "an int32 as a string of an exponent under -2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e-9999999999999999999\"}",
+      "refused": "an int32 that is no integer",
+      "pointer": "#/anInt32",
+      "upb": "it reads a 32-bit integer's string through a double, one under the smallest double as 0"
+    },
+    {
       "name": "an int32 of -0",
       "clauses": [
         "5.2",
