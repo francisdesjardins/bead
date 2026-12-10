@@ -76,7 +76,7 @@ once that id is proven, never at its OPEN, so a second acceptor of one OPEN draw
 handle tells two types apart, never two transports of one type, which may draw
 one handle for two sockets from one address and port at the same rank, so two transports of one type
 are never joined
-([0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)).
+([0062](0062-a-server-takes-several-transports-through-one.md)).
 
 **A handle's form is its implementation's**, written for a reader of a trace; the spec promises none,
 and an application compares a handle whole. The TypeScript type states the two forms as template

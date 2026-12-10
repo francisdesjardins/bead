@@ -19,8 +19,11 @@ with the hash of its text. The why of each rule is in the decisions:
 
 - [0037](../docs/decisions/0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md):
   the whole of it;
-- [0036](../docs/decisions/0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md):
-  the in-memory transport and the joined transport a gateway calls through (2.2);
+- [0036](../docs/decisions/0036-an-in-memory-transport-connects-two-routers-of-one-process.md): the
+  in-memory transport a gateway calls through (2.2);
+- [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
+  transport a gateway calls through (2.2), and a list's refusals judged rule by rule, a route
+  table's among them (3.9);
 - [0010](../docs/decisions/0010-a-request-presents-a-credential-of-a-scheme.md): the credential a
   call presents (2.4, 2.5);
 - [0016](../docs/decisions/0016-a-json-payload-has-one-form-whichever-side-writes-it.md): the

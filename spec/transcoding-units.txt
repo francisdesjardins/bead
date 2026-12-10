@@ -3,7 +3,7 @@
 # citation moved; --write-units transcoding:<unit>… acknowledges the units it names, and no other.
 # The reasons: lead, defines, twins, builder, open and owed, each held as spec/check.py says;
 # a new unit's ? until its author gives it one.
-0 defines 2da61903881013478a19b6ab59fd966ebecb6e5fc8d1d37e31cf601d11d594cf
+0 defines 580ecdc6c747e8b10e75d8ebb96c3e3244d8829980d3e97f0c67dedb7f38c380
 1.0 defines 940bd6193ca0b224649635e2168a3ba7d49f8496d4e90d2a0f6e138a4d7c8e84
 1.1 defines 0e52e8cf3a3b6456d4f5ea42eead79460159c9de3e74998b4ec581f9d0e1a95f
 1.2 defines e6dc8bd5e2168275452a0d01147a1ba4d44e176ab40ac8f9441cdc2a52fded26

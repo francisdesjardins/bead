@@ -18,11 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-plan-words.mjs` refuses, in CI's `commits` job, a Markdown file under `docs/` or
   `spec/` that points at what git does not keep: a clone's plan, its items, its scratch folders
   or an agent's queue. The records that did no longer do (decision 0009).
-- On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
-  or the root README's Install, that pins a version other than the release's: the image's tag, the
-  release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
-  refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
-  release owes before the finish.
+- On a release or hotfix branch, and on a pull request into `main`, `tools/check-versions.mjs`
+  refuses a guide under `docs/guides/`, or the root README's Install, that pins a version other
+  than the release's: the image's tag, the release's folder and files, the tag cloned or
+  downloaded, the `beadc` that wrote a file. Each refusal names its file and line.
+  `tools/release.mjs prepare` lists the guides among what the release owes before the finish.
 - `spec/transcoding.json` plays a message nested 100 deep through a gateway, on every side. The
   Rust side's README says that a typed `proto` read recurses on its caller's stack, that a stack
   too small for the message ends the process, and how an application sizes that stack for each
@@ -64,6 +64,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   carries no flag 0x02", as every other detail writes a byte. A code of 0 is refused with "a
   failure's code is never 0", in section 7.2's words. A record under 4 bytes is refused with the
   count it has: "a failure's record is 4 bytes at least, not 3". This holds on every side.
+- The documents are brought to 0.18.2: the records, the spec's lists of decisions and the
+  READMEs state what 0.18.2 carries as what holds, and the index states as ahead what the
+  records' rounds leave. Decision 0036 keeps the in-memory transport under a new name. Decision
+  0062 takes its second decision: a server that takes several transports through one, and a
+  list's refusals judged rule by rule.
 
 ### Removed
 
