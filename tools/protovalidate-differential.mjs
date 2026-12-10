@@ -318,17 +318,14 @@ const randomOf = (seed) => {
   };
 };
 
+// the bytes a hexadecimal string spells, as common.schema.json writes them: digit pairs, spaces and
+// bars aside
 const bytesOf = (hex) => {
-  return Uint8Array.from(
-    hex
-      .split(' ')
-      .filter((part) => {
-        return part !== '';
-      })
-      .map((part) => {
-        return Number.parseInt(part, 16);
-      })
-  );
+  const digits = hex.replaceAll(/[\s|]/g, '');
+
+  return Uint8Array.from({ length: digits.length / 2 }, (_, index) => {
+    return Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16);
+  });
 };
 
 /** A verdict's payload: its bytes, or its runs end to end. */
