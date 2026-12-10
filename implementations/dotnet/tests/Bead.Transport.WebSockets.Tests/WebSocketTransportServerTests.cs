@@ -1219,6 +1219,35 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         Assert.True(_connections.Reader.Count == 0);
     }
 
+    // docs/support.md, "An Expect at a WebSocket's address": Node answers it before the
+    // TypeScript side's judgement
+    [Fact]
+    public async Task Ignores_an_Expect_and_sends_no_100_answering_403_host_refused_to_a_host_it_does_not_take_and_426_upgrade_required_to_a_request_that_asks_no_WebSocket()
+    {
+        await StartDated(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
+
+        // an upgrade from a host it does not take, which expects 100 or another value
+        await AssertAnswered(
+            [
+                HandshakeOf("GET / HTTP/1.1", "Host: elsewhere.test", "Expect: 100-continue"),
+                HandshakeOf("GET / HTTP/1.1", "Host: elsewhere.test", "Expect: foo"),
+            ],
+            (403, RefusedWith(WebSocketRefusals.Host)));
+
+        // a request from a host it takes that asks no WebSocket
+        await AssertAnswered(
+            [HandshakeOf("GET / HTTP/1.1", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Expect: foo")],
+            (426, RefusedWith(WebSocketRefusals.Upgrade, ("connection", "upgrade, close"), ("upgrade", "websocket"))));
+        await Until(() =>
+        {
+            return _refusals.Count == 3;
+        });
+        Assert.Equal([WebSocketRefusals.Host, WebSocketRefusals.Host, WebSocketRefusals.Upgrade], _refusals.Select((refusal) =>
+        {
+            return refusal.Reason;
+        }));
+    }
+
     [Fact]
     public async Task Takes_an_upgrade_with_no_Origin_from_its_own_origin_and_from_one_among_those_it_takes()
     {

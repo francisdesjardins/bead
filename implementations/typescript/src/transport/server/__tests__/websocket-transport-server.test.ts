@@ -1657,6 +1657,71 @@ test.describe('WebSocketTransportServer, its hosts and origins', () => {
     expect(server.clients).toHaveLength(0);
   });
 
+  // Node answers Expect itself, before the judgement; the C# and Rust sides ignore it:
+  // docs/support.md, "An Expect at a WebSocket's address"
+  test('leaves Expect to Node, which answers it before its judgement: 100 to 100-continue, then its refusal, and 417 to any other value, its connection kept alive, no refusal told', async () => {
+    await using started = await startDated({ hosts: ['bead.test'] });
+    const { port, server } = started;
+    const refused = refusedWith('403 Forbidden', { refusal: 'host-refused' });
+    const told: string[] = [];
+    // the head of what the server answers `request`, read on a socket a 417 leaves open
+    const headOf = async (request: string) => {
+      const socket = await openTcp(port);
+      let text = '';
+
+      socket.on('data', (chunk: Buffer) => {
+        text += chunk.toString('latin1');
+      });
+      socket.write(request);
+      await expect
+        .poll(() => {
+          return text.includes('\r\n\r\n');
+        })
+        .toBe(true);
+      socket.destroy();
+
+      return text.split('\r\n\r\n')[0]?.toLowerCase().split('\r\n');
+    };
+
+    server.on('refusal', (refusal) => {
+      told.push(`${String(refusal.status)} ${refusal.reason}`);
+    });
+
+    // an upgrade from a host it does not take: Node's 100 first, then the judgement's refusal
+    expect(
+      await answerOf(
+        port,
+        requestOf('GET / HTTP/1.1', ['Host: elsewhere.test', 'Expect: 100-continue'])
+      )
+    ).toEqual({ isClosed: true, text: `HTTP/1.1 100 Continue\r\n\r\n${refused.text}` });
+
+    // the same upgrade, and a request from a host it takes that asks no WebSocket, each answered
+    // 417 by Node in place of 403 host-refused or 426 upgrade-required
+    for (const request of [
+      requestOf('GET / HTTP/1.1', ['Host: elsewhere.test', 'Expect: foo']),
+      requestOf('GET / HTTP/1.1', [...NO_UPGRADE, 'Expect: foo']),
+    ]) {
+      const head = await headOf(request);
+
+      expect(head?.[0], request).toBe('http/1.1 417 expectation failed');
+      expect(head, request).toContain('connection: keep-alive');
+      expect(
+        head?.some((line) => {
+          return line.startsWith('bead-refusal:');
+        }),
+        request
+      ).toBe(false);
+    }
+
+    // a refusal the judgement tells after them, so none of the 417s was told before it
+    await answerOf(port, requestOf('GET / HTTP/1.1', ['Host: elsewhere.test']));
+    await expect
+      .poll(() => {
+        return told;
+      })
+      .toEqual(['403 host-refused', '403 host-refused']);
+  });
+
   test('takes an upgrade with no Origin, from its own origin, and from one among those it takes', async () => {
     const server = createWebSocketTransportServer({
       origins: ['https://bead.test'],
