@@ -12,6 +12,7 @@ import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../../proto/codec';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../payloads';
 import { type Probe, ProbeSchema } from './codecs_pb';
+import { fromHexadecimal } from './vectors';
 
 // interfaces
 
@@ -104,13 +105,6 @@ const PROBE_CODEC = protoCodecOf(ProbeSchema);
 const CODECS_BY_ENCODING = Object.freeze({ ...PAYLOAD_CODECS, proto: PROBE_CODEC });
 
 // helpers
-
-/** The bytes the file writes in hexadecimal. */
-const bytesOf = (hex: string): Uint8Array => {
-  return Uint8Array.from(hex.split(' ').filter(Boolean), (pair) => {
-    return Number.parseInt(pair, 16);
-  });
-};
 
 /** `bytes` as the file writes them. */
 const hexOf = (bytes: Uint8Array): string => {
@@ -269,7 +263,7 @@ const valueOf = ({ value }: IValueEntry): unknown => {
   }
 
   if (value.bytes !== undefined) {
-    return bytesOf(value.bytes);
+    return fromHexadecimal(value.bytes);
   }
 
   if (value.nested !== undefined) {
@@ -366,7 +360,7 @@ test.describe('the codecs', () => {
 
       if (entry.encoding === 'proto') {
         const read = (): IProbeRead => {
-          return readOf(PROBE_CODEC.decode(bytesOf(entry.bytes)));
+          return readOf(PROBE_CODEC.decode(fromHexadecimal(entry.bytes)));
         };
 
         // * a refusal is a SyntaxError of its reason, as every codec's reader refuses
@@ -376,7 +370,7 @@ test.describe('the codecs', () => {
           // ! the decode alone refuses, as the C# side holds it: a helper of the read throws none
           expectRefused(
             thrownBy(() => {
-              return PROBE_CODEC.decode(bytesOf(entry.bytes));
+              return PROBE_CODEC.decode(fromHexadecimal(entry.bytes));
             }),
             { reason: entry.refused, refusal: SyntaxError }
           );
@@ -390,7 +384,7 @@ test.describe('the codecs', () => {
       if (entry.refused !== undefined) {
         expectRefused(
           thrownBy(() => {
-            return codec.decode(bytesOf(entry.bytes));
+            return codec.decode(fromHexadecimal(entry.bytes));
           }),
           { reason: entry.refused, refusal: SyntaxError }
         );
@@ -398,7 +392,7 @@ test.describe('the codecs', () => {
         return;
       }
 
-      const read = codec.decode(bytesOf(entry.bytes));
+      const read = codec.decode(fromHexadecimal(entry.bytes));
       const written = codec.encode(read);
 
       expect(hexOf(written)).toBe(entry.written);
@@ -451,8 +445,8 @@ test.describe('the codecs', () => {
     const zero = '82 01 05 0A 01 30 10 04';
 
     // a JavaScript object's own order: integer keys first and ascending, then the others as read
-    expect(hexOf(PROBE_CODEC.encode(PROBE_CODEC.decode(bytesOf(`${b} ${one} ${a} ${zero}`))))).toBe(
-      `${zero} ${one} ${b} ${a}`
-    );
+    expect(
+      hexOf(PROBE_CODEC.encode(PROBE_CODEC.decode(fromHexadecimal(`${b} ${one} ${a} ${zero}`))))
+    ).toBe(`${zero} ${one} ${b} ${a}`);
   });
 });

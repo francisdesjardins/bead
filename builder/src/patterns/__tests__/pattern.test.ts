@@ -67,13 +67,13 @@ const patternsOf = (proto: string): Map<number, { name: string; pattern: string 
   return fields;
 };
 
+// the octets a conformance file's bytes spell: digit pairs, spaces and bars aside
 const bytesOf = (hex: string): number[] => {
-  return hex
-    .split(' ')
-    .filter(Boolean)
-    .map((byte) => {
-      return Number.parseInt(byte, 16);
-    });
+  const digits = hex.replaceAll(/[ |]/gu, '');
+
+  return Array.from({ length: digits.length / 2 }, (_, index) => {
+    return Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16);
+  });
 };
 
 // a payload's one string field, as protobuf's encoding writes it: its tag, its length, its UTF-8

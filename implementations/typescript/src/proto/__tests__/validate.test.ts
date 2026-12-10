@@ -9,6 +9,7 @@
 
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { fromHexadecimal } from '../../router/shared/__tests__/vectors';
 import type { IJudged, IViolation } from '../../router/shared/violations';
 import { violationsDetailOf } from '../../router/shared/violations';
 import {
@@ -70,28 +71,15 @@ const EMPTY: IViolationRule = Object.freeze({
 
 // helpers
 
-const bytesOf = (hexadecimal: string): Uint8Array => {
-  return Uint8Array.from(
-    hexadecimal
-      .split(' ')
-      .filter((part) => {
-        return part !== '';
-      })
-      .map((part) => {
-        return Number.parseInt(part, 16);
-      })
-  );
-};
-
 /** A verdict's payload: its bytes, or its runs end to end. */
 const payloadOf = ({ payload, runs = [] }: IVerdict): Uint8Array => {
   if (payload !== undefined) {
-    return bytesOf(payload);
+    return fromHexadecimal(payload);
   }
 
   const parts = runs.flatMap(({ bytes, times }) => {
     return Array.from({ length: times }, () => {
-      return bytesOf(bytes);
+      return fromHexadecimal(bytes);
     });
   });
   const joined = new Uint8Array(

@@ -746,7 +746,9 @@ export const LOCAL = Object.freeze({
     step('.', 'node tools/check-names.mjs'),
     step('.', 'node tools/check-durations.mjs'),
     step('.', 'node tools/check-twins.mjs'),
-    step('.', 'node tools/check-versions.mjs'),
+    step('.', 'node tools/check-versions.mjs --python python', {
+      note: "python: the virtual environment of spec/requirements.txt, which a release branch's floor runs",
+    }),
     step('.', 'node --test "tools/__tests__/*.test.mjs"'),
     step('.', 'node tools/check-format.mjs', {
       note: "the supply chain's steps, the actions' pins, OSV-Scanner and Semgrep, are ci.yml's commits job's",
