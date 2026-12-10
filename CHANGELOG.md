@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-10
+
 ### Added
 
 - `tools/flow.mjs finish --local` finishes a feature branch without GitHub. It merges `develop`
@@ -4153,7 +4155,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.1...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0
