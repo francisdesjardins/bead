@@ -3,11 +3,12 @@
 // `BEADC-TODO.md`, which a service init writes, git-ignores and prints (decision 0058): what the
 // service needs before it runs, in the order a reader does it. Bead's libraries the release's way:
 // the TypeScript tarball or the `.nupkg`s downloaded into `bead-release/` and checked by one
-// `sha256sum -c SHA256SUMS`, the Rust crates by their git tag; each choice's dependency by its
-// ecosystem's own command; the lines that load `.env` under sh and under PowerShell; the brokers,
-// their compose lines, a key added by hand and two processes on one broker; the contract's
-// submodule, where it is a folder under the service; what a second init's choices add to the files
-// the first wrote; and the lock to commit.
+// `sha256sum -c SHA256SUMS`, which shows them whole, the root README's check naming who made them;
+// the Rust crates by their git tag; each choice's dependency by its ecosystem's own command; the
+// lines that load `.env` under sh and under PowerShell; the brokers, their compose lines, a key
+// added by hand and two processes on one broker; the contract's submodule, where it is a folder
+// under the service; what a second init's choices add to the files the first wrote; and the lock
+// to commit.
 
 // dependencies
 
@@ -90,7 +91,7 @@ const libraryOf = (todo: ITodo): string[] => {
     "## Bead, the release's way",
     '',
     `Download the release's ${todo.language === 'typescript' ? 'tarball' : 'packages'} into \`bead-release/\`, with its \`SHA256SUMS\`, and check`,
-    'them, as the root README\'s "Check the release\'s archives" says:',
+    `${todo.language === 'typescript' ? 'its sum' : 'their sums'}:`,
     '',
     ...fenced('sh', [
       'mkdir -p bead-release && cd bead-release',
@@ -100,6 +101,9 @@ const libraryOf = (todo: ITodo): string[] => {
       'sha256sum -c SHA256SUMS --ignore-missing',
       'cd ..',
     ]),
+    '',
+    'A sum shows a download whole, not who made it. The root README\'s "Check the release\'s archives"',
+    "also checks who made it, by the release's attestations.",
     '',
     todo.language === 'typescript'
       ? 'Then install, which writes `package-lock.json`:'

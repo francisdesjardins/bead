@@ -4358,6 +4358,78 @@ async fn answers_as_the_endpoint_an_application_maps_and_a_caller_of_no_address_
     fixture.dispose().await.expect("disposed");
 }
 
+// transcoding 10.1, step 10; spec 15.12; RFC 9110 §10.1.1: hyper sends 100 as the body is first
+// read, which the gateway mounted on it does once every gate before it passed
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_100_as_a_mounted_gateway_reads_the_body_only_once_its_head_is_judged() {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.maximum_body_bytes = Some(16);
+        },
+        false,
+    ))
+    .await;
+    let listener = tokio::net::TcpListener::bind((HOST, 0))
+        .await
+        .expect("bound");
+    let port = listener.local_addr().expect("its address").port();
+    let gateway = fixture.gateway.clone();
+    let application = bead::testing::spawn(async move {
+        while let Ok((socket, peer)) = listener.accept().await {
+            let gateway = gateway.clone();
+            let service =
+                hyper::service::service_fn(move |request: http::Request<hyper::body::Incoming>| {
+                    let gateway = gateway.clone();
+
+                    async move {
+                        Ok::<_, core::convert::Infallible>(
+                            gateway.answer(request, Some(peer)).await,
+                        )
+                    }
+                });
+
+            drop(bead::testing::spawn(async move {
+                drop(
+                    hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(socket), service)
+                        .await,
+                );
+            }));
+        }
+    });
+    let head_of = |length: usize| {
+        format!(
+            "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: 100-continue\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
+        )
+    };
+
+    // a length past maximumBodyBytes: its 413 the first response, no 100 before it
+    let large = exchanged(port, head_of(5_000).as_bytes()).await;
+
+    assert_eq!(
+        (large.head.status, field(&large, "bead-refusal")),
+        (413, Some("too-large"))
+    );
+
+    // an admitted head: 100, then its body, then its answer
+    let admitted = opened(port, head_of(2).as_bytes()).await;
+    let interim = admitted.response(PATIENCE).await.expect("its 100");
+
+    assert_eq!((interim.head.status, interim.body), (100, Vec::new()));
+    admitted.pass();
+    admitted.write(b"{}").await.expect("its body written");
+
+    let answer = admitted.response(PATIENCE).await.expect("its answer");
+
+    assert_eq!(
+        (answer.head.status, text_of(&answer)),
+        (200, "{}".to_owned())
+    );
+
+    application.abort();
+    fixture.dispose().await.expect("disposed");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn answers_each_request_at_the_edges_of_its_gates() {
     let fixture = started().await;

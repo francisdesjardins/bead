@@ -3,7 +3,7 @@
 # citation moved; --write-units transcoding:<unit>… acknowledges the units it names, and no other.
 # The reasons: lead, defines, twins, builder, open and owed, each held as spec/check.py says;
 # a new unit's ? until its author gives it one.
-0 defines 2da61903881013478a19b6ab59fd966ebecb6e5fc8d1d37e31cf601d11d594cf
+0 defines 580ecdc6c747e8b10e75d8ebb96c3e3244d8829980d3e97f0c67dedb7f38c380
 1.0 defines 940bd6193ca0b224649635e2168a3ba7d49f8496d4e90d2a0f6e138a4d7c8e84
 1.1 defines 0e52e8cf3a3b6456d4f5ea42eead79460159c9de3e74998b4ec581f9d0e1a95f
 1.2 defines e6dc8bd5e2168275452a0d01147a1ba4d44e176ab40ac8f9441cdc2a52fded26
@@ -171,7 +171,7 @@
 10.1.7 cited a91fe153d06e3e6f423d5f3f9003c8427b995a9685eb2dd3ab2ff539a026fa7c
 10.1.8 cited 1e8e48ffd038472e8fd0357a7570b7f57d62d9889260352de0bfd9af2bc3ed17
 10.1.9 cited 609ffd9bcaeaafe146e43d4649bfed0264564863d6487f1b8fe697d5f5fcda29
-10.1.10 cited 424f2d9ce5c6e310e0d3f3063733898b7339453067a0100847a9dfbe3bd246cb
+10.1.10 cited 5070318421316968bd0fe6181aaa857756576efdf5e71beafdcfb71a7015684d
 10.1.11 cited 04ac1f38ce567043600e8cb30a253771f61dd598eb77ca79c6c097286f990f96
 10.2 cited 8317986c6223ba805f802706fd6c69530e2ee0ba3bf410d8881ff0920439416c
 10.3 cited 4f93d6ec616638297667e7adcad3f87f8fe202249ff32fd45bec76fa59d95818

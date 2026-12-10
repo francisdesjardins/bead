@@ -19,7 +19,7 @@
   [0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)'s;
   the layer a generated class stands on and the counter's rule
   [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s;
-  the join [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  the join [0062](0062-a-server-takes-several-transports-through-one.md)'s;
   the Rust target's layout
   [0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)'s;
   beadc's image and its wrappers
@@ -313,10 +313,12 @@ into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src
 `<v>` is the running beadc's version. There is no framework, CLI library, DI container or logger.
 
 **A consumer gets Bead the release's way**: the release's TypeScript tarball, or its `.nupkg`s,
-downloaded into `bead-release/`, which one `sha256sum -c SHA256SUMS` checks. Rust comes by its git
-tag. `BEADC-TODO.md` gives the lines, the root README's "Check the release's archives" among them,
-the line that loads `.env` under PowerShell and under sh, and "commit `package-lock.json` /
-`Cargo.lock`".
+downloaded into `bead-release/` and checked by the release's `SHA256SUMS`, which shows a download
+whole, not who made it. The root README's "Check the release's archives" checks who made them
+([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+Rust comes by its git tag. `BEADC-TODO.md` gives the lines: the sums' check, the line that loads
+`.env` under PowerShell and under sh, and "commit `package-lock.json` / `Cargo.lock`". It names
+the README's check for who made the archives.
 
 **A resolver that is not written yet fails its call.** TypeScript throws
 `new Error('TODO: answer <procedure>')`, C# throws `new NotImplementedException("TODO: answer

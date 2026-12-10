@@ -828,6 +828,39 @@ const describeOver = (
       expect(code).toBe(ProtocolCode.SESSION_REQUIRED);
     });
 
+    test('slow holds a duration as login does and bytes a whole length up to 16,777,214, any other refused with PROCEDURE_FAILED', async () => {
+      const failed = { code: ProtocolCode.PROCEDURE_FAILED };
+
+      // rounded once, a half up, and answered as held
+      await expect(interop().slow({ milliseconds: 1.4999999 })()).resolves.toBe(1);
+      await expect(interop().slow({ milliseconds: 1.5 })()).resolves.toBe(2);
+
+      // refused before it answers or arms a timer: 0 and 0.4 would answer at once otherwise
+      for (const refused of [
+        { milliseconds: 0 },
+        { milliseconds: 0.4 },
+        { milliseconds: 2_147_483_647.4 },
+        { milliseconds: -1 },
+        { milliseconds: '1000' },
+        {},
+        { answersFirst: true, heeds: false, milliseconds: 0.4 },
+      ]) {
+        await expect(interop().slow(refused)()).rejects.toMatchObject(failed);
+      }
+
+      await expect(interop().bytes({ length: 0 })()).resolves.toBe('');
+      await expect(interop().bytes({ length: 3 })()).resolves.toBe('xxx');
+
+      for (const refused of [
+        { length: -1 },
+        { length: 0.5 },
+        { length: 16_777_215 },
+        { length: '3' },
+      ]) {
+        await expect(interop().bytes(refused)()).rejects.toMatchObject(failed);
+      }
+    });
+
     // HTTP carries no transfer: a payload is what one envelope holds
     if (carriesTransfers) {
       test('a payload that goes as a transfer comes back as one, and so does a result too large for one envelope', async () => {

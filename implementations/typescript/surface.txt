@@ -3526,6 +3526,7 @@ src/transport/server/types.ts IHTTPResponseLike
     readonly shouldKeepAlive?: boolean | undefined
     readonly useChunkedEncodingByDefault?: boolean | undefined
     write(chunk: Uint8Array): unknown
+    writeContinue?(): void
     writeHead(statusCode: number, headers?: Record<string, string>): unknown
 src/transport/server/types.ts IHTTPServerLike
   interface IHTTPServerLike extends IHeadBoundServerLike

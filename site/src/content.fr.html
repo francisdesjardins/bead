@@ -56,7 +56,7 @@
   </div>
 </div>
 
-<section id="essentiel" data-toc="Bead en un exemple" data-bead-face="happy">
+<section id="essentiel" data-toc="Bead en un exemple">
   <h2>Bead en un exemple</h2>
   <p class="gist">
     Bead est un protocole binaire pour les appels entre un client et un serveur. Une requête
@@ -132,8 +132,9 @@
     </li>
     <li>
       <strong>Les fichiers de conformance sont la forme exécutable de la spécification</strong
-      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. La liaison AMQP 1.0 du côté
-        Rust est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
+      ><span>Chaque côté joue ces fichiers plutôt qu’une copie à lui. Là où un côté ne joue pas une
+        entrée, une ligne de la matrice de support dit pourquoi. La liaison AMQP 1.0 du côté Rust
+        est à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers.</span>
     </li>
   </ul>
   <p class="space">
@@ -180,7 +181,7 @@
     blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
     <code>beadc check</code> le juge par ses règles, chaque refus à sa ligne et sa colonne. La
     cible de chaque langage en écrit ensuite le code, et <code>beadc breaking</code> le tient à
-    <a href="#versions">la dernière version sortie</a>. <code>beadc</code> tourne dans une image
+    <a href="#versions">une version sortie précédente</a>. <code>beadc</code> tourne dans une image
     Docker, publiée sur le registre de conteneurs de GitHub à chaque version, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
     <a href="/playground/#packages">L’onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
@@ -242,18 +243,22 @@
     Chaque procédure qu’un client appelle répond à
     <code>POST /api/&lt;Service&gt;/&lt;procédure&gt;</code>. Elle répond aussi à <code>GET</code>
     quand le <code>.proto</code> la marque <code>idempotency_level = NO_SIDE_EFFECTS</code>, la
-    règle du protocole Connect. Chaque règle <code>google.api.http</code> de sa méthode ajoute aussi
-    une route REST à côté des routes par défaut. Ces règles sont la norme que lisent grpc-gateway et
-    Envoy. Un chemin inconnu reçoit 404, une méthode refusée 405.
+    règle du protocole Connect. Ce <code>GET</code> n’existe pas quand la requête tient un champ
+    qu’une chaîne de requête ne peut porter, une map ou un message répété par exemple. Chaque règle
+    <code>google.api.http</code> de sa méthode ajoute aussi une route REST à côté des routes par
+    défaut. Ces règles sont la norme que lisent grpc-gateway et Envoy. Un chemin inconnu reçoit 404,
+    une méthode refusée 405.
   </p>
   <details class="more">
     <summary>La correspondance, la liaison et le document OpenAPI</summary>
     <p>
       Le chemin se lit brut, sans normalisation. Quand deux routes correspondent, un littéral passe
       avant <code>*</code>, et <code>*</code> avant <code>**</code>. Une requête se lie de ses
-      variables, de sa chaîne de requête et de son corps, et un champ posé deux fois est refusé. Un
-      <code>PATCH</code> sans <code>update_mask</code> le reçoit des clés de son corps, comme le
-      veut AIP-134.
+      variables, de sa chaîne de requête et de son corps, et un champ posé deux fois est refusé.
+      Une route dont le corps est la requête entière, comme le <code>POST</code> d’une route par
+      défaut, ne prend aucun paramètre de requête. Une requête à une règle <code>PATCH</code> dont le
+      corps nomme un champ message reçoit un <code>update_mask</code> des clés de ce corps quand
+      elle n’en pose aucun, comme le veut AIP-134.
     </p>
     <p>
       <code>beadc</code> écrit la table des routes de chaque côté. <code>beadc</code> écrit aussi un
@@ -334,7 +339,8 @@
   </p>
   <h3 id="versions-contrat">Votre contrat</h3>
   <p>
-    <code>beadc breaking</code> tient un <code>.proto</code> à sa dernière version sortie et liste
+    <code>beadc breaking</code> tient un <code>.proto</code> à la version sortie précédente que
+    nomme <code>--against</code>, et liste
     ce qui casse : une procédure supprimée, un message remplacé par un autre, une admission
     resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version précédente
     doit encore parler avec un pair bâti sur la courante. Sous <code>API</code>, la catégorie par
@@ -391,7 +397,7 @@
   </p>
 </section>
 
-<section id="transports" data-toc="Les transports" data-bead-face="listening">
+<section id="transports" data-toc="Les transports">
   <h2 id="transports-h">Les transports</h2>
   <p class="gist">
     Les deux bouts gardent la même API, quel que soit ce qui porte les enveloppes, si bien qu’une
@@ -405,7 +411,7 @@
   </p>
 </section>
 
-<section id="implantations" data-toc="Le même comportement de chaque côté" data-bead-face="focused">
+<section id="implantations" data-toc="Le même comportement de chaque côté">
   <h2 id="implantations-h">Le même comportement de chaque côté</h2>
   <p class="gist">
     Les trois côtés répondent à une même spécification, et aux fichiers de conformance qui en sont
@@ -425,8 +431,8 @@
   {{implementations}}
   <p class="space">
     La parité tient jusqu’au champ. Là où une plateforme ne peut pas ce qu’une autre peut, l’écart
-    reste entre les côtés ou il est nivelé, tous les côtés s’en tenant à ce que cette plateforme
-    peut. Un champ de 64 bits, la position d’un morceau par exemple, est nivelé : il s’arrête
+    reste entre les côtés ou il est nivelé : tous les côtés s’en tiennent alors à ce que cette
+    plateforme peut. Un champ de 64 bits, la position d’un morceau par exemple, est nivelé : il s’arrête
     partout à 2<sup>53</sup> − 1, ce qu’un nombre de JavaScript tient exactement.
     <a href="{{blob path="docs/support.md"}}">La matrice de support</a> garde chacune de ces limites
     dans son registre « Leveled down ».
@@ -515,8 +521,8 @@
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
       <code>crate::platform</code>, et par l’horloge seule. Le cœur se compile donc aussi pour le
-      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, et la CI le vérifie, mais
-      le faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
+      WebAssembly d’un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
+      faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
@@ -685,7 +691,7 @@
   </details>
 </section>
 
-<section id="securite" data-toc="La sécurité" data-bead-face="surprised">
+<section id="securite" data-toc="La sécurité">
   <h2 id="securite-h">La sécurité, simplement</h2>
   <p class="gist">
     Un serveur Bead se garde par six portes, de la plus extérieure à la plus intérieure. Chaque
@@ -858,9 +864,9 @@
     <summary>CORS, sur HTTP</summary>
     <p>
       Le serveur HTTP applique le protocole CORS du Fetch Standard aux origines que nomme
-      <code>origins</code>, et à nulle autre. Il ne permet jamais de cookie : aucune réponse ne
-      porte <code>Access-Control-Allow-Credentials</code>, car le justificatif de Bead n’est jamais
-      un cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket, et
+      <code>origins</code>, et à nulle autre. Aucune réponse ne porte
+      <code>Access-Control-Allow-Credentials</code> : le justificatif de Bead n’est jamais un
+      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket, et
       <code>origins</code> la juge seule. Un mandataire devant le serveur qui ajoute ses propres
       champs CORS casse chaque page listée.
     </p>
@@ -900,11 +906,10 @@
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l’admission :
       l’étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion et
-      l’adresse. Jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
-      d’authentification ou d’autorisation soit journalisé sans ses secrets. Un JWT refusé pour
-      <code>exp</code> ou
-      <code>kid</code> dit ainsi à l’exploitant si une horloge a dérivé ou si une clé a tourné
-      (§13.12).
+      l’adresse. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      à l’exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L’évènement ne porte
+      jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
+      d’authentification ou d’autorisation soit journalisé sans ses secrets.
     </p>
     {{code of="access"}}
   </details>
@@ -912,8 +917,8 @@
     <summary>Ce qu’un pair tient d’un serveur</summary>
     <p>
       Un pair qui retient un serveur lui coûte de la mémoire, des sockets et du temps. Chaque côté
-      borne donc ce qu’un pair tient de lui, sur le modèle de HTTP/2 et de Kestrel, et chaque borne
-      se règle.
+      borne donc ce qu’un pair tient de lui, sur le modèle de HTTP/2 et de Kestrel. Chaque borne se
+      règle.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -984,7 +989,7 @@
   </p>
 </section>
 
-<section id="protocole" data-toc="Les choix de Bead" data-part="Le protocole en détail" data-bead-face="focused">
+<section id="protocole" data-toc="Les choix de Bead" data-part="Le protocole en détail">
   <h2 id="protocole-h">Le protocole en détail</h2>
   <p class="gist">
     Pour qui implante un côté, en audite un, ou veut les octets. Chaque section suit la
@@ -1054,7 +1059,7 @@
   </p>
 </section>
 
-<section id="enveloppe" data-toc="L’enveloppe" data-bead-face="focused">
+<section id="enveloppe" data-toc="L’enveloppe">
   <h2 id="enveloppe-h">L’enveloppe</h2>
   <p class="gist">
     Chaque enveloppe commence par le même préfixe de 8 octets. Le genre et les drapeaux y ajoutent
@@ -1195,7 +1200,7 @@
   </figure>
 </section>
 
-<section id="echecs" data-toc="Les échecs" data-bead-face="surprised">
+<section id="echecs" data-toc="Les échecs">
   <h2 id="echecs-h">Un échec voyage une fois</h2>
   <p class="gist">
     Un échec est la charge d’une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
@@ -1237,7 +1242,7 @@
   {{code of="failure"}}
 </section>
 
-<section id="porte" data-toc="Ce qui ne se lit pas" data-bead-face="surprised">
+<section id="porte" data-toc="Ce qui ne se lit pas">
   <h2 id="porte-h">Ce qui ne se lit pas</h2>
   <p class="gist">
     Une enveloppe illisible n’a pas de callId sûr. Y répondre au hasard pourrait régler l’appel de
@@ -1257,7 +1262,7 @@
   </figure>
 </section>
 
-<section id="regles" data-toc="Les règles d’une charge" data-bead-face="focused">
+<section id="regles" data-toc="Les règles d’une charge">
   <h2 id="regles-h">Les règles d’une charge</h2>
   <p class="gist">
     Une requête doit souvent tenir plus que son encodage : un compte de 10 au plus, un nom de 1 à
@@ -1367,9 +1372,11 @@
   <p>
     Au-delà de son crédit, une notification attend dans une file. Le serveur peut lui donner une
     clé. Une notification de même clé remplace celle qui attend, et l’état d’une entité ne garde
-    ainsi que sa dernière valeur. Si un article change quarante-cinq fois pendant qu’un rappel va
-    chercher ses données, un client à fenêtre d’une notification en reçoit deux : le premier
-    changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
+    ainsi que sa dernière valeur. Disons qu’un client à fenêtre d’une notification suit un article
+    qui change quarante-cinq fois, chaque changement sous la clé de l’article. Le premier changement
+    part aussitôt. Son rappel va chercher les données de l’article pendant que les quarante-quatre
+    autres arrivent, et seul le dernier d’entre eux est gardé. Le client reçoit deux notifications :
+    le premier changement, puis le dernier. Sans clé, chaque événement est gardé, dans l’ordre. Une file pleine, 64 notifications
     ou 1 Mio par défaut, termine l’abonnement par <code>CAPACITY_EXCEEDED</code>. Rien ne se perd en
     silence : l’application du client se réabonne et relit l’état.
   </p>
@@ -1714,8 +1721,9 @@
   </p>
   <p>
     Le relais termine chaque jambe. La jambe A va du demandeur au relais, la jambe B du relais à la
-    destination, et chacune a ses callId, ses limites et sa session. Seuls traversent les octets de
-    la charge, sans décodage, le justificatif que le relais fait suivre, et la réponse. Chaque
+    destination, et chacune a ses callId, ses limites et sa session. Seules trois choses
+    traversent : les octets non décodés de la charge, le justificatif que le relais fait suivre, et
+    la réponse. Chaque
     refus tombe à l’ouverture, et un CANCEL sur la jambe A annule la jambe B.
   </p>
   <p>
@@ -1796,12 +1804,12 @@
   </details>
 </section>
 
-<section id="http" data-toc="Sur WebSocket et HTTP" data-bead-face="listening">
+<section id="http" data-toc="Sur WebSocket et HTTP">
   <h2 id="http-h">Sur WebSocket et HTTP</h2>
   <p class="gist">
     Sur WebSocket, chaque enveloppe est un message binaire, dans les deux sens. HTTP sert là où
     WebSocket ne passe pas. Il ne garde pas de connexion, alors le transport en tire une, et chaque
-    <code>POST</code> porte une enveloppe (§15.4 à §15.12).
+    <code>POST</code> porte une enveloppe (§15.2 à §15.12).
   </p>
   <p>
     Là où sa plateforme le permet, chaque bout d’un WebSocket envoie un ping sur une connexion
@@ -1858,8 +1866,8 @@
   <details class="more">
     <summary>Les délais d’une requête, et la poignée de main de WebSocket</summary>
     <p>
-      La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>, sinon le
-      serveur HTTP répond 408 avant que le transport en lise quoi que ce soit, non marqué. Un socket ou une session HTTP/2
+      La tête d’une requête doit venir entière en 30 s, <code>headersTimeout</code>. Sinon le
+      serveur HTTP répond 408, non marqué, avant que le transport en lise quoi que ce soit. Un socket ou une session HTTP/2
       sans rien en cours, ou une poignée de main TLS, se ferme passé les mêmes 30 s. Un corps doit venir à 240 octets par seconde au moins, passé un délai de
       grâce de 5 s, sinon il reçoit 408 <code>too-slow</code>. Un champ qui porte un caractère de
       contrôle autre qu’une tabulation, ou un octet au-delà de l’ASCII, est refusé avant tout le
@@ -1877,10 +1885,10 @@
   </details>
 </section>
 
-<section id="memoire" data-toc="En mémoire" data-bead-face="listening">
+<section id="memoire" data-toc="En mémoire">
   <h2 id="memoire-h">En mémoire, et plusieurs transports</h2>
   <p class="gist">
-    Le transport en mémoire joint le routeur d’un client et celui d’un serveur dans un même
+    Le transport en mémoire connecte le routeur d’un client et celui d’un serveur dans un même
     processus. Le transport joint donne à un serveur ses connexions de plusieurs transports à la
     fois (§15.13, §15.14).
   </p>
@@ -1908,7 +1916,7 @@
   {{code of="joined"}}
 </section>
 
-<section id="courtier" data-toc="Sur un courtier" data-bead-face="listening">
+<section id="courtier" data-toc="Sur un courtier">
   <h2 id="courtier-h">Sur un courtier</h2>
   <p class="gist">
     Un courtier de publication-abonnement à sujets est un transport de plus, et Bead n’y devient
@@ -1967,7 +1975,7 @@
       La liaison vise RabbitMQ 4. Chaque lien est une connexion neuve, et sa boîte une file exclusive
       qui finit avec elle. Le déploiement provisionne la file de chaque nom, et le courtier en remet
       chaque message à un seul membre. Chaque message suit un seul profil, compté à l’octet.
-      AMQP 1.0 n’a pas de testament : le battement de Bead dit seul qu’un pair s’est tu. Le côté
+      AMQP 1.0 n’a pas de testament, donc le battement de Bead dit qu’un pair s’est tu. Le côté
       TypeScript passe par rhea, le côté C# par AMQPNetLite, et les deux sont joués contre
       RabbitMQ 4. Aucune page n’atteint un courtier AMQP 1.0.
     </p>
@@ -1978,7 +1986,7 @@
   </details>
 </section>
 
-<section id="suite" data-toc="Ce qui vient" data-part="" data-bead-face="serene">
+<section id="suite" data-toc="Ce qui vient" data-part="">
   <h2 id="suite-h">Ce qui vient</h2>
   <p class="gist">
     Les quatre premiers viennent dans cet ordre, les autres sans ordre fixé.

@@ -104,7 +104,7 @@ here, and the Tenth Man before it ([0009](0009-conventional-commits-git-flow-and
 Versions stay at `0.x`, and the CHANGELOG is kept current. The TypeScript manifest stays
 `private: true` and the Rust workspace holds `publish = false` until a first publication on npm
 and crates.io. Each release attaches the TypeScript tarball and the C# packages to its GitHub
-Release ([0055](0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+Release ([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
 The C# projects carry no package id, so each package takes its project's name, such as `Bead.Core`.
 A first publication on NuGet gives each its qualified id.
 

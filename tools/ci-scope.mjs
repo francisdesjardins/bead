@@ -211,6 +211,7 @@ export const RULES = Object.freeze([
       ...tool(
         'check-commits',
         'check-links',
+        'check-plan-words',
         'check-citations',
         'check-details',
         'check-byte-counts',
@@ -718,9 +719,11 @@ const RUST = 'implementations/rust';
 // the folders the C# side's format leaves to their generator
 const DOTNET_EXCLUDED =
   '--exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated';
+const PROTOBUF_WINDOWS = 'the protobuf conformance runner has no Windows binary';
 
 // a command: its folder from the root, `suite` when it runs a whole suite, `unless` a pattern every
-// path that reaches its area matches where it is not owed, `note` a line before it
+// path that reaches its area matches where it is not owed, `note` a line before it, `windows` a
+// reason to leave it to CI on Windows
 const step = (folder, command, options = {}) => {
   return { folder, command, ...options };
 };
@@ -730,6 +733,7 @@ export const LOCAL = Object.freeze({
   commits: [
     step('.', 'node tools/check-commits.mjs {base}..{head}'),
     step('.', 'node tools/check-links.mjs'),
+    step('.', 'node tools/check-plan-words.mjs'),
     step('.', 'node tools/check-citations.mjs', {
       note: 'check-citations and check-details read the files git lists: `git add -N` a new one',
     }),
@@ -794,7 +798,7 @@ export const LOCAL = Object.freeze({
       { suite: true }
     ),
     step(TYPESCRIPT, 'yarn test:interop --grep-invert "the Rust server"', { suite: true }),
-    step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
+    step(TYPESCRIPT, 'yarn test:browser --grep-invert "the Rust server"', { suite: true }),
   ],
   rust: [
     step(RUST, 'cargo fmt --all -- --check'),
@@ -851,6 +855,7 @@ export const LOCAL = Object.freeze({
     step(DOTNET, 'dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"', {
       suite: true,
     }),
+    step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
   ],
   mqtt: [
     step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt', {
@@ -876,6 +881,8 @@ export const LOCAL = Object.freeze({
       suite: true,
       unless: APPS_ALONE,
     }),
+    step(TYPESCRIPT, 'yarn devtools:build', { suite: true }),
+    step(TYPESCRIPT, 'yarn playground:build:file', { suite: true }),
     step(
       TYPESCRIPT,
       'node ../../tools/mqtt-broker.mjs run -- yarn test:devtools --grep "over MQTT 5"',
@@ -950,18 +957,21 @@ export const LOCAL = Object.freeze({
   examples: [
     step('.', 'node tools/check-examples.mjs'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate --check'),
+    step('examples/hello', 'node ../../builder/src/cli.ts generate'),
+    step('examples/hello', 'git diff --exit-code -- .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
-    step('examples/hello/typescript', 'yarn build'),
+    step('examples/hello/typescript', 'yarn build && yarn build:external'),
     step('examples/hello/dotnet', 'dotnet format Hello.csproj --verify-no-changes --exclude gen'),
-    step('examples/hello/dotnet', 'dotnet build'),
+    step('examples/hello/dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'),
     step('examples/hello/rust', 'cargo fmt --check'),
-    step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
-    step('examples/hello/rust', 'cargo build --locked'),
-    step('.', 'node examples/hello/pairs.mjs', {
-      suite: true,
-      note: "the external builds, beside protoc's own generators, are the examples job's",
-    }),
+    step(
+      'examples/hello/rust',
+      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
+      { note: "BUF names hello's TypeScript buf executable, as the examples job sets it" }
+    ),
+    step('examples/hello/rust', 'cargo build --locked && cargo build --features external --locked'),
+    step('.', 'node examples/hello/pairs.mjs', { suite: true }),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),
@@ -971,26 +981,34 @@ export const LOCAL = Object.freeze({
     }),
   ],
   'protobuf-conformance': [
-    ...['typescript', 'csharp', 'rust', 'differential'].map((side, index) => {
-      return step('.', `node tools/protobuf-conformance.mjs ${side}`, {
-        suite: true,
-        note: index === 0 ? 'on Linux or macOS, where the runner runs' : undefined,
-      });
+    step('.', 'node tools/protobuf-conformance.mjs typescript', {
+      suite: true,
+      windows: PROTOBUF_WINDOWS,
+    }),
+    step('.', 'node tools/protobuf-conformance.mjs csharp', {
+      windows: PROTOBUF_WINDOWS,
     }),
     step(
       `${DOTNET}/tools/Bead.ProtobufConformance`,
-      'dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated'
+      'dotnet format Bead.ProtobufConformance.csproj --verify-no-changes --exclude Generated',
+      { windows: PROTOBUF_WINDOWS }
     ),
-    step(`${RUST}/tools/protobuf-conformance`, 'cargo fmt --check'),
+    step('.', 'node tools/protobuf-conformance.mjs rust', { windows: PROTOBUF_WINDOWS }),
+    step(`${RUST}/tools/protobuf-conformance`, 'cargo fmt --check', {
+      windows: PROTOBUF_WINDOWS,
+    }),
+    step('.', 'node tools/protobuf-conformance.mjs differential', { suite: true }),
   ],
   'protovalidate-differential': [
-    ...['oracle', 'typescript', 'csharp', 'rust'].map((side) => {
+    ...['oracle', 'typescript'].map((side) => {
       return step('.', `node tools/protovalidate-differential.mjs ${side}`, { suite: true });
     }),
+    step('.', 'node tools/protovalidate-differential.mjs csharp'),
     step(
       `${DOTNET}/tools/Bead.ProtovalidateDifferential`,
       'dotnet format Bead.ProtovalidateDifferential.csproj --verify-no-changes --exclude Generated'
     ),
+    step('.', 'node tools/protovalidate-differential.mjs rust'),
     step(`${RUST}/tools/protovalidate-differential`, 'cargo fmt --check'),
   ],
   site: [
@@ -1037,7 +1055,7 @@ const dotnetNarrowed = (projects) => {
 
 // the commands of the areas, the commits job's first, then in ci.yml's order: `all` gives each whole; otherwise a command whose
 // `unless` every path reaching its area matches is left out, and the C# side narrows to the test
-// projects that changed
+// projects that changed; a Windows-only omission carries its reason to both --local and --run
 export const stepsOf = (areas, paths, options = {}) => {
   const steps = [];
   const first = areas.filter((area) => {
@@ -1066,7 +1084,11 @@ export const stepsOf = (areas, paths, options = {}) => {
       if (options.gates && each.suite) {
         continue;
       }
-      steps.push({ ...each, area });
+      steps.push({
+        ...each,
+        area,
+        skip: (options.platform ?? process.platform) === 'win32' ? each.windows : undefined,
+      });
     }
   }
   return steps;
@@ -1095,6 +1117,10 @@ const scriptOf = (steps, base, head = 'HEAD') => {
       back();
       lines.push({ line: `# ${each.area}` });
       area = each.area;
+    }
+    if (each.skip) {
+      lines.push({ line: `# left to CI: ${each.command} (${each.skip})` });
+      continue;
     }
     if (each.folder !== folder) {
       back();

@@ -771,6 +771,19 @@ impl Played {
             return Ok(());
         }
 
+        // * over HTTP, a body alone: the rest of the body its exchange's head declared, written on
+        // its socket and awaited; a write refused fails the step
+        if let Some(body) = send.get("body").and_then(Value::as_str) {
+            let bytes = hexadecimal::bytes_of(body)
+                .ok_or_else(|| format!("{at}: a body that is no hexadecimal"))?;
+
+            return self
+                .exchange((on, at))?
+                .write(&bytes)
+                .await
+                .map_err(|error| format!("{at}: the rest of its body: {error}"));
+        }
+
         let frames = frames_of(send).map_err(|error| format!("{at}: {error}"))?;
 
         self.exchange((on, at))?

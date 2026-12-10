@@ -26,6 +26,19 @@ public sealed class BrokerTransportsTests
 
     // definition
 
+    [Fact]
+    public async Task Subscribes_its_case_twin_to_every_served_name()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse("""
+            { "name": "twin names", "transport": "broker", "options": { "group": true, "names": ["interop", "other"], "twin": "twin" }, "steps": [] }
+            """);
+
+        await BrokerCasePlayer.ProbeTwinNames(document.RootElement, (setup) =>
+        {
+            return new MemoryCaseBroker(setup);
+        });
+    }
+
     /// <summary>The names of every broker case this side plays: each but those a row of the support matrix excuses it from.</summary>
     public static TheoryData<string> Names { get; } = new(BrokerCasePlayer.Root.GetProperty("cases").EnumerateArray().Where((entry) =>
     {

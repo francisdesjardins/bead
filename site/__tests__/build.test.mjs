@@ -6,7 +6,6 @@ import { TRANSPORTS, TRANSPORTS_OFF } from '../src/data.mjs';
 import {
   buildPrivacy,
   contentsOf,
-  facesOf,
   policyRefusals,
   transportsRefusals,
   typeset,
@@ -75,15 +74,10 @@ describe('the contents', () => {
     );
   });
 
-  test('keeps the face a section gives the mascot, and refuses one the mascot has not', () => {
-    const { content } = contentsOf(
-      '<section id="a" data-toc="A" data-part="" data-bead-face="serene"><section id="b" data-toc="B">'
-    );
-    assert.equal(content, '<section id="a" data-bead-face="serene"><section id="b">');
-    assert.equal(facesOf(content), 'a=serene');
+  test('refuses a section that names a face, the page mounting no mascot', () => {
     assert.throws(() => {
-      return contentsOf('<section id="a" data-toc="A" data-bead-face="bored">');
-    }, /the face bored, which the mascot has not/u);
+      return contentsOf('<section id="a" data-toc="A" data-bead-face="serene">');
+    }, /data-toc or a data-part the contents did not take/u);
   });
 
   test('refuses a data-toc it cannot take, so no section drops out unseen', () => {

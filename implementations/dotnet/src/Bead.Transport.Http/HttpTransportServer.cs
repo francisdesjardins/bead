@@ -197,13 +197,13 @@ public sealed record HttpTransportServerOptions
     /// How long a TLS handshake or a request's head may take to come whole, and a socket or an
     /// HTTP/2 session may go with no head and no answer under way: 30 seconds by default (spec
     /// 15.12). A head is Kestrel's <c>RequestHeadersTimeout</c>, which holds it and answers 408,
-    /// unmarked, on its heartbeat, past it and within 2 seconds of it; an idle socket Kestrel's
-    /// <c>KeepAliveTimeout</c>, which closes it without a word; a handshake Kestrel's
-    /// <c>HandshakeTimeout</c>; an HTTP/2 session a timer of the transport's own, counted from its
-    /// handshake's end and again in full from its last answer's end, a PING moving nothing, which
-    /// ends it by a GOAWAY. From 1 to <see cref="Clocks.LongestTimer"/> milliseconds, rounded to the
-    /// nearest whole one; zero and infinite are refused. On the real clock, as the platform's parser
-    /// holds it.
+    /// unmarked, on its heartbeat, up to 2 seconds past it and later as the heartbeat runs late; an
+    /// idle socket Kestrel's <c>KeepAliveTimeout</c>, which closes it without a word on the same
+    /// heartbeat; a handshake Kestrel's <c>HandshakeTimeout</c>; an HTTP/2 session a timer of the
+    /// transport's own, counted from its handshake's end and again in full from its last answer's
+    /// end, a PING moving nothing, which ends it by a GOAWAY. From 1 to
+    /// <see cref="Clocks.LongestTimer"/> milliseconds, rounded to the nearest whole one; zero and
+    /// infinite are refused. On the real clock, as the platform's parser holds it.
     /// </summary>
     public TimeSpan HeadersTimeout
     {
@@ -928,7 +928,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
                 // * a head is the platform's parser's, which no Bead code sees until it is whole:
                 // answered 408 on Kestrel's heartbeat, which arms its deadline a heartbeat late, a
-                // connection's first head 1 to 2 seconds past its time (spec 15.12)
+                // head up to 2 seconds past its time, and later as the heartbeat runs late (spec
+                // 15.12, docs/support.md)
                 kestrel.Limits.RequestHeadersTimeout = _options.HeadersTimeout;
 
                 // * a socket with no answer under way reads a head whole within HeadersTimeout, or
@@ -1655,7 +1656,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         {
             // a bound on what one connection has under way, cancels included, well past what its
             // waiting requests may be: those are refused at their prefix
-            if (connection.Open >= 2 * _options.MaximumWaitingExchanges)
+            if (connection.Open >= 2L * _options.MaximumWaitingExchanges)
             {
                 waiting = null;
             }

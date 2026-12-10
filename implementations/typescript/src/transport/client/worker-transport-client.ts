@@ -12,6 +12,7 @@ import {
   ReadyStateError,
 } from '../shared/errors';
 import { createHold } from '../shared/hold';
+import { noop } from '../shared/noop';
 import {
   getReadyState,
   ReadyState,
@@ -40,6 +41,14 @@ export type {
   IWorkerTransportClientOptions,
   WorkerTransportClient,
 } from './types';
+
+// interfaces
+
+// one connect in flight: what settles it, and whether a dispose came under it
+interface IAttempt {
+  isDisposed: boolean;
+  reject: (reason: Error) => void;
+}
 
 // constants
 
@@ -92,8 +101,9 @@ export const createWorkerTransportClient = ({
   return createTransportClient<IWorkerPortLike, ITransportClientConnectOptions>(
     (client, { report, tell }) => {
       let port: IWorkerPortLike | undefined;
-      // settles the connect in flight, so a dispose under it cannot leave it pending
-      let rejectConnect: ((reason: Error) => void) | undefined;
+      // ! the connect in flight, which a dispose settles so it never stays pending. The mark is the
+      // attempt's, never the client's: a reconnection drops its open connection before it connects
+      let connecting: IAttempt | undefined;
       // what its router paused it for, held in order without bound, its peer its application's own
       // script; what a connection holds goes with it, its pause outlasting it (spec 15.12)
       const hold = createHold((message: ITransportMessage) => {
@@ -128,8 +138,8 @@ export const createWorkerTransportClient = ({
 
       // heard from the connect on: one under way fails, an open connection ends
       const onError = (event: IWorkerErrorEventLike): void => {
-        if (rejectConnect !== undefined) {
-          rejectConnect(
+        if (connecting !== undefined) {
+          connecting.reject(
             new ConnectError(`its worker erred before the connection opened${erredOf(event)}`)
           );
         } else if (port !== undefined) {
@@ -144,6 +154,7 @@ export const createWorkerTransportClient = ({
         connect: async ({ signal, timeout = CONNECT_DEFAULTS.timeout }) => {
           const channel = new Channel();
           const opened = channel.port1;
+          const attempt: IAttempt = { isDisposed: false, reject: noop };
 
           opened.addEventListener('message', ({ data }) => {
             if (data instanceof ArrayBuffer) {
@@ -164,7 +175,8 @@ export const createWorkerTransportClient = ({
                   setReadyStateConnecting(client);
                 }
 
-                rejectConnect = reject;
+                attempt.reject = reject;
+                connecting = attempt;
                 opened.addEventListener('message', ({ data }) => {
                   if (data === WORKER_MESSAGES.OPEN) {
                     resolve();
@@ -176,6 +188,12 @@ export const createWorkerTransportClient = ({
               },
               { clock: client.clock, signal, timeout }
             );
+
+            // ! disposed after its bead-open and before this continuation ran: it fails all the
+            // same, and never opens past its dispose (spec 15.15)
+            if (attempt.isDisposed) {
+              throw new ConnectError('the transport client was disposed as it connected');
+            }
           } catch (reason) {
             // given up on — timed out, cancelled, disposed, its worker erred: a server that takes the
             // port later ends it
@@ -189,7 +207,7 @@ export const createWorkerTransportClient = ({
 
             throw reason;
           } finally {
-            rejectConnect = undefined;
+            connecting = undefined;
           }
 
           port = opened;
@@ -254,7 +272,13 @@ export const createWorkerTransportClient = ({
         [dispose]: () => {
           const dropped = port;
 
-          rejectConnect?.(new ConnectError('the transport client was disposed as it connected'));
+          if (connecting !== undefined) {
+            connecting.isDisposed = true;
+            connecting.reject(
+              new ConnectError('the transport client was disposed as it connected')
+            );
+          }
+
           port = undefined;
           client.socket = null;
           hold.drop();

@@ -740,6 +740,16 @@ public sealed class HttpServerTests
         }
     }
 
+    // spec 15.12
+    [Fact]
+    public async Task Answers_an_exchange_when_twice_its_waiting_exchanges_pass_2_31_1()
+    {
+        // its transport takes maximumWaitingExchanges from its router's maximumAnsweringCalls
+        await using var connected = await ConnectHttp(new ServerOptions { Limits = RouterLimits.Default with { MaximumAnsweringCalls = 1_073_741_824 } });
+
+        Assert.Equal("opened", await TextRequester(connected.Client.Services, OpenSession)("me")().WaitAsync(Patience, Cancelled));
+    }
+
     [Fact]
     public async Task Tells_over_HTTP_the_address_and_port_of_the_exchange_refused_not_its_connect_s()
     {

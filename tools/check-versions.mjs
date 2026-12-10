@@ -920,6 +920,66 @@ export const gatherReleases = (root, { mode, commit }) => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
+// A guide's runnable pins, and the README's Install section, name the product's release.
+// Other tools' versions and the README's X.Y.Z placeholders are not product pins.
+const judgeGuideVersions = (tree, product) => {
+  const problems = [];
+  const paths = tree.paths.filter((path) => {
+    return path === 'README.md' || /^docs\/guides\/[^/]+\.md$/.test(path);
+  });
+  const pins = [
+    /\bbeadc:? ?(\d+\.\d+\.\d+)\b/g,
+    /\bbead-release-(\d+\.\d+\.\d+)\b/g,
+    /\bfrancisdesjardins-bead-(\d+\.\d+\.\d+)\.tgz\b/g,
+    /\bBead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,
+    /--branch\s+["']?v(\d+\.\d+\.\d+)\b/g,
+    /\btag\s*=\s*["']v(\d+\.\d+\.\d+)\b/g,
+    /\bgh release download\s+["']?v(\d+\.\d+\.\d+)\b/g,
+    /\brefs\/tags\/v(\d+\.\d+\.\d+)\b/g,
+    /\/releases\/download\/v(\d+\.\d+\.\d+)\b/g,
+    /\bdotnet add package Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
+  ];
+  for (const path of paths) {
+    let install = path !== 'README.md';
+    let fence = null;
+    const lines = (tree.read(path) ?? '').split('\n');
+    for (const [index, line] of lines.entries()) {
+      const delimiter = /^\s*(`{3,}|~{3,})(\w*)\s*$/.exec(line);
+      if (delimiter !== null) {
+        if (fence === null) {
+          fence = { marker: delimiter[1], language: delimiter[2] };
+        } else if (delimiter[2] === '' && delimiter[1] === fence.marker) {
+          fence = null;
+        }
+        continue;
+      }
+      if (path === 'README.md' && fence === null && /^##\s+/.test(line)) {
+        install = /^## Install\s*$/.test(line);
+      }
+      if (!install) {
+        continue;
+      }
+      const patterns = [...pins];
+      if (fence?.language === 'sh') {
+        patterns.push(/^\s*v=["']?(\d+\.\d+\.\d+)\b/g);
+      }
+      if (fence?.language === 'powershell') {
+        patterns.push(/^\s*\$v\s*=\s*["'](\d+\.\d+\.\d+)\b/g);
+      }
+      for (const pattern of patterns) {
+        for (const match of line.matchAll(pattern)) {
+          if (match[1] !== product) {
+            problems.push(
+              `${path}:${index + 1}: ${match[0]} names ${match[1]}, where the product's version ${product} is due`
+            );
+          }
+        }
+      }
+    }
+  }
+  return problems;
+};
+
 // the problems of a tree judged as a ref: the working tree, or the tree of `commit` when given,
 // which then stands for HEAD
 export const checkVersions = (root, { ref, base, commit } = {}) => {
@@ -931,7 +991,14 @@ export const checkVersions = (root, { ref, base, commit } = {}) => {
   const versions = readVersions(tree.read, tree.paths);
   const changelog = readChangelog(tree.read(CHANGELOG) ?? '');
   const releases = gatherReleases(root, { mode, commit });
-  return { mode, versions, problems: judge(versions, { mode, releases, changelog }) };
+  return {
+    mode,
+    versions,
+    problems: [
+      ...judge(versions, { mode, releases, changelog }),
+      ...(mode === MODES.release ? judgeGuideVersions(tree, versions.package) : []),
+    ],
+  };
 };
 
 if (import.meta.main) {

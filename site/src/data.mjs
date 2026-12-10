@@ -505,7 +505,7 @@ export const FAILURES = Object.freeze([
     'CREDIT_EXCEEDED',
     49,
     ['answered', 'reported', 'ended'],
-    ['A chunk past the credit granted.', 'Un morceau dépasse le crédit accordé.'],
+    ['A chunk past the credit granted.', 'Un morceau au-delà du crédit accordé.'],
   ],
   [
     'PAYLOAD_UNDECODABLE',
@@ -590,8 +590,8 @@ export const STATUSES = Object.freeze([
   [
     500,
     [
-      'PROCEDURE_FAILED; what is said only between the gateway and its server; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw',
-      'PROCEDURE_FAILED ; ce qui ne se dit qu’entre la passerelle et son serveur ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu',
+      'PROCEDURE_FAILED; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw',
+      'PROCEDURE_FAILED ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu',
     ],
   ],
   [501, ['SERVICE_UNKNOWN, PROCEDURE_UNKNOWN', 'SERVICE_UNKNOWN, PROCEDURE_UNKNOWN']],

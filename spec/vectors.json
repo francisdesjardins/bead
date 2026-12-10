@@ -20,7 +20,7 @@
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.19.0",
+  "specVersion": "0.20.0",
   "headers": [
     {
       "name": "a request",
@@ -871,7 +871,7 @@
       ],
       "bytes": "A1 11 04 04  00 00 00 02  00 20 00 00 00 00 00 00",
       "code": 1,
-      "detail": "a total is below 2⁵³"
+      "detail": "a transfer's total is below 2⁵³"
     },
     {
       "name": "a total not counted in the header length",
@@ -1220,18 +1220,32 @@
     {
       "name": "a header running past the message",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 00 03  00 00 00 03  00 02",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of 12 bytes runs past its message of 10"
     },
     {
       "name": "a destination running past the message",
       "clauses": [
-        "4.3"
+        "4.3",
+        "5.2"
       ],
       "bytes": "A1 10 02 04  00 00 00 03  00 02 00 01  00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a 0x10 header of 16 bytes runs past its message of 14"
+    },
+    {
+      "name": "a credential header running past the message",
+      "clauses": [
+        "4.3",
+        "5.2"
+      ],
+      "bytes": "A1 10 08 05  00 00 00 03  00 02 00 01  00 02 00 01",
+      "code": 1,
+      "detail": "a 0x10 header of 20 bytes runs past its message of 16"
     },
     {
       "name": "a destination of 0",
@@ -1470,7 +1484,7 @@
       "detail": "a 0x10 header of flags 0x08 holds its credential's head: 16 bytes at least, not 12"
     },
     {
-      "name": "a JWT running past the message",
+      "name": "a JWT running past the header's length and the message",
       "clauses": [
         "4.3",
         "4.4",
@@ -2128,18 +2142,22 @@
     {
       "name": "no byte at all",
       "clauses": [
-        "7.1"
+        "7.1",
+        "7.2"
       ],
       "record": "",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record is 4 bytes at least, not 0"
     },
     {
       "name": "3 bytes, fewer than a record",
       "clauses": [
-        "7.1"
+        "7.1",
+        "7.2"
       ],
       "record": "00 13 00",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record is 4 bytes at least, not 3"
     },
     {
       "name": "a code of 0",
@@ -2147,7 +2165,8 @@
         "7.2"
       ],
       "record": "00 00 00 00",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's code is never 0"
     },
     {
       "name": "the flag 0x02",
@@ -2155,7 +2174,8 @@
         "7.2"
       ],
       "record": "00 13 00 02",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x02"
     },
     {
       "name": "the flag 0x04",
@@ -2163,7 +2183,8 @@
         "7.2"
       ],
       "record": "00 13 00 04",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x04"
     },
     {
       "name": "the flag 0x80",
@@ -2171,7 +2192,8 @@
         "7.2"
       ],
       "record": "00 13 00 80",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x80"
     },
     {
       "name": "the flags 0x03",
@@ -2179,7 +2201,8 @@
         "7.2"
       ],
       "record": "00 13 00 03",
-      "code": 1
+      "code": 1,
+      "detail": "a failure's record carries no flag 0x02"
     }
   ],
   "escapedDetails": [

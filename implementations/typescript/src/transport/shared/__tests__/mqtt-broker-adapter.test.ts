@@ -850,6 +850,59 @@ test.describe('createMqttBrokerAdapter', () => {
     await script[Symbol.asyncDispose]();
   });
 
+  test('reads a URL clientId query as its side does on a loopback link', async () => {
+    const adapter = adapterOf(script, { url: `${script.url}?clientId=query-id` });
+
+    try {
+      const { connect } = await linkUp({ adapter, script });
+
+      expect(connect).toMatchObject({ clientId: 'query-id', username: ID });
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('refuses simultaneous invalid MQTT options in its side’s order', () => {
+    const options = {
+      id: '',
+      keepAlive: 0,
+      maximumPacketSize: 0,
+      url: 'https://broker.invalid/path',
+    };
+
+    expect(builtRefusalOf(options)).toContain('keepAlive');
+    expect(builtRefusalOf({ ...options, keepAlive: 1_000 })).toBe(
+      'an MQTT 5 adapter\'s id is its Client Identifier, not ""'
+    );
+    expect(builtRefusalOf({ ...options, id: ID, keepAlive: 1_000 })).toContain('maximumPacketSize');
+  });
+
+  test('names a refused MQTT scheme as its side does', () => {
+    expect(builtRefusalOf({ id: ID, url: 'https://broker.invalid/path' })).toBe(
+      "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not https://broker.invalid/path"
+    );
+  });
+
+  test('writes the CONNECT zero properties as its side does', async () => {
+    const adapter = adapterOf(script, { maximumPacketSize: 2_048 });
+
+    try {
+      const { connect } = await linkUp(
+        { adapter, script },
+        {
+          will: { topic: ['bead', 'd', ID], payload: new Uint8Array([7]) },
+        }
+      );
+
+      expect(connect).toMatchObject({
+        properties: { sessionExpiryInterval: 0, topicAliasMaximum: 0 },
+        will: { properties: { willDelayInterval: 0 } },
+      });
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   test('connects a link that keeps no session, its id its Client Identifier, its password under its id or none under a certificate, Topic Alias Maximum 0, its Maximum Packet Size and its Keep Alive (spec 15.26)', async () => {
     let asked = 0;
     const adapter = adapterOf(script, {

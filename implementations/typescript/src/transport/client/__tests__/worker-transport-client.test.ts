@@ -9,6 +9,7 @@ import {
   ReadyStateError,
   TimeoutError,
 } from '../../shared/errors';
+import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
 import type { ITransportMessage } from '../../shared/types';
 import { dispose } from '../transport-client';
@@ -16,8 +17,11 @@ import type { ITransportClientInternal } from '../types';
 import {
   CONNECT_DEFAULTS,
   createWorkerTransportClient,
+  type IWorkerChannelLike,
   type IWorkerErrorEventLike,
   type IWorkerLike,
+  type IWorkerMessageEventLike,
+  type IWorkerPortLike,
   WORKER_MESSAGES,
   type WorkerTransportClient,
 } from '../worker-transport-client';
@@ -457,6 +461,81 @@ test.describe('createWorkerTransportClient', () => {
           port.close();
         }
       }
+    }
+  });
+
+  // spec 15.15
+  test('a dispose between the open and the end of connect is not undone', async () => {
+    for (const how of ['dispose', 'drop'] as const) {
+      // * a channel of the test's own, whose kept port fires what the test says at once
+      const ports: (IWorkerPortLike & { closed: boolean; fire: (data: unknown) => void })[] = [];
+      const posted: unknown[] = [];
+
+      class ScriptedChannel implements IWorkerChannelLike {
+        public readonly port1: IWorkerPortLike;
+        public readonly port2: unknown = {};
+
+        public constructor() {
+          const listeners: ((event: IWorkerMessageEventLike) => void)[] = [];
+          const port = {
+            addEventListener: (
+              _: 'message',
+              listener: (event: IWorkerMessageEventLike) => void
+            ) => {
+              listeners.push(listener);
+            },
+            close: () => {
+              port.closed = true;
+            },
+            closed: false,
+            fire: (data: unknown) => {
+              for (const listener of listeners) {
+                listener({ data, ports: [] });
+              }
+            },
+            postMessage: (message: unknown) => {
+              posted.push(message);
+            },
+            start: noop,
+          };
+
+          ports.push(port);
+          this.port1 = port;
+        }
+      }
+
+      const worker: IWorkerLike = { postMessage: noop };
+      const client = createWorkerTransportClient({ MessageChannel: ScriptedChannel, worker });
+      const told = recordEnds(client);
+      const connecting = client.connect().catch((reason: unknown) => {
+        return reason;
+      });
+
+      // its server's bead-open, then the dispose, in one task
+      ports[0]?.fire(WORKER_MESSAGES.OPEN);
+
+      if (how === 'dispose') {
+        await client[Symbol.asyncDispose]();
+      } else {
+        (client as ITransportClientInternal<object, never>)[dispose]();
+      }
+
+      // * failed by the dispose's own words, its port let go, its server told bead-close
+      expect(await connecting).toMatchObject({
+        message: 'the transport client was disposed as it connected',
+        name: 'ConnectError',
+      });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect([how, client.isClosed(), client.socket]).toEqual([how, true, null]);
+      expect([posted, ports[0]?.closed]).toEqual([[WORKER_MESSAGES.CLOSE], true]);
+      expect(await sendRefusalOf(client)).toEqual([
+        'DisconnectError',
+        undefined,
+        'the transport client is closed, not open',
+      ]);
+      expect(told).toEqual([]);
     }
   });
 

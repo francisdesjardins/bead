@@ -173,7 +173,8 @@ public sealed partial class HttpTransportServerTests
         }
         var last = watch.Elapsed;
 
-        // its end past its time from its last answer, and within 5 seconds of it
+        // its end past its time from its last answer, and within spec 15.12's 2 seconds for its
+        // GOAWAY and 2 more for its socket
         var end = await ended.Task.WaitAsync(Patience, Cancelled);
 
         Assert.InRange(end - last, NoEndBefore, EndWithin);
@@ -195,7 +196,8 @@ public sealed partial class HttpTransportServerTests
             }
 
             // silent, its preface and SETTINGS, a HEADERS never whole: each ended past its time from
-            // its handshake's end, and within 5 seconds of it
+            // its handshake's end, and within spec 15.12's 2 seconds for its GOAWAY and 2 more for
+            // its socket
             var endings = await Task.WhenAll(wires.Select((wire, index) =>
             {
                 return wire.EndsAfterRaw(prefixes[index], Patience);
@@ -219,7 +221,8 @@ public sealed partial class HttpTransportServerTests
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = IdleBound });
         await using var wire = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
 
-        // its preface and SETTINGS, then a PING each 100 ms, which moves nothing
+        // its preface and SETTINGS, then a PING each 100 ms, which moves nothing: its end past its
+        // time, and within spec 15.12's 2 seconds for its GOAWAY and 2 more for its socket
         var ending = await wire.EndsWhilePinging(Patience);
 
         Assert.NotNull(ending);

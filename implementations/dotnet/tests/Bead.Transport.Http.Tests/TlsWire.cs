@@ -29,6 +29,7 @@ internal sealed class TlsWire : IAsyncDisposable
     // the client's connection preface (RFC 9113 §3.4)
     private static readonly byte[] Preface = Encoding.ASCII.GetBytes("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
 
+    private const byte Data = 0x0;
     private const byte Headers = 0x1;
     private const byte ResetStream = 0x3;
     private const byte Settings = 0x4;
@@ -249,6 +250,12 @@ internal sealed class TlsWire : IAsyncDisposable
         _nextStream += 2;
         await _tls.WriteAsync(FrameOf((Headers, flagged, streamId), BlockOf(request)), Cancelled);
 
+        return await AnswerOf(streamId);
+    }
+
+    // what came of a stream next: its HEADERS, its reset, or its session's end
+    private async Task<TlsAnswer> AnswerOf(int streamId)
+    {
         while (true)
         {
             var (type, flags, stream, payload) = await ReadFrame();
@@ -330,6 +337,19 @@ internal sealed class TlsWire : IAsyncDisposable
         await Begin();
 
         return await Asked(fields, EndHeaders);
+    }
+
+    /// <summary>
+    /// The stream <see cref="AskOpen"/> left open ended by an empty DATA frame: what it was answered
+    /// next, or reset or ended with.
+    /// </summary>
+    public async Task<TlsAnswer> EndOpen()
+    {
+        var streamId = _nextStream - 2;
+
+        await _tls.WriteAsync(FrameOf((Data, EndStream, streamId), []), Cancelled);
+
+        return await AnswerOf(streamId);
     }
 
     /// <summary>A POST on the next client stream of the same HTTP/2 session.</summary>

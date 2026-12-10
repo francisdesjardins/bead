@@ -3562,6 +3562,61 @@ public sealed class HttpGatewayTests
         Assert.Equal((StatusCodes.Status404NotFound, "path-unknown"), (asked.Response.StatusCode, asked.Response.Headers["bead-refusal"].ToString()));
     }
 
+    // spec 15.12, transcoding 10.1
+    [Fact]
+    public async Task Sends_100_as_a_mounted_gateway_reads_the_body_only_once_its_head_is_judged()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16 });
+
+        // * mapped as the application's fallback: Kestrel sends 100 as the gateway first reads the
+        // body, after it judged the head
+        var builder = WebApplication.CreateSlimBuilder();
+
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel((kestrel) =>
+        {
+            kestrel.Listen(IPAddress.Loopback, 0);
+        });
+
+        await using var application = builder.Build();
+
+        application.MapBeadGateway(gateway);
+        await application.StartAsync(Cancelled);
+
+        var port = new Uri(application.Urls.First()).Port;
+        string HeadOf(int length)
+        {
+            return $"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\nexpect: 100-continue\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n";
+        }
+
+        // a length past maximumBodyBytes: 413 its first response, no 100 before it
+        using (var socket = await Opened(port, Encoding.ASCII.GetBytes(HeadOf(5000))))
+        {
+            var reader = new Exchanges.Reader(socket);
+            var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((413, "too-large"), (head.Status, head.Fields.GetValueOrDefault("bead-refusal")));
+        }
+
+        // an admitted head: 100, then its body, then its answer
+        using (var socket = await Opened(port, Encoding.ASCII.GetBytes(HeadOf(2))))
+        {
+            var reader = new Exchanges.Reader(socket);
+            var interim = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal(100, interim.Status);
+            await socket.SendAsync("{}"u8.ToArray(), Cancelled);
+
+            var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+            var body = await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((200, "{}"), (head.Status, Encoding.UTF8.GetString(body)));
+        }
+
+        await application.StopAsync(Cancelled);
+    }
+
     [Fact]
     public async Task Answers_each_request_at_the_edges_of_its_gates()
     {

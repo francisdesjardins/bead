@@ -53,17 +53,19 @@ public sealed class TranscodingTests
         await socket.ConnectAsync(listener.LocalEndPoint!, TestContext.Current.CancellationToken);
         using var sender = await accepting;
         var bytes = Encoding.Latin1.GetBytes(
-            "HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none"
+            "HTTP/1.1 100 Continue\r\n\r\n"
+            + "HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none"
             + "HTTP/1.1 201 Created\r\ntransfer-encoding: chunked\r\n\r\n3\r\ntwo\r\n0\r\nx-end: yes\r\n\r\n"
             + "HTTP/1.1 204 No Content\r\n\r\n");
 
-        // ! every response and the next head arrive together; none belongs to its neighbour
+        // ! every response and the next head arrive together, an interim response first, with no
+        // content; none belongs to its neighbour
         using var output = new NetworkStream(sender, ownsSocket: false);
         await output.WriteAsync(bytes, TestContext.Current.CancellationToken);
         sender.Shutdown(SocketShutdown.Send);
         var reader = new Exchanges.Reader(socket);
 
-        foreach (var (status, body) in new[] { (200, "one"), (201, "two"), (204, "") })
+        foreach (var (status, body) in new[] { (100, ""), (200, "one"), (201, "two"), (204, "") })
         {
             var head = await reader.ReadHead().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             var read = await reader.ReadBody(head).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);

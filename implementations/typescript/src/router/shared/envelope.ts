@@ -5,7 +5,7 @@ import type { Data } from '../../transport/shared/types';
 import { EnvelopeKind, FailureScope, LIMIT_DEFAULTS } from './constants';
 import { byteCountOf } from '../../transport/shared/errors';
 import { FailureError } from './errors';
-import { headerBytesOf, readHeader, readPrefix, writeHeader } from './header';
+import { headerBytesOf, hexadecimalOf, readHeader, readPrefix, writeHeader } from './header';
 import {
   CONTINUATION_MASK,
   CONTINUATION_PREFIX,
@@ -170,7 +170,9 @@ export const readFailure = (
   };
 
   if (payload.length < RECORD_BYTES) {
-    throw malformed(`a failure's record is ${String(RECORD_BYTES)} bytes at least`);
+    throw malformed(
+      `a failure's record is ${String(RECORD_BYTES)} bytes at least, not ${String(payload.length)}`
+    );
   }
 
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -178,11 +180,11 @@ export const readFailure = (
   const flags = view.getUint8(3);
 
   if (code === 0) {
-    throw malformed('a failure is never of code 0');
+    throw malformed("a failure's code is never 0");
   }
 
   if ((flags & ~APPLICATION) !== 0) {
-    throw malformed(`a failure's record carries no flag 0x${(flags & ~APPLICATION).toString(16)}`);
+    throw malformed(`a failure's record carries no flag ${hexadecimalOf(flags & ~APPLICATION)}`);
   }
 
   // ! a cut inside a character drops that character alone: a lead byte at most three bytes back

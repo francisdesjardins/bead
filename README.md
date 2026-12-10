@@ -50,9 +50,11 @@ This repository holds the protocol and its implementations, side by side:
 
 **Each release publishes its libraries through Git and its GitHub Release.** The TypeScript tarball
 and the C# packages are attached with SHA-256 sums and build provenance; Rust is consumed by its
-Git tag ([Install](#install)). No library goes to a package registry. beadc's image goes to
-GitHub's container registry, `ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and
-a team pins it by its digest ([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+Git tag ([Install](#install),
+[0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+No library goes to a package registry. beadc's image goes to GitHub's container registry,
+`ghcr.io/francisdesjardins/beadc:<version>`, attested and signed, and a team pins it by its digest
+([0055](docs/decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
 Before 1.0.0, the wire, the names and the API change freely, and a minor may break. The libraries
 are published per release so that a team pins the version it builds against. Bead has not run in
 production.
@@ -224,9 +226,9 @@ procedures, each under a version of its own. Beside them:
 
 | File                                                            | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`vectors.json`](spec/vectors.json)                             | 488 named vectors in 18 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, and an AMQP 1.0 message written and counted to its every byte |
+| [`vectors.json`](spec/vectors.json)                             | 489 named vectors in 18 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, and an AMQP 1.0 message written and counted to its every byte |
 | [`conversations.json`](spec/conversations.json)                 | The conversations: envelopes in and out of a server, step by step, over one connection or several, under the limits and pacing each one sets                                                                                                                                                                                                                                                                                                   |
-| [`transports.json`](spec/transports.json)                       | 332 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                      |
+| [`transports.json`](spec/transports.json)                       | 333 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                      |
 | [`clocks.json`](spec/clocks.json)                               | 9 clock cases: what every side's test clock does when a case advances it                                                                                                                                                                                                                                                                                                                                                                       |
 | [`durations.json`](spec/durations.json)                         | 36 places that take a duration an application gives a side, by 58 ways, and what each makes of each of 19 inputs: held, at once, never, its default, or refused and why                                                                                                                                                                                                                                                                        |
 | [`identities.json`](spec/identities.json)                       | 31 procedure names, 28 ids and revisions and 6 procedure kinds, each declared the six ways a side declares, and 8 pairs of names: what a router takes, or refuses and why, as a procedure is declared                                                                                                                                                                                                                                          |
@@ -236,7 +238,7 @@ procedures, each under a version of its own. Beside them:
 | [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                         |
 | [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                             |
 | [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 107 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 109 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
 | [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                      |
 | [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                               |
 | [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                             |
@@ -329,12 +331,6 @@ Node 24.9 or later. Install the checked tarball by path from the application's f
 npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
 ```
 
-The release's URL also serves as an npm dependency:
-
-```sh
-npm install --save-exact https://github.com/francisdesjardins/bead/releases/download/vX.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
-```
-
 The package is `@francisdesjardins/bead`; import a subpath such as
 `@francisdesjardins/bead/service`. It carries JavaScript and TypeScript declarations. Install the
 optional peer needed by the chosen features: `@bufbuild/protobuf` for protobuf and transcoding,
@@ -345,12 +341,32 @@ AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@ty
 ### C#, from a folder feed
 
 The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
-to one another at that version. From the application's folder, create a local NuGet configuration
-and add the checked archives' folder as a feed, alongside nuget.org for third-party dependencies:
+to one another at that version. Save this file as `nuget.config` in the application's folder. It
+takes every `Bead.*` package from the checked archives' folder alone, and every other package from
+nuget.org:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="bead-release" value="bead-release-X.Y.Z" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="bead-release">
+      <package pattern="Bead.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+Then add the packages the application calls, and build:
 
 ```sh
-dotnet new nugetconfig
-dotnet nuget add source bead-release-X.Y.Z --name bead-release --configfile nuget.config
 dotnet add package Bead.Core --version X.Y.Z
 dotnet build
 ```
@@ -358,7 +374,12 @@ dotnet build
 The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
 `Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
 Add the ones the application calls; NuGet restores the others they need from the same folder.
-No Bead package is fetched from a registry.
+No `Bead.*` package is taken from nuget.org: one the folder lacks fails restore with NU1101, and a
+version above the folder's with NU1102. A version below it resolves to the folder's with the
+warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
+mapping, which NuGet reads from 6.0 on, so the file is written by hand. A package already in the
+machine's global packages folder is taken from there without a lookup. No Bead package is fetched
+from a registry.
 
 ### Rust, from Git
 
@@ -1126,6 +1147,9 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   must also be UTF-8 without a byte order mark.
 - `node tools/check-links.mjs`: every relative link of the repository's Markdown resolves, to a file
   or a folder git keeps, and its anchor to a heading of the file it names. Given files, those alone.
+- `node tools/check-plan-words.mjs`: no Markdown file under `docs/` or `spec/` points at what git
+  does not keep: a clone's plan, its items (`m16`), its scratch folders, an agent's queue. Code
+  spans count as prose. Given files, those alone.
 - `node tools/check-citations.mjs`: every test `docs/support.md` cites, wherever it stands — a
   file, a C# class or method, a Rust function or trial, a title — is one its side's tests declare,
   an entry of a conformance file a harness names at run time, a case's label or a row of the
@@ -1174,9 +1198,14 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   package's and the builder's, the C# side's and the project ranges of the C# lock files, an
   example's among them, the Rust workspace's and its lock's members, and each conformance file's
   with its document's — and each released section of the CHANGELOG stays as its tag shipped it. On a
-  release branch, a pull request into `main` and `main`, the product and each changed document also
-  move one step past their last release, the CHANGELOG is dated and linked, and each document's tag
-  stands where it belongs. `--ref` and `--base` judge the tree as another ref, as CI does.
+  release or hotfix branch, a pull request into `main` and `main`, the product and each changed
+  document also move one step past their last release, the CHANGELOG is dated and linked, and each
+  document's tag stands where it belongs. On a release or hotfix branch and a pull request into
+  `main`, it also refuses a guide under `docs/guides/`, or this README's Install, that pins a
+  version other than the release's. A pin is beadc's image, the `beadc` that wrote a file, the
+  release's folder and files, the tag cloned, downloaded or named by a dependency, the version
+  `dotnet add package` takes, or the version a `sh` or `powershell` block sets. Each refusal gives
+  its file and line. `--ref` and `--base` judge the tree as another ref, as CI does.
 - `node tools/check-format.mjs`: the root's own files — the README to the CI, the spec's texts and
   schemas, the tools, the workflows, an example's files outside its halves — in the layout the
   TypeScript side's formatter gives them; with `--staged`, the staged ones alone. It needs the
@@ -1279,9 +1308,17 @@ deletes nothing. It never pushes
 `main` or a tag, and refuses a `release/*` or a `hotfix/*` branch, which
 [Releasing](#releasing) finishes. `--dry-run` fetches, makes every check and says what it would do.
 
+`--local` finishes a branch without GitHub. The branch must be checked out in a worktree, and
+`develop` may be ahead of `origin/develop` but never behind it. The tool merges `develop` into the
+branch in its worktree; a conflict aborts that merge and leaves the branch as it was. It runs
+`tools/ci-scope.mjs --run` there on what the branch changes, then merges the branch into `develop`
+with `--no-ff` and deletes its worktree and local branch. It pushes nothing: `develop` is pushed
+afterwards, and the branch on `origin`, if any, is deleted once CI passes on `develop`.
+
 ```sh
 node tools/flow.mjs finish feature/<name> --dry-run
 node tools/flow.mjs finish feature/<name>
+node tools/flow.mjs finish feature/<name> --local
 ```
 
 ## Releasing
@@ -1328,10 +1365,12 @@ are pushed at once, and the release then dispatches it on the tag.
 The same tag starts [`packages.yml`](.github/workflows/packages.yml). It packs the TypeScript
 tarball and every packable C# project in Release, checks every archive's version against the tag,
 writes `SHA256SUMS`, attests the archives and the manifest, and uploads them to the tag's GitHub
-Release. It creates the Release with generated notes when none is present. Rust is consumed by
-Git tag. This workflow is separate from the image's because the libraries are release attachments
-and need no container registry permissions. Both workflows run on the tag's own commit and refuse
-a tag off `main`.
+Release
+([0061](docs/decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
+It creates the Release with generated notes when none is present. Rust is consumed by Git tag.
+This workflow is separate from the image's because the libraries are release attachments and need
+no container registry permissions. Both workflows run on the tag's own commit and refuse a tag off
+`main`.
 
 After the push, check that the packages run succeeds and the release holds all nine archives,
 `SHA256SUMS` and their attestations ([Install](#install)). If no run starts, dispatch it on the tag
@@ -1351,7 +1390,8 @@ GitHub's runners hold.
 tells a document's new version and its tag, the spec's or a companion's; each of
 [0006](docs/decisions/0006-a-rule-has-its-gate.md)'s gates owed that names the release, whose rule
 moves to that record's table; the documents brought to the release by the
-`bead-release-documents` workflow ([`.claude/workflows/`](.claude/workflows/README.md)); the run of
+`bead-release-documents` workflow, then the guides under `docs/guides/` by `bead-onboarding-docs`
+([`.claude/workflows/`](.claude/workflows/README.md)), both before the finish; the run of
 `bench.yml` on the release's branch, each side's comparison with the last release read, as
 [Measurement](#measurement) says; and the last run of `fuzz.yml`, its findings read.
 

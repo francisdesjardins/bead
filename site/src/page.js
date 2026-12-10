@@ -71,6 +71,57 @@
     return target;
   };
 
+  // ── Diagrams ────────────────────────────────────────────────────────────────
+
+  // a diagram wider than its box opens on its first node, the leftmost of its top rank: a
+  // flowchart's node or a sequence's participant, as Mermaid draws them. Each box is placed once,
+  // when it first shows, and never once the reader has scrolled it
+  let placed = new WeakSet();
+
+  const place = (box) => {
+    if (placed.has(box) || box.clientWidth === 0 || box.scrollWidth <= box.clientWidth) {
+      return;
+    }
+    placed.add(box);
+    const nodes = [...box.querySelectorAll('.node, .actor-top')].map((node) => {
+      return node.getBoundingClientRect();
+    });
+    if (box.scrollLeft !== 0 || nodes.length === 0) {
+      return;
+    }
+    // a rank's nodes share their middle, whatever their height
+    const middle = (rect) => {
+      return rect.top + rect.height / 2;
+    };
+    const rank = Math.min(...nodes.map(middle));
+    let first = null;
+    for (const rect of nodes) {
+      if (middle(rect) - rank < 1 && (first === null || rect.left < first.left)) {
+        first = rect;
+      }
+    }
+    const frame = box.getBoundingClientRect();
+    if (first.left < frame.left || first.right > frame.right) {
+      box.scrollBy({
+        left: (first.left + first.right - frame.left - frame.right) / 2,
+        behavior: 'instant',
+      });
+    }
+  };
+
+  // a box inside a closed fold has no width: it is placed when the fold opens and gives it one
+  const sizes = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      place(entry.target);
+    }
+  });
+
+  const watch = () => {
+    for (const box of page.querySelectorAll('.figure-scroll')) {
+      sizes.observe(box);
+    }
+  };
+
   // ── Contents ────────────────────────────────────────────────────────────────
 
   const sections = () => {
@@ -156,6 +207,9 @@
         const reading = current();
         const before = reading === null ? 0 : reading.getBoundingClientRect().top;
         swap(next);
+        // the boxes shown again lost their scroll as they left the page
+        placed = new WeakSet();
+        watch();
         try {
           window.localStorage.setItem('language', next);
         } catch {
@@ -213,6 +267,7 @@
     root.removeAttribute('data-swapping');
   }
   settle();
+  watch();
   const landed = reveal(idOf(window.location.hash));
   if (landed !== null) {
     landed.scrollIntoView({ behavior: 'instant' });

@@ -19,8 +19,11 @@ with the hash of its text. The why of each rule is in the decisions:
 
 - [0037](../docs/decisions/0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md):
   the whole of it;
-- [0036](../docs/decisions/0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md):
-  the in-memory transport and the joined transport a gateway calls through (2.2);
+- [0036](../docs/decisions/0036-an-in-memory-transport-connects-two-routers-of-one-process.md): the
+  in-memory transport a gateway calls through (2.2);
+- [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
+  transport a gateway calls through (2.2), and a list's refusals judged rule by rule, a route
+  table's among them (3.9);
 - [0010](../docs/decisions/0010-a-request-presents-a-credential-of-a-scheme.md): the credential a
   call presents (2.4, 2.5);
 - [0016](../docs/decisions/0016-a-json-payload-has-one-form-whichever-side-writes-it.md): the
@@ -48,7 +51,7 @@ with the hash of its text. The why of each rule is in the decisions:
 - [0049](../docs/decisions/0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md):
   a request's target, read raw and refused as a page's browser writes it (3.6).
 
-**Version: 0.9.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
+**Version: 0.10.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
 schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when a gateway that conforms to its last version must change to conform to this one, the patch when
@@ -714,7 +717,8 @@ _Transcoding: `spec/transcoding.json`._
    past its bounds (section 10.3), 503 `busy`, `retry-after: 1`; a request that would open a stream
    and carries `Last-Event-ID`, 204 (section 8.3);
 10. its body as it comes: one read before it by the server it is mounted on, wholly or in part,
-    500, a failure of its own (section 7.6), judged before it awaits its body's first byte; past
+    500, a failure of its own (section 7.6), judged before it awaits its body's first byte; then,
+    where its request expects 100 (section 15.12 of `spec.md`), 100 as that byte is awaited; past
     `maximumBodyBytes`, 413 `too-large`; past `bodyBytesBudget`, 503 `busy`; slower than its rate,
     408 `too-slow`, as section 15.12 of `spec.md` holds one;
 11. its credential (section 2.4), a token its block cannot hold 431; its binding (section 4), its

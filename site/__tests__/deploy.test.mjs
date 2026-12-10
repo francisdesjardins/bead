@@ -152,15 +152,15 @@ describe('the headers', () => {
     assert.deepEqual(inlineScriptHashes(html), [hash('\nfirst();\n    '), hash('\nsecond();\n')]);
   });
 
-  test('name the mascot’s module by its hash too', () => {
+  test('name a module by its hash too', () => {
     const hash = (text) => {
       return `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
     };
-    const module = '<script type="module">\nmountMascot();\n</script>';
+    const module = '<script type="module">\nthird();\n</script>';
     assert.deepEqual(inlineScriptHashes(`${html}${module}`), [
       hash('\nfirst();\n    '),
       hash('\nsecond();\n'),
-      hash('\nmountMascot();\n'),
+      hash('\nthird();\n'),
     ]);
   });
 

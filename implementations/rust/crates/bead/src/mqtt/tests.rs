@@ -237,6 +237,67 @@ fn payloads_of(packets: &[Scripted]) -> Vec<u8> {
 
 // ── Its link ─────────────────────────────────────────────────────────────────────────────────
 
+#[tokio::test]
+async fn reads_a_url_client_id_query_as_its_side_does_on_a_loopback_link() {
+    let script = script().await;
+    let mut options = options_of(&script);
+
+    options.url = format!("{}?clientId=query-id", script.url());
+
+    let adapter = adapter_of(&options);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    assert_eq!(link.connect().client_identifier, ID);
+    assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+    adapter.stop().await;
+}
+
+#[tokio::test]
+async fn refuses_simultaneous_invalid_mqtt_options_in_its_sides_order() {
+    let mut options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", "");
+
+    options.keep_alive = Some(Duration::ZERO);
+    options.maximum_packet_size = Some(0);
+    assert!(refusal_of(&options).unwrap().contains("keepAlive"));
+    options.keep_alive = Some(Duration::from_secs(1));
+    assert_eq!(
+        refusal_of(&options).unwrap(),
+        "an MQTT 5 adapter's id is its Client Identifier, not \"\""
+    );
+    options.id = ID.to_owned();
+    assert!(refusal_of(&options).unwrap().contains("maximumPacketSize"));
+}
+
+#[tokio::test]
+async fn names_a_refused_mqtt_scheme_as_its_side_does() {
+    let options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", ID);
+
+    assert_eq!(
+        refusal_of(&options).unwrap(),
+        "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not https://broker.invalid/path"
+    );
+}
+
+#[tokio::test]
+async fn writes_the_connect_zero_properties_as_its_side_does() {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up(
+        (&adapter, &script),
+        (
+            &Connack::default(),
+            Some(publication(topic(&["bead", "d", ID]), &[7])),
+        ),
+    )
+    .await;
+    let connect = link.connect();
+
+    assert_eq!(connect.session_expiry_interval, None);
+    assert_eq!(connect.topic_alias_maximum, Some(0));
+    assert_eq!(connect.will.as_ref().unwrap().delay, Some(0));
+    adapter.stop().await;
+}
+
 // spec 15.26
 #[tokio::test]
 async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_password_under_its_id_or_none_under_a_certificate_topic_alias_maximum_0_its_maximum_packet_size_and_its_keep_alive()

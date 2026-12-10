@@ -52,10 +52,11 @@ const BESIDE_THE_FORM: Readonly<Record<string, string>> = Object.freeze({
   'a body of every kind of field': 'a 64-bit integer as a number',
 });
 
-// a step of an exchange of spec/transcoding.json: a request sent, or a response expected
+// a step of an exchange of spec/transcoding.json: a request sent, the rest of a body, or a response
+// expected
 interface IStep {
   readonly on?: string;
-  readonly send?: { readonly head: string };
+  readonly send?: { readonly head?: string };
   readonly behind?: readonly { readonly head: string }[];
   readonly expect?: {
     readonly status: number;
@@ -223,7 +224,8 @@ test("every JSON body spec/transcoding.json's exchanges answer is valid against 
 
       waiting.set(on, queue);
 
-      if (step.send !== undefined) {
+      // a send of body alone is the rest of the request before it, no request of its own
+      if (step.send?.head !== undefined) {
         queue.push(step.send.head.split('\r\n')[0] ?? '');
       }
 
@@ -231,7 +233,11 @@ test("every JSON body spec/transcoding.json's exchanges answer is valid against 
         queue.push(request.head.split('\r\n')[0] ?? '');
       }
 
-      if (step.expect !== undefined && queue.length > 0) {
+      // ! an interim response answers no request: the response read after it is that request's
+      const isInterim =
+        step.expect !== undefined && step.expect.status < 200 && step.expect.status !== 101;
+
+      if (step.expect !== undefined && !isInterim && queue.length > 0) {
         sent.set(on, queue.shift() ?? '');
       }
 

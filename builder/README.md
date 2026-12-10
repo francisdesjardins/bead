@@ -344,7 +344,9 @@ ignores: what the service needs before it runs, and the commands that build and 
 **Its dependencies** are the least its choices need, each at the floor its side states, held by
 `tools/check-examples.mjs`. Bead's own libraries come at beadc's version, the release's way: the
 TypeScript tarball, or the C# packages, downloaded into `bead-release/` and checked by the release's
-`SHA256SUMS`; the Rust crates by the release's git tag.
+`SHA256SUMS`, which shows a download whole, not who made it. The root README's
+[Check the release's archives](../README.md#check-the-releases-archives) checks who made them. The
+Rust crates come by the release's git tag.
 
 **What each part answers:**
 
@@ -454,7 +456,7 @@ BEADC_IMAGE=beadc:local yarn test                    # from builder/: each wrapp
 ```
 
 Its base is Google's distroless `gcr.io/distroless/nodejs26-debian13:nonroot`, pinned by its
-digest: Node 26.13.1, which the test stage holds to the pin, on Debian 13's C and C++ runtimes,
+digest: Node 26.15.0, which the test stage holds to the pin, on Debian 13's C and C++ runtimes,
 with no shell, no package manager, no npm and no Corepack. The image adds beadc as this folder holds
 it, with its production packages, run by Node as written; buf, protoc-gen-es, protoc at its pin with
 its well-known types, protoc-gen-buffa at its pin, `bead/options.proto`, the files of `spec/` beadc

@@ -4,7 +4,7 @@
 // never pushes main or a tag, and never touches a release or a hotfix, which `git flow` and
 // tools/release.mjs finish.
 //
-//   node tools/flow.mjs finish <feature/name> [--repo <path>] [--dry-run]
+//   node tools/flow.mjs finish <feature/name> [--repo <path>] [--local] [--dry-run]
 //
 // From a clone on develop, or the clone --repo names. Each step is checked before the next:
 //   1. Git meets tools/git-floor.mjs's floor; the branch is a feature/* branch on origin, after a
@@ -22,6 +22,11 @@
 //      jobs are named and nothing is deleted.
 // Every call to gh goes through one function, which a test replaces. `--dry-run` fetches, makes
 // every check and says what it would do; it changes nothing else.
+//
+// `--local` finishes without GitHub, for the hours nothing is published: the branch, checked out
+// in a worktree, is brought up to develop by a merge there, its changes are checked by
+// tools/ci-scope.mjs --run, and it is merged into develop with --no-ff; its worktree and local
+// branch are deleted, and nothing is pushed.
 // Exit 1 on a refusal; exit 2 on a usage error.
 
 import { spawnSync } from 'node:child_process';
@@ -42,6 +47,10 @@ const BUFFER = 64 * 1024 * 1024;
 // tool gives up on it
 const INTERVAL = 30_000;
 const APPEARANCES = 20;
+// a poll that GitHub's API answers with a server error is tried again at the next tick, ten times
+// in a row at most
+const UNAVAILABLE = /HTTP 5\d\d/;
+const RETRIES = 10;
 // the conclusions of a job that did not fail
 const PASSED = new Set(['success', 'skipped', 'neutral']);
 
@@ -222,6 +231,21 @@ const viewOf = (context, id) => {
   return JSON.parse(context.gh(['run', 'view', String(id), '--json', `${FIELDS},jobs`]));
 };
 
+// a run read again, through GitHub's passing server errors
+const polled = async (context, id) => {
+  for (let missed = 0; ; missed += 1) {
+    try {
+      return viewOf(context, id);
+    } catch (error) {
+      if (!UNAVAILABLE.test(error.message) || missed === RETRIES) {
+        throw error;
+      }
+      context.log(`retrying: ${error.message}`);
+      await context.sleep(context.interval);
+    }
+  }
+};
+
 // a run, awaited by its id until it completes
 const settled = async (context, run) => {
   let current = run;
@@ -234,7 +258,7 @@ const settled = async (context, run) => {
       said = true;
     }
     await context.sleep(context.interval);
-    current = viewOf(context, current.databaseId);
+    current = await polled(context, current.databaseId);
   }
   return current;
 };
@@ -417,6 +441,196 @@ const deletable = (root, { branch, sha, cwd }) => {
   return { worktrees, local };
 };
 
+// a feature/* branch to finish, and a clone on develop that alone holds it
+const onDevelop = (root, branch) => {
+  if (typeof branch !== 'string' || branch === '') {
+    throw new Error('a feature/* branch to finish is required');
+  }
+  if (FLOWED.test(branch)) {
+    throw new Error(
+      `${branch}: a release or a hotfix is finished by git flow and tools/release.mjs (README, Releasing), never by this tool`
+    );
+  }
+  if (
+    !FEATURE.test(branch) ||
+    gitRun(root, ['check-ref-format', '--branch', branch]).status !== 0
+  ) {
+    throw new Error(`${branch}: not a feature/* branch`);
+  }
+  developAvailable(root);
+  const head = gitRun(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).stdout.trim();
+  if (head !== DEVELOP) {
+    throw new Error(
+      `the clone ${root} is on ${head || 'a detached HEAD'}, not develop: check out develop, or name a clone on it with --repo`
+    );
+  }
+};
+
+// the files a stopped merge left in conflict
+const conflictedIn = (root) => {
+  return git(root, ['diff', '--name-only', '--diff-filter=U'])
+    .split('\n')
+    .filter((path) => path !== '');
+};
+
+// `sha` merged into develop with --no-ff, git's hooks run; a conflict is left to the human
+const mergeIntoDevelop = (root, { branch, sha }) => {
+  const merging = gitRun(root, [
+    'merge',
+    '--no-ff',
+    '-m',
+    `Merge branch '${branch}' into ${DEVELOP}`,
+    sha,
+  ]);
+  if (merging.status !== 0) {
+    const conflicted = conflictedIn(root);
+    const pending = commitOf(root, 'MERGE_HEAD') !== null;
+    if (conflicted.length > 0) {
+      throw new Error(
+        `merging ${branch} into develop conflicts in ${conflicted.join(', ')}: the merge is left to you, to resolve and commit, or to git merge --abort`
+      );
+    }
+    const reason = reasonOf(merging.stderr) || reasonOf(merging.stdout);
+    throw new Error(
+      pending
+        ? `the merge of ${branch} stopped (${reason}): it is left as it stands, git status shows where`
+        : `the merge of ${branch} failed: ${reason}`
+    );
+  }
+  return git(root, ['rev-parse', 'HEAD']);
+};
+
+// * the local check: the gates and suites of what the branch changes from develop, run in its
+// worktree by tools/ci-scope.mjs; its exit code
+export const runScope = (worktree) => {
+  const result = spawnSync(process.execPath, ['tools/ci-scope.mjs', '--run', '--quiet', DEVELOP], {
+    cwd: worktree,
+    stdio: 'inherit',
+  });
+  if (result.error !== undefined) {
+    throw new Error(`ci-scope: ${result.error.message}`);
+  }
+  return result.status ?? 1;
+};
+
+// finishes a feature branch without GitHub, for the hours nothing is published: the branch,
+// checked out in a worktree, brought up to develop by a merge there, its changes checked by
+// tools/ci-scope.mjs --run, then merged into develop with --no-ff; its worktree and local branch
+// deleted; nothing pushed, so origin's branch, if any, stays for the push that follows
+//   branch      feature/<name>, required
+//   dryRun      every check, and what it would do; nothing changed but a fetch
+//   check       runs the local check in a worktree and gives its exit code; runScope by default
+//   log         prints a line
+//   cwd         where the command runs, which a worktree it removes must not hold
+export const finishLocal = async (root, options) => {
+  requireGitFloor();
+  const {
+    branch,
+    dryRun = false,
+    check = runScope,
+    log = console.log,
+    cwd = process.cwd(),
+  } = options;
+
+  // 1. the checks, before anything changes
+  onDevelop(root, branch);
+  if (git(root, ['status', '--porcelain']) !== '') {
+    throw new Error('develop has changes: commit, stash or drop them first');
+  }
+  // a fetch reads, and publishes nothing: develop may be ahead of origin's, never behind
+  git(root, ['fetch', '--quiet', '--prune', REMOTE]);
+  const develop = commitOf(root, `refs/heads/${DEVELOP}`);
+  const remoteDevelop = commitOf(root, `refs/remotes/${REMOTE}/${DEVELOP}`);
+  if (remoteDevelop !== null && !isAncestor(root, { ancestor: remoteDevelop, of: develop })) {
+    throw new Error(
+      `develop, at ${short(develop)}, lacks origin/develop's ${short(remoteDevelop)}: git pull --ff-only first`
+    );
+  }
+  let sha = commitOf(root, `refs/heads/${branch}`);
+  if (sha === null) {
+    throw new Error(`${branch}: no such local branch`);
+  }
+  log(`local: ${branch} at ${short(sha)}, develop at ${short(develop)}`);
+  if (isAncestor(root, { ancestor: sha, of: develop })) {
+    throw new Error(`${branch}: already merged into develop`);
+  }
+  const worktree = worktreesOf(root).find((each) => {
+    return each.branch === `refs/heads/${branch}` && existsSync(each.path);
+  });
+  if (worktree === undefined) {
+    throw new Error(
+      `${branch} is checked out in no worktree, where its check runs: git worktree add <path> ${branch}`
+    );
+  }
+  deletable(root, { branch, sha: commitOf(root, `refs/heads/${branch}`), cwd });
+  mergeable(root, { develop, sha, branch });
+
+  const behind = !isAncestor(root, { ancestor: develop, of: sha });
+  if (dryRun) {
+    log(
+      `dry run: would ${behind ? `merge develop into ${branch} in ${worktree.path}, then ` : ''}run tools/ci-scope.mjs --run there, merge ${branch} into develop with --no-ff, then delete the worktree ${worktree.path} and the local ${branch}; nothing pushed`
+    );
+    return { sha, merge: null, dryRun: true };
+  }
+
+  // 2. the branch brought up to develop by a merge, never a rebase; a conflict sets it aside
+  if (behind) {
+    const updating = gitRun(worktree.path, [
+      'merge',
+      '--no-ff',
+      '-m',
+      `Merge branch '${DEVELOP}' into ${branch}`,
+      DEVELOP,
+    ]);
+    if (updating.status !== 0) {
+      const conflicted = conflictedIn(worktree.path);
+      gitRun(worktree.path, ['merge', '--abort']);
+      throw new Error(
+        `merging develop into ${branch} ${conflicted.length > 0 ? `conflicts in ${conflicted.join(', ')}` : `failed: ${reasonOf(updating.stderr) || reasonOf(updating.stdout)}`}; aborted, ${branch} left as it was`
+      );
+    }
+    sha = git(worktree.path, ['rev-parse', 'HEAD']);
+    log(`updated: develop merged into ${branch}, at ${short(sha)}`);
+  }
+
+  // 3. the local check of what the branch changes, then its worktree held to its checks again
+  log(`check: tools/ci-scope.mjs --run in ${worktree.path}`);
+  const code = check(worktree.path);
+  if (code !== 0) {
+    throw new Error(`${branch}: the local check failed (exit ${code}); nothing merged`);
+  }
+  if (commitOf(root, `refs/heads/${branch}`) !== sha) {
+    throw new Error(`${branch} moved while its check ran: run this again`);
+  }
+  deletable(root, { branch, sha, cwd });
+  log(`check: passed for ${branch} at ${short(sha)}`);
+
+  // 4. the merge into develop, then the worktree and the local branch; nothing pushed
+  const merge = mergeIntoDevelop(root, { branch, sha });
+  log(`merged: ${branch} into develop at ${short(merge)}`);
+  const count = removeWorktree(root, worktree.path);
+  if (existsSync(worktree.path)) {
+    throw new Error(
+      `merged, but the worktree ${worktree.path} is still there, something running in it holding it: once nothing does, remove the folder, then git worktree prune and git branch -d ${branch}`
+    );
+  }
+  log(`removed: the worktree ${worktree.path}, ${count} node_modules folders first`);
+  // ! -d weighs the branch against its upstream too, which lacks the merge of develop: the merge
+  // into develop is checked to hold it, then -D deletes it
+  if (!isAncestor(root, { ancestor: sha, of: merge })) {
+    throw new Error(
+      `merged, but develop at ${short(merge)} lacks ${branch}'s ${short(sha)}: nothing more deleted`
+    );
+  }
+  git(root, ['branch', '-D', branch]);
+  log(`deleted: the local ${branch}`);
+  if (commitOf(root, `refs/remotes/${REMOTE}/${branch}`) !== null) {
+    log(`origin: ${branch} stays until develop is pushed and its CI passes`);
+  }
+  log(`develop: ${short(merge)}, unpushed; push it when nothing holds publishing back`);
+  return { sha, merge, dryRun: false };
+};
+
 // finishes a feature branch, each step checked before the next
 //   branch      feature/<name>, required
 //   dryRun      every check, and what it would do; nothing changed but a fetch
@@ -445,27 +659,7 @@ export const finish = async (root, options) => {
   const context = { root, gh, log, sleep, interval, appearances };
 
   // 1. the checks, before anything changes
-  if (typeof branch !== 'string' || branch === '') {
-    throw new Error('a feature/* branch to finish is required');
-  }
-  if (FLOWED.test(branch)) {
-    throw new Error(
-      `${branch}: a release or a hotfix is finished by git flow and tools/release.mjs (README, Releasing), never by this tool`
-    );
-  }
-  if (
-    !FEATURE.test(branch) ||
-    gitRun(root, ['check-ref-format', '--branch', branch]).status !== 0
-  ) {
-    throw new Error(`${branch}: not a feature/* branch`);
-  }
-  developAvailable(root);
-  const head = gitRun(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).stdout.trim();
-  if (head !== DEVELOP) {
-    throw new Error(
-      `the clone ${root} is on ${head || 'a detached HEAD'}, not develop: check out develop, or name a clone on it with --repo`
-    );
-  }
+  onDevelop(root, branch);
   git(root, ['fetch', '--quiet', '--prune', REMOTE]);
   const sha = commitOf(root, `refs/remotes/${REMOTE}/${branch}`);
   if (sha === null) {
@@ -513,31 +707,7 @@ export const finish = async (root, options) => {
   }
 
   // 2. the merge, of the very commit CI judged, git's hooks run
-  const merging = gitRun(root, [
-    'merge',
-    '--no-ff',
-    '-m',
-    `Merge branch '${branch}' into ${DEVELOP}`,
-    sha,
-  ]);
-  if (merging.status !== 0) {
-    const conflicted = git(root, ['diff', '--name-only', '--diff-filter=U'])
-      .split('\n')
-      .filter((path) => path !== '');
-    const pending = commitOf(root, 'MERGE_HEAD') !== null;
-    if (conflicted.length > 0) {
-      throw new Error(
-        `merging ${branch} into develop conflicts in ${conflicted.join(', ')}: the merge is left to you, to resolve and commit, or to git merge --abort`
-      );
-    }
-    const reason = reasonOf(merging.stderr) || reasonOf(merging.stdout);
-    throw new Error(
-      pending
-        ? `the merge of ${branch} stopped (${reason}): it is left as it stands, git status shows where`
-        : `the merge of ${branch} failed: ${reason}`
-    );
-  }
-  const merge = git(root, ['rev-parse', 'HEAD']);
+  const merge = mergeIntoDevelop(root, { branch, sha });
   log(`merged: ${branch} into develop at ${short(merge)}`);
 
   // 3. develop pushed, alone and by its full name, never a tag beside it
@@ -608,7 +778,9 @@ export const finish = async (root, options) => {
 
 if (import.meta.main) {
   const usage = () => {
-    console.error('usage: node tools/flow.mjs finish <feature/name> [--repo <path>] [--dry-run]');
+    console.error(
+      'usage: node tools/flow.mjs finish <feature/name> [--repo <path>] [--local] [--dry-run]'
+    );
     process.exit(2);
   };
   let parsed;
@@ -618,6 +790,7 @@ if (import.meta.main) {
       options: {
         repo: { type: 'string' },
         'dry-run': { type: 'boolean' },
+        local: { type: 'boolean' },
       },
     });
   } catch (error) {
@@ -636,7 +809,7 @@ if (import.meta.main) {
       throw new Error(`${where}: no such folder`);
     }
     const root = git(where, ['rev-parse', '--show-toplevel']);
-    await finish(root, { branch, dryRun: values['dry-run'] });
+    await (values.local ? finishLocal : finish)(root, { branch, dryRun: values['dry-run'] });
   } catch (error) {
     console.error(`flow: ${error.message}`);
     process.exit(1);

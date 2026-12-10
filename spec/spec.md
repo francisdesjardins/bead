@@ -66,8 +66,8 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   access a server refuses, told, section 13.12;
 - [0035](../docs/decisions/0035-a-payload-that-reads-is-held-to-its-messages-rules-before-its-resolver-sees-it.md):
   payload rules, section 18;
-- [0036](../docs/decisions/0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md):
-  the in-memory transport and the joined transport, section 15;
+- [0036](../docs/decisions/0036-an-in-memory-transport-connects-two-routers-of-one-process.md): the
+  in-memory transport, section 15.13;
 - [0037](../docs/decisions/0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md):
   a procedure also an HTTP route, its gateway one more client of its server, stated in the
   companion `transcoding.md`;
@@ -111,9 +111,11 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   a client's dispose, which lets its router finish, then ends its transport for good, section
   15.15;
 - [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
-  a failure's detail in its error's message, section 7.7.
+  a failure's detail in its error's message, section 7.7;
+- [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
+  transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.19.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.20.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -449,8 +451,8 @@ first that applies:
    call whose resolver outlives it holds no call id and is answered nothing. A receiver that
    answers `CAPACITY_EXCEEDED` past the second count to twice `maximumAnsweringCalls` requests in
    a row on a connection, none admitted between them, closes that connection once the last
-   refusal is handed to its transport, and reports it, as an HTTP/2 endpoint MAY treat activity
-   that is suspicious as a connection error of type `ENHANCE_YOUR_CALM`
+   refusal is handed to its transport, and reports it, as RFC 9113 §10.5 lets an HTTP/2 endpoint
+   treat "activity that is suspicious as a connection error" of type `ENHANCE_YOUR_CALM`
    ([RFC 9113 §10.5](https://www.rfc-editor.org/rfc/rfc9113#section-10.5)).
 4. A destination, named to a receiver that relays nothing (section 14.1): answered with
    `DESTINATION_UNKNOWN`.
@@ -1864,7 +1866,8 @@ platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#sec
 socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within
 `headersTimeout` is closed without a word. A head's own time counts from its first byte at the
 latest; a platform that counts it from the start of the time above is a row of
-[`docs/support.md`](../docs/support.md). The close of such a socket closes no Bead connection.
+[`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
+socket, later than 2 seconds past its time. The close of such a socket closes no Bead connection.
 
 A body is held, on the server's clock, to come at `minimumBodyBytesPerSecond` once `bodyGracePeriod`
 passed since its head: one that has brought _R_ bytes and none more by its head's reading plus
@@ -1997,6 +2000,13 @@ reset `PROTOCOL_ERROR` over HTTP/2, before anything else of the request is judge
 URI leaves out, `\`, `|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a
 page's browser sends them unencoded
 ([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)).
+Over HTTP/1.1 and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged
+by every gate before its body first: a refusal one of them gives is answered with no 100 before
+it, and a request they admit is sent 100 as its body's first byte is awaited, unless it declares
+no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). Over
+HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
+request's `Expect` is ignored, and no 1xx is sent to it
+([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
 An empty `Host` is a host, and so is a name of invalid punycode. It takes the hosts a request may
 name besides those every server takes, `hosts`, and the origins an exchange may come from besides
 its own, `origins`, none when not given. Its own is its request's authority under `http` or `https`,
@@ -2222,7 +2232,7 @@ browser, a client of another library, or one over a dialer it does not own.
 
 ### In memory
 
-15.13. An in-memory transport joins a client's router and a server's router of one process. A
+15.13. An in-memory transport connects a client's router and a server's router of one process. A
 connect draws a connection on its server's side, its handle's type `MEMORY` (section 15.1), handed
 with the address and the port its client gave as it connected, or `local` and none. Each envelope
 is copied as it is sent, and handed on whole, once, in the order it was sent, in a later turn than

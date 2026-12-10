@@ -247,14 +247,20 @@ test.describe('readFailure', () => {
     });
   }
 
-  for (const { code, name, record } of VECTORS.failureRefusals) {
+  for (const { code, detail, name, record } of VECTORS.failureRefusals) {
     test.describe(name, () => {
       test('refuses a failure', () => {
         expect(
           failureOf(() => {
             return readFailure(fromHexadecimal(record), options);
           })
-        ).toMatchObject({ code, origin: 'local', scope: FailureScope.PROTOCOL, side: 'server' });
+        ).toMatchObject({
+          code,
+          detail,
+          origin: 'local',
+          scope: FailureScope.PROTOCOL,
+          side: 'server',
+        });
       });
     });
   }

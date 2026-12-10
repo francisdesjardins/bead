@@ -7,6 +7,128 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-10
+
+### Added
+
+- `tools/flow.mjs finish --local` finishes a feature branch without GitHub. It merges `develop`
+  into the branch in its worktree, checks what the branch changes with
+  `tools/ci-scope.mjs --run`, merges it into `develop` with `--no-ff`, and deletes its worktree and
+  local branch. It pushes nothing.
+- `tools/check-plan-words.mjs` refuses, in CI's `commits` job, a Markdown file under `docs/` or
+  `spec/` that points at what git does not keep: a clone's plan, its items, its scratch folders
+  or an agent's queue. The records that did no longer do (decision 0009).
+- On a release or hotfix branch, and on a pull request into `main`, `tools/check-versions.mjs`
+  refuses a guide under `docs/guides/`, or the root README's Install, that pins a version other
+  than the release's: the image's tag, the release's folder and files, the tag cloned or
+  downloaded, the `beadc` that wrote a file. Each refusal names its file and line.
+  `tools/release.mjs prepare` lists the guides among what the release owes before the finish.
+- `spec/transcoding.json` plays a message nested 100 deep through a gateway, on every side. The
+  Rust side's README says that a typed `proto` read recurses on its caller's stack, that a stack
+  too small for the message ends the process, and how an application sizes that stack for each
+  kind of tokio runtime. The support matrix gives the stack a level for two messages, in a
+  debug and a release build.
+- Spec 15.12 states how a server answers `Expect: 100-continue` over HTTP/1.1 and HTTP/2: every
+  gate judges the request before its body, a refusal goes with no 100 before it, and an admitted
+  request gets 100 as its body's first byte is awaited, unless it declares no body. An HTTP/1.0
+  request's `Expect` is ignored. Transcoding 10.1 step 10 sends that 100 at a gateway.
+- A step of `spec/transports.json` and `spec/transcoding.json` can send the rest of a body on the
+  socket of the exchange it names, and an exchange can expect a 100 before its answer.
+- `spec/vectors.json` pins the refusal of a header with a `CREDENTIAL` block that runs past its
+  message: "a 0x10 header of 20 bytes runs past its message of 16", citing 5.2.
+- Each refusal of a failure's record in `spec/vectors.json`'s `failureRefusals` gives its detail,
+  citing 7.2. A side writes those words (spec 7.6). The schema requires that detail, never empty.
+- Decision 0061 states how each release attaches its libraries to its GitHub Release. The
+  TypeScript tarball and the eight C# packages are summed and attested by `packages.yml`, and
+  Rust is taken by its tag. It names what is ahead: reproducible packs, a Release attached once
+  from a checked draft, and a check by the tag's commit and cosign.
+
+### Changed
+
+- The spec moves to 0.20.0 (`spec-v0.20.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.10.0 (`transcoding-v0.10.0`); `spec/debugging.md` stays 0.12.0.
+- Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
+  seconds to a row of the support matrix. The transports' conformance file says why its
+  real-clock `headersTimeout` cases take 900 to 5,000 ms.
+- The C# twin of a head's 408 holds it past its time and within the conformance cases' 5
+  seconds, and its title says it comes on Kestrel's heartbeat.
+- On the TypeScript side, the twin of a head's 408 holds it past its time, and the twin of a
+  kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
+  in clear and under TLS.
+- On the Rust side, the twin of a head's 408 holds it past its time, and the twin of a
+  kept-alive socket's idle close holds the close within spec 15.12's 2 seconds of its answer,
+  in clear and under TLS.
+- A transfer's total of 2⁵³ or more is refused with "a transfer's total is below 2⁵³", section
+  1.2's name, on every side and in `spec/vectors.json`.
+- `spec/vectors.json`'s header refusal "a JWT running past the message" is named "a JWT running
+  past the header's length and the message", for the two lengths it runs past.
+- A failure's record refused for its flags names the flag in two digits, "a failure's record
+  carries no flag 0x02", as every other detail writes a byte. A code of 0 is refused with "a
+  failure's code is never 0", in section 7.2's words. A record under 4 bytes is refused with the
+  count it has: "a failure's record is 4 bytes at least, not 3". This holds on every side.
+- The documents are brought to 0.18.2: the records, the spec's lists of decisions and the
+  READMEs state what 0.18.2 carries as what holds, and the index states as ahead what the
+  records' rounds leave. Decision 0036 keeps the in-memory transport under a new name. Decision
+  0062 takes its second decision: a server that takes several transports through one, and a
+  list's refusals judged rule by rule.
+- The guides for teams take 0.18.2's image, tarball and packages, and quote what its beadc prints,
+  spec 0.20.0 among it. Their scenario is built and run again against them.
+
+### Removed
+
+- The page beadproto.dev serves has no mascot: none beside its text on a desktop, and on a phone
+  the bar's mark stays plain from section to section. The demo and the DevTools panel keep theirs.
+- The root README and the TypeScript side's README no longer offer an install by the release's
+  URL, which checked neither the sum nor the attestation. The tarball installs by path, once
+  checked.
+
+### Fixed
+
+- Every side refuses a header whose length runs past its message as a check of its own. The detail
+  reads as it did with a `CREDENTIAL` block: "a 0x10 header of 12 bytes runs past its message of
+  10". Without that block, it named the length check, which holds ("is 12 bytes, not 12 of 10").
+  `spec/vectors.json` pins those words for its two run-past vectors, citing 5.2.
+- The C# AMQP adapter reports its start's connect timeout when its connection ends after that
+  deadline and before its start resumes.
+- Spec 9.2 step 3 quotes RFC 9113 §10.5 for the close that follows a run of refusals, where its
+  `MAY` read as a key word of Bead's own. The three router comments quote the same words.
+- The C# side answers when twice `MaximumAnsweringCalls`, or twice an HTTP server's
+  `MaximumWaitingExchanges`, passes 2³¹ − 1. A router refused every request there with
+  `CAPACITY_EXCEEDED`, naming a negative bound, and an HTTP server answered every exchange 429.
+- The TypeScript HTTP transport and gateway judge an `Expect: 100-continue` request's head before
+  sending 100, send none to a request that declares no body, and over HTTP/2 take `100-continue`
+  in any case, where they answered 417 (spec 15.12). On a server either builds, a request the
+  application keeps for a route of its own no longer gets Node's 100: the route writes it with
+  `response.writeContinue()` before it reads the body.
+- The support matrix, decision 0033 and the C# servers' `HeadersTimeout` docs say that Kestrel
+  answers a head, and closes an idle HTTP/1.1 socket, on its heartbeat: up to 2 seconds past its
+  time, and later as the heartbeat runs late, which passes spec 15.12's 2 seconds in ordinary
+  runs. They said 1 to 2 seconds.
+- The interop service's `slow` holds its milliseconds as `login` and `register` hold theirs
+  (spec 1.4), refuses 0, and answers the milliseconds it held. `bytes` takes a whole length from
+  0 to 16,777,214. Any other value fails with `PROCEDURE_FAILED` on every side, where the sides
+  answered at once, waited weeks, or answered an empty string. The C# and Rust interop servers
+  read `login`'s and `register`'s timeouts as given, and the Rust one rounds them once.
+- On the TypeScript side, a broker or Web Worker client transport disposed after its server's
+  answer and before its connect ends no longer opens. The connect fails as disposed and lets go
+  of what it drew: a RESET of its broker pair, `bead-close` on its port (spec 15.15).
+- `tools/flow.mjs finish` waits through a server error of GitHub's API, ten polls in a row at
+  most, where a passing 502 stopped it before its deletions.
+- The root README's and the getting-started guide's NuGet configuration take every `Bead.*`
+  package from the release's folder alone, by a package source mapping, as `beadc init`'s does.
+  With nuget.org beside that folder and no mapping, a `Bead.*` version the folder lacked could
+  restore from nuget.org. Under the mapping, a `Bead.*` package the folder lacks fails restore with
+  NU1101 and a version above the folder's with NU1102. A version below it resolves to the folder's
+  with the warning NU1603, an error under `TreatWarningsAsErrors`.
+- The real-time recipes cite spec 15.3 for the heartbeat, where they cited 15.2.
+- `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
+  whole, not who made it, and the root README's check shows who made it. The TODO said it
+  followed that check while it ran the sums alone.
+- On a desktop, a block of code in one of the page's folds ends inside the fold's border, where it
+  ran 13 px past it.
+- A diagram of the page wider than its box opens on its first node. On a phone, the drawing of
+  the way to each language's code opened on an empty corner, its first node out of view.
+
 ## [0.18.1] - 2026-12-07
 
 ### Fixed
@@ -4045,7 +4167,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.1...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0

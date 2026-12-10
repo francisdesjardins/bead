@@ -196,7 +196,7 @@ played the six ways. _Matrix:_ the feature row "The identity rules" counts the p
 
 **2. The codecs made public.**
 
-The name. The plan says `Codec<T>`, the builder's sketch `TEXT_CODEC`. But _codec_ names the
+The name. A first draft says `Codec<T>`, the builder's sketch `TEXT_CODEC`. But _codec_ names the
 envelope's already (`Bead.Core/EnvelopeCodec.cs`; the matrix's "The envelope codec and its
 refusals"), and what is public here reads and writes a payload. **Chosen: the names 0016 gave them
 inside, made public**: `IPayloadCodec`, `PAYLOAD_CODECS.raw`, `.text`, `.json` on the TypeScript

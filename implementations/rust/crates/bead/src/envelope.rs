@@ -611,8 +611,8 @@ fn check_prefix(bytes: &[u8], side: RouterSide) -> Result<Option<(EnvelopeKind, 
 }
 
 // the flags of a header of `kind`, and its length. Refuses a flag its kind does not carry, then a
-// length that is not its blocks', to the end of its credential's padding, or that runs past the
-// message
+// length, byte 3 times 4, that runs past the message, then one that does not hold its credential's
+// head, then one that is not its blocks', to the end of its credential's padding
 fn check_length(
     bytes: &[u8],
     (kind, side): (EnvelopeKind, RouterSide),
@@ -648,14 +648,6 @@ fn check_length(
         )
     };
 
-    if !has_credential {
-        if header_bytes != fixed_bytes || header_bytes > bytes.len() {
-            return Err(length_of(fixed_bytes));
-        }
-
-        return Ok((flags, header_bytes));
-    }
-
     if header_bytes > bytes.len() {
         return Err(malformed(
             side,
@@ -666,6 +658,14 @@ fn check_length(
                 bytes.len()
             ),
         ));
+    }
+
+    if !has_credential {
+        if header_bytes != fixed_bytes {
+            return Err(length_of(fixed_bytes));
+        }
+
+        return Ok((flags, header_bytes));
     }
 
     // the credential's head states its length, which the header's own must hold before it is read
@@ -780,7 +780,10 @@ fn read_blocks(
 
     if flags & EnvelopeFlag::TRANSFER.bits() != 0 {
         let Some(total) = read_u53(bytes, offset) else {
-            return Err(malformed(side, "a total is below 2⁵³".to_owned()));
+            return Err(malformed(
+                side,
+                "a transfer's total is below 2⁵³".to_owned(),
+            ));
         };
 
         blocks.total = Some(total);
@@ -977,19 +980,22 @@ pub fn read_failure(
     else {
         return Err(malformed(
             side,
-            format!("a failure's record is {RECORD_BYTES} bytes at least"),
+            format!(
+                "a failure's record is {RECORD_BYTES} bytes at least, not {}",
+                payload.len()
+            ),
         ));
     };
     let Some(code) = NonZeroU16::new(code) else {
-        return Err(malformed(side, "a failure is never of code 0".to_owned()));
+        return Err(malformed(side, "a failure's code is never 0".to_owned()));
     };
 
     if flags & !APPLICATION != 0 {
         return Err(malformed(
             side,
             format!(
-                "a failure's record carries no flag 0x{:x}",
-                flags & !APPLICATION
+                "a failure's record carries no flag {}",
+                hexadecimal_of(flags & !APPLICATION)
             ),
         ));
     }

@@ -1060,6 +1060,12 @@ pre code {
   details.more pre.snippet {
     max-width: 100%;
   }
+  /* a block a fold holds fills the fold less its own margins */
+  details.more > pre.snippet,
+  details.more > .excerpt {
+    width: auto;
+    min-width: 0;
+  }
 }
 
 .files {

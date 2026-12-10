@@ -944,11 +944,12 @@ enum Expected {
     End(ExpectedEnd),
 }
 
-/// A request's head, in exact octets, and its body in hexadecimal.
+/// A request's head, in exact octets, and its body in hexadecimal; or a body alone, the rest of
+/// the body its exchange's head declared.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Sent {
-    head: String,
+    head: Option<String>,
     body: Option<String>,
 }
 
@@ -1189,6 +1190,26 @@ impl Peer {
 
             writer
         }));
+    }
+
+    // `bytes` written on its socket after what it carried, awaited: the rest of a body its head
+    // declared, which a gateway that sent 100 reads next; a write refused fails the step
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), Failed> {
+        let mut writer = match self.writing.take() {
+            Some(before) => before.await.ok().flatten(),
+            None => self.writer.take(),
+        };
+        let written = match writer.as_mut() {
+            Some(writing) => writing
+                .write_all(bytes)
+                .await
+                .map_err(|error| Failed::from(format!("the rest of a body written: {error}"))),
+            None => Err(Failed::from("the rest of a body on a socket ended")),
+        };
+
+        self.writer = writer;
+
+        written
     }
 
     fn close(&mut self) {
@@ -1536,7 +1557,11 @@ fn request_of(
     sent: &Sent,
     (port, captured): (u16, &BTreeMap<String, String>),
 ) -> Result<Vec<u8>, Failed> {
-    let mut head = sent.head.replace("{host}", &format!("127.0.0.1:{port}"));
+    let mut head = sent
+        .head
+        .as_deref()
+        .unwrap_or_default()
+        .replace("{host}", &format!("127.0.0.1:{port}"));
 
     for (name, value) in captured {
         head = head.replace(&format!("{{{name}}}"), value);
@@ -1557,7 +1582,19 @@ async fn steps_of(fixture: &TranscodingFixture, entry: &Exchange) -> Result<(), 
         if let (Some(sent), Some(on)) = (&step.send, &step.on) {
             let request = request_of(sent, (fixture.port, &captured))?;
 
-            peers.insert(on.clone(), Peer::open(fixture.port, &request).await?);
+            // * a body alone goes on the socket its exchange's head opened
+            if sent.head.is_some() {
+                peers.insert(on.clone(), Peer::open(fixture.port, &request).await?);
+            } else {
+                peers
+                    .get_mut(on)
+                    .ok_or_else(|| Failed::from(format!("no exchange {on} was sent")))?
+                    .write(&request)
+                    .await
+                    .map_err(|failed| {
+                        Failed::from(format!("{on}: {}", failed.message().unwrap_or_default()))
+                    })?;
+            }
         } else if let (Some(behind), Some(on)) = (&step.behind, &step.on) {
             let mut written = Vec::new();
 
@@ -1615,21 +1652,26 @@ async fn exchange(defaults: &Map<String, Value>, entry: &Exchange) -> Result<(),
     played
 }
 
-// both responses and the next head arrive together: no read may replay or eat its neighbour
+// every response and the next head arrive together: no read may replay or eat its neighbour; a 100
+// is an interim response, its head alone, read before the response it precedes
 async fn reads_consecutive_responses_from_their_own_bytes() -> Result<(), Failed> {
-    let bytes = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none\
+    let bytes = b"HTTP/1.1 100 Continue\r\n\r\n\
+HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\none\
 HTTP/1.1 201 Created\r\ntransfer-encoding: chunked\r\n\r\n3\r\ntwo\r\n0\r\nx-end: yes\r\n\r\n\
 HTTP/1.1 204 No Content\r\n\r\n";
     let mut peer = Peer::heard("GET", bytes);
+    let interim = read_on(&mut peer, None).await?;
     let first = read_on(&mut peer, None).await?;
     let second = read_on(&mut peer, None).await?;
     let third = read_on(&mut peer, None).await?;
     let read = [
+        (interim.status, interim.body),
         (first.status, first.body),
         (second.status, second.body),
         (third.status, third.body),
     ];
     let expected = [
+        (100, Vec::new()),
         (200, b"one".to_vec()),
         (201, b"two".to_vec()),
         (204, Vec::new()),
@@ -1687,6 +1729,9 @@ fn on_runtime<F: Future<Output = Result<(), Failed>>>(
 ) -> Result<(), Failed> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads)
+        // ! a debug build's typed read of Edges 100 deep, spec 17.9.3's bound, overflows tokio's 2 MiB
+        // worker and ends the process; the support matrix's row gives the stack a level
+        .thread_stack_size(8 * 1024 * 1024)
         .enable_all()
         .build()
         .map_err(|error| Failed::from(format!("a runtime: {error}")))?

@@ -182,7 +182,7 @@ presented. The client's side keeps that from refusing the calls that renew a cre
   upgrade carried other bytes, or none, a Web Worker, a server's over HTTP, over a WebSocket
   ([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)) or
   in memory
-  ([0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)) —
+  ([0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)) —
   or `JWT` or `ELSEWHERE` in the clear off the machine, judged by its transport's scheme (`wss`,
   `https`), a loopback host, as the WHATWG URL Standard's host parser reads it on every side, or a
   transport that never leaves the machine, a Web Worker, an in-memory transport or a router called
@@ -198,7 +198,9 @@ as RFC 8725 recommends:
 
 - **its type**: its `typ` is `at+jwt`, or `application/at+jwt`, as RFC 9068 §4 writes them (RFC 8725
   §3.11), so a token of another kind from the same issuer is refused (RFC 8725 §3.12): an ID token,
-  which an issuer signs with the same key and sends inside a URL (OpenID Connect Core 1.0 §3.1.2.1);
+  which an issuer signs with the same key and sends inside a URL (OpenID Connect Core 1.0 §3.1.2.1).
+  The comparison is exact under RFC 9068 §4's "reject tokens carrying any other value", despite
+  RFC 7515 §4.1.9's case-insensitive reading of a media type;
 - **its key**: the application gives each key with its issuer and its one algorithm (RFC 8725 §3.1):
   ES256, for keys the services that trust one issuer share by their public half, or HS256, for one
   trust domain. A token's `alg` is its key's, so `none`, an algorithm no key takes, and an HS256
@@ -312,7 +314,7 @@ nor a WebSocket toward its client, and a request that presents `ELSEWHERE` on th
 `SESSION_REQUIRED`. An in-memory transport carries the credential its client hands beside a request,
 any field value, and none toward its client, so a server's command that presents `ELSEWHERE` over it
 fails before it goes (spec 13.4, 15.13;
-[0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)).
+[0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)).
 Over a broker
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 `ELSEWHERE` stands for the bearer credential its DATA carries, toward its server alone: a client's

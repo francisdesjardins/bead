@@ -64,6 +64,8 @@ interface IAttempt {
   readonly early: ITransportMessage[];
   /** What ended its connection while its connect was under way: that connect's failure, built. */
   endedBy?: ConnectError | undefined;
+  /** What gave its connect up, a dispose or its participant's stop: that connect's failure. */
+  givenUpBy?: Error | undefined;
   isEnded: boolean;
   isEndedEarly: boolean;
   isOpen: boolean;
@@ -314,6 +316,7 @@ export const createBrokerTransportClient = (
                 // ! ended at once: a link that comes up after it sends no OPEN
                 giveUp = (reason) => {
                   attempt.isEnded = true;
+                  attempt.givenUpBy ??= reason;
                   reject(reason);
                 };
 
@@ -380,6 +383,12 @@ export const createBrokerTransportClient = (
               },
               { clock: port.clock, signal, timeout }
             );
+
+            // ! given up on after its ACCEPT and before this continuation ran: it fails all the same,
+            // and never opens past its dispose or its participant's stop (spec 15.15, 15.21)
+            if (attempt.givenUpBy !== undefined) {
+              throw attempt.givenUpBy;
+            }
 
             // * what ended it as it opened names the connect's failure: its participant's stop; a
             // refusal or a loss of its own, its cause; its link's loss or takeover; or else its
