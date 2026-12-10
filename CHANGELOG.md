@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
+
+## [0.18.2] - 2026-12-10
+
 ### Added
 
 - `tools/flow.mjs finish --local` finishes a feature branch without GitHub. It merges `develop`
@@ -16,11 +24,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-plan-words.mjs` refuses, in CI's `commits` job, a Markdown file under `docs/` or
   `spec/` that points at what git does not keep: a clone's plan, its items, its scratch folders
   or an agent's queue. The records that did no longer do (decision 0009).
-- On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
-  or the root README's Install, that pins a version other than the release's: the image's tag, the
-  release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
-  refusal names its file and line. `tools/release.mjs prepare` lists the guides among what the
-  release owes before the finish.
+- On a release or hotfix branch, and on a pull request into `main`, `tools/check-versions.mjs`
+  refuses a guide under `docs/guides/`, or the root README's Install, that pins a version other
+  than the release's: the image's tag, the release's folder and files, the tag cloned or
+  downloaded, the `beadc` that wrote a file. Each refusal names its file and line.
+  `tools/release.mjs prepare` lists the guides among what the release owes before the finish.
 - `spec/transcoding.json` plays a message nested 100 deep through a gateway, on every side. The
   Rust side's README says that a typed `proto` read recurses on its caller's stack, that a stack
   too small for the message ends the process, and how an application sizes that stack for each
@@ -43,9 +51,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
-  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
-  over every member's name ahead. `docs/maintaining.md` lists the gate.
+- The spec moves to 0.20.0 (`spec-v0.20.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.10.0 (`transcoding-v0.10.0`); `spec/debugging.md` stays 0.12.0.
 - Spec 15.12 sends a platform that answers a head, or closes an idle socket, later than its 2
   seconds to a row of the support matrix. The transports' conformance file says why its
   real-clock `headersTimeout` cases take 900 to 5,000 ms.
@@ -65,6 +72,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   carries no flag 0x02", as every other detail writes a byte. A code of 0 is refused with "a
   failure's code is never 0", in section 7.2's words. A record under 4 bytes is refused with the
   count it has: "a failure's record is 4 bytes at least, not 3". This holds on every side.
+- The documents are brought to 0.18.2: the records, the spec's lists of decisions and the
+  READMEs state what 0.18.2 carries as what holds, and the index states as ahead what the
+  records' rounds leave. Decision 0036 keeps the in-memory transport under a new name. Decision
+  0062 takes its second decision: a server that takes several transports through one, and a
+  list's refusals judged rule by rule.
+- The guides for teams take 0.18.2's image, tarball and packages, and quote what its beadc prints,
+  spec 0.20.0 among it. Their scenario is built and run again against them.
 
 ### Removed
 
@@ -109,7 +123,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The root README's and the getting-started guide's NuGet configuration take every `Bead.*`
   package from the release's folder alone, by a package source mapping, as `beadc init`'s does.
   With nuget.org beside that folder and no mapping, a `Bead.*` version the folder lacked could
-  restore from nuget.org.
+  restore from nuget.org. Under the mapping, a `Bead.*` package the folder lacks fails restore with
+  NU1101 and a version above the folder's with NU1102. A version below it resolves to the folder's
+  with the warning NU1603, an error under `TreatWarningsAsErrors`.
+- The real-time recipes cite spec 15.3 for the heartbeat, where they cited 15.2.
 - `beadc init`'s `BEADC-TODO.md` says what its check shows: the release's sums show a download
   whole, not who made it, and the root README's check shows who made it. The TODO said it
   followed that check while it ran the sums alone.
@@ -4156,7 +4173,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.1...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisdesjardins/bead/compare/v0.16.0...v0.17.0

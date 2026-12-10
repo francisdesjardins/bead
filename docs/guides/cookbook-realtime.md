@@ -2,14 +2,14 @@
 
 Recipes for the questions a team meets once [the getting-started project](getting-started.md)
 runs: who may call, what happens when a connection drops, how to watch the server, and how to see
-a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.18.1.
+a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.18.2.
 
 > **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
 > its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
 > release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
 > crates.io: their publication is ahead. beadc's image of the release comes from ghcr.io, verified
 > and pinned by its digest. [The getting-started guide](getting-started.md) takes all of them for
-> 0.18.1.
+> 0.18.2.
 
 ## Authenticate calls with a JWT and admission hooks
 
@@ -19,7 +19,7 @@ verified as an access token of RFC 9068's profile, by keys the server is given, 
 issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
-compiles against the 0.18.1 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.18.2 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -79,7 +79,7 @@ server class requires every hook its procedures name. hello's C# server gives it
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.18.1
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.18.2
 packages too:
 
 ```csharp
@@ -154,9 +154,9 @@ A connection's life, on the client:
   That end pings a connection silent for a heartbeat, 30 s by default. It drops the connection once
   the pong echoing that ping has not come within another heartbeat. Each step may come up to one
   heartbeat late, as its platform's timer runs
-  ([the specification](../../spec/spec.md#websocket), 15.2). The C# server pings. A client on the global
-  `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so the
-  server's heartbeat covers it.
+  ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A client on the
+  global `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so
+  the server's heartbeat covers it.
 - **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
   closes its connection with 1009, and one past 16,384 frames closes it with 1008. A message
   slower than 240 bytes a second, once its first 5 seconds have passed, closes it with 1008 too.
@@ -395,7 +395,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.18.1 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.18.2 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -403,7 +403,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.18.1. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.18.2. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it

@@ -374,10 +374,12 @@ dotnet build
 The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
 `Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
 Add the ones the application calls; NuGet restores the others they need from the same folder.
-A `Bead.*` package or version the folder lacks fails restore with NU1102 and is never taken from
-nuget.org. No `dotnet` command writes a source mapping, which NuGet reads from 6.0 on, so the file
-is written by hand. A package already in the machine's global packages folder is taken from there
-without a lookup. No Bead package is fetched from a registry.
+No `Bead.*` package is taken from nuget.org: one the folder lacks fails restore with NU1101, and a
+version above the folder's with NU1102. A version below it resolves to the folder's with the
+warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
+mapping, which NuGet reads from 6.0 on, so the file is written by hand. A package already in the
+machine's global packages folder is taken from there without a lookup. No Bead package is fetched
+from a registry.
 
 ### Rust, from Git
 
@@ -1197,9 +1199,14 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   package's and the builder's, the C# side's and the project ranges of the C# lock files, an
   example's among them, the Rust workspace's and its lock's members, and each conformance file's
   with its document's — and each released section of the CHANGELOG stays as its tag shipped it. On a
-  release branch, a pull request into `main` and `main`, the product and each changed document also
-  move one step past their last release, the CHANGELOG is dated and linked, and each document's tag
-  stands where it belongs. `--ref` and `--base` judge the tree as another ref, as CI does.
+  release or hotfix branch, a pull request into `main` and `main`, the product and each changed
+  document also move one step past their last release, the CHANGELOG is dated and linked, and each
+  document's tag stands where it belongs. On a release or hotfix branch and a pull request into
+  `main`, it also refuses a guide under `docs/guides/`, or this README's Install, that pins a
+  version other than the release's. A pin is beadc's image, the `beadc` that wrote a file, the
+  release's folder and files, the tag cloned, downloaded or named by a dependency, the version
+  `dotnet add package` takes, or the version a `sh` or `powershell` block sets. Each refusal gives
+  its file and line. `--ref` and `--base` judge the tree as another ref, as CI does.
 - `node tools/check-format.mjs`: the root's own files — the README to the CI, the spec's texts and
   schemas, the tools, the workflows, an example's files outside its halves — in the layout the
   TypeScript side's formatter gives them; with `--staged`, the staged ones alone. It needs the

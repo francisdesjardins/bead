@@ -186,21 +186,21 @@
       "bead.interop": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.1, )",
-          "Bead.Protobuf": "[0.18.1, )"
+          "Bead.Core": "[0.18.2, )",
+          "Bead.Protobuf": "[0.18.2, )"
         }
       },
       "bead.protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.1, )",
+          "Bead.Core": "[0.18.2, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "bead.transport.websockets": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.1, )"
+          "Bead.Core": "[0.18.2, )"
         }
       }
     }

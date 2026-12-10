@@ -3,7 +3,7 @@
 # citation moved; --write-units <unit>… acknowledges the units it names, and no other.
 # The reasons: lead, defines, twins, builder, open and owed, each held as spec/check.py says;
 # a new unit's ? until its author gives it one.
-0 defines 2ac3e8981393db6507bd62cf45baf8ac0a922814ec45ca1cfd86b6ffdec1ed5a
+0 defines 87d1163b84b80b560a9b499e0ee0cd6b59e227b06b1b49af8dc49233f9c72c83
 1.0 defines cb34b593ac2026092a4463553390b7c26748df98b21908cb4d3bc115a9673bf0
 1.1 cited 2eed9ca84c13035f2132c2f3584479a75b0f3af5bbd9f413e88211d11b5a16ff
 1.2 cited b975e9dc15551dfbd46cd3ac97cccff53bafdc7e90152f59befaf4c92ba0cd98
@@ -291,7 +291,7 @@
 15.12.17 twins f9dbdd8fef6741ba65bbd6fa5b2398599524c60a2a3fe2c89c589a473563b72b
 15.12.18 twins f0c045bb2b37e81378743beed4a21620d542461d3507f4bf884a5853a0b9abb2
 15.12.19 cited 1c8bdb0b4511126b5207f05f7939b57882929329c5611fa8716e7dc9a25c39eb
-15.13 twins 56772cbaa6d0591e5a007e57deea9e40f1989dee80c5d001972b1573ba0bb3d0
+15.13 twins d5180636bb43d69c3203d097ef2d2c56bf9be76dfffc3d3b4d3c0d3cc8db1d67
 15.14 twins 5a0be24eaa329f2b57735565de4a85a1487a83018ab0f6f3a0fc201291e7a124
 15.15 twins 612ce2079b99f09614d45bbf50cf46bcf12d96da8a018e47034ac511a239f390
 15.16 cited cab4992c2be4ea9f491b9b79e63cbe87f18bd40f61781ad377ef9be4d0e93e8f

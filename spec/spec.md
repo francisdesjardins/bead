@@ -66,8 +66,8 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   access a server refuses, told, section 13.12;
 - [0035](../docs/decisions/0035-a-payload-that-reads-is-held-to-its-messages-rules-before-its-resolver-sees-it.md):
   payload rules, section 18;
-- [0036](../docs/decisions/0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md):
-  the in-memory transport and the joined transport, section 15;
+- [0036](../docs/decisions/0036-an-in-memory-transport-connects-two-routers-of-one-process.md): the
+  in-memory transport, section 15.13;
 - [0037](../docs/decisions/0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md):
   a procedure also an HTTP route, its gateway one more client of its server, stated in the
   companion `transcoding.md`;
@@ -111,9 +111,11 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   a client's dispose, which lets its router finish, then ends its transport for good, section
   15.15;
 - [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
-  a failure's detail in its error's message, section 7.7.
+  a failure's detail in its error's message, section 7.7;
+- [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
+  transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.19.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.20.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -2230,7 +2232,7 @@ browser, a client of another library, or one over a dialer it does not own.
 
 ### In memory
 
-15.13. An in-memory transport joins a client's router and a server's router of one process. A
+15.13. An in-memory transport connects a client's router and a server's router of one process. A
 connect draws a connection on its server's side, its handle's type `MEMORY` (section 15.1), handed
 with the address and the port its client gave as it connected, or `local` and none. Each envelope
 is copied as it is sent, and handed on whole, once, in the order it was sent, in a later turn than
