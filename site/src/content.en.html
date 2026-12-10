@@ -122,8 +122,9 @@
     </li>
     <li>
       <strong>The spec’s conformance files are its executable form</strong
-      ><span>Each side plays those files, not a copy of its own. The Rust side’s AMQP 1.0 binding
-        is ahead, and the files’ AMQP 1.0 cases with it.</span>
+      ><span>Each side plays those files, not a copy of its own. Where a side does not play an
+        entry, a row of the support matrix says why. The Rust side’s AMQP 1.0 binding is ahead, and
+        the files’ AMQP 1.0 cases with it.</span>
     </li>
   </ul>
   <p class="space">
@@ -171,7 +172,7 @@
     any language.
     <code>beadc check</code> judges it by its rules, each refusal at its line and column. Each
     language’s target then writes its code from it, and <code>beadc breaking</code> holds it to
-    <a href="#versions">the last release</a>. <code>beadc</code> runs in a Docker image, published
+    <a href="#versions">an earlier release</a>. <code>beadc</code> runs in a Docker image, published
     on GitHub’s container registry at each release, attested and signed. One
     contract gives several packages, each with its own selection of procedures.
     <a href="/playground/#packages">The demo’s Packages tab</a> cuts a blueprint into packages
@@ -233,17 +234,20 @@
     Each procedure a client calls answers at
     <code>POST /api/&lt;Service&gt;/&lt;procedure&gt;</code>. It also answers <code>GET</code> when
     the <code>.proto</code> marks it <code>idempotency_level = NO_SIDE_EFFECTS</code>, the Connect
-    protocol’s rule. Each <code>google.api.http</code> rule of its method also adds a REST route
-    beside the default ones. Those rules are the standard grpc-gateway and Envoy read. An unknown
-    path receives 404, a method refused 405.
+    protocol’s rule. There is no such <code>GET</code> when the request holds a field a query string
+    cannot carry, such as a map or a repeated message. Each <code>google.api.http</code> rule of its
+    method also adds a REST route beside the default ones. Those rules are the standard
+    grpc-gateway and Envoy read. An unknown path receives 404, a method refused 405.
   </p>
   <details class="more">
     <summary>The matching, the binding and the OpenAPI document</summary>
     <p>
       The path is read raw, with no normalization. When two routes match, a literal goes before
       <code>*</code>, and <code>*</code> before <code>**</code>. A request binds from its variables,
-      its query string and its body, and a field set twice is refused. A <code>PATCH</code> with no
-      <code>update_mask</code> gets one from its body’s keys, as AIP-134 has it.
+      its query string and its body, and a field set twice is refused. A route whose body is the
+      whole request, such as a default route’s <code>POST</code>, takes no query parameter. A
+      request to a <code>PATCH</code> rule whose body names a message field gets an
+      <code>update_mask</code> from that body’s keys when it sets none, as AIP-134 has it.
     </p>
     <p>
       <code>beadc</code> writes the route table of each side. It also writes one OpenAPI 3.1.1
@@ -324,7 +328,8 @@
   </p>
   <h3 id="versions-contrat">Your contract</h3>
   <p>
-    <code>beadc breaking</code> holds a <code>.proto</code> to its last release and lists what
+    <code>beadc breaking</code> holds a <code>.proto</code> to the earlier release that
+    <code>--against</code> names, and lists what
     breaks: a procedure deleted, a message switched, an admission tightened, a route shadowed. Under
     <code>WIRE</code>, a peer built from the earlier release must still talk with one built from the
     current. Under <code>API</code>, the default, every <code>WIRE</code> rule holds, and code
@@ -410,7 +415,7 @@
   {{implementations}}
   <p class="space">
     Parity holds down to the field. Where one platform cannot do what another can, the difference
-    either stays between the sides or is leveled, every side keeping to what that platform can. A
+    either stays between the sides or is leveled: every side then keeps to what that platform can. A
     64-bit field, a chunk’s offset for instance, is leveled: it stops everywhere at
     2<sup>53</sup> − 1, which a JavaScript number holds exactly.
     <a href="{{blob path="docs/support.md"}}">The support matrix</a> keeps each such limit in its
@@ -494,8 +499,7 @@
     <p class="space">
       On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
       the clock alone. So the core also compiles for a browser’s WebAssembly,
-      <code>wasm32-unknown-unknown</code>, and CI checks that it does, though running it in a page
-      is ahead. Clippy’s
+      <code>wasm32-unknown-unknown</code>, which CI checks. Running it in a page is ahead. Clippy’s
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
     </p>
     {{excerpt path="implementations/rust/clippy.toml" language="toml" lines="# The core spawns -> disallowed-methods = [ ;; Handle::spawn -> Handle::spawn ;; tokio::task::spawn -> tokio::task::spawn ;; tokio::time::sleep -> tokio::time::sleep ;; SystemTime::now -> SystemTime::now ;; disallowed-types -> =]"}}
@@ -820,8 +824,8 @@
     <summary>CORS, over HTTP</summary>
     <p>
       The HTTP server answers the Fetch Standard’s CORS protocol to the origins
-      <code>origins</code> names, and to no other. It never allows a cookie: no response carries
-      <code>Access-Control-Allow-Credentials</code>, since Bead’s credential is never a cookie. No
+      <code>origins</code> names, and to no other. No response carries
+      <code>Access-Control-Allow-Credentials</code>: Bead’s credential is never a cookie. No
       browser asks CORS for a WebSocket handshake, and <code>origins</code> alone judges it. A
       proxy in front of the server that appends CORS fields of its own breaks each page listed.
     </p>
@@ -861,10 +865,10 @@
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
       stage, the code, the reason in a word, the scheme, what was called, the connection and the
-      address. Never the credential nor its claims: OWASP’s ASVS 5.0 has an authentication or
-      authorization failure logged without its secrets. A JWT refused for <code>exp</code> or
-      <code>kid</code> thus tells
-      the operator whether a clock drifted or a key rotated (§13.12).
+      address. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      operator whether a clock drifted or a key rotated (§13.12). The event never carries the
+      credential or its claims: OWASP’s ASVS 5.0 has an authentication or authorization failure
+      logged without its secrets.
     </p>
     {{code of="access"}}
   </details>
@@ -872,7 +876,7 @@
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it, on the model of HTTP/2 and Kestrel, and each bound can be set.
+      what a peer holds of it, on the model of HTTP/2 and Kestrel. Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -1319,9 +1323,11 @@
   </p>
   <p>
     Past its credit, a notification waits in a queue. The server can give it a key. A notification
-    of the same key replaces the one waiting, so an entity’s state keeps only its latest value. If
-    an article changes forty-five times while a callback fetches its data, a client with a window of
-    one receives two notifications: the first change, then the last. Without a key, every event is kept, in order. A
+    of the same key replaces the one waiting, so an entity’s state keeps only its latest value. Say
+    a client with a window of one follows an article that changes forty-five times, each change
+    under the article’s key. The first change goes out at once. Its callback fetches the article’s
+    data while the other forty-four come, and only the last of them is kept. The client receives two
+    notifications: the first change, then the last. Without a key, every event is kept, in order. A
     full queue, 64 notifications or 1 MiB by default, ends the subscription with
     <code>CAPACITY_EXCEEDED</code>. Nothing is lost in silence: the client’s application subscribes
     again and reads the state anew.
@@ -1658,8 +1664,8 @@
   </p>
   <p>
     The relay terminates each leg. Leg A runs from the requester to the relay, leg B from the relay
-    to the destination, and each has its callIds, its limits and its session. Only the payload’s
-    bytes cross, undecoded, with the credential the relay forwards and the answer. Each refusal
+    to the destination, and each has its callIds, its limits and its session. Only three things
+    cross: the payload’s undecoded bytes, the credential the relay forwards, and the answer. Each refusal
     falls at the opening, and a CANCEL on leg A cancels leg B.
   </p>
   <p>
@@ -1737,7 +1743,7 @@
   <p class="gist">
     Over WebSocket, each envelope is a binary message, in both directions. HTTP serves where
     WebSocket cannot pass. It keeps no connection, so the transport draws one, and each
-    <code>POST</code> carries an envelope (§15.4 to §15.12).
+    <code>POST</code> carries an envelope (§15.2 to §15.12).
   </p>
   <p>
     Where its platform lets it, each end of a WebSocket sends a ping on a connection silent for
@@ -1792,8 +1798,8 @@
   <details class="more">
     <summary>A request’s timeouts, and WebSocket’s handshake</summary>
     <p>
-      A request’s head must come whole within 30 s, <code>headersTimeout</code>, or the HTTP server
-      answers 408 before the transport reads anything, unmarked. A socket or an HTTP/2 session with
+      A request’s head must come whole within 30 s, <code>headersTimeout</code>. Otherwise the HTTP
+      server answers 408, unmarked, before the transport reads anything. A socket or an HTTP/2 session with
       nothing under way, or a TLS handshake, closes past the same 30 s. A body must come at 240 bytes a second at least, past a grace of 5 s, or it
       receives 408 <code>too-slow</code>. A field that holds a control character other than a tab,
       or a byte past ASCII, is refused before anything else, 400 unmarked over HTTP/1.1 (§15.12).
@@ -1812,7 +1818,7 @@
 <section id="memoire" data-toc="In memory">
   <h2 id="memoire-h">In memory, and several transports</h2>
   <p class="gist">
-    The in-memory transport joins a client’s router and a server’s within one process. The joined
+    The in-memory transport connects a client’s router and a server’s within one process. The joined
     transport gives a server its connections from several transports at once (§15.13, §15.14).
   </p>
   <p>
@@ -1893,7 +1899,7 @@
       The binding targets RabbitMQ 4. Each link is a fresh connection, and its inbox an exclusive
       queue that ends with it. The deployment provisions each name’s queue, and the broker delivers
       each of its messages to a single member. Each message follows a single profile, counted to the
-      byte. AMQP 1.0 has no will: Bead’s heartbeat alone says a peer went quiet. The TypeScript side
+      byte. AMQP 1.0 has no will, so Bead’s heartbeat says that a peer went quiet. The TypeScript side
       goes through rhea, the C# side through AMQPNetLite, and both are played against RabbitMQ 4. No
       page reaches an AMQP 1.0 broker.
     </p>

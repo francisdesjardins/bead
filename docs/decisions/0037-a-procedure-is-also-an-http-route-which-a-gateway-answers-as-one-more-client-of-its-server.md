@@ -12,9 +12,10 @@
   `beadc breaking`'s `HTTP`; each runtime's transcoding layer, its gateway and the HTTP client each
   output with `gateway` writes, section 12; the interop over each gateway, each side's client
   against each other side's gateway and the served documents compared byte for byte; and
-  protobuf's conformance suite's JSON tests through each side's mapping. The in-memory transport and
-  the joined transport a gateway calls through are
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  protobuf's conformance suite's JSON tests through each side's mapping. The in-memory transport a
+  gateway calls through is
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s, and the joined
+  transport [0062](0062-a-server-takes-several-transports-through-one.md)'s;
   the blueprint's members and its outputs
   [0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s;
   what an output's `gateway` selects, and its rule `GATEWAY_EMPTY`,
@@ -122,7 +123,7 @@ The options weighed:
   token renewed splits one caller in two.
 - **A server of the gateway's own** over an in-memory transport: two offers of each service, two
   session managers, a notification reaching one; refused for the join of
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md).
+  [0062](0062-a-server-takes-several-transports-through-one.md).
   **The gateway mounted on the HTTP transport's listener**: no router gained, a transport coupled to
   a gateway.
 - **`GET` for a procedure marked `NO_SIDE_EFFECTS` alone, a `get` rule refused otherwise**: every
@@ -148,10 +149,11 @@ The options weighed:
 ## Decision
 
 **A gateway is beside the wire, one more client of its server** (transcoding 1, 2). In process, its
-calls cross an in-memory transport into the application's own server, which takes them beside its
-other transports through a joined transport, one router, one admission, one session manager, each
-service offered once
-([0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)).
+calls cross an in-memory transport
+([0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)) into the
+application's own server, which takes them beside its other transports through a joined
+transport, one router, one admission, one session manager, each service offered once
+([0062](0062-a-server-takes-several-transports-through-one.md)).
 It answers on a listener of its own or as a handler an application mounts, never on the HTTP
 transport's, and both take one policy object of hosts, origins, proxies and bounds, so two lists
 are never kept alike in silence; one origin for `/bead` and `/api/…` comes from a proxy in front.
@@ -317,7 +319,7 @@ The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-th
 xhigh effort, in one round. It met nine objections, each claim checked against the code, the texts
 it cites and the probes before it was answered: eight accepted, one in part, none refused. The
 objection on the in-memory connection is kept in
-[0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md),
+[0062](0062-a-server-takes-several-transports-through-one.md),
 whose decision it shaped. A round of its own, on the code a command over a gateway is answered
 with, met five more: three accepted, one in part, one refused. A second round, on what a gateway's
 problems carry and what it reports, met ten more: eight accepted, one settled on the transport's

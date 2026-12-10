@@ -30,7 +30,7 @@
   [0020](0020-http-draws-a-connection-by-a-token-and-a-listen-holds-it.md)'s; an access refused,
   told, [0034](0034-a-server-tells-each-access-it-refuses-never-the-credential.md)'s; the Web Worker
   client's error,
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s;
   what waits for a router's turn, the inbound twin of what waits for a socket,
   [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md)'s. A WebSocket
   message held partway is
@@ -218,35 +218,36 @@ and `connectionsCheckingInterval` 1,000 on every server it listens on, its WebSo
 and each one an application's `createServer` builds, before the `listen` it calls itself, so Node's
 408 comes at its check each second, within a second of its time: 2,051 ms for a `headersTimeout` of
 2,000 with the interval set, 30,013 ms without. The C# transports set Kestrel's
-`RequestHeadersTimeout`, whose deadline `TimeoutControl.AssignTimeout` sets a heartbeat past its
-time, from the connection's last heartbeat, and `CheckForTimeout` meets on the first heartbeat past
-it, each heartbeat a second after the last one ended: Kestrel answers a head up to 2 seconds past
-its time, and later as the heartbeat runs late, which passes 15.12's 2 seconds in ordinary runs, or
-before its time on a kept connection once a heartbeat is held over a second. That timing is the
-platform's, a row of the Differences: the heartbeat is internal, a timeout shortened by a heartbeat
-would refuse a kept connection's head up to a second early, and Kestrel's parser writes the 408,
-which a timer of the transport's own could write only by parsing the head this record leaves to the
-platform's parser. On the Rust side, a cell of the same
-row, the transports write the 408 themselves: at a WebSocket's address past a deadline on their own
-read of the head, over HTTP once hyper's header timer, on a `Timer` of Bead's, fires. **A body is
-held to `minimumBodyBytesPerSecond`, 240, past `bodyGracePeriod`, 5 s**, never without end, Bead's
-own, on the server's clock ([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)),
-alike on every side: one that brought _R_ bytes and none more by its head's reading plus
-max(`bodyGracePeriod`, ⌈_R_ × 1,000 / `minimumBodyBytesPerSecond`⌉) ms is refused 408 `too-slow`,
-marked and told as a 413 counted as it comes is
+`RequestHeadersTimeout`. `TimeoutControl.AssignTimeout` sets its deadline a heartbeat past its time,
+counted from the connection's last heartbeat. `CheckForTimeout` meets that deadline on the first
+heartbeat past it, and each heartbeat comes a second after the last one ended. So Kestrel answers a
+head up to 2 seconds past its time, and later as the heartbeat runs late, which passes 15.12's 2
+seconds in ordinary runs. On a kept connection, once a heartbeat is held over a second, it answers a
+head before its time. That timing is the platform's, a row of the Differences: the heartbeat is
+internal, and a timeout shortened by a heartbeat would refuse a kept connection's head up to a
+second early. Kestrel's parser writes the 408: a timer of the transport's own could write it only by
+parsing the head, which this record leaves to the platform's parser. On the Rust side, a cell of the
+same row, the transports write the 408 themselves: at a WebSocket's address past a deadline on their
+own read of the head, over HTTP once hyper's header timer, on a `Timer` of Bead's, fires. **A body
+is held to `minimumBodyBytesPerSecond`, 240, past `bodyGracePeriod`, 5 s**, never without end,
+Bead's own, on the server's clock
+([0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)), alike on every side: one that
+brought _R_ bytes and none more by its head's reading plus max(`bodyGracePeriod`, ⌈_R_ × 1,000 /
+`minimumBodyBytesPerSecond`⌉) ms is refused 408 `too-slow`, marked and told as a 413 counted as it
+comes is
 ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)), its
 Bead connection kept. A trickle charges `bodyBytesBudget` as it comes, never as declared. Kestrel's
 `MinRequestBodyDataRate` is set to none and Node's `requestTimeout` to 0, Bead's rate in their
 place. The same `minimumBodyBytesPerSecond` and `bodyGracePeriod` hold a message a WebSocket server
 holds partway, beside `messageBytesBudget`, as
 [0056](0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md)
-decides. **Every answer written before its body is whole closes its socket in stages** — the 408,
-a 413, a 503 of the budget, the 404 `connection-unknown` — `connection: close`, its write side first,
+decides. **Every answer written before its body is whole closes its socket in stages** — the 408, a
+413, a 503 of the budget, the 404 `connection-unknown` — `connection: close`, its write side first,
 reading on and dropping what comes until the client closes or 2 seconds pass, never at once by a
 reset, so its client reads the answer and its Bead connection stands. Kestrel's connection has no
-half-close, so on the C# side the write side ends with the close itself, once its client closed or
-2 seconds passed (`docs/support.md`, "A request's head held to `headersTimeout`, and an answer's
-close in stages, as each platform does them").
+half-close, so on the C# side the write side ends with the close itself, once its client closed or 2
+seconds passed (`docs/support.md`, "A request's head held to `headersTimeout`, and an answer's close
+in stages, as each platform does them").
 
 **An idle socket closes past `headersTimeout`**, the head's own bound, on every socket an HTTP
 server reads heads on: the HTTP transport's, a gateway's own listener, and a WebSocket server's
@@ -442,9 +443,11 @@ fairness among the requesters that share a leg B, so the resolvers one requester
 a destination refuse no other; a close on a rate of refusals past the first count, as Kestrel's; a
 bound on the payload bytes of the calls a connection has answered, as HTTP/2's connection window; a
 raise of `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget
-of what waits for every socket together, as `bodyBytesBudget` is for bodies; and 0030's fit of the
-bound per address, an IPv6 client keyed by its prefix and a value fit for a NAT, for both transports
-at once.
+of what waits for every socket together, as `bodyBytesBudget` is for bodies; 0030's fit of the bound
+per address, an IPv6 client keyed by its prefix and a value fit for a NAT, for both transports at
+once; and a bound of its own for an HTTP socket's idle span, apart from `headersTimeout`, on every
+side at once. A probe of a timer of the C# transport's own that watches a head's first byte, to
+learn whether it closes an idle HTTP/1.1 socket within 15.12's 2 seconds, is ahead too.
 
 **The gate.** `spec/conversations.json`, played by every side: a request past the calls its
 connection has its side answer refused while the others go on, and one taken once a call ends; a
@@ -765,10 +768,12 @@ a bare Kestrel, on Linux and on Windows: eight were accepted, two in part.
 | The TypeScript and Rust idle twins could hold 15.12's 2 seconds and do not.                                                                     | Accepted. `closes a kept-alive socket idle past headers timeout without another response` holds its close within 3,000 ms of a 1,000 ms `headersTimeout` on both sides, in clear and under TLS. A first loop of ten runs saw them at most 1,017 and 16 ms past their time. The shared helpers keep 5,000 ms for HTTP/2, the gateway and the WebSocket server.                                                                                                                                                                        |
 | The cleaner fix may be 15.12's bound itself: 3 seconds would let every side hold it.                                                            | In part, as the user decided: 15.12 keeps its 2 seconds. Node holds them with about a second of room and hyper with about two. Kestrel's nominal latest is the bound itself (see "On the bounds against a peer that holds a side"), so its row states the lateness past it. Under a stall every platform passes any bound: with its event loop held 5 seconds, Node closed a kept-alive socket 5.5 seconds after its answer.                                                                                                         |
 
-The second round met the revision. Its fourteen objections were checked against the code,
-Kestrel's source, and Node probes of the idle close and of a head's floor on Windows and in Linux
-containers. Eleven were accepted and three in part. Every side's twin of a head's 408 now holds it
-past its time. The TypeScript and Rust twins of a kept-alive idle close hold 15.12's 2 seconds.
+### On the real-clock margins of a head's 408 and an idle close, a second round
+
+The second round met the revision. Its fourteen objections were checked against the code, Kestrel's
+source, and Node probes of the idle close and of a head's floor on Windows and in Linux containers.
+Eleven were accepted and three in part. Every side's twin of a head's 408 holds it past its time.
+The TypeScript and Rust twins of a kept-alive idle close hold 15.12's 2 seconds.
 
 | Objection                                                                                                                                                                                                | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

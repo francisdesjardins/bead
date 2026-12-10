@@ -16,8 +16,8 @@
   [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s;
   the builder, its outputs and its targets
   [0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s;
-  the join and the in-memory transport
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  the join [0062](0062-a-server-takes-several-transports-through-one.md)'s; the in-memory transport
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s;
   the gateway, its routes, its document and its HTTP client
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)'s;
   the series a procedure takes [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)'s; a
@@ -186,7 +186,7 @@ Nothing new goes on the wire.
 ## Consequences
 
 - **Two transports of one type are two routers.** The join refuses two transports of one type
-  (0036), so a server whose two WebSocket listeners take different procedures runs two servers,
+  (0062), so a server whose two WebSocket listeners take different procedures runs two servers,
   each with its router and its sessions.
 - **A resolver of a procedure the server class does not serve** is a type error on the TypeScript
   side, no method on the Rust side (E0599), and an `ArgumentException` as `On` is called on the C#

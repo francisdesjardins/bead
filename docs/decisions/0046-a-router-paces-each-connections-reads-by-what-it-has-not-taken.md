@@ -18,8 +18,9 @@
   [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)'s;
   the Rust side's owner, its jobs and its panic
   [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s; the
-  in-memory transport and the joined transport
-  [0036](0036-an-in-memory-transport-joins-two-routers-of-one-process-and-a-server-takes-several-transports-through-one.md)'s;
+  in-memory transport
+  [0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)'s; the joined
+  transport [0062](0062-a-server-takes-several-transports-through-one.md)'s;
   a broker's parcels, their parts and `heldBytesBudget`
   [0039](0039-a-brokers-transport-numbers-its-parcels-and-sends-an-envelope-in-parts-under-its-peers-bound.md)'s;
   the C# side's types and parameters [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)'s.
