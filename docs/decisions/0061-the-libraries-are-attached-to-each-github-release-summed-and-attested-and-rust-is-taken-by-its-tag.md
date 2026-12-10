@@ -107,8 +107,9 @@ downloads the archives and `SHA256SUMS`, checks every sum, and checks each file 
 **The C# feed maps `Bead.*` to the release's folder alone**, and every other package to nuget.org,
 by the `nuget.config` the README gives and `beadc init` writes
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
-A `Bead.*` id or version the folder lacks fails restore with NU1102 and is never taken from
-nuget.org.
+No `Bead.*` package is taken from nuget.org: an id the folder lacks fails restore with NU1101, and
+a version above the folder's with NU1102. A version below it resolves to the folder's with the
+warning NU1603, an error under `TreatWarningsAsErrors`.
 
 **Rust is taken by the tag.** A team names the repository and the tag in `Cargo.toml` and commits
 `Cargo.lock`, which records the tag's commit.
