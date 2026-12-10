@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   into the branch in its worktree, checks what the branch changes with
   `tools/ci-scope.mjs --run`, merges it into `develop` with `--no-ff`, and deletes its worktree and
   local branch. It pushes nothing.
+- `tools/check-plan-words.mjs` refuses, in CI's `commits` job, a Markdown file under `docs/` or
+  `spec/` that points at what git does not keep: a clone's plan, its items, its scratch folders
+  or an agent's queue. The records that did no longer do (decision 0009).
 - On a release or hotfix branch, `tools/check-versions.mjs` refuses a guide under `docs/guides/`,
   or the root README's Install, that pins a version other than the release's: the image's tag, the
   release's folder and files, the tag cloned or downloaded, the `beadc` that wrote a file. Each
