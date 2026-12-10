@@ -10,13 +10,14 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-# serde_json's RawValue read from a Map skips its validation, and its token in a Value's input
-# passes the nesting limit: both need serde_json's raw_value, which no graph here enables; 1.0.157,
-# published 2026-12-07, is taken once its three days end
+# ecdsa 0.17.0 is yanked for P-521's prehash, a curve no side here uses (p256 alone), and serde
+# 1.0.229 for a build that locks its versions, no defect of its own: ecdsa 0.17.1, published
+# 2026-12-09, and serde 1.0.230, published 2026-12-08, are taken once their three days end
 ignore = [
-    { id = "RUSTSEC-2026-0649", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
-    { id = "RUSTSEC-2026-0650", reason = "no graph enables raw_value; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
-    { id = "RUSTSEC-2026-0659", reason = "no JSON text is read into a map with bool keys: the proto JSON reader is Bead's own; serde_json 1.0.157 taken on 2026-12-10, past its cooldown" },
+    { crate = "ecdsa@0.17.0", reason = "yanked for P-521's prehash; Bead signs and verifies P-256 alone; 0.17.1 taken on 2026-12-12, past its cooldown" },
+    { crate = "serde@1.0.229", reason = "yanked for a build that locks its versions; 1.0.230 taken on 2026-12-11, past its cooldown" },
+    { crate = "serde_core@1.0.229", reason = "yanked with serde 1.0.229; 1.0.230 taken on 2026-12-11, past its cooldown" },
+    { crate = "serde_derive@1.0.229", reason = "yanked with serde 1.0.229; 1.0.230 taken on 2026-12-11, past its cooldown" },
 ]
 
 [licenses]
