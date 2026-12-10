@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Spec 15.12 sends to the support matrix a platform that answers a head, or closes an idle socket,
+  before its time as well as more than 2 seconds past it. Kestrel does so on a kept connection once
+  its heartbeat is held over a second. The transports' conformance comment and the matrix's rows "A
+  request's head held to `headersTimeout`, …" and "An idle socket's close" say the same, and so do
+  the C# servers' `HeadersTimeout` docs, the WebSocket server's naming a kept socket gone idle
+  beside one silent from its open.
+- Spec 13.4.2 writes the draft's and RFC 6761's sections with §, the draft's in its link, and says
+  that the draft's §5.1 allows a `localhost` name judged by the name alone only where the
+  environment is known to keep it on the loopback.
+- Spec 12.2 says that 1,024 bytes, the least chunk and envelope of a side that takes or presents a
+  `JWT`, is past the 1,021 that a header of 1,020 bytes and an opening's byte of payload need,
+  where it gave 1,024 as the need. The C# `CredentialResolver.AssertLimits` doc says the same.
+
 ## [0.18.2] - 2026-12-10
 
 ### Added
