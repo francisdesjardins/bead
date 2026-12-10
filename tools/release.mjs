@@ -54,11 +54,14 @@ import {
   gatherReleases,
   git,
   isDay,
+  listOf,
   newest,
   parseVersion,
   readChangelog,
   readText,
   readVersions,
+  refusalOf,
+  refusalsBy,
   successorsOf,
 } from './check-versions.mjs';
 
@@ -330,7 +333,9 @@ export const resolveMove = (move, { last, label }) => {
 
 // a document's version in the release, from its facts as the gate reads them, held to the same
 // rules: a successor of its last release when its files changed, at least the minor when a
-// conformance file, a key or a property was added; its last release's when they did not
+// conformance file, a top-level key of one or a property of its schemas was added, or when a
+// conformance file holds what its last release's schemas refuse; its last release's when they did
+// not
 export const versionOf = (document, { stated, move, facts }) => {
   const { last, changed, added } = facts;
   const flag = `--${document.id}`;
@@ -364,6 +369,11 @@ export const versionOf = (document, { stated, move, facts }) => {
   if (![patch, minor, major].includes(version)) {
     throw new Error(
       `${document.path}: ${version}, where its changes since ${last.name} owe one of ${patch}, ${minor}, ${major}`
+    );
+  }
+  if (version === patch && added[0]?.what === 'refusal') {
+    throw new Error(
+      `${document.path}: ${version}, a patch, where ${refusalOf(added[0])}: ${flag} minor at least (decision 0008)`
     );
   }
   if (version === patch && added.length > 0) {
@@ -513,13 +523,16 @@ const runFrom = (root) => {
 };
 
 // prepares the release on the branch checked out
-//   version  the product's, the branch's by default
-//   moves    each document's move, by its id
-//   date     the CHANGELOG's, the local day by default
-//   python   the generators' interpreter, and spec/check.py's when it imports jsonschema
-//   dryRun   prints the plan and writes nothing
-//   run      runs a command; a stand-in in the tests
-//   log      prints a line
+//   version    the product's, the branch's by default
+//   moves      each document's move, by its id
+//   date       the CHANGELOG's, the local day by default
+//   python     the generators' interpreter, and spec/check.py's when it imports jsonschema
+//   dryRun     prints the plan and writes nothing
+//   run        runs a command; a stand-in in the tests
+//   log        prints a line
+//   refusedBy  judges the floor of the last release's schemas, as gatherReleases takes it; by
+//              default spec/check.py --refused-by on `python`, and nothing where it does not import
+//              jsonschema, which skips the floor; a stand-in in the tests
 export const prepare = (root, options = {}) => {
   const {
     moves = {},
@@ -528,6 +541,21 @@ export const prepare = (root, options = {}) => {
     dryRun = false,
     run = runFrom(root),
     log = console.log,
+  } = options;
+  // ! lazy: the probe runs once, and only when a conformance file is to be judged
+  let judged;
+  const {
+    refusedBy = (facts) => {
+      if (judged === undefined) {
+        try {
+          run(python, ['-c', 'import jsonschema'], { quiet: true });
+          judged = refusalsBy(python);
+        } catch {
+          judged = null;
+        }
+      }
+      return judged === null ? null : judged(facts);
+    },
   } = options;
   const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
   const named = /^(release|hotfix)\/(.+)$/.exec(branch);
@@ -547,7 +575,11 @@ export const prepare = (root, options = {}) => {
   }
 
   // * every fact from the last release and the tree, so a second run converges on the first
-  const releases = gatherReleases(root, { mode: MODES.release });
+  const releases = gatherReleases(root, { mode: MODES.release, refusedBy });
+  // ! a judgment that failed refuses the release, the dry run's too: it is never a skip
+  if (releases.failures.length > 0) {
+    throw new Error(releases.failures.join('\n'));
+  }
   const last = newest(releases.tags.filter((tag) => tag.reached));
   if (last !== null && !successorsOf(last.version).includes(product)) {
     throw new Error(
@@ -565,6 +597,11 @@ export const prepare = (root, options = {}) => {
       move: moves[document.id],
       facts: releases.documents[document.id],
     });
+  }
+  for (const { since, paths } of releases.skipped) {
+    log(
+      `skipped: the floor of ${since}'s schemas over ${listOf(paths)} (no jsonschema for ${python}); CI's commits job holds it`
+    );
   }
   const summary = `release ${product}: ${Object.entries(plan.documents)
     .map(([id, version]) => `${id} ${version}`)
@@ -770,7 +807,7 @@ export const prepare = (root, options = {}) => {
   }
 
   // the checks: the gate is required; one whose tool is absent is named, with the CI job holding it
-  const { problems } = checkVersions(root, { ref: branch });
+  const { problems } = checkVersions(root, { ref: branch, refusedBy });
   if (problems.length > 0) {
     throw new Error(
       `the gate, as a release:\n${problems.map((problem) => `  ${problem}`).join('\n')}`
@@ -915,7 +952,9 @@ export const tag = (root, options = {}) => {
   );
 
   // the gate as main's run will judge it, then over the branch checked out, where a released
-  // section of the CHANGELOG shows a line the back-merge filed under it
+  // section of the CHANGELOG shows a line the back-merge filed under it; the floor of the last
+  // release's schemas aside, which prepare and CI judged on the release branch, and which CI's
+  // commits job judges again on main's push
   const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
   const problems = [
     ...checkVersions(root, { ref: 'main', commit: 'main' }).problems.map((problem) => {

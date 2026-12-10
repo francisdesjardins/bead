@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
   and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
   over every member's name ahead. `docs/maintaining.md` lists the gate.
+- On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
+  minor at least when one of its conformance files holds what its last release's schemas refuse,
+  judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
+  Python requirements for it (decision 0008).
 
 ### Fixed
 
@@ -25,6 +29,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   surrogate alone.
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
+  regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
+  holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
+  without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
+  bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
+  digit pairs with spaces and bars aside.
 
 ## [0.18.2] - 2026-12-10
 

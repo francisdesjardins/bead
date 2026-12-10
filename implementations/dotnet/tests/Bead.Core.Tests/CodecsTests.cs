@@ -79,10 +79,10 @@ public sealed class CodecsTests
         }));
     }
 
-    // bytes as the file writes them, in hexadecimal, a space between two
+    // bytes as the file writes them, in hexadecimal, spaces and bars aside
     private static byte[] BytesOf(JsonElement hexadecimal)
     {
-        return Convert.FromHexString(hexadecimal.GetString()!.Replace(" ", "", StringComparison.Ordinal));
+        return Convert.FromHexString(hexadecimal.GetString()!.Replace(" ", "", StringComparison.Ordinal).Replace("|", "", StringComparison.Ordinal));
     }
 
     private static double DoubleOf(JsonElement bits)
