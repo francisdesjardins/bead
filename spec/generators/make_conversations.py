@@ -1,15 +1,16 @@
 """Writes spec/conversations.json: what a server of the interop service does with what a client sends."""
 import itertools
 import json
-import os
 import re
 from datetime import datetime
 
-from conformance import ROOT, advance, armed, citing_no_detail, detail_by_default, hexadecimal, text, word, write_json
+from conformance import (ESCAPED_NAME, ROOT, SILL, advance, armed, citing_no_detail, detail_by_default, hexadecimal, text,
+                         word, write_json)
 from details import detail_of as violations_detail, judged, violation
 from interop import API, PROCEDURES, SERVICE_ID
 from jws import compact, signed, unbase64url
 from make_codecs import payload_outcome
+from make_durations import document as durations
 from spec_version import spec_version
 
 SERVICE = json.load(open(ROOT + 'interop-service.json', encoding='utf8'))
@@ -34,9 +35,10 @@ DEAF = '{"milliseconds":1000,"heeds":false}'
 FIRST_DEAF = '{"milliseconds":1000,"heeds":false,"answersFirst":true}'
 
 # slow's milliseconds and login's and register's timeouts, each held as section 1.4 holds a duration,
-# take the outcomes of a timeout's place of durations.json: slow refuses 0 as a timeout does, by the
-# fixture's own choice (interop-service.json)
-DURATIONS = json.load(open(ROOT + 'durations.json', encoding='utf8'))
+# take the outcomes of a timeout's place of the durations: slow refuses 0 as a timeout does, by the
+# fixture's own choice (interop-service.json). make_durations.py's module gives them, read back through
+# JSON as durations.json holds them, so one regeneration in any order writes both files alike
+DURATIONS = json.loads(json.dumps(durations))
 TIMEOUT = next(place for place in DURATIONS['places'] if place['id'] == 'router.transferInactivityTimeout')
 assert TIMEOUT['kind'] == 'timeout' and TIMEOUT['observed'] == 'held', TIMEOUT['id']
 
@@ -78,11 +80,6 @@ MOST_LETTERS = 16_777_214
 # a backslash, which opens a JSON escape, and a JSON string outside ASCII with what a lenient writer escapes
 BACKSLASH = chr(92)
 OUTSIDE_ASCII = '"Jos' + chr(0xE9) + ' a+b <x>"'
-
-# a name that holds an escape, read on two connections, and the first name of its shape, which no other
-# entry of a conformance file holds
-ESCAPED_NAME = 'a name that holds an escape is read as its escapes say, whatever a payload of its shape read on another connection held'
-SILL = 'onTheSill'
 
 
 def request(call_id, procedure, payload, *, service_id=SERVICE_ID, flags=0, words=3, tail=''):
@@ -2004,35 +2001,5 @@ document = {
 # written when run, and not when make_metrics.py takes its steps from here
 if __name__ == '__main__':
     write_json('conversations.json', document)
-
-    # * the conversation of an escaped name proves a reader only while no other payload a side's process
-    # reads holds its shape: no entry of any conformance file but it names SILL, as text or as bytes
-    def holders(value, where):
-        if isinstance(value, dict):
-            return {holder for key, each in value.items() for holder in holders(each, where)}
-
-        if isinstance(value, list):
-            return {holder for each in value for holder in holders(each, where)}
-
-        if not isinstance(value, str):
-            return set()
-
-        digits = value.replace('|', ' ').replace(' ', '')
-        decoded = bytes.fromhex(digits) if re.fullmatch(r'(?:[0-9A-Fa-f]{2})+', digits) else b''
-        return {where} if SILL in value or SILL.encode('ascii') in decoded else set()
-
-    found = set()
-
-    for listed in sorted(os.listdir(ROOT)):
-        if listed.endswith('.json'):
-            with open(ROOT + listed, encoding='utf-8') as file:
-                whole = json.load(file)
-
-            for key, entries in whole.items():
-                for index, entry in enumerate(entries if isinstance(entries, list) else [entries]):
-                    found |= holders(entry, (listed, entry.get('name', f'{key}[{index}]')
-                                             if isinstance(entry, dict) else f'{key}[{index}]'))
-
-    assert found == {('conversations.json', ESCAPED_NAME)}, found
 
     print(len(conversations), 'conversations')
