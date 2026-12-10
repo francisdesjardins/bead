@@ -7,12 +7,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
+  minor at least when one of its conformance files holds what its last release's schemas refuse,
+  judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
+  Python requirements for it (decision 0008).
+
 ### Fixed
 
 - The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed
   at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
   surrogate alone.
+- `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
+  regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
+  holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
+  without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
+  bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
+  digit pairs with spaces and bars aside.
 
 ## [0.18.2] - 2026-12-10
 
