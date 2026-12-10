@@ -33,6 +33,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
   then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
   `Edges` body nested 100 deep ended a debug interop server.
+- The Rust gateway refuses a 32-bit integer string whose exponent is 2³² or more,
+  `{"anInt32":"1e4294967296"}` say, with "an int32 past its range", as the TypeScript and C#
+  gateways do. It answered "an int32 that is no integer".
 
 ## [0.18.2] - 2026-12-10
 
