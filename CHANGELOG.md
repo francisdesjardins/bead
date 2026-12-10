@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
+  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
+  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
+  surrogate alone.
+
 ## [0.18.2] - 2026-12-10
 
 ### Added
