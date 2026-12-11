@@ -1498,7 +1498,7 @@ every change (the subjects, the links, the cited tests, the details, the page an
 tests, the names, the durations' members, the twins, the versions, the root's tools' own tests, the
 root's files under the TypeScript side's formatter, then the supply chain: every action pinned by
 its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's community rules for
-TypeScript, C#, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
+TypeScript, C#, Rust, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
 one check stands for every job: it passes when every job in scope passed and every other was
 skipped.
 

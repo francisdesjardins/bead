@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- CI's commits job also scans the Rust side under Semgrep's community rules for Rust.
 - `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
   9.5. The conversation citing 1.4 holds 1.4's refusals alone.
 - On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its

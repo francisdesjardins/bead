@@ -1696,7 +1696,7 @@ jobs:
           docker run --rm -v "$PWD:/src:ro"
           ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
           scan source --config /src/osv-scanner.toml --recursive /src
-      # Semgrep's community rules for TypeScript, C#, GitHub Actions and secrets, the scanner at
+      # Semgrep's community rules for TypeScript, C#, Rust, GitHub Actions and secrets, the scanner at
       # its digest, the generated folders and the goldens left out: a blocking finding fails the
       # job. ! The rules are the registry's, fetched at the run: a rule added there may fail a
       # commit that changed nothing, which is read as a finding, never as a flake. ! The eight
@@ -1707,7 +1707,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/src:ro" -w /src
           semgrep/semgrep:1.184.0@sha256:cc1b68266f267878b39739373ea9985b9a78e5d64497dd875c8de100b22695ed
-          semgrep scan --config p/typescript --config p/csharp --config p/github-actions --config p/secrets
+          semgrep scan --config p/typescript --config p/csharp --config p/rust --config p/github-actions --config p/secrets
           --metrics=off --error --exclude node_modules --exclude builder/test/golden
           --exclude '**/Generated' --exclude '**/generated' --exclude '**/dist' --exclude .claude
           --exclude spec/pki/root.key --exclude spec/pki/intermediate.key --exclude spec/pki/client.key
