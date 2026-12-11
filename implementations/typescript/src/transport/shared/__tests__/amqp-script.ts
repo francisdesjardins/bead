@@ -80,6 +80,8 @@ export interface IAmqpScriptPolicy {
 export interface IAmqpScriptedLink {
   /** Every link the adapter attached, in its order. */
   readonly attaches: IScriptedAttach[];
+  /** The ATTACH frames the policy holds, awaiting release. */
+  readonly heldAttaches: number;
   /** The CLOSE the adapter sent, its error among it; `undefined` while it sent none. */
   readonly closeFrame: { error?: unknown } | undefined;
   readonly connection: Connection;
@@ -578,6 +580,9 @@ export const createAmqpScript = async (options?: {
 
     links.push({
       attaches,
+      get heldAttaches() {
+        return held.length;
+      },
       get closeFrame() {
         return closeFrame;
       },
