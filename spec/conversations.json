@@ -10313,7 +10313,7 @@
               "code": 16,
               "scope": 0,
               "relays": 0,
-              "detail": "no destination 12 behind this relay"
+              "detail": "this peer relays nothing, to 12 or elsewhere"
             }
           },
           "on": "client"

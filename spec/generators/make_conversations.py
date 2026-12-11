@@ -1598,7 +1598,7 @@ conversations += [
     sharing_leg_b(('a destination taken out is answered DESTINATION_UNKNOWN', ['14.1'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(json_request(3, 'unregister', 'null'), 'device'), on(result(3, 'true'), 'device'),
-        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNKNOWN, detail=no_destination(DEVICE)), 'client')])),
+        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNKNOWN, detail=relays_nothing(DEVICE)), 'client')])),
     sharing_leg_b(('a cancel on leg A cancels leg B, and leg A is answered nothing', ['14.4', '14.5.6'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
