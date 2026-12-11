@@ -1218,9 +1218,10 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   TypeScript side installed.
 - `node tools/check-examples.mjs`: each project of `examples/` keeps what it copies of the house as
   the house has it — the C# half's `global.json`, `nuget.config` and `.editorconfig`, the TypeScript
-  half's oxfmt options and its packages' descriptors — and its wrappers, its `buf.yaml` and its git
-  lines as `beadc wrapper` and `beadc init` write them, under a name `init` takes. It needs the
-  builder installed.
+  half's oxfmt options and its packages' descriptors, the Rust half's `rustfmt.toml` and every lint
+  table's levels and priorities, with its own lints held to the tool's `RUST_OWN_LINTS` — and its
+  wrappers, its `buf.yaml` and its git lines as `beadc wrapper` and `beadc init` write them, under a
+  name `init` takes. It needs the builder installed.
 - `node tools/protobuf-conformance.mjs typescript|csharp|rust|differential`: protobuf's conformance
   suite through one side's generated `proto` codec, its failure list held both ways and its count
   of tests to the floor `tools/protobuf-conformance/runner.json` pins with the runner, fetched by

@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `tools/check-examples.mjs` holds every example's Rust formatter copy and lint tables to the
+  Rust side's, including each lint's level and priority, with its own lints held to the tool's
+  `RUST_OWN_LINTS`.
 - CI's commits job also scans the Rust side under Semgrep's community rules for Rust.
 - `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
   9.5. The conversation citing 1.4 holds 1.4's refusals alone.

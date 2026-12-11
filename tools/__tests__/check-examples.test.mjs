@@ -5,6 +5,7 @@ import {
   descriptorDifferences,
   foldersOf,
   judgeExample,
+  lintDifferences,
   missingLines,
   optionDifferences,
   parseJsonc,
@@ -27,6 +28,23 @@ const SIDE_PACKAGE = JSON.stringify({
   devDependencies: { esbuild: '0.28.2', oxfmt: '0.71.0', 'typescript-7': 'npm:typescript@7.0.2' },
 });
 
+const RUSTFMT = 'max_width = 100\n';
+const CARGO = `[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+`;
+const EXAMPLE_CARGO = `[package]
+name = "hello"
+[lints.clippy] # the example's groups in another order
+all = { priority = -1, level = 'deny' }
+[lints.rust]
+# the same levels, with an explicit default priority
+missing_docs = { priority = 0, level = "deny" }
+unsafe_code = 'forbid'
+`;
+
 const EXPECTED = {
   wrappers: new Map([
     ['beadc.sh', '#!/bin/sh\n'],
@@ -48,6 +66,8 @@ const EXPECTED = {
   ]),
   oxfmt: OXFMT,
   packageJson: SIDE_PACKAGE,
+  rustfmt: RUSTFMT,
+  cargo: CARGO,
 };
 
 // an example's files, each held to its source unless `changes` says otherwise; a file changed to
@@ -176,11 +196,185 @@ describe('descriptorDifferences', () => {
   });
 });
 
+describe('lintDifferences', () => {
+  test('matches groups and lints regardless of comments, order and the form of a default priority', () => {
+    assert.deepEqual(lintDifferences(EXAMPLE_CARGO, CARGO), []);
+  });
+
+  test('accepts an own lint at its exact setting for its example', () => {
+    const cargo = EXAMPLE_CARGO.replace(
+      '[lints.clippy]',
+      '[lints.clippy]\nmultiple_crate_versions = { priority = 1, level = "allow" }\n'
+    );
+    assert.deepEqual(lintDifferences(cargo, CARGO, { folder: 'examples/hello' }), []);
+  });
+
+  test('refuses an own lint at another level or priority', () => {
+    for (const setting of ['{ level = "deny", priority = 1 }', '"allow"']) {
+      const cargo = EXAMPLE_CARGO.replace(
+        '[lints.clippy]',
+        `[lints.clippy]\nmultiple_crate_versions = ${setting}\n`
+      );
+      assert.deepEqual(lintDifferences(cargo, CARGO, { folder: 'examples/hello' }), [
+        `[lints.clippy] lint multiple_crate_versions: ${setting === '"allow"' ? 'allow, priority 0' : 'deny, priority 1'}, the example's allow, priority 1`,
+      ]);
+    }
+  });
+
+  test('refuses an own lint in another example or group', () => {
+    const cargo = EXAMPLE_CARGO.replace(
+      '[lints.clippy]',
+      '[lints.clippy]\nmultiple_crate_versions = { level = "allow", priority = 1 }\n'
+    );
+    assert.deepEqual(lintDifferences(cargo, CARGO, { folder: 'examples/chat' }), [
+      "[lints.clippy] lint multiple_crate_versions: allow, priority 1, the side's absent",
+    ]);
+    assert.deepEqual(
+      lintDifferences(
+        `${EXAMPLE_CARGO}multiple_crate_versions = { level = "allow", priority = 1 }\n`,
+        CARGO,
+        { folder: 'examples/hello' }
+      ),
+      ["[lints.rust] lint multiple_crate_versions: allow, priority 1, the side's absent"]
+    );
+  });
+
+  test('requires every lint of the side at its setting even when it names an own lint', () => {
+    const side = `${CARGO}multiple_crate_versions = "deny"\n`;
+    assert.deepEqual(lintDifferences(EXAMPLE_CARGO, side, { folder: 'examples/hello' }), [
+      "[lints.clippy] lint multiple_crate_versions: missing, the side's deny, priority 0",
+    ]);
+    const cargo = EXAMPLE_CARGO.replace(
+      '[lints.clippy]',
+      '[lints.clippy]\nmultiple_crate_versions = { level = "allow", priority = 1 }\n'
+    );
+    assert.deepEqual(lintDifferences(cargo, side, { folder: 'examples/hello' }), [
+      "[lints.clippy] lint multiple_crate_versions: allow, priority 1, the side's deny, priority 0",
+    ]);
+  });
+
+  test('names a lint at another level', () => {
+    assert.deepEqual(lintDifferences(EXAMPLE_CARGO.replace("'forbid'", "'deny'"), CARGO), [
+      "[lints.rust] lint unsafe_code: deny, priority 0, the side's forbid, priority 0",
+    ]);
+  });
+
+  test('names a lint at another priority', () => {
+    assert.deepEqual(
+      lintDifferences(EXAMPLE_CARGO.replace('priority = -1', 'priority = 0'), CARGO),
+      ["[lints.clippy] lint all: deny, priority 0, the side's deny, priority -1"]
+    );
+  });
+
+  test('names a missing lint', () => {
+    assert.deepEqual(lintDifferences(EXAMPLE_CARGO.replace("unsafe_code = 'forbid'", ''), CARGO), [
+      "[lints.rust] lint unsafe_code: missing, the side's forbid, priority 0",
+    ]);
+  });
+
+  test('names an extra lint', () => {
+    assert.deepEqual(lintDifferences(`${EXAMPLE_CARGO}unused = "deny"\n`, CARGO), [
+      "[lints.rust] lint unused: deny, priority 0, the side's absent",
+    ]);
+  });
+
+  test('names a missing table, including an empty one', () => {
+    assert.deepEqual(lintDifferences(EXAMPLE_CARGO, `${CARGO}[workspace.lints.rustdoc]\n`), [
+      '[lints.rustdoc] lint *: missing table',
+    ]);
+    assert.deepEqual(lintDifferences(undefined, CARGO), [
+      '[lints.rust] lint *: missing table',
+      '[lints.clippy] lint *: missing table',
+    ]);
+  });
+
+  test('names an extra table, including an empty one', () => {
+    assert.deepEqual(lintDifferences(`${EXAMPLE_CARGO}[lints.rustdoc]\n`, CARGO), [
+      '[lints.rustdoc] lint *: extra table',
+    ]);
+  });
+
+  test('refuses an unreadable setting rather than treating it as a match', () => {
+    for (const value of [
+      'true',
+      '{ level = "deny", priority = "-1" }',
+      '{ level = "deny", typo = 1 }',
+    ]) {
+      const problems = lintDifferences(EXAMPLE_CARGO.replace("'forbid'", value), CARGO);
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /\[lints.rust\] lint unsafe_code: invalid/);
+    }
+  });
+
+  test('refuses duplicate lint settings and tables', () => {
+    assert.match(
+      lintDifferences(`${EXAMPLE_CARGO}unsafe_code = "forbid"\n`, CARGO)[0],
+      /duplicate lint/
+    );
+    assert.match(lintDifferences(`${EXAMPLE_CARGO}[lints.rust]\n`, CARGO)[0], /duplicate table/);
+  });
+});
+
 // ── Judge ─────────────────────────────────────────────────────────────────────
 
 describe('judgeExample', () => {
   test('finds no problem in an example held to its sources', () => {
     assert.deepEqual(judgeExample(exampleOf()), []);
+  });
+
+  test('holds a Rust half to its formatter and lint sources', () => {
+    assert.deepEqual(
+      judgeExample(
+        exampleOf({
+          'rust/rustfmt.toml': RUSTFMT,
+          'rust/Cargo.toml': EXAMPLE_CARGO,
+        })
+      ),
+      []
+    );
+  });
+
+  test("holds the Rust lint copies alongside the example's own lint", () => {
+    assert.deepEqual(
+      judgeExample(
+        exampleOf({
+          'rust/rustfmt.toml': RUSTFMT,
+          'rust/Cargo.toml': EXAMPLE_CARGO.replace(
+            '[lints.clippy]',
+            '[lints.clippy]\nmultiple_crate_versions = { level = "allow", priority = 1 }\n'
+          ),
+        })
+      ),
+      []
+    );
+  });
+
+  test('names a Rust formatter copy that differs by a byte or is absent', () => {
+    for (const text of [`${RUSTFMT}\n`, undefined]) {
+      assert.deepEqual(
+        judgeExample(
+          exampleOf({
+            'rust/rustfmt.toml': text,
+            'rust/Cargo.toml': EXAMPLE_CARGO,
+          })
+        ),
+        ['examples/hello/rust/rustfmt.toml: not implementations/rust/rustfmt.toml, byte for byte']
+      );
+    }
+  });
+
+  test('names the Rust manifest, table and lint of a difference', () => {
+    assert.deepEqual(
+      judgeExample(
+        exampleOf({
+          'rust/rustfmt.toml': RUSTFMT,
+          'rust/Cargo.toml': EXAMPLE_CARGO.replace("'forbid'", "'deny'"),
+        })
+      ),
+      [
+        "examples/hello/rust/Cargo.toml: [lints.rust] lint unsafe_code: deny, priority 0, the side's forbid, priority 0",
+      ]
+    );
   });
 
   test('names a wrapper that is not what beadc wrapper prints, and one that is missing', () => {

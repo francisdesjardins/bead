@@ -12,6 +12,9 @@
 // - where it has a `dotnet/`, its `global.json`, `nuget.config` and `.editorconfig` are the C#
 //   side's, byte for byte: none has an include, and the tools that read them walk up from the
 //   project;
+// - where it has a `rust/`, its `rustfmt.toml` is the Rust side's, byte for byte, and its
+//   Cargo.toml's lints are the workspace's, at the same levels and priorities, in every group,
+//   with its own lints held to RUST_OWN_LINTS;
 // - where it has a `typescript/`, its `.oxfmtrc.json`'s options are the TypeScript side's, its
 //   `ignorePatterns` and `$schema` aside, oxfmt having no `extends`; and each descriptor its
 //   `package.json` shares by name with the side's is the side's, `typescript` read against the
@@ -42,6 +45,19 @@ export const WRAPPERS = ['beadc.sh', 'beadc.ps1'];
 
 // what an example's C# half copies from implementations/dotnet, byte for byte
 export const DOTNET_COPIES = ['global.json', 'nuget.config', '.editorconfig'];
+
+// each example's own Rust lint, its exact setting and the reason it belongs beside the copy
+const RUST_OWN_LINTS = [
+  {
+    example: 'examples/hello',
+    group: 'clippy',
+    lint: 'multiple_crate_versions',
+    level: 'allow',
+    priority: 1,
+    reason:
+      'cargo-deny holds the built graph to one version of each crate; Clippy reads metadata that counts crates no build of the project compiles.',
+  },
+];
 
 // the lines init writes to a project's git files, each among the example's
 export const GIT_FILES = ['.gitignore', '.gitattributes'];
@@ -162,6 +178,108 @@ export const descriptorDifferences = (example, side) => {
   });
 };
 
+// Cargo's lint tables, with a string level or an inline level and priority record. Comments and
+// order carry no setting; an omitted priority is 0. A form outside these tables' grammar fails
+// the gate rather than disappearing from the comparison.
+const lintTables = (text, prefix) => {
+  const tables = new Map();
+  let table;
+  for (const raw of (text ?? '').split('\n')) {
+    const line = raw
+      .replace(/"(?:\\.|[^"\\])*"|'[^']*'|#.*/g, (part) => {
+        return part.startsWith('#') ? '' : part;
+      })
+      .trim();
+    if (line === '') {
+      continue;
+    }
+    if (line.startsWith('[')) {
+      const header = /^\[([^\]]+)\]$/.exec(line)?.[1];
+      table = header?.startsWith(`${prefix}.`) ? header.slice(prefix.length + 1) : undefined;
+      if (table !== undefined) {
+        if (tables.has(table)) {
+          throw new Error(`[${prefix}.${table}] lint *: duplicate table`);
+        }
+        tables.set(table, new Map());
+      }
+      continue;
+    }
+    if (table === undefined) {
+      continue;
+    }
+    const entry = /^([\w-]+|"[\w-]+"|'[\w-]+')\s*=\s*(.*)$/.exec(line);
+    const lint = entry?.[1].replace(/^["']|["']$/g, '') ?? '*';
+    const value = entry?.[2];
+    const short = /^["'](allow|warn|deny|forbid|expect)["']$/.exec(value ?? '');
+    let level = short?.[1];
+    let priority = 0;
+    if (level === undefined && value?.startsWith('{') && value.endsWith('}')) {
+      const fields = value
+        .slice(1, -1)
+        .split(',')
+        .map((field) => {
+          return field.trim();
+        });
+      const seen = new Set();
+      for (const field of fields) {
+        const setting = /^(level|priority)\s*=\s*(.*)$/.exec(field);
+        if (setting === null || seen.has(setting[1])) {
+          throw new Error(`[${prefix}.${table}] lint ${lint}: invalid lint setting`);
+        }
+        seen.add(setting[1]);
+        if (setting[1] === 'level') {
+          level = /^["'](allow|warn|deny|forbid|expect)["']$/.exec(setting[2])?.[1];
+        } else {
+          priority = /^[+-]?\d(?:_?\d)*$/.test(setting[2])
+            ? Number(setting[2].replaceAll('_', ''))
+            : NaN;
+        }
+      }
+    }
+    if (level === undefined || !Number.isSafeInteger(priority) || tables.get(table).has(lint)) {
+      throw new Error(`[${prefix}.${table}] lint ${lint}: invalid or duplicate lint setting`);
+    }
+    tables.get(table).set(lint, `${level}, priority ${priority}`);
+  }
+  return tables;
+};
+
+// each missing or added table and lint, and each lint whose level or priority differs; an
+// example's own lint is accepted only at the setting RUST_OWN_LINTS gives its folder
+export const lintDifferences = (example, side, { folder } = {}) => {
+  let mine;
+  let theirs;
+  try {
+    mine = lintTables(example, 'lints');
+    theirs = lintTables(side, 'workspace.lints');
+  } catch (error) {
+    return [error.message];
+  }
+  const problems = [];
+  for (const group of new Set([...theirs.keys(), ...mine.keys()])) {
+    const held = mine.get(group);
+    const wanted = theirs.get(group);
+    if (held === undefined || wanted === undefined) {
+      problems.push(
+        `[lints.${group}] lint *: ${held === undefined ? 'missing table' : 'extra table'}`
+      );
+      continue;
+    }
+    for (const lint of new Set([...wanted.keys(), ...held.keys()])) {
+      const own = RUST_OWN_LINTS.find((entry) => {
+        return entry.example === folder && entry.group === group && entry.lint === lint;
+      });
+      const setting = wanted.get(lint) ?? (own && `${own.level}, priority ${own.priority}`);
+      if (held.get(lint) !== setting) {
+        problems.push(
+          `[lints.${group}] lint ${lint}: ${held.get(lint) ?? 'missing'}, ${wanted.has(lint) || !own ? "the side's" : "the example's"} ${setting ?? 'absent'}`
+        );
+      }
+    }
+  }
+  return problems;
+};
+
 // ── Judge ─────────────────────────────────────────────────────────────────────
 
 // the problems of one example, `folder` its path from the root and `paths` its files' paths from
@@ -169,7 +287,7 @@ export const descriptorDifferences = (example, side) => {
 // `expected` holds what beadc prints and writes (`wrappers`, `init`: maps of a file's name to its
 // text; `generated`: a map of a half's folder to the lines its service's init writes for its
 // generated code) and what the sides hold (`dotnet`: a map of a copy's name to its text; `oxfmt` and
-// `packageJson`, the TypeScript side's texts)
+// `packageJson`, the TypeScript side's texts; `rustfmt` and `cargo`, the Rust side's texts)
 export const judgeExample = ({ folder, paths, read, expected }) => {
   const problems = [];
   const name = folder.split('/').at(-1);
@@ -215,6 +333,14 @@ export const judgeExample = ({ folder, paths, read, expected }) => {
       if (read(`dotnet/${copy}`) !== expected.dotnet.get(copy)) {
         problem(`dotnet/${copy}`, `not implementations/dotnet/${copy}, byte for byte`);
       }
+    }
+  }
+  if (has('rust')) {
+    if (read('rust/rustfmt.toml') !== expected.rustfmt) {
+      problem('rust/rustfmt.toml', 'not implementations/rust/rustfmt.toml, byte for byte');
+    }
+    for (const difference of lintDifferences(read('rust/Cargo.toml'), expected.cargo, { folder })) {
+      problem('rust/Cargo.toml', difference);
     }
   }
   if (has('typescript')) {
@@ -424,6 +550,8 @@ export const checkExamples = (root) => {
         init,
         generated,
         dotnet,
+        rustfmt: readAt('implementations/rust/rustfmt.toml'),
+        cargo: readAt('implementations/rust/Cargo.toml'),
         oxfmt: readAt('implementations/typescript/.oxfmtrc.json'),
         packageJson: readAt('implementations/typescript/package.json'),
       },
