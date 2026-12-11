@@ -11,6 +11,18 @@ from interop import API, PROCEDURES, SERVICE_ID
 from jws import compact, signed, unbase64url
 from make_codecs import payload_outcome
 from make_durations import document as durations
+from refusals import (
+    ANOTHER_AUDIENCE, NO_AUDIENCE, TRANSPORT_CARRIES_NO_CREDENTIAL, TRANSPORT_IN_CLEAR, payload_past,
+    ADMITS_NOBODY, CALL_IN_NO_SESSION, CONNECTION_SESSION_ENDED, CREDENTIAL_ALONE, CREDENTIAL_SESSION_ENDED,
+    DOES_NOT_HOLD, ENDS_NO_CONNECTIONS, FAILS_ON_PURPOSE, NO_CREDENTIAL, REGISTERED,
+    SCHEMES_TAKEN, CARRIES_NO_REQUEST, CONNECTION_CLOSED, NO_RELAYED_SUBSCRIPTION, NO_TRANSFER,
+    OFFSET_BELOW, NO_OPENING_BYTE, TOTAL_NOT_ZERO, no_service, no_procedure,
+    off_chunks, no_flag, envelope_past, cut, relays_nothing,
+    no_destination, unreachable, queue_past, issuer_waits, answered_at_once,
+    answered_and_outlived, transfers_at_once, transfers_and_outlived, budget_waited, not_full,
+    last_past_full, says_more, overlaps, holds_whole, opening_carries,
+    credit_past, nothing_came, no_credit, lost,
+)
 from spec_version import spec_version
 
 SERVICE = json.load(open(ROOT + 'interop-service.json', encoding='utf8'))
@@ -126,6 +138,8 @@ def result(call_id, value, credential=None):
 
 def failure(call_id, code, scope=PROTOCOL, credential=None, relays=0, detail=None):
     detail = detail_by_default(code, scope, detail)
+    if detail is None:
+        raise ValueError(f'failure code {code} requires its detail')
     return {'expect': {'kind': FAILURE, 'callId': call_id,
                        'failure': {'code': code, 'scope': scope, 'relays': relays,
                                    **({'detail': detail} if detail is not None else {})},
@@ -181,18 +195,8 @@ def opened_as(connection, procedures=None, **declared):
     return {'open': connection, **declared, **taken}
 
 
-def no_service(service_id):
-    # SERVICE_UNKNOWN's detail (9.2, step 5)
-    return f'no service {service_id}'
-
-
-def no_procedure(procedure_id, service_id=SERVICE_ID):
-    # PROCEDURE_UNKNOWN's detail (9.2, step 5)
-    return f'no procedure {procedure_id} in service {service_id}'
-
-
-def refusal(call_id, code, scope=PROTOCOL):
-    return {'send': f'A1 12 00 02  {word(call_id, 4)} | {word(code, 2)} 00 {scope:02X}'}
+def refusal(call_id, code, scope=PROTOCOL, detail=''):
+    return {'send': f'A1 12 00 02  {word(call_id, 4)} | {word(code, 2)} 00 {scope:02X} {text(detail)}'}
 
 
 QUESTION = '"What time is it where you are?"'
@@ -236,34 +240,6 @@ TOKEN_BYTES = '00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F'
 
 # what an answer announces, by the scheme of its CREDENTIAL block: a session's token, or its end
 OPENED, ENDED = 'OPAQUE', 'NONE'
-
-# the schemes the interop server takes, which code 36's detail names (9.2, step 6), in the order of
-# their numbers: a request that presents none is always taken, and names no scheme
-SCHEMES_TAKEN = 'OPAQUE, JWT, ELSEWHERE'
-
-
-def detail_of(procedure, member):
-    """The one detail interop-service.json's prose gives a procedure's failure, in what it answers or
-    admits."""
-    entry = next(each for each in SERVICE['procedures'] if each['procedureName'] == procedure)
-    found = re.findall(r'detail "([^"]*)"', entry[member])
-    assert len(found) == 1, (procedure, member, found)
-    return found[0]
-
-
-# the details the interop service states of its failures: fail's, as ticks' held and failing, denied's,
-# logout's in a credential's session, and register's of a destination registered already
-FAILS_ON_PURPOSE, ADMITS_NOBODY = detail_of('fail', 'answers'), detail_of('denied', 'admits')
-ENDS_NO_CONNECTIONS, REGISTERED = detail_of('logout', 'admits'), detail_of('register', 'answers')
-assert detail_of('ticks', 'answers') == FAILS_ON_PURPOSE
-
-# what a server's relay's default admission answers a call it refuses, ACCESS_DENIED's detail, and
-# what CREDENTIAL_UNSUPPORTED's names before it, as interop-service.json's relay states them (14.3, step 1)
-CREDENTIAL_ALONE, NAMED_SCHEMES = re.findall(r'detail "([^"]*)"', SERVICE['relay']['admits'])
-assert NAMED_SCHEMES == SCHEMES_TAKEN
-
-# what SESSION_REQUIRED's detail says of a credential that does not resolve (9.2, step 6)
-NO_CREDENTIAL, DOES_NOT_HOLD = 'no credential came', 'the credential does not hold'
 
 # the bound of a failure's detail, maximumDetailBytes by default (7.3, 7.4)
 DETAIL_BYTES = 1024
@@ -315,11 +291,6 @@ SMALL = {'maximumEnvelopeBytes': 64, 'chunkBytes': 64, 'windowBytes': 128}
 CHUNKED = {'chunkBytes': 64, 'windowBytes': 128}
 CHUNK, CREDIT = 20, 21
 CHUNK_INVALID, CREDIT_EXCEEDED, TRANSFER_STALLED = 48, 49, 51
-
-
-def off_chunks(offset, opening):
-    # the detail of a chunk off its transfer's chunks (12.6.4), under CHUNKED's full chunks of 48
-    return f"a chunk from {offset} is off its transfer's chunks, which start at {opening} and every 48 bytes after"
 
 
 def json_string(length):
@@ -549,7 +520,7 @@ def jwt_conversations():
              presenting(3, 'whoami', 'null', jwt(HS_RENEWED)), result(3, '"grace"'),
              ticked(5, 1, jwt(HS_RENEWED)), result(5, 'null'),
              ticked(7, 2, jwt(ES_GRACE)), notification(1, '2'), result(7, 'null'),
-             armed(HOUR_END), advance(HOUR_END), failure(1, SESSION_REQUIRED)]),
+             armed(HOUR_END), advance(HOUR_END), failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED)]),
         # renewed by whoami under the same identifier, its end moves to the later token's, its timer armed
         # anew from a fresh reading: the first token no longer holds, and its subscription does
         ('a JWT renewed under a subscription keeps it past the first token\'s end, until the renewed one\'s',
@@ -560,19 +531,19 @@ def jwt_conversations():
              armed(HOUR_END + HOUR * 1000), advance(HOUR_END),
              presenting(5, 'whoami', 'null', jwt(HS_GRACE)), failure(5, SESSION_REQUIRED, detail=DOES_NOT_HOLD),
              ticked(7, 1, jwt(HS_RENEWED)), notification(1, '1'), result(7, 'null'),
-             armed(HOUR * 1000), advance(HOUR * 1000), failure(1, SESSION_REQUIRED)]),
+             armed(HOUR * 1000), advance(HOUR * 1000), failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED)]),
         ('a credential\'s session whose end lies past a timer\'s ceiling is timed in two steps, the wall clock read again at each',
          ['13.10', '13.10.3'], None, [
              subscribing(1, jwt(HS_30_DAYS)), result(1, 'null'),
              armed(2 ** 31 - 1), advance(2 ** 31 - 1),
              ticked(3, 1, jwt(HS_30_DAYS)), notification(1, '1'), result(3, 'null'),
-             armed(444_576_353), advance(444_576_353), failure(1, SESSION_REQUIRED)]),
+             armed(444_576_353), advance(444_576_353), failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED)]),
         # the wall clock set back takes effect at the next due, which reads it again and arms what is left
         ('a wall clock set by hand takes effect at the next due: a credential\'s session\'s end is read again, never counted down',
          ['13.10.2', '13.10.3'], None, [
              subscribing(1, jwt(HS_GRACE)), result(1, 'null'),
              armed(HOUR_END), wall(-1_000_000), advance(HOUR_END),
-             armed(1_000_000), advance(1_000_000), failure(1, SESSION_REQUIRED)]),
+             armed(1_000_000), advance(1_000_000), failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED)]),
         # endSession, on a connection of its own, ends grace's session under the HS256 issuer on both
         # connections that keep it, and nothing of the ES256 issuer's; the token still holds, and opens
         # it anew, since ending a session refuses no credential
@@ -583,7 +554,7 @@ def jwt_conversations():
              on(subscribing(3, jwt(ES_GRACE)), 'client'), on(result(3, 'null'), 'client'),
              on(subscribing(1, jwt(HS_GRACE)), 'other'), on(result(1, 'null'), 'other'),
              on(json_request(1, 'endSession', GRACE), 'admin'), on(result(1, 'null'), 'admin'),
-             on(failure(1, SESSION_REQUIRED), 'client'), on(failure(1, SESSION_REQUIRED), 'other'),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'client'), on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'other'),
              on(ticked(5, 1, jwt(HS_GRACE)), 'client'), on(result(5, 'null'), 'client'),
              on(subscribing(7, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(9, 2, jwt(HS_GRACE)), 'client'), on(notification(7, '2'), 'client'), on(result(9, 'null'), 'client'),
@@ -598,7 +569,7 @@ def jwt_conversations():
              on(subscribing(3, jwt(ES_GRACE)), 'client'), on(result(3, 'null'), 'client'),
              on(subscribing(1, jwt(HS_CAROL)), 'other'), on(result(1, 'null'), 'other'),
              on(json_request(1, 'endSessionsOf', HS_ISSUER), 'admin'), on(result(1, 'null'), 'admin'),
-             on(failure(1, SESSION_REQUIRED), 'client'), on(failure(1, SESSION_REQUIRED), 'other'),
+             on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'client'), on(failure(1, SESSION_REQUIRED, detail=CREDENTIAL_SESSION_ENDED), 'other'),
              on(ticked(5, 1, jwt(ES_GRACE)), 'client'), on(notification(3, '1'), 'client'), on(result(5, 'null'), 'client'),
              on(ticked(7, 2, jwt(HS_GRACE)), 'client'), on(result(7, 'null'), 'client'),
              on(ticked(3, 3, jwt(HS_CAROL)), 'other'), on(result(3, 'null'), 'other')]),
@@ -710,7 +681,7 @@ def jwt_conversations():
              on(result(1, '"grace"'), 'a'), on(result(1, '"grace"'), 'b'), on(result(1, '"grace"'), 'c'),
              on(presenting(3, 'echo', '"x"', jwt(SET_UNNAMED)), 'a'), armed(KEY_SET_DEADLINE - KEY_SET_WAIT),
              on(presenting(3, 'echo', '"y"', jwt(SET_UNNAMED)), 'b'),
-             on(presenting(3, 'echo', '"z"', jwt(SET_UNNAMED)), 'c'), on(failure(3, CAPACITY_EXCEEDED), 'c'),
+             on(presenting(3, 'echo', '"z"', jwt(SET_UNNAMED)), 'c'), on(failure(3, CAPACITY_EXCEEDED, detail=issuer_waits(SET['issuer'])), 'c'),
              on(presenting(5, 'whoami', 'null', jwt(SET_GRACE)), 'c'), on(result(5, '"grace"'), 'c'),
              on(cancel(3), 'a'),
              on(presenting(7, 'echo', '"z"', jwt(SET_UNNAMED)), 'c'),
@@ -721,8 +692,8 @@ def jwt_conversations():
              armed(KEY_SET_WAIT), advance(KEY_SET_WAIT),
              on(failure(3, SESSION_REQUIRED, detail=DOES_NOT_HOLD), 'b'),
              on(failure(7, SESSION_REQUIRED, detail=DOES_NOT_HOLD), 'c'),
-             on(failure(3, CAPACITY_EXCEEDED), 'd'),
-             on(presenting(9, 'echo', '"z"', jwt(SET_UNNAMED)), 'c'), on(failure(9, CAPACITY_EXCEEDED), 'c'),
+             on(failure(3, CAPACITY_EXCEEDED, detail=issuer_waits(SET['issuer'])), 'd'),
+             on(presenting(9, 'echo', '"z"', jwt(SET_UNNAMED)), 'c'), on(failure(9, CAPACITY_EXCEEDED, detail=issuer_waits(SET['issuer'])), 'c'),
              armed(KEY_SET_DEADLINE - KEY_SET_WAIT), advance(KEY_SET_DEADLINE - KEY_SET_WAIT),
              armed(KEY_SET_WAIT), advance(KEY_SET_WAIT),
              on(failure(5, SESSION_REQUIRED, detail=DOES_NOT_HOLD), 'a'),
@@ -766,7 +737,7 @@ def elsewhere_conversations():
          ['9.2.6', '13.1', '13.11', '15.1'], None, [
              elsewhere(1, 'whoami', 'null', 'Interop sub=ada'), result(1, '"ada"'),
              elsewhere(3, 'whoami', 'null', 'interop sub=bob'), result(3, '"bob"'),
-             carrying(json_request(5, 'whoami', 'null'), 'Interop sub=ada'), failure(5, SESSION_REQUIRED)]),
+             carrying(json_request(5, 'whoami', 'null'), 'Interop sub=ada'), failure(5, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]),
         # echo admits anyone: a credential that does not hold is refused all the same. The first is a
         # bearer token, RFC 6750's own example, of which the verifier's grammar holds nothing
         ('an ELSEWHERE its verifier does not hold is refused SESSION_REQUIRED, whatever its procedure requires, its detail saying the credential does not hold',
@@ -848,19 +819,19 @@ def answering_calls_conversations():
          ['8.2', '9.2.3', '12.2.10'], TWO_CALLS, [
              json_request(1, 'slow', '{"milliseconds":1000}'), armed(1000),
              json_request(3, 'slow', '{"milliseconds":2000}'), armed(2000),
-             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
              armed(1000), advance(1000), result(1, '1000'),
              json_request(7, 'echo', '"y"'), result(7, '"y"'),
              armed(1000), advance(1000), result(3, '2000')]),
         ('a cancel frees its call\'s place at once', ['9.2.3', '10.2'], TWO_CALLS, [
             json_request(1, 'slow', SLOW), json_request(3, 'slow', SLOW),
-            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
             cancel(1), json_request(7, 'echo', '"y"'), result(7, '"y"'), cancel(3)]),
         # the key set answers on the server's clock, a second after it is asked
         ('a call whose credential still resolves holds its place', ['9.2.3', '9.2.6', '13.9'], TWO_CALLS, [
             presenting(1, 'whoami', 'null', jwt(SET_GRACE)), armed(KEY_SET_WAIT),
             json_request(3, 'slow', SLOW),
-            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
             armed(KEY_SET_WAIT), advance(KEY_SET_WAIT), result(1, '"grace"'),
             json_request(7, 'echo', '"y"'), result(7, '"y"'), cancel(3)]),
         # the result goes as a transfer of 100 bytes, its opening and two chunks, each sent as a credit
@@ -869,9 +840,9 @@ def answering_calls_conversations():
          {**CHUNKED, **TWO_CALLS}, [
              json_request(1, 'bytes', '{"length":98}'), result_opening(1, RESULT_100[:28], 100),
              json_request(3, 'slow', SLOW),
-             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
              credit_in(1, 76), chunk_out(1, 28, RESULT_100[28:76], False),
-             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED),
+             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
              credit_in(1, 100), chunk_out(1, 76, RESULT_100[76:], True),
              json_request(9, 'echo', '"z"'), result(9, '"z"'), cancel(3)]),
         ('a subscription once answered holds no place', ['9.2.3', '11.3'], TWO_CALLS, [
@@ -879,14 +850,14 @@ def answering_calls_conversations():
             json_request(3, 'slow', SLOW),
             tick(5, 1), notification(1, '1'), result(5, 'null'),
             json_request(7, 'slow', SLOW),
-            json_request(9, 'echo', '"x"'), failure(9, CAPACITY_EXCEEDED), cancel(3), cancel(7)]),
+            json_request(9, 'echo', '"x"'), failure(9, CAPACITY_EXCEEDED, detail=answered_at_once(2)), cancel(3), cancel(7)]),
         ('a request past the bound is refused before its route, its credential or its transfer', ['9.2.3', '12.3'],
          {**CHUNKED, **TWO_CALLS}, [
              json_request(1, 'slow', SLOW), json_request(3, 'slow', SLOW),
-             json_request(5, 1, '{}', service_id=9), failure(5, CAPACITY_EXCEEDED),
-             json_request(7, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(7, CAPACITY_EXCEEDED),
-             presenting(9, 'echo', '"x"', '00 04 00 00'), failure(9, CAPACITY_EXCEEDED),
-             opening(11, 'echo', LONG[:44], 300), failure(11, CAPACITY_EXCEEDED), cancel(1), cancel(3)]),
+             json_request(5, 1, '{}', service_id=9), failure(5, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
+             json_request(7, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(7, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
+             presenting(9, 'echo', '"x"', '00 04 00 00'), failure(9, CAPACITY_EXCEEDED, detail=answered_at_once(2)),
+             opening(11, 'echo', LONG[:44], 300), failure(11, CAPACITY_EXCEEDED, detail=answered_at_once(2)), cancel(1), cancel(3)]),
         ('a request on a call id open is reported, never answered for the bound', ['9.2.2', '9.2.3'], TWO_CALLS, [
             json_request(1, 'slow', SLOW), json_request(3, 'slow', SLOW),
             json_request(1, 'echo', '"again"'), report(MALFORMED), cancel(1), cancel(3)]),
@@ -903,9 +874,9 @@ def answering_calls_conversations():
         # 12.2: a request, whole or an opening, held to chunkBytes, of 64 here, and a request of 64 taken
         ('a request that came whole past chunkBytes is answered ENVELOPE_TOO_LARGE, and nothing of it is held',
          ['9.6.2', '12.1', '12.2'], CHUNKED, [
-             json_request(1, 'echo', json_string(53)), failure(1, TOO_LARGE),
+             json_request(1, 'echo', json_string(53)), failure(1, TOO_LARGE, detail=envelope_past(64, 65)),
              json_request(1, 'echo', '"y"'), result(1, '"y"'),
-             opening(3, 'echo', LONG[:45], 300), failure(3, TOO_LARGE),
+             opening(3, 'echo', LONG[:45], 300), failure(3, TOO_LARGE, detail=envelope_past(64, 65)),
              json_request(5, 'cancellations', json_string(52)), result(5, '0')]),
         # 9.2, step 3: a resolver that outlives its call keeps a place on its connection until it
         # settles, beside the calls answered, both within twice maximumAnsweringCalls; each slow's timer
@@ -915,13 +886,13 @@ def answering_calls_conversations():
              json_request(1, 'slow', DEAF), armed(1000), cancel(1),
              json_request(3, 'echo', '"x"'), result(3, '"x"'),
              json_request(5, 'slow', DEAF), armed(1000), cancel(5),
-             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED),
+             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED, detail=answered_and_outlived(2)),
              armed(1000), advance(1000),
              json_request(9, 'echo', '"z"'), result(9, '"z"')]),
         ('a resolver that outlives its answer keeps its call\'s place until it settles', ['9.2.3'], ONE_CALL, [
             json_request(1, 'slow', FIRST_DEAF), result(1, '1000'), armed(1000),
             json_request(3, 'slow', FIRST_DEAF), result(3, '1000'), armed(1000),
-            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+            json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_and_outlived(2)),
             armed(1000), advance(1000),
             json_request(7, 'echo', '"y"'), result(7, '"y"')]),
         # the verifier settles on the server's clock whatever its signal, and what it settles to is dropped
@@ -929,7 +900,7 @@ def answering_calls_conversations():
          ['9.2.3', '10.2', '13.11'], ONE_CALL, [
              elsewhere(1, 'whoami', 'null', 'Interop sub=ada, after=1000'), armed(1000), cancel(1),
              elsewhere(3, 'whoami', 'null', 'Interop sub=bob, after=1000'), armed(1000), cancel(3),
-             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
+             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_and_outlived(2)),
              armed(1000), advance(1000),
              json_request(7, 'echo', '"y"'), result(7, '"y"')]),
         # 5 is taken at none answered and 2 outlived, 7 at 1 and 2; the cancel of 9 is for no call
@@ -937,7 +908,7 @@ def answering_calls_conversations():
          ['9.2.3', '10.2'], TWO_CALLS, [
              json_request(1, 'slow', DEAF), json_request(3, 'slow', DEAF), armed(1000), cancel(1), cancel(3),
              json_request(5, 'slow', DEAF), json_request(7, 'slow', DEAF), armed(1000), cancel(5), cancel(7),
-             json_request(9, 'slow', DEAF), failure(9, CAPACITY_EXCEEDED), cancel(9),
+             json_request(9, 'slow', DEAF), failure(9, CAPACITY_EXCEEDED, detail=answered_and_outlived(4)), cancel(9),
              armed(1000), advance(1000),
              json_request(11, 'echo', '"z"'), result(11, '"z"')]),
         # twice maximumAnsweringCalls refusals in a row past the second count, nothing settling between,
@@ -946,8 +917,8 @@ def answering_calls_conversations():
          ['9.2.3'], ONE_CALL, [
              json_request(1, 'slow', DEAF), armed(1000), cancel(1),
              json_request(3, 'slow', DEAF), armed(1000), cancel(3),
-             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED),
-             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED),
+             json_request(5, 'echo', '"x"'), failure(5, CAPACITY_EXCEEDED, detail=answered_and_outlived(2)),
+             json_request(7, 'echo', '"y"'), failure(7, CAPACITY_EXCEEDED, detail=answered_and_outlived(2)),
              report(CAPACITY_EXCEEDED), server_closes(),
              armed(1000), advance(1000)]),
         # 12.3, item 3: a received transfer whose call's resolver outlives it keeps its place among twice
@@ -957,7 +928,7 @@ def answering_calls_conversations():
              *deaf_transfer(1), armed(1000), cancel(1),
              *echoed_transfer(3),
              *deaf_transfer(5), armed(1000), cancel(5),
-             opening(7, 'echo', ECHOED[:44], 100), failure(7, CAPACITY_EXCEEDED),
+             opening(7, 'echo', ECHOED[:44], 100), failure(7, CAPACITY_EXCEEDED, detail=transfers_and_outlived(2)),
              armed(1000), advance(1000),
              opening(9, 'echo', ECHOED[:44], 100), credited(9, 100), cancel(9)]),
     ]
@@ -1015,7 +986,7 @@ def login_timeouts():
     steps += [step for written in TIMEOUTS_REFUSED
               for step in refused_by_its_resolver(next(calls), 'login', '{"name":"ada","connectionTimeout":%s}' % written)]
     whoami = next(calls)
-    steps += [json_request(whoami, 'whoami', 'null'), failure(whoami, SESSION_REQUIRED)]
+    steps += [json_request(whoami, 'whoami', 'null'), failure(whoami, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]
 
     # each held timeout's timer fires, ending its session, so the next login arms its own
     for written, held in TIMEOUTS_HELD:
@@ -1028,8 +999,8 @@ def login_timeouts():
     return steps + [
         json_request(call_id, 'login', '{"name":"ada","sessionTimeout":%s}' % json.dumps(1.4999999)),
         result(call_id, '"ada"', OPENED), subscribe(subscription), result(subscription, 'null'), armed(1), advance(1),
-        failure(subscription, SESSION_REQUIRED, credential=ENDED),
-        json_request(after, 'whoami', 'null'), failure(after, SESSION_REQUIRED)]
+        failure(subscription, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED),
+        json_request(after, 'whoami', 'null'), failure(after, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]
 
 
 conversations = [
@@ -1047,11 +1018,11 @@ conversations = [
     ('an admission that refuses is answered with its refusal', ['9.2.6'], None, [
         json_request(1, 'denied', 'null'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY)]),
     ('a request with a destination, to a server that relays nothing, is answered DESTINATION_UNKNOWN', ['9.2.4', '14.1'], None, [
-        json_request(1, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(1, DESTINATION_UNKNOWN)]),
+        json_request(1, 'echo', 'null', flags=0x02, words=4, tail='00 00 00 05'), failure(1, DESTINATION_UNKNOWN, detail=relays_nothing(5))]),
     ('a request that opens a transfer, to a server that takes none, is answered PAYLOAD_TOO_LARGE', ['9.2.8', '12.2.6'],
      {'maximumTransfers': 0}, [
          json_request(1, 'echo', '"', flags=0x04, words=5, tail='00 00 00 00 00 00 01 00'),
-         failure(1, PAYLOAD_TOO_LARGE)]),
+         failure(1, PAYLOAD_TOO_LARGE, detail=NO_TRANSFER)]),
     ('a request that opens a subscription to a procedure that notifies nothing is answered, and holds nothing', ['11.2'], None, [
         json_request(1, 'echo', '"x"', flags=0x10), result(1, '"x"'),
         json_request(1, 'echo', '"y"'), result(1, '"y"')]),
@@ -1128,7 +1099,7 @@ conversations = [
          *undecodable(1, 'echo', text(']' + '[' * 65))]),
     ('an admission is asked before the payload is read: one that is not JSON is refused by it, not undecodable', ['9.2.6'], None, [
         request(1, 'denied', 'FF'), failure(1, ACCESS_DENIED, detail=ADMITS_NOBODY),
-        request(3, 'whoami', 'FF'), failure(3, SESSION_REQUIRED)]),
+        request(3, 'whoami', 'FF'), failure(3, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]),
     ('an answer too large for one envelope, from a server that sends no transfer, is answered PROCEDURE_FAILED, and reported PAYLOAD_TOO_LARGE', ['9.0', '12.1'],
      {**SMALL, 'maximumTransfers': 0}, [
          json_request(1, 'bytes', '{"length":60}'), failure(1, PROCEDURE_FAILED, detail=''), report(PAYLOAD_TOO_LARGE)]),
@@ -1149,7 +1120,7 @@ conversations = [
     ('the server asks its client a command, and answers with what the client answered', ['9.1'], None, [
         json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION), answer(2, '"noon"'), result(1, '"noon"')]),
     ('a command the client fails fails the call that asked it, which is reported', ['9.1'], None, [
-        json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION), refusal(2, ON_PURPOSE, APPLICATION),
+        json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION), refusal(2, ON_PURPOSE, APPLICATION, detail=FAILS_ON_PURPOSE),
         failure(1, PROCEDURE_FAILED), report(ON_PURPOSE)]),
     # 9.6, steps 3 and 5: an answer that does not read ends its call, cancelled; a late one is dropped
     ('an answer to a command that does not read ends the command and cancels it, and a late one is dropped in silence', ['9.6', '9.6.3', '9.6.5'], None, [
@@ -1201,20 +1172,20 @@ conversations = [
         notification(1, '3'), result(7, 'null'), tick(9, 4), result(9, 'null')]),
     ('a queue past its bounds ends an answered subscription with a failure on its call id', ['11.10'], None, QUEUE_OF_TWO, [
         subscribe(1, paced=True), result(1, 'null'), tick(3, 1), notification(1, '1'), result(3, 'null'),
-        tick(5, 2), result(5, 'null'), tick(7, 3), result(7, 'null'), tick(9, 4), failure(1, CAPACITY_EXCEEDED),
+        tick(5, 2), result(5, 'null'), tick(7, 3), result(7, 'null'), tick(9, 4), failure(1, CAPACITY_EXCEEDED, detail=queue_past(1)),
         result(9, 'null'), tick(11, 5), result(11, 'null')]),
     ('a queue past its bounds while its call is unanswered is that call\'s answer', ['11.10'], None, QUEUE_OF_TWO, [
         subscribe(1, paced=True, hold=4), tick(3, 1), notification(1, '1'), result(3, 'null'), tick(5, 2),
-        result(5, 'null'), tick(7, 3), result(7, 'null'), tick(9, 4), failure(1, CAPACITY_EXCEEDED),
+        result(5, 'null'), tick(7, 3), result(7, 'null'), tick(9, 4), failure(1, CAPACITY_EXCEEDED, detail=queue_past(1)),
         result(9, 'null')]),
     # 13: sessions, announced by the next answer after they change, and only by it
     ('a procedure that requires a session refuses a call in none with SESSION_REQUIRED', ['13.5'], None, [
-        json_request(1, 'whoami', 'null'), failure(1, SESSION_REQUIRED)]),
+        json_request(1, 'whoami', 'null'), failure(1, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]),
     ('a session opened is announced by the next answer, and only by it', ['13.3'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), json_request(3, 'whoami', 'null'), result(3, '"ada"')]),
     ('a session ended is announced by the next answer, and only by it', ['13.3', '13.5'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), json_request(3, 'logout', 'null'),
-        result(3, 'null', ENDED), json_request(5, 'whoami', 'null'), failure(5, SESSION_REQUIRED)]),
+        result(3, 'null', ENDED), json_request(5, 'whoami', 'null'), failure(5, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)]),
     ('a session opened again is announced again, its token drawn anew', ['13.2', '13.3'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), login(3, 'bob'), result(3, '"bob"', OPENED)]),
     ('login holds its timeouts as section 1.4 holds a timeout: one refused opens no session, and one held arms its timer rounded once',
@@ -1225,7 +1196,7 @@ conversations = [
          result(1, '"ada"', OPENED), armed(1), advance(1), server_closes()]),
     ('a session that ends ends its connection\'s subscriptions, the first answer to go out announcing it', ['13.6'], None, [
         login(1, 'ada'), result(1, '"ada"', OPENED), subscribe(3), result(3, 'null'),
-        json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED), result(5, 'null'),
+        json_request(5, 'logout', 'null'), failure(3, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED), result(5, 'null'),
         tick(7, 1), result(7, 'null')]),
     # 13.8 and 13.10: a JWT's session, kept while it bounds a subscription, and its end
     *jwt_conversations(),
@@ -1237,29 +1208,29 @@ conversations = [
     # echo admits anyone: a credential that does not hold is refused all the same
     ('a request presenting an OPAQUE no session holds is refused SESSION_REQUIRED, whatever its procedure requires, and its connection\'s session stays',
      ['9.2.6', '13.5'], None, [
-         presenting(1, 'echo', '"x"', opaque(TOKEN_BYTES)), failure(1, SESSION_REQUIRED),
+         presenting(1, 'echo', '"x"', opaque(TOKEN_BYTES)), failure(1, SESSION_REQUIRED, detail=DOES_NOT_HOLD),
          login(3, 'ada'), result(3, '"ada"', OPENED),
-         presenting(5, 'echo', '"y"', opaque(TOKEN_BYTES)), failure(5, SESSION_REQUIRED),
+         presenting(5, 'echo', '"y"', opaque(TOKEN_BYTES)), failure(5, SESSION_REQUIRED, detail=DOES_NOT_HOLD),
          json_request(7, 'whoami', 'null'), result(7, '"ada"')]),
     ('a request presenting another connection\'s OPAQUE is refused SESSION_REQUIRED: a token holds on its own connection alone',
      ['9.2.6', '13.2'], None, [
          opened('client'), opened('other'),
          on(login(1, 'ada'), 'client'), on(named(result(1, '"ada"', OPENED), 'ada'), 'client'),
          on(login(1, 'bob'), 'other'), on(named(result(1, '"bob"', OPENED), 'bob'), 'other'),
-         on(presenting(3, 'whoami', 'null', opaque('<ada>')), 'other'), on(failure(3, SESSION_REQUIRED), 'other'),
+         on(presenting(3, 'whoami', 'null', opaque('<ada>')), 'other'), on(failure(3, SESSION_REQUIRED, detail=DOES_NOT_HOLD), 'other'),
          on(presenting(5, 'whoami', 'null', opaque('<bob>')), 'other'), on(result(5, '"bob"'), 'other'),
          on(presenting(3, 'whoami', 'null', opaque('<ada>')), 'client'), on(result(3, '"ada"'), 'client')]),
     ('a request presenting the OPAQUE of a session ended is refused SESSION_REQUIRED', ['9.2.6', '13.4'], None, [
         login(1, 'ada'), named(result(1, '"ada"', OPENED), 'ada'),
         json_request(3, 'logout', 'null'), result(3, 'null', ENDED),
-        presenting(5, 'echo', '"x"', opaque('<ada>')), failure(5, SESSION_REQUIRED),
+        presenting(5, 'echo', '"x"', opaque('<ada>')), failure(5, SESSION_REQUIRED, detail=DOES_NOT_HOLD),
         json_request(7, 'echo', '"y"'), result(7, '"y"')]),
     # login opens its connection's session whatever its call presents, under a token drawn anew
     ('a request presenting the OPAQUE of a session opened anew under a new token is refused SESSION_REQUIRED',
      ['9.2.6', '13.2', '13.4'], None, [
          login(1, 'ada'), named(result(1, '"ada"', OPENED), 'ada'),
          presenting(3, 'login', '{"name":"bob"}', opaque('<ada>')), named(result(3, '"bob"', OPENED), 'bob'),
-         presenting(5, 'whoami', 'null', opaque('<ada>')), failure(5, SESSION_REQUIRED),
+         presenting(5, 'whoami', 'null', opaque('<ada>')), failure(5, SESSION_REQUIRED, detail=DOES_NOT_HOLD),
          presenting(7, 'whoami', 'null', opaque('<bob>')), result(7, '"bob"')]),
     # a scheme the server takes none of is refused after its procedure is known and before its
     # admission, whatever its length
@@ -1314,12 +1285,12 @@ conversations = [
     ('a request of a layout to come, on the server\'s own parity, is reported', ['9.6', '9.6.6'], None, [
         raw('A2 10 00 03  00 00 00 08  00 01 00 01'), report(LAYOUT_UNSUPPORTED)]),
     ('a malformed request is answered ENVELOPE_MALFORMED, on its call id', ['9.6', '9.6.2'], None, [
-        raw('A1 10 01 03  00 00 00 09  00 01 00 01'), failure(9, MALFORMED)]),
+        raw('A1 10 01 03  00 00 00 09  00 01 00 01'), failure(9, MALFORMED, detail=no_flag(REQUEST, 1))]),
     ('a malformed request on a call id still open is reported, never answered', ['9.6', '9.6.6'], None, [
         json_request(1, 'slow', SLOW), raw('A1 10 01 03  00 00 00 01  00 01 00 01'), report(MALFORMED),
         cancel(1)]),
     ('a request past the envelope\'s bound is answered ENVELOPE_TOO_LARGE, on its call id', ['9.6', '9.6.2'], SMALL, [
-        json_request(1, 'echo', '"' + 'x' * 60 + '"'), failure(1, TOO_LARGE)]),
+        json_request(1, 'echo', '"' + 'x' * 60 + '"'), failure(1, TOO_LARGE, detail=cut(envelope_past(64, 74), 64))]),
     ('a kind to come is reported KIND_UNSUPPORTED', ['3.3', '9.6', '9.6.6'], None, [raw('A1 17 00 02  00 00 00 05'), report(KIND_UNSUPPORTED)]),
     ('an advisory kind is skipped', ['3.4'], None, [raw('A1 80 00 02  00 00 00 03')]),
     ('a result for no call is reported CALL_UNKNOWN', ['9.7'], None, [raw('A1 11 00 02  00 00 00 04'), report(CALL_UNKNOWN)]),
@@ -1358,50 +1329,50 @@ conversations = [
         credit_in(1, 60), credit_in(1, 100), chunk_out(1, 76, RESULT_100[76:], True)]),
     ('a chunk past its credit is answered CREDIT_EXCEEDED, and a late one under it is dropped in silence', ['12.6.2', '12.9.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        chunk_in(1, 172, LONG[172:220], False), failure(1, CREDIT_EXCEEDED),
+        chunk_in(1, 172, LONG[172:220], False), failure(1, CREDIT_EXCEEDED, detail=credit_past(172, 172)),
         chunk_in(1, 44, LONG[44:92], False),
         chunk_in(1, 172, LONG[172:220], False), report(CREDIT_EXCEEDED)]),
     # the second chunk 65 bytes, 49 of its payload from 140, running to 189 past the credit of 172
     ('a chunk past chunkBytes on a call abandoned, past its credit, is reported CREDIT_EXCEEDED', ['12.2', '12.9.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        chunk_in(1, 172, LONG[172:220], False), failure(1, CREDIT_EXCEEDED),
+        chunk_in(1, 172, LONG[172:220], False), failure(1, CREDIT_EXCEEDED, detail=credit_past(172, 172)),
         chunk_in(1, 140, LONG[140:189], False), report(CREDIT_EXCEEDED)]),
     ('a chunk before the last that is not full is answered CHUNK_INVALID', ['12.6.1'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        chunk_in(1, 44, LONG[44:60], False), failure(1, CHUNK_INVALID)]),
+        chunk_in(1, 44, LONG[44:60], False), failure(1, CHUNK_INVALID, detail=not_full(48, 16))]),
     ('a chunk before the last one byte past full is answered CHUNK_INVALID', ['12.5', '12.6.1'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        chunk_in(1, 44, LONG[44:93], False), failure(1, CHUNK_INVALID)]),
+        chunk_in(1, 44, LONG[44:93], False), failure(1, CHUNK_INVALID, detail=not_full(48, 49))]),
     ('a last chunk past full is answered CHUNK_INVALID, though it reaches the total', ['12.5', '12.6.1'], CHUNKED, [
         opening(1, 'echo', ECHOED[:44], 100), credited(1, 100),
-        chunk_in(1, 44, ECHOED[44:], True), failure(1, CHUNK_INVALID)]),
+        chunk_in(1, 44, ECHOED[44:], True), failure(1, CHUNK_INVALID, detail=last_past_full(48, 56))]),
     ('a chunk that says more follow though it reaches the total is answered CHUNK_INVALID', ['12.6.1'], CHUNKED, [
         opening(1, 'echo', ECHOED[:44], 100), credited(1, 100),
-        chunk_in(1, 44, ECHOED[44:92], False), chunk_in(1, 92, ECHOED[92:], False), failure(1, CHUNK_INVALID)]),
+        chunk_in(1, 44, ECHOED[44:92], False), chunk_in(1, 92, ECHOED[92:], False), failure(1, CHUNK_INVALID, detail=says_more(92))]),
     ('a chunk over bytes received in part is answered CHUNK_INVALID, and one received whole is dropped in silence', ['12.6.3', '12.6.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
         chunk_in(1, 44, LONG[44:92], False), chunk_in(1, 44, LONG[44:92], False),
-        chunk_in(1, 68, LONG[68:116], False), failure(1, CHUNK_INVALID)]),
+        chunk_in(1, 68, LONG[68:116], False), failure(1, CHUNK_INVALID, detail=overlaps(68))]),
     # 12.5, 12.6.4: a chunk starts where the opening's bytes end, 44 here, or a whole number of full
     # chunks of 48 past that; one byte off, a full chunk with MORE and the last are refused, though
     # each is within its credit and clear of every byte received
     ('a chunk off its transfer\'s chunks is answered CHUNK_INVALID, a full one or the last', ['12.5', '12.6.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        chunk_in(1, 45, LONG[45:93], False), failure(1, CHUNK_INVALID, detail=off_chunks(45, 44)),
+        chunk_in(1, 45, LONG[45:93], False), failure(1, CHUNK_INVALID, detail=off_chunks(45, 44, CHUNKED['chunkBytes'] - 16)),
         opening(3, 'echo', ECHOED[:44], 100), credited(3, 100),
         chunk_in(3, 44, ECHOED[44:92], False),
-        chunk_in(3, 93, ECHOED[93:], True), failure(3, CHUNK_INVALID, detail=off_chunks(93, 44))]),
+        chunk_in(3, 93, ECHOED[93:], True), failure(3, CHUNK_INVALID, detail=off_chunks(93, 44, CHUNKED['chunkBytes'] - 16))]),
     ('a chunk that does not read ends its transfer as CHUNK_INVALID', ['9.6', '9.6.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        raw('A1 14 40 04  00 00 00 01  00 20 00 00 00 00 00 00 | 01'), failure(1, CHUNK_INVALID)]),
+        raw('A1 14 40 04  00 00 00 01  00 20 00 00 00 00 00 00 | 01'), failure(1, CHUNK_INVALID, detail=OFFSET_BELOW)]),
     ('an opening that holds its whole total is answered CHUNK_INVALID', ['12.3.3'], CHUNKED, [
-        opening(1, 'echo', b'"ab"', 4), failure(1, CHUNK_INVALID)]),
+        opening(1, 'echo', b'"ab"', 4), failure(1, CHUNK_INVALID, detail=holds_whole(4, 4))]),
     ('an opening that carries no byte of its payload is answered CHUNK_INVALID', ['12.3', '12.3.3'], CHUNKED, [
-        opening(1, 'echo', b'', 100), failure(1, CHUNK_INVALID)]),
+        opening(1, 'echo', b'', 100), failure(1, CHUNK_INVALID, detail=NO_OPENING_BYTE)]),
     # 12.3.3: an opening carries what its sender places in it, 44 bytes here, and a result's 28, the
     # 20 bytes of an announcement counted
     ('an opening that carries other than its sender places in it is answered CHUNK_INVALID', ['12.3', '12.3.3'], CHUNKED, [
-        opening(1, 'echo', LONG[:43], 300), failure(1, CHUNK_INVALID),
+        opening(1, 'echo', LONG[:43], 300), failure(1, CHUNK_INVALID, detail=opening_carries(44, 43)),
         opening(3, 'echo', LONG[:44], 300), credited(3, 172), cancel(3)]),
     ('a result\'s opening that carries other than its sender places in it ends the command CHUNK_INVALID, and cancels it', ['12.3', '12.3.3', '12.7'], CHUNKED, [
         json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION),
@@ -1429,14 +1400,14 @@ conversations = [
         json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION),
         result_opening_in(2, LONG[:49], 300), cancelled(2), failure(1, PROCEDURE_FAILED), report(TOO_LARGE)]),
     ('an opening that declares a total of 0 is answered PAYLOAD_TOO_LARGE', ['12.3.3'], CHUNKED, [
-        opening(1, 'echo', b'', 0), failure(1, PAYLOAD_TOO_LARGE)]),
+        opening(1, 'echo', b'', 0), failure(1, PAYLOAD_TOO_LARGE, detail=TOTAL_NOT_ZERO)]),
     ('a transfer past those a connection receives at once is answered CAPACITY_EXCEEDED', ['12.3.3'], {**CHUNKED, 'maximumTransfers': 1}, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        opening(3, 'echo', LONG[:44], 300), failure(3, CAPACITY_EXCEEDED), cancel(1)]),
+        opening(3, 'echo', LONG[:44], 300), failure(3, CAPACITY_EXCEEDED, detail=transfers_at_once(1)), cancel(1)]),
     ('an opening refused for two reasons is answered with the first of 12.3.3\'s order', ['12.3.3'], {**CHUNKED, 'maximumTransfers': 1}, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
-        opening(3, 'echo', b'', 0), failure(3, PAYLOAD_TOO_LARGE),
-        opening(5, 'echo', b'"ab"', 4), failure(5, CAPACITY_EXCEEDED), cancel(1)]),
+        opening(3, 'echo', b'', 0), failure(3, PAYLOAD_TOO_LARGE, detail=TOTAL_NOT_ZERO),
+        opening(5, 'echo', b'"ab"', 4), failure(5, CAPACITY_EXCEEDED, detail=transfers_at_once(1)), cancel(1)]),
     # 12.4: the budget, of 256 here, admits a transfer by its total, the openings in their order on
     # any connection; one waits half the transfer's inactivity at most, holding none of it
     ('an opening the budget left cannot hold waits, one after it waits behind it though it fits, and both are admitted in their turn once the budget frees', ['12.3.3', '12.4'], {
@@ -1450,7 +1421,7 @@ conversations = [
         opening(1, 'echo', LONG[:44], 200), credited(1, 172),
         opening(3, 'echo', LONG[:44], 200), armed(10_000), advance(5_000),
         opening(5, 'echo', LONG[:44], 56), armed(10_000), advance(5_000),
-        failure(3, CAPACITY_EXCEEDED), credited(5, 56), cancel(1), cancel(5)]),
+        failure(3, CAPACITY_EXCEEDED, detail=budget_waited(200, 10_000)), credited(5, 56), cancel(1), cancel(5)]),
     ('two transfers whose totals pass the budget together both complete: the second waits, holding none of it, and is admitted as the first\'s payload is whole, its credit setting its inactivity going', ['12.4', '12.8'], {
         **CHUNKED, 'bufferedBytesBudget': 280, 'maximumPayloadBytes': 176}, [
         opening(1, 'echo', ECHOED_176[:44], 176), credited(1, 172),
@@ -1510,7 +1481,7 @@ conversations = [
          opening(1, 'echo', LONG[:44], 300), credited(1, 172),
          armed(30_000), advance(20_000), chunk_in(1, 44, LONG[44:92], False),
          armed(30_000), advance(10_000), json_request(3, 'echo', '"y"'), result(3, '"y"'),
-         armed(20_000), advance(20_000), failure(1, TRANSFER_STALLED),
+         armed(20_000), advance(20_000), failure(1, TRANSFER_STALLED, detail=nothing_came(30_000)),
          chunk_in(1, 92, LONG[92:140], False),
          armed(30_000), advance(30_000), chunk_in(1, 92, LONG[92:140], False), report(CALL_UNKNOWN)]),
     # the command ask gives 10 s, which the transfer's 20 s takes over from
@@ -1527,7 +1498,7 @@ conversations = [
          json_request(1, 'bytes', '{"length":98}'), result_opening(1, RESULT_100[:28], 100),
          armed(15_000), advance(5_000), credit_in(1, 76), chunk_out(1, 28, RESULT_100[28:76], False),
          armed(15_000), advance(12_000), credit_in(1, 60),
-         armed(3_000), advance(3_000), failure(1, TRANSFER_STALLED), report(TRANSFER_STALLED)]),
+         armed(3_000), advance(3_000), failure(1, TRANSFER_STALLED, detail=no_credit(15_000)), report(TRANSFER_STALLED)]),
 ]
 
 # 14: relays, across a conversation's connections: a client, and a device the server relays to, which
@@ -1587,12 +1558,12 @@ conversations += [
     sharing_leg_b(('a failure of the destination\'s crosses one relay more', ['14.5.2', '14.6'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(relayed(3, 'fail', 'null'), 'client'), leg_b(2, 'fail', 'null'),
-        on(refusal(2, ON_PURPOSE, APPLICATION), 'device'), on(failure(3, ON_PURPOSE, APPLICATION, relays=1), 'client')])),
+        on(refusal(2, ON_PURPOSE, APPLICATION, detail=FAILS_ON_PURPOSE), 'device'), on(failure(3, ON_PURPOSE, APPLICATION, relays=1, detail=FAILS_ON_PURPOSE), 'client')])),
     sharing_leg_b(('a failure that crossed 255 relays crosses at 255', ['7.5', '14.6'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(relayed(3, 'fail', 'null'), 'client'), leg_b(2, 'fail', 'null'),
-        on({'send': 'A1 12 00 02  00 00 00 02 | 00 07 FF 01'}, 'device'),
-        on(failure(3, ON_PURPOSE, APPLICATION, relays=255), 'client')])),
+        on({'send': 'A1 12 00 02  00 00 00 02 | 00 07 FF 01 ' + text(FAILS_ON_PURPOSE)}, 'device'),
+        on(failure(3, ON_PURPOSE, APPLICATION, relays=255, detail=FAILS_ON_PURPOSE), 'client')])),
     ('a server\'s relay admits by default a credential it forwards alone: a call presenting none or OPAQUE is refused ACCESS_DENIED, its detail naming the default, in leg A\'s connection\'s session or in none, before its destination is looked up, and its own failure crosses no relay',
      ['13.5', '14.3.1', '14.6', '14.7'], None, [
          opened('client'), opened('device'), *registered(),
@@ -1605,13 +1576,13 @@ conversations += [
          on(failure(9, ACCESS_DENIED, detail=CREDENTIAL_ALONE), 'client')]),
     sharing_leg_b(('a destination not registered, to a requester admitted, is answered DESTINATION_UNKNOWN', ['14.3.2'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
-        on(relayed(3, 'echo', '"x"', destination=99), 'client'), on(failure(3, DESTINATION_UNKNOWN), 'client')])),
+        on(relayed(3, 'echo', '"x"', destination=99), 'client'), on(failure(3, DESTINATION_UNKNOWN, detail=no_destination(99)), 'client')])),
     sharing_leg_b(('a request that opens a subscription through a relay is answered SUBSCRIPTION_UNSUPPORTED', ['14.3.3'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
-        on(relayed(3, 'ticks', 'null', flags=0x12), 'client'), on(failure(3, SUBSCRIPTION_UNSUPPORTED), 'client')])),
+        on(relayed(3, 'ticks', 'null', flags=0x12), 'client'), on(failure(3, SUBSCRIPTION_UNSUPPORTED, detail=NO_RELAYED_SUBSCRIPTION), 'client')])),
     sharing_leg_b(('a destination whose connection carries nothing back is answered DESTINATION_UNREACHABLE', ['14.3.4'], None, [
         opened('client'), opened('device', two_way=False), *logged_in(), *registered(),
-        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNREACHABLE), 'client')])),
+        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNREACHABLE, detail=unreachable(DEVICE, CARRIES_NO_REQUEST)), 'client')])),
     # a connection opened again is a new connection, under a handle its transport never gave
     # (15.1): the destination stays dead on it until it registers the destination anew
     sharing_leg_b(('a destination stays registered while its connection is open, dies with it, and lives again once a connection opened since registers it anew',
@@ -1620,14 +1591,14 @@ conversations += [
          on(json_request(1, 'register', '{"destination":%d}' % DEVICE), 'device2'),
          on(failure(1, REGISTERED_ALREADY, APPLICATION, detail=REGISTERED), 'device2'),
          closed('device'),
-         on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNREACHABLE), 'client'),
-         opened('device'), on(relayed(5, 'echo', '"y"'), 'client'), on(failure(5, DESTINATION_UNREACHABLE), 'client'),
+         on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNREACHABLE, detail=unreachable(DEVICE, CONNECTION_CLOSED)), 'client'),
+         opened('device'), on(relayed(5, 'echo', '"y"'), 'client'), on(failure(5, DESTINATION_UNREACHABLE, detail=unreachable(DEVICE, CONNECTION_CLOSED)), 'client'),
          *registered(), on(relayed(7, 'echo', '"z"'), 'client'), leg_b(2, 'echo', '"z"'),
          on(answer(2, '"z"'), 'device'), on(result(7, '"z"'), 'client')])),
     sharing_leg_b(('a destination taken out is answered DESTINATION_UNKNOWN', ['14.1'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(json_request(3, 'unregister', 'null'), 'device'), on(result(3, 'true'), 'device'),
-        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNKNOWN), 'client')])),
+        on(relayed(3, 'echo', '"x"'), 'client'), on(failure(3, DESTINATION_UNKNOWN, detail=no_destination(DEVICE)), 'client')])),
     sharing_leg_b(('a cancel on leg A cancels leg B, and leg A is answered nothing', ['14.4', '14.5.6'], None, [
         opened('client'), opened('device'), *logged_in(), *registered(),
         on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
@@ -1640,14 +1611,14 @@ conversations += [
      ['14.5.5', '14.6'], None, [
          opened('client'), opened('device'), *logged_in(), *registered(),
          on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
-         closed('device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),
+         closed('device'), on(failure(3, DESTINATION_LOST, detail=lost(DEVICE)), 'client'), on(report('exception'), 'client')])),
     sharing_leg_b(('leg B past its destination\'s timeout is cancelled, and leg A answered DESTINATION_LOST', ['14.4', '14.5.5'], None, [
         opened('client'), opened('device'), *logged_in(),
         on(json_request(1, 'register', '{"destination":%d,"timeout":2000}' % DEVICE), 'device'),
         on(result(1, str(DEVICE)), 'device'),
         on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
         armed(2_000), advance(2_000),
-        on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),
+        on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST, detail=lost(DEVICE)), 'client'), on(report('exception'), 'client')])),
     # a refused register registers nothing: had one registered the destination, the one held would fail
     # REGISTERED_ALREADY
     sharing_leg_b(('register holds its timeout as section 1.4 holds a timeout: one refused registers nothing, and leg B waits the one held, rounded once',
@@ -1660,7 +1631,7 @@ conversations += [
          on(result(1 + 2 * len(TIMEOUTS_REFUSED), str(DEVICE)), 'device'),
          on(relayed(3, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
          armed(1), advance(1),
-         on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST), 'client'), on(report('exception'), 'client')])),
+         on(cancelled(2), 'device'), on(failure(3, DESTINATION_LOST, detail=lost(DEVICE)), 'client'), on(report('exception'), 'client')])),
     # 14.5: a result leg B brings as a transfer waits for the relay's budget, which the client's upload
     # holds, as any result's does; past half its inactivity leg B ends once its transport had it
     sharing_leg_b(('a result leg B brings that the relay\'s budget does not admit within its wait ends leg B, cancelled, and leg A is answered DESTINATION_LOST',
@@ -1669,7 +1640,7 @@ conversations += [
          on(opening(3, 'echo', LONG[:44], 200), 'client'), on(credited(3, 172), 'client'),
          on(relayed(5, 'echo', '"x"'), 'client'), leg_b(2, 'echo', '"x"'),
          on(result_opening_in(2, LONG[:28], 100), 'device'), armed(10_000), advance(10_000),
-         on(cancelled(2), 'device'), on(failure(5, DESTINATION_LOST), 'client'),
+         on(cancelled(2), 'device'), on(failure(5, DESTINATION_LOST, detail=lost(DEVICE)), 'client'),
          on(report(CAPACITY_EXCEEDED), 'client'), on(cancel(3), 'client')])),
     # 14.5: a result leg B brought whole, 8 + 36 bytes, goes back to leg A counted with the 20 bytes of an
     # announcement: 64 fit chunkBytes; one byte more needs a transfer, which this server sends none of,
@@ -1761,7 +1732,7 @@ def credentials_through_a_relay():
          ['14.2.1', '14.3.1', '14.7'], None, [
              opened('client'), opened('device'), opened_as('plain', carries=False, secure=False),
              *registered_as(DEVICE), *registered_as(13, connection='plain'),
-             on(relayed(1, 'echo', '"x"'), 'client'), refused_with(1, SESSION_REQUIRED), *logged_in_as_ada(3),
+             on(relayed(1, 'echo', '"x"'), 'client'), refused_with(1, SESSION_REQUIRED, CALL_IN_NO_SESSION), *logged_in_as_ada(3),
              on({**relayed(5, 'echo', '"x"'), 'carried': bearer}, 'client'),
              *crosses(5, 2, '"x"', leg_b_presenting(2, '"x"')),
              to(7, '"y"', opaque('<ada>')), *crosses(7, 4, '"y"', leg_b_presenting(4, '"y"')),
@@ -1781,29 +1752,29 @@ def credentials_through_a_relay():
         ('a JWT whose aud holds a lone surrogate after its destination\'s audience, alone or in an array beside that audience, names nothing at a relay that does not verify: DESTINATION_UNREACHABLE',
          ['13.8', '14.3.5'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
-             to(1, '"x"', jwt(lone)), refused_with(1, DESTINATION_UNREACHABLE),
-             to(3, '"y"', jwt(beside)), refused_with(3, DESTINATION_UNREACHABLE)]),
+             to(1, '"x"', jwt(lone)), refused_with(1, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE)),
+             to(3, '"y"', jwt(beside)), refused_with(3, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE))]),
         ('a JWT whose claims set holds a number past the largest double, or nests 65 deep, does not read at a relay that does not verify: its aud names nothing, DESTINATION_UNREACHABLE',
          ['13.8.1', '14.3.5'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
-             to(1, '"x"', jwt(past_a_double)), refused_with(1, DESTINATION_UNREACHABLE),
-             to(3, '"y"', jwt(too_deep)), refused_with(3, DESTINATION_UNREACHABLE)]),
+             to(1, '"x"', jwt(past_a_double)), refused_with(1, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE)),
+             to(3, '"y"', jwt(too_deep)), refused_with(3, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE))]),
         ('a JWT to a destination of another audience, or of none, is answered DESTINATION_UNREACHABLE: its credential may hold, and its route does not',
          ['14.1', '14.3.5'], None, [
              opened('client'), opened('device'), opened('other'),
              *registered_as(DEVICE, other), *registered_as(13, connection='other'),
-             to(1, '"x"', jwt(token)), refused_with(1, DESTINATION_UNREACHABLE),
-             to(3, '"x"', jwt(token), destination=13), refused_with(3, DESTINATION_UNREACHABLE)]),
+             to(1, '"x"', jwt(token)), refused_with(1, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE)),
+             to(3, '"x"', jwt(token), destination=13), refused_with(3, DESTINATION_UNREACHABLE, unreachable(13, ANOTHER_AUDIENCE))]),
         ('a JWT passes the default admission of a relay that does not verify on its scheme alone: one whose aud does not read learns which destinations exist, and none takes it',
          ['14.3.1', '14.3.2', '14.3.5'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
-             to(1, '"x"', unreadable, destination=99), refused_with(1, DESTINATION_UNKNOWN),
-             to(3, '"x"', unreadable), refused_with(3, DESTINATION_UNREACHABLE)]),
+             to(1, '"x"', unreadable, destination=99), refused_with(1, DESTINATION_UNKNOWN, no_destination(99)),
+             to(3, '"x"', unreadable), refused_with(3, DESTINATION_UNREACHABLE, unreachable(DEVICE, ANOTHER_AUDIENCE))]),
         ('an ELSEWHERE its transport carried passes the default admission of a relay that does not verify on its scheme alone, and learns which destinations exist',
          ['14.3.1', '14.3.2'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
              to(1, '"x"', elsewhere, destination=99, carried='Interop fail=true'),
-             refused_with(1, DESTINATION_UNKNOWN)]),
+             refused_with(1, DESTINATION_UNKNOWN, no_destination(99))]),
         ('an ELSEWHERE its transport carried crosses a relay to a destination registered with an audience, its credential moved to leg B\'s transport as it came',
          ['14.2.3', '14.3.1', '14.3.5'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
@@ -1813,14 +1784,14 @@ def credentials_through_a_relay():
          ['14.2.2', '14.3.5'], None, [
              opened('client'), opened_as('device', carries=False), opened('other'),
              *registered_as(DEVICE, audience), *registered_as(13, connection='other'),
-             to(1, '"x"', elsewhere, carried=bearer), refused_with(1, DESTINATION_UNREACHABLE),
-             to(3, '"x"', elsewhere, destination=13, carried=bearer), refused_with(3, DESTINATION_UNREACHABLE),
+             to(1, '"x"', elsewhere, carried=bearer), refused_with(1, DESTINATION_UNREACHABLE, unreachable(DEVICE, TRANSPORT_CARRIES_NO_CREDENTIAL)),
+             to(3, '"x"', elsewhere, destination=13, carried=bearer), refused_with(3, DESTINATION_UNREACHABLE, unreachable(13, NO_AUDIENCE)),
              to(5, '"y"', jwt(token)), *crosses(5, 2, '"y"', leg_b_presenting(2, '"y"', as_jwt(token)))]),
         sharing_leg_b(('a JWT or an ELSEWHERE to a leg B in the clear off the machine is answered DESTINATION_UNREACHABLE, nothing tried, where a call presenting none crosses',
          ['14.2.1', '14.3.5'], None, [
              opened('client'), opened_as('device', secure=False), *logged_in_as_ada(), *registered_as(DEVICE, audience),
-             to(3, '"x"', jwt(token)), refused_with(3, DESTINATION_UNREACHABLE),
-             to(5, '"x"', elsewhere, carried=bearer), refused_with(5, DESTINATION_UNREACHABLE),
+             to(3, '"x"', jwt(token)), refused_with(3, DESTINATION_UNREACHABLE, unreachable(DEVICE, TRANSPORT_IN_CLEAR)),
+             to(5, '"x"', elsewhere, carried=bearer), refused_with(5, DESTINATION_UNREACHABLE, unreachable(DEVICE, TRANSPORT_IN_CLEAR)),
              on(relayed(7, 'echo', '"y"'), 'client'), *crosses(7, 2, '"y"', leg_b_presenting(2, '"y"'))])),
         # 14.3, step 1: what the relay neither resolves nor forwards, before its destination is looked up
         ('a credential scheme to come is answered CREDENTIAL_UNSUPPORTED at a relay\'s first step, before its admission and its destination, its detail naming the schemes it takes',
@@ -1844,9 +1815,9 @@ def credentials_through_a_relay():
              *registered_as(DEVICE, audience), *registered_as(13, other, connection='other'),
              to(3, json_string(limit), jwt(token)),
              *crosses(3, 2, json_string(limit), leg_b_presenting(2, json_string(limit), as_jwt(token)), answer_value='"ok"'),
-             to(5, json_string(limit + 1), jwt(token)), refused_with(5, PAYLOAD_TOO_LARGE),
-             on(relayed(7, 'echo', json_string(limit + 1)), 'client'), refused_with(7, PAYLOAD_TOO_LARGE),
-             to(9, json_string(limit + 1), jwt(token), destination=13), refused_with(9, DESTINATION_UNREACHABLE)])),
+             to(5, json_string(limit + 1), jwt(token)), refused_with(5, PAYLOAD_TOO_LARGE, payload_past(limit, limit + 1)),
+             on(relayed(7, 'echo', json_string(limit + 1)), 'client'), refused_with(7, PAYLOAD_TOO_LARGE, payload_past(limit, limit + 1)),
+             to(9, json_string(limit + 1), jwt(token), destination=13), refused_with(9, DESTINATION_UNREACHABLE, unreachable(13, ANOTHER_AUDIENCE))])),
         # 14.3: a relay that verifies, at its first step, against its destinations' audiences
         with_relay({'verifies': True}, ('a relay that verifies answers a JWT that does not hold SESSION_REQUIRED at its first step, before its destination is looked up, and forwards one that holds',
          ['14.3.1'], None, [
@@ -1865,7 +1836,7 @@ def credentials_through_a_relay():
          ['14.3.5'], None, [
              opened('client'), opened('device'), opened('other'),
              *registered_as(DEVICE, audience), *registered_as(13, other, connection='other'),
-             to(1, '"x"', jwt(token), destination=13), refused_with(1, DESTINATION_UNREACHABLE),
+             to(1, '"x"', jwt(token), destination=13), refused_with(1, DESTINATION_UNREACHABLE, unreachable(13, ANOTHER_AUDIENCE)),
              to(3, '"y"', jwt(token)), *crosses(3, 2, '"y"', leg_b_presenting(2, '"y"', as_jwt(token)))])),
         with_relay({'verifies': True}, ('a relay that verifies asks its verifier for an ELSEWHERE its transport carried before its destination is looked up: a verifier that fails is answered PROCEDURE_FAILED and reported, one that does not hold SESSION_REQUIRED, and one that holds crosses as it came',
          ['14.2.3', '14.3.1'], None, [
@@ -1881,14 +1852,14 @@ def credentials_through_a_relay():
          ['14.3.1'], None, [
              opened('client'), opened('device'), *registered_as(DEVICE, audience),
              to(1, '"x"', jwt(token)), *crosses(1, 2, '"x"', leg_b_presenting(2, '"x"', as_jwt(token))),
-             on(relayed(3, 'echo', '"y"'), 'client'), refused_with(3, SESSION_REQUIRED)])),
+             on(relayed(3, 'echo', '"y"'), 'client'), refused_with(3, SESSION_REQUIRED, CALL_IN_NO_SESSION)])),
         # ACCESS_DENIED, never SESSION_REQUIRED, which would have the client withdraw a credential
         # that may hold (9.2, step 6)
         with_relay({'beforeRoute': 'requireSession'}, ('a relay whose admission is requireSession refuses every credential it forwards without verifying with ACCESS_DENIED, whatever leg A\'s connection\'s session',
          ['9.2.6', '13.5', '14.3.1'], None, [
              opened('client'), opened('device'), *logged_in_as_ada(), *registered_as(DEVICE, audience),
-             to(3, '"x"', jwt(token)), refused_with(3, ACCESS_DENIED),
-             to(5, '"x"', elsewhere, carried=bearer), refused_with(5, ACCESS_DENIED),
+             to(3, '"x"', jwt(token)), refused_with(3, ACCESS_DENIED, CALL_IN_NO_SESSION),
+             to(5, '"x"', elsewhere, carried=bearer), refused_with(5, ACCESS_DENIED, CALL_IN_NO_SESSION),
              to(7, '"y"', opaque('<ada>')), *crosses(7, 2, '"y"', leg_b_presenting(2, '"y"')),
              on(relayed(9, 'echo', '"z"'), 'client'), *crosses(9, 4, '"z"', leg_b_presenting(4, '"z"'))])),
     ]
@@ -1957,13 +1928,13 @@ def procedures_taken_conversations():
          ['9.2.3', '9.2.5', '9.11'], {'maximumAnsweringCalls': 1}, [
              opened_as('client', [address('slow')]),
              *at('client', json_request(1, 'slow', SLOW),
-                 json_request(3, 'fail', 'null'), failure(3, CAPACITY_EXCEEDED), cancel(1),
+                 json_request(3, 'fail', 'null'), failure(3, CAPACITY_EXCEEDED, detail=answered_at_once(1)), cancel(1),
                  json_request(5, 'fail', 'null'), failure(5, PROCEDURE_UNKNOWN, detail=no_procedure(PROCEDURES['fail'])))]),
         ('a request that names a destination, to a server that relays nothing, is answered DESTINATION_UNKNOWN whatever its connection\'s transport takes',
          ['9.2.4', '9.11'], None, [
              opened_as('client', [address('echo')]),
              *at('client', json_request(1, 'fail', 'null', flags=0x02, words=4, tail='00 00 00 05'),
-                 failure(1, DESTINATION_UNKNOWN))]),
+                 failure(1, DESTINATION_UNKNOWN, detail=relays_nothing(5)))]),
         sharing_leg_b(('a request that names a destination crosses the relay whatever its connection\'s transport takes',
          ['9.11', '14.2'], None, [
              opened_as('client', [address('login')]), opened('device'), *logged_in(), *registered(),
@@ -2029,7 +2000,7 @@ document = {
         'A step is what the test does, or what the server under test does next. send is what the client sends, in hexadecimal as vectors.json writes it; close closes the client\'s connection.',
         'carried, beside a send, is the credential the client\'s transport carried beside that envelope, as the transport hands it on: over HTTP, its Authorization\'s value, its surrounding whitespace removed; beside an expect of a request leg B sends to a destination\'s connection, what leg B\'s transport carried beside it. Absent, it carried none.',
         'token, beside an expect whose answer announced OPAQUE, names the token that answer carried, which is random; a later send of the conversation writes that token, its 16 bytes, as its name between angle brackets, <ada>.',
-        'expect is the next envelope the server sends: its kind, its call id, and its payload or its failure; a request, its flags, its service and its procedure too, and credential, the CREDENTIAL block it presents, as vectors.json writes a header\'s, a JWT\'s token a character a byte; none, it presents none. A failure compares its code, its scope and the relays it crossed, and its detail where it gives one, the detail every side writes, compared (spec 7.6); elsewhere its detail is not compared. credential, on an answer, is the scheme of the CREDENTIAL block it carried, what it announced: OPAQUE for a session\'s token, which is random, NONE for its end; none, it carried no block. A result that opens a transfer gives its total too; a chunk, its offset, whether it is the last, and its payload; a credit, paced, whether it is PACED, and its end.',
+        'expect is the next envelope the server sends: its kind, its call id, and its payload or its failure; a request, its flags, its service and its procedure too, and credential, the CREDENTIAL block it presents, as vectors.json writes a header\'s, a JWT\'s token a character a byte; none, it presents none. A failure compares its code, its scope, the relays it crossed and its detail, the detail every side writes (spec 7.6). credential, on an answer, is the scheme of the CREDENTIAL block it carried, what it announced: OPAQUE for a session\'s token, which is random, NONE for its end; none, it carried no block. A result that opens a transfer gives its total too; a chunk, its offset, whether it is the last, and its payload; a credit, paced, whether it is PACED, and its end.',
         'report is the next thing the server reports to its application: a protocol code, or exception for an error that carries none. closed is the server closing that connection itself: nothing more comes on it, and the conversation\'s next steps name another connection, or none.',
         'A step may move time, on the clock the server is given (decision 0011): until timer waits, on the real clock and within a patience, for a timer armed on it, due exactly that many milliseconds from now; advance steps it that many milliseconds from due to due, as spec/clocks.json states and holds the test clocks of both sides to, and follows an until timer since the last send, expect or advance; wall moves the wall clock alone, forward or back. wallClock is where the wall clock starts.',
         'A conversation that opens its connections, open, plays them all at once: every other step names its connection, on, but a step that moves time, which is the server\'s, and each connection has its own expectations; one that opens none plays one connection, opened before its first step. twoWay false beside open declares a connection that carries nothing back, as an HTTP client that does not listen; carries false, one whose transport carries no credential beside an envelope it sends, as a WebSocket\'s toward its client or a listen\'s batch; secure false, one that reaches off the machine in the clear, neither over TLS nor within the machine. By default a connection carries a credential and is secure. procedures beside open declares the procedures that connection\'s transport takes, by service id and procedure id (section 9.11): absent, every one; empty, none. A connection closed and opened again is a new connection under the same name.',

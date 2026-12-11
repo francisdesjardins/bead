@@ -8651,7 +8651,8 @@
             "failure": {
               "code": 16,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "this peer relays nothing, to 5 or elsewhere"
             }
           }
         },
@@ -8732,7 +8733,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the calls a connection has answered at once are 2 at most"
             }
           }
         },
@@ -8939,7 +8941,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the calls a connection answers and those its resolvers outlive are 2 at most"
             }
           }
         },
@@ -9509,7 +9512,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "as many calls as its key set lets wait for the deadline of https://keys.interop.bead.example wait already"
             }
           },
           "on": "c"
@@ -9698,7 +9702,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "as many calls as its key set lets wait for the deadline of https://keys.interop.bead.example wait already"
             }
           },
           "on": "d"
@@ -9714,7 +9719,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "as many calls as its key set lets wait for the deadline of https://keys.interop.bead.example wait already"
             }
           },
           "on": "c"
@@ -9912,7 +9918,8 @@
             "failure": {
               "code": 32,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the call runs in no session"
             }
           }
         },
@@ -9986,7 +9993,8 @@
             "failure": {
               "code": 34,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "this peer takes no transfer"
             }
           }
         },
@@ -10061,7 +10069,8 @@
             "failure": {
               "code": 48,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "an opening of 4 bytes holds its whole total of 4"
             }
           }
         },
@@ -10136,7 +10145,8 @@
             "failure": {
               "code": 48,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "an opening carries 44 bytes of its payload, not 43"
             }
           }
         },
@@ -10243,7 +10253,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the transfers a connection receives at once are 1 at most"
             }
           }
         },
@@ -10527,7 +10538,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the transfers a connection receives and those its resolvers outlive are 2 at most"
             }
           }
         },
@@ -10732,7 +10744,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "a total of 200 bytes waited 10000 milliseconds for the budget"
             }
           }
         },
@@ -10786,7 +10799,8 @@
             "failure": {
               "code": 48,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "a chunk before the last carries 48 bytes, not 16"
             }
           }
         },
@@ -10877,7 +10891,8 @@
             "failure": {
               "code": 48,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "a chunk's offset is below 2⁵³"
             }
           }
         },
@@ -10962,7 +10977,8 @@
             "failure": {
               "code": 49,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "bytes from 172 run past the credit's end of 172"
             }
           }
         },
@@ -11150,7 +11166,8 @@
             "failure": {
               "code": 51,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "nothing came for 30000 milliseconds"
             }
           }
         },
@@ -11276,7 +11293,8 @@
             "failure": {
               "code": 1,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "a 0x10 envelope carries no flag 0x01"
             }
           }
         },
@@ -11353,7 +11371,8 @@
             "failure": {
               "code": 4,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "a request is 64 bytes at most, n"
             }
           }
         },
@@ -11982,7 +12001,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the notifications queued for call 1 went past their bounds"
             }
           }
         },
@@ -12282,7 +12302,8 @@
             "failure": {
               "code": 51,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "no credit came for 15000 milliseconds"
             }
           }
         },
@@ -12982,7 +13003,7 @@
           ]
         },
         {
-          "send": "A1 12 00 02  00 00 00 02 | 00 07 00 01"
+          "send": "A1 12 00 02  00 00 00 02 | 00 07 00 01 74 68 69 73 20 70 72 6F 63 65 64 75 72 65 20 66 61 69 6C 73 2C 20 6F 6E 20 70 75 72 70 6F 73 65"
         },
         {
           "expect": {
@@ -14140,7 +14161,7 @@
           "on": "device"
         },
         {
-          "send": "A1 12 00 02  00 00 00 02 | 00 07 00 01",
+          "send": "A1 12 00 02  00 00 00 02 | 00 07 00 01 74 68 69 73 20 70 72 6F 63 65 64 75 72 65 20 66 61 69 6C 73 2C 20 6F 6E 20 70 75 72 70 6F 73 65",
           "on": "device"
         },
         {
@@ -14150,7 +14171,8 @@
             "failure": {
               "code": 7,
               "scope": 1,
-              "relays": 1
+              "relays": 1,
+              "detail": "this procedure fails, on purpose"
             }
           },
           "on": "client"
@@ -14803,7 +14825,8 @@
             "failure": {
               "code": 22,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "this relay carries no subscription"
             }
           },
           "on": "client"
@@ -15033,7 +15056,8 @@
             "failure": {
               "code": 65,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "destination 12 was lost once handed the request: the procedure may have run"
             }
           },
           "on": "client"
@@ -15231,7 +15255,8 @@
             "failure": {
               "code": 65,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "destination 12 was lost once handed the request: the procedure may have run"
             }
           },
           "on": "client"
@@ -16237,7 +16262,8 @@
             "failure": {
               "code": 35,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "the notifications queued for call 1 went past their bounds"
             }
           }
         },
@@ -16495,7 +16521,8 @@
             "failure": {
               "code": 32,
               "scope": 0,
-              "relays": 0
+              "relays": 0,
+              "detail": "its connection's session ended"
             },
             "credential": "NONE"
           }

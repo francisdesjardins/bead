@@ -968,7 +968,8 @@
               "failure": {
                 "code": 34,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "this peer takes no transfer"
               }
             }
           },
@@ -9414,7 +9415,8 @@
               "failure": {
                 "code": 22,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "this connection carries no notification back"
               }
             }
           },
@@ -14846,7 +14848,8 @@
                 "failure": {
                   "code": 32,
                   "scope": 0,
-                  "relays": 0
+                  "relays": 0,
+                  "detail": "its connection's session ended"
                 },
                 "credential": "NONE"
               }
@@ -14943,7 +14946,8 @@
               "failure": {
                 "code": 17,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "destination 12 is unreachable: its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another"
               }
             }
           },
@@ -15201,7 +15205,8 @@
               "failure": {
                 "code": 65,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "destination 12 was lost once handed the request: the procedure may have run"
               }
             }
           },
@@ -17981,7 +17986,8 @@
               "failure": {
                 "code": 32,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "the call runs in no session"
               }
             }
           },
@@ -24256,7 +24262,8 @@
               "failure": {
                 "code": 32,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "its connection's session ended"
               },
               "credential": "NONE"
             }
@@ -24277,7 +24284,8 @@
               "failure": {
                 "code": 32,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "the call runs in no session"
               }
             }
           },
@@ -24496,7 +24504,8 @@
               "failure": {
                 "code": 65,
                 "scope": 0,
-                "relays": 0
+                "relays": 0,
+                "detail": "destination 12 was lost once handed the request: the procedure may have run"
               }
             }
           },
@@ -29648,7 +29657,8 @@
                 "failure": {
                   "code": 32,
                   "scope": 0,
-                  "relays": 0
+                  "relays": 0,
+                  "detail": "the call runs in no session"
                 }
               }
             }
@@ -38036,7 +38046,8 @@
                 "failure": {
                   "code": 32,
                   "scope": 0,
-                  "relays": 0
+                  "relays": 0,
+                  "detail": "the call runs in no session"
                 }
               }
             }
@@ -46202,7 +46213,8 @@
                 "failure": {
                   "code": 32,
                   "scope": 0,
-                  "relays": 0
+                  "relays": 0,
+                  "detail": "the call runs in no session"
                 }
               }
             }

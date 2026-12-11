@@ -13,7 +13,7 @@
   ],
   "specVersion": "0.20.0",
   "relay": {
-    "admits": "requireCredential, a server's relay's admission by default: a call whose header presents a JWT, or an ELSEWHERE its transport carried, read from its credential scheme alone; any other, one that presents none or OPAQUE, is refused with ACCESS_DENIED, detail \"a relay admits by default only a credential it forwards\", in leg A's connection's session or in none. Before it, a scheme to come is refused with CREDENTIAL_UNSUPPORTED, detail \"OPAQUE, JWT, ELSEWHERE\", and an OPAQUE that does not hold, or an ELSEWHERE whose transport carried nothing, with SESSION_REQUIRED (section 14.3, step 1). A conversation's relay may give shareLegBSession in its place, which admits besides a call in any session of leg A's connection's, whatever its destination, and refuses a call in none that presented none with SESSION_REQUIRED, or requireSession, which tests the call's session, and so refuses every credential the relay forwards without verifying with ACCESS_DENIED, and a call in none that presented none with SESSION_REQUIRED (section 13.5)",
+    "admits": "requireCredential, a server's relay's admission by default: a call whose header presents a JWT, or an ELSEWHERE its transport carried, read from its credential scheme alone; any other, one that presents none or OPAQUE, is refused with ACCESS_DENIED, detail \"a relay admits by default only a credential it forwards\", in leg A's connection's session or in none. Before it, a scheme to come is refused with CREDENTIAL_UNSUPPORTED, detail \"OPAQUE, JWT, ELSEWHERE\", and with SESSION_REQUIRED an OPAQUE that does not hold, detail \"the credential does not hold\", and an ELSEWHERE whose transport carried nothing, detail \"no credential came\" (section 14.3, step 1). A conversation's relay may give shareLegBSession in its place, which admits besides a call in any session of leg A's connection's, whatever its destination, and refuses a call in none that presented none with SESSION_REQUIRED, detail \"the call runs in no session\", or requireSession, which tests the call's session, and so refuses every credential the relay forwards without verifying with ACCESS_DENIED, and a call in none that presented none with SESSION_REQUIRED, both with that detail (section 13.5)",
     "forwards": "what leg A presents, as section 14.2's table says: none for none or OPAQUE; a JWT, its same bytes, to a destination registered with the audience its aud names; an ELSEWHERE, the credential its transport carried moved to leg B's transport as it came, to a destination registered with an audience, over a connection whose transport carries one. A JWT or an ELSEWHERE it cannot so forward — to a destination of another audience or of none, over a connection that carries no credential, or in the clear off the machine — is refused with DESTINATION_UNREACHABLE (section 14.3, step 5)",
     "verifies": "nothing, unless a conversation's relay says it verifies: then it verifies a JWT with the server's credentials against the audiences its destinations were registered with, and an ELSEWHERE with the server's ELSEWHERE verifier, before its admission, which then reads the credential's session (section 14.3, step 1)"
   },
@@ -83,13 +83,13 @@
     {
       "procedureName": "logout",
       "request": "any JSON value",
-      "admits": "a call in its connection's session; one in a credential's session is refused with ACCESS_DENIED, detail \"a call in a credential's session ends no connection's session\", since SESSION_REQUIRED would have its client withdraw a credential that holds, and one in none with SESSION_REQUIRED",
-      "answers": "null, once it ended its connection's session"
+      "admits": "a call in its connection's session; one in a credential's session is refused with ACCESS_DENIED, detail \"a call in a credential's session ends no connection's session\", since SESSION_REQUIRED would have its client withdraw a credential that holds, and one in none with SESSION_REQUIRED, detail \"the call runs in no session\"",
+      "answers": "null, once it ended its connection's session, each subscription it bounded failing SESSION_REQUIRED, detail \"its connection's session ended\""
     },
     {
       "procedureName": "whoami",
       "request": "any JSON value",
-      "admits": "a call with a session, its call's; one in none is refused with SESSION_REQUIRED",
+      "admits": "a call with a session, its call's; one in none is refused with SESSION_REQUIRED, detail \"the call runs in no session\"",
       "answers": "the name its call's session holds: the name login gave its connection's session, or the sub of its credential's claims, or of what its ELSEWHERE verifier gave"
     },
     {
@@ -105,12 +105,12 @@
     {
       "procedureName": "endSession",
       "request": "a credential's session's identifier, an object of these members alone, each a string: a JWT's, {\"issuer\":i,\"sub\":s} or {\"issuer\":i,\"sid\":s}; an ELSEWHERE's, {\"id\":d}",
-      "answers": "null, once it ended the credential's session of that identifier on every connection that keeps it, each subscription it bounded failing SESSION_REQUIRED, and nothing else (section 13.10): an identifier no connection keeps ends nothing, and a credential that still holds opens its session anew. A request that names no identifier ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
+      "answers": "null, once it ended the credential's session of that identifier on every connection that keeps it, each subscription it bounded failing SESSION_REQUIRED, detail \"its credential's session ended\", and nothing else (section 13.10): an identifier no connection keeps ends nothing, and a credential that still holds opens its session anew. A request that names no identifier ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
     },
     {
       "procedureName": "endSessionsOf",
       "request": "an issuer, an object of this member alone, a string: {\"issuer\":i}",
-      "answers": "null, once it ended every credential's session of that issuer on every connection that keeps one — each JWT's whose identifier's issuer is i, octet for octet, whatever its sid or sub — each subscription they bounded failing SESSION_REQUIRED, and nothing else (section 13.10): an issuer no session kept names ends nothing, an ELSEWHERE's session names no issuer, and a credential that still holds opens its session anew. A request that names no issuer ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
+      "answers": "null, once it ended every credential's session of that issuer on every connection that keeps one — each JWT's whose identifier's issuer is i, octet for octet, whatever its sid or sub — each subscription they bounded failing SESSION_REQUIRED, detail \"its credential's session ended\", and nothing else (section 13.10): an issuer no session kept names ends nothing, an ELSEWHERE's session names no issuer, and a credential that still holds opens its session anew. A request that names no issuer ends nothing and fails it, which its server answers with PROCEDURE_FAILED and reports"
     },
     {
       "procedureName": "checked",
