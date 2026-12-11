@@ -347,6 +347,43 @@ public sealed class TransferTests
         Assert.Equal(whole, incoming.Payload().ToArray());
     }
 
+    // spec 12.5, 12.6.4
+    [Fact]
+    public void Refuses_a_chunk_off_its_transfer_s_chunks_a_full_one_or_the_last_once_clear_of_every_byte_received()
+    {
+        var whole = PatternOf(19);
+        var incoming = IncomingOf(whole.AsMemory(0, 4), (19, 4, 40, 1_024));
+
+        Assert.Equal(19, incoming.CreditToGrant());
+
+        // one byte off its places, a full chunk with more and the last
+        var (_, full) = incoming.Place(whole.AsMemory(5, 4), (false, 5));
+        var (_, last) = incoming.Place(whole.AsMemory(17, 2), (true, 17));
+
+        Assert.Equal(
+            [
+                (ProtocolCode.ChunkInvalid, "a chunk from 5 is off its transfer's chunks, which start at 4 and every 4 bytes after"),
+                (ProtocolCode.ChunkInvalid, "a chunk from 17 is off its transfer's chunks, which start at 4 and every 4 bytes after"),
+            ],
+            new[] { full!, last! }.Select((refusal) =>
+            {
+                return ((ProtocolCode)refusal.Code, refusal.Detail);
+            }));
+
+        // over bytes received in part, then received whole: the checks before it answer first
+        var (_, overlap) = incoming.Place(whole.AsMemory(3, 4), (false, 3));
+
+        Assert.Equal((ProtocolCode.ChunkInvalid, "bytes from 3 overlap bytes received in part"), ((ProtocolCode)overlap!.Code, overlap.Detail));
+        Assert.Equal(ChunkOutcome.Duplicate, CodeOf(incoming.Place(whole.AsMemory(0, 4), (false, 0))));
+
+        // on its places, it completes
+        Assert.Equal(ChunkOutcome.Placed, CodeOf(incoming.Place(whole.AsMemory(4, 4), (false, 4))));
+        Assert.Equal(ChunkOutcome.Placed, CodeOf(incoming.Place(whole.AsMemory(8, 4), (false, 8))));
+        Assert.Equal(ChunkOutcome.Placed, CodeOf(incoming.Place(whole.AsMemory(12, 4), (false, 12))));
+        Assert.Equal(ChunkOutcome.Complete, CodeOf(incoming.Place(whole.AsMemory(16, 3), (true, 16))));
+        Assert.Equal(whole, incoming.Payload().ToArray());
+    }
+
     // spec 12.6.5
     [Fact]
     public void Refuses_more_runs_of_bytes_apart_than_its_bound_one_byte_at_a_time()
