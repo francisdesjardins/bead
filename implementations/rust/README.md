@@ -438,7 +438,7 @@ named by the TypeScript side's sentence in snake case, play the Rust client agai
 C# and Rust servers, over WebSocket, over HTTP and, where `BEAD_MQTT_URL` names a broker, over
 MQTT 5, once `BEAD_INTEROP_RUST=1` asks, and are ignored otherwise, saying so; the
 other sides' interop tests start the binary `BEAD_INTEROP_RUST_SERVER` names
-([the root README](../../README.md#interop-both-ways)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
+([the root README](../../README.md#interop-every-way)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
 crate's list of its public items anew, its diff the change's to review.
 
 ## Fuzzing and the bench

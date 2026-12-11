@@ -405,7 +405,7 @@ In `implementations/typescript`. Node 24.9 or later. Yarn 4 is vendored under `.
 cd implementations/typescript
 yarn install --immutable
 yarn check        # types, lint and its plugin's cases, format, comment budget, the doc examples, the generated Probe, the public surface
-yarn test         # the unit tests, and the interop against the C# server
+yarn test         # the unit tests, and the interop against the C# server and the Rust one (below)
 ```
 
 The package is `@francisdesjardins/bead`; its checkout keeps `private: true` and its `exports`
@@ -514,8 +514,8 @@ node src/cli.ts blueprint --check ../spec/interop-blueprint.json
 
 The last two hold the interop's blueprint to beadc's rules and to its form, as CI does. The root's
 [`beadc.yaml`](beadc.yaml) names what beadc generates from that blueprint, each side's interop: from
-the root, `generate` writes both, and `generate --check`, CI's step, holds them there; the
-interop's blueprint binds no message, so neither needs protoc:
+the root, `generate` writes all three, and `generate --check`, CI's step, holds them there; the
+interop's blueprint binds no message, so none needs protoc or protoc-gen-buffa:
 
 ```sh
 node builder/src/cli.ts generate --check
@@ -654,7 +654,7 @@ from it the same way and held to the matrix's Transports: each of its rows in on
 listed as not on the page, and each transport's sides those whose cells carry every row it stands
 for, a cell ahead whole or "not available" or "not tested" carrying none.
 
-## Interop, both ways
+## Interop, every way
 
 Each side starts the others' interop servers and calls them with its own client, over WebSocket,
 over HTTP and, against a broker of the run's own, over MQTT 5; and the TypeScript and C# sides each
@@ -822,7 +822,7 @@ same commands as CI's, the TypeScript side's tests in one run:
 
 ```sh
 cd implementations/typescript
-yarn test:coverage --grep-invert "the C# server of the interop service"
+yarn test:coverage --grep-invert "the (C#|Rust) server of the interop service"
 node ../../tools/coverage-report.mjs coverage/coverage-final.json --under implementations/typescript/src --floor typescript
 ```
 
