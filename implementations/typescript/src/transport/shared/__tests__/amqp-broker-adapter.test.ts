@@ -2160,7 +2160,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     });
 
     await link.until(() => {
-      return link.sessions.length === begun + 1;
+      return link.sessions.length === begun + 1 && link.heldAttaches === 1;
     });
     await sleep(100);
     expect([held, link.sessions.length]).toEqual([[], begun + 1]);
@@ -2181,7 +2181,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     const subscribed = adapter.subscribe(NAME);
 
     await link.until(() => {
-      return link.sessions.length === begun + 2;
+      return link.sessions.length === begun + 2 && link.heldAttaches === 1;
     });
 
     const unsubscribing = adapter.unsubscribe(NAME).then(() => {
@@ -2215,11 +2215,12 @@ test.describe('createAmqpBrokerAdapter', () => {
       return address === NAME_QUEUE ? 'hold' : 'take';
     };
 
+    // ! a BEGIN can arrive before its ATTACH: release only once the script holds that ATTACH
     const before = link.sessions.length;
     const letGoFirst = adapter.subscribe(NAME);
 
     await link.until(() => {
-      return link.sessions.length === before + 1;
+      return link.sessions.length === before + 1 && link.heldAttaches === 1;
     });
 
     const leaving = adapter.unsubscribe(NAME);
@@ -2228,7 +2229,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     link.releaseAttaches();
     await Promise.all([letGoFirst, leaving]);
     await link.until(() => {
-      return link.sessions.length === before + 2;
+      return link.sessions.length === before + 2 && link.heldAttaches === 1;
     });
     link.releaseAttaches();
     await anew;
@@ -2266,12 +2267,12 @@ test.describe('createAmqpBrokerAdapter', () => {
     const second = adapter.subscribe(NAME);
 
     await link.until(() => {
-      return link.sessions.length === begunGivenUp + 1;
+      return link.sessions.length === begunGivenUp + 1 && link.heldAttaches === 1;
     });
     given.abort();
     expect(await first).toBeInstanceOf(Error);
     await link.until(() => {
-      return link.sessions.length === begunGivenUp + 2;
+      return link.sessions.length === begunGivenUp + 2 && link.heldAttaches === 2;
     });
     link.releaseAttaches();
     await second;
