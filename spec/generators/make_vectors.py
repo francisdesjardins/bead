@@ -427,9 +427,12 @@ escaped_details = [
     ('the rest of C0, as \\u and four lower-case digits', '\x00\x01\x1b\x1f'),
     ('DEL and C1, as \\u and four lower-case digits', '\x7f\x80\x85\x9f'),
     ('the line and paragraph separators, escaped', '  '),
+    # the vector under test
+    # nosemgrep: generic.unicode.security.bidi.contains-bidirectional-characters
     ("UAX #9's explicit formatting characters, escaped", '‪‫‬‭‮⁦⁧⁨⁩'),
     ('a forged report line, kept on one line',
      'late\nFORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: forged line\r\x1b[2K\x1b[31mred\x1b[0m'
+     # nosemgrep: generic.unicode.security.bidi.contains-bidirectional-characters
      ' ‮evil'),
     # 18.6's example
     ("a PAYLOAD_INVALID detail's lines, joined by an escaped line feed, their quotation marks escaped",
