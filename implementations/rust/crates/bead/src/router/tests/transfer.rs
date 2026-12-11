@@ -543,6 +543,67 @@ fn refuses_a_chunk_past_full_before_the_last_or_the_last_chunk_invalid_and_place
     assert_eq!(incoming.payload(), whole);
 }
 
+// spec 12.5, 12.6.4
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test slices its own fixed payload at offsets within its length"
+)]
+fn refuses_a_chunk_off_its_transfers_chunks_a_full_one_or_the_last_once_clear_of_every_byte_received()
+ {
+    let whole = pattern_of(19);
+    let mut incoming = incoming(&whole.slice(..4), (19, 4, 40));
+    assert_eq!(incoming.credit_to_grant(), Some(19));
+    // one byte off its places, a full chunk with more and the last
+    for (offset, length, last) in [(5_usize, 4_usize, false), (17, 2, true)] {
+        let failure = incoming
+            .place(
+                &whole.slice(offset..offset.saturating_add(length)),
+                (last, u64::try_from(offset).expect("offset")),
+            )
+            .expect_err("off its places");
+        assert_eq!(failure.code(), ProtocolCode::CHUNK_INVALID.get());
+        assert_eq!(
+            failure.detail(),
+            format!(
+                "a chunk from {offset} is off its transfer's chunks, which start at 4 and every 4 bytes after"
+            )
+        );
+    }
+    // over bytes received in part, then received whole: the checks before it answer first
+    let overlap = incoming
+        .place(&whole.slice(3..7), (false, 3))
+        .expect_err("over bytes received in part");
+    assert_eq!(
+        overlap.detail(),
+        "bytes from 3 overlap bytes received in part"
+    );
+    assert_eq!(
+        incoming
+            .place(&whole.slice(..4), (false, 0))
+            .expect("a duplicate"),
+        ChunkOutcome::Duplicate
+    );
+    // on its places, it completes
+    for (offset, length, outcome) in [
+        (4_usize, 4_usize, ChunkOutcome::Placed),
+        (8, 4, ChunkOutcome::Placed),
+        (12, 4, ChunkOutcome::Placed),
+        (16, 3, ChunkOutcome::Complete),
+    ] {
+        assert_eq!(
+            incoming
+                .place(
+                    &whole.slice(offset..offset.saturating_add(length)),
+                    (offset == 16, u64::try_from(offset).expect("offset"))
+                )
+                .expect("on its places"),
+            outcome
+        );
+    }
+    assert_eq!(incoming.payload(), whole);
+}
+
 #[test]
 fn grants_a_window_past_the_bytes_received_once_half_of_it_can_go_the_rest_at_the_end() {
     let mut incoming = incoming(&pattern_of(4), (22, 2, 8));
