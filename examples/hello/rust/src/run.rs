@@ -72,6 +72,8 @@ fn exit_of(outcome: Result<(), String>) -> ExitCode {
 /// The verb read with the count of its arguments: `serve`, `serve <port>` or `call <port>`; any
 /// other arguments, one that is no Unicode among them, the usage, and exit 2.
 pub(crate) fn run() -> ExitCode {
+    // a command line read as options, never trusted as a path
+    // nosemgrep: rust.lang.security.args-os.args-os
     let given: Vec<OsString> = env::args_os().skip(1).collect();
     let arguments: Option<Vec<&str>> = given.iter().map(|argument| argument.to_str()).collect();
 
