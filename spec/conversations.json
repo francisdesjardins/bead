@@ -7980,6 +7980,74 @@
       ]
     },
     {
+      "name": "a chunk off its transfer's chunks is answered CHUNK_INVALID, a full one or the last",
+      "clauses": [
+        "12.5",
+        "12.6.4"
+      ],
+      "limits": {
+        "chunkBytes": 64,
+        "windowBytes": 128
+      },
+      "steps": [
+        {
+          "send": "A1 10 04 05  00 00 00 01  00 01 00 01  00 00 00 00 00 00 01 2C | 22 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71"
+        },
+        {
+          "expect": {
+            "kind": 21,
+            "callId": 1,
+            "paced": false,
+            "creditEnd": 172
+          }
+        },
+        {
+          "send": "A1 14 40 04  00 00 00 01  00 00 00 00 00 00 00 2D | 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 48,
+              "scope": 0,
+              "relays": 0,
+              "detail": "a chunk from 45 is off its transfer's chunks, which start at 44 and every 48 bytes after"
+            }
+          }
+        },
+        {
+          "send": "A1 10 04 05  00 00 00 03  00 01 00 01  00 00 00 00 00 00 00 64 | 22 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71"
+        },
+        {
+          "expect": {
+            "kind": 21,
+            "callId": 3,
+            "paced": false,
+            "creditEnd": 100
+          }
+        },
+        {
+          "send": "A1 14 40 04  00 00 00 03  00 00 00 00 00 00 00 2C | 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D"
+        },
+        {
+          "send": "A1 14 00 04  00 00 00 03  00 00 00 00 00 00 00 5D | 6F 70 71 72 73 74 22"
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 3,
+            "failure": {
+              "code": 48,
+              "scope": 0,
+              "relays": 0,
+              "detail": "a chunk from 93 is off its transfer's chunks, which start at 44 and every 48 bytes after"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "a chunk that does not read ends its transfer as CHUNK_INVALID",
       "clauses": [
         "9.6",
@@ -8201,6 +8269,69 @@
         },
         {
           "send": "A1 14 40 04  00 00 00 02  00 20 00 00 00 00 00 00 | 01"
+        },
+        {
+          "expect": {
+            "kind": 22,
+            "callId": 2
+          }
+        },
+        {
+          "expect": {
+            "kind": 18,
+            "callId": 1,
+            "failure": {
+              "code": 64,
+              "scope": 0,
+              "relays": 0,
+              "detail": ""
+            }
+          }
+        },
+        {
+          "report": 48
+        }
+      ]
+    },
+    {
+      "name": "a result's chunk off its transfer's chunks ends the command CHUNK_INVALID, and cancels it",
+      "clauses": [
+        "9.0",
+        "12.5",
+        "12.6.4",
+        "12.7"
+      ],
+      "limits": {
+        "chunkBytes": 64,
+        "windowBytes": 128
+      },
+      "steps": [
+        {
+          "send": "A1 10 00 03  00 00 00 01  00 01 00 08 | 6E 75 6C 6C"
+        },
+        {
+          "expect": {
+            "kind": 16,
+            "callId": 2,
+            "flags": 0,
+            "serviceId": 1,
+            "procedureId": 9,
+            "payload": "22 57 68 61 74 20 74 69 6D 65 20 69 73 20 69 74 20 77 68 65 72 65 20 79 6F 75 20 61 72 65 3F 22"
+          }
+        },
+        {
+          "send": "A1 11 04 04  00 00 00 02  00 00 00 00 00 00 01 2C | 22 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61"
+        },
+        {
+          "expect": {
+            "kind": 21,
+            "callId": 2,
+            "paced": false,
+            "creditEnd": 156
+          }
+        },
+        {
+          "send": "A1 14 40 04  00 00 00 02  00 00 00 00 00 00 00 1D | 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78 79 7A 61 62 63 64 65 66 67 68 69 6A 6B 6C 6D 6E 6F 70 71 72 73 74 75 76 77 78"
         },
         {
           "expect": {

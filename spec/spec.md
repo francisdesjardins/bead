@@ -771,7 +771,8 @@ waits on another's.
 12.5. A CHUNK carries its offset on 8 bytes, and MORE on all but the last. A sender MUST send full
 chunks only — `chunkBytes` less the chunk's own 16 bytes of header, exactly — and the last,
 which reaches the total and is full at most; it waits for credit when a full one does not fit
-under it.
+under it. It MUST start each chunk where the payload's bytes in its opening end, or a whole number
+of full chunks past that.
 
 12.6. A side receiving a chunk of a transfer places it in any order, checked in this order:
 
@@ -780,8 +781,9 @@ under it.
    `chunkBytes`: otherwise `CHUNK_INVALID`;
 2. its bytes within the credit: otherwise `CREDIT_EXCEEDED`;
 3. its bytes received already, whole: dropped in silence;
-4. its bytes clear of every byte received, so each byte is held once, in whole chunks: otherwise
-   `CHUNK_INVALID`;
+4. its bytes clear of every byte received, so each byte is held once, in whole chunks; then its
+   offset where section 12.5 has its sender start a chunk, so every byte left can still come:
+   otherwise `CHUNK_INVALID`;
 5. the runs of bytes apart it leaves, `maximumChunkRuns` at most: otherwise `CHUNK_INVALID`.
 
 Once every byte came, the payload goes on whole: a request's to its resolver, a result's to its

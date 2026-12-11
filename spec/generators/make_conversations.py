@@ -317,6 +317,11 @@ CHUNK, CREDIT = 20, 21
 CHUNK_INVALID, CREDIT_EXCEEDED, TRANSFER_STALLED = 48, 49, 51
 
 
+def off_chunks(offset, opening):
+    # the detail of a chunk off its transfer's chunks (12.6.4), under CHUNKED's full chunks of 48
+    return f"a chunk from {offset} is off its transfer's chunks, which start at {opening} and every 48 bytes after"
+
+
 def json_string(length):
     # a JSON string of `length` bytes, quotes included, which echo answers byte for byte
     return '"' + ''.join(chr(ord('a') + index % 26) for index in range(length - 2)) + '"'
@@ -1377,6 +1382,15 @@ conversations = [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
         chunk_in(1, 44, LONG[44:92], False), chunk_in(1, 44, LONG[44:92], False),
         chunk_in(1, 68, LONG[68:116], False), failure(1, CHUNK_INVALID)]),
+    # 12.5, 12.6.4: a chunk starts where the opening's bytes end, 44 here, or a whole number of full
+    # chunks of 48 past that; one byte off, a full chunk with MORE and the last are refused, though
+    # each is within its credit and clear of every byte received
+    ('a chunk off its transfer\'s chunks is answered CHUNK_INVALID, a full one or the last', ['12.5', '12.6.4'], CHUNKED, [
+        opening(1, 'echo', LONG[:44], 300), credited(1, 172),
+        chunk_in(1, 45, LONG[45:93], False), failure(1, CHUNK_INVALID, detail=off_chunks(45, 44)),
+        opening(3, 'echo', ECHOED[:44], 100), credited(3, 100),
+        chunk_in(3, 44, ECHOED[44:92], False),
+        chunk_in(3, 93, ECHOED[93:], True), failure(3, CHUNK_INVALID, detail=off_chunks(93, 44))]),
     ('a chunk that does not read ends its transfer as CHUNK_INVALID', ['9.6', '9.6.4'], CHUNKED, [
         opening(1, 'echo', LONG[:44], 300), credited(1, 172),
         raw('A1 14 40 04  00 00 00 01  00 20 00 00 00 00 00 00 | 01'), failure(1, CHUNK_INVALID)]),
@@ -1396,6 +1410,11 @@ conversations = [
         json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION),
         result_opening_in(2, LONG[:28], 300), credited(2, 156),
         raw('A1 14 40 04  00 00 00 02  00 20 00 00 00 00 00 00 | 01'),
+        cancelled(2), failure(1, PROCEDURE_FAILED), report(CHUNK_INVALID)]),
+    ('a result\'s chunk off its transfer\'s chunks ends the command CHUNK_INVALID, and cancels it', ['12.5', '12.6.4', '12.7'], CHUNKED, [
+        json_request(1, 'ask', 'null'), command(2, 'clock', QUESTION),
+        result_opening_in(2, LONG[:28], 300), credited(2, 156),
+        chunk_in(2, 29, LONG[29:77], False),
         cancelled(2), failure(1, PROCEDURE_FAILED), report(CHUNK_INVALID)]),
     # 12.2: a result, whole or an opening, held to chunkBytes, of 64 here, and one of 64 taken: its 56
     # bytes go back to ask's caller as a transfer, past what a result's header and an announcement's 20

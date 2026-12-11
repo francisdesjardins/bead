@@ -27,6 +27,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
   and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
   over every member's name ahead. `docs/maintaining.md` lists the gate.
+- Spec 12.5 has a sender start each chunk where the payload's bytes in its opening end, or a whole
+  number of full chunks past that, and 12.6.4 refuses `CHUNK_INVALID` a chunk off those places once
+  it is clear of every byte received: "a chunk from 45 is off its transfer's chunks, which start at
+  44 and every 48 bytes after". Every side placed such a chunk, and its transfer could then never
+  be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
+  call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
+  aimed at the gap. Two conversations play it, a request's and a result's.
 
 ### Fixed
 
