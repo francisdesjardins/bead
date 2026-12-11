@@ -101,6 +101,11 @@ export type { IServer, IServerLayers, IServerOptions, IServerTransportLike } fro
 export { WARNING_RATIO } from './health';
 export type { HealthStatus, IHealth, IHealthCheck, ILayerGauges, ServerGauges } from './health';
 
+// constants
+
+// the failure of a subscription its connection's session ends
+const CONNECTION_SESSION_ENDED = "its connection's session ended";
+
 // definition
 
 /**
@@ -403,7 +408,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // and leaves the connection the server's own timeout, counted from the end
   const onSessionDeleted = ({ connectionHandle }: ISession<Data>): void => {
     if (connections.has(connectionHandle)) {
-      void router.dropSubscriptions(connectionHandle, router.failures.sessionRequired);
+      void router.dropSubscriptions(connectionHandle, {
+        ...router.failures.sessionRequired,
+        detail: CONNECTION_SESSION_ENDED,
+      });
       wait(connectionHandle);
     }
   };
