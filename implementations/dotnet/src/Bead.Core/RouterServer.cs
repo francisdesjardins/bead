@@ -252,6 +252,9 @@ public sealed record RouterServerOptions
 /// </summary>
 public sealed class RouterServer : IRouterLike, IDisposable
 {
+    // the failure of a subscription its credential's session ends
+    private const string CredentialSessionEnded = "its credential's session ended";
+
     private readonly RouterCore _core;
 
     // what it counts its calls and its notifications through, attached to the registry it was
@@ -1022,7 +1025,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             kept.Stop();
         }
 
-        var failure = Failure.OfProtocol(ProtocolCode.SessionRequired, "its credential's session ended");
+        var failure = Failure.OfProtocol(ProtocolCode.SessionRequired, CredentialSessionEnded);
 
         return Task.WhenAll(_places.Drop(place).Select((dropped) =>
         {

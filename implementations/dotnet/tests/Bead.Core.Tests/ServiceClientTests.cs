@@ -82,10 +82,13 @@ public sealed class ServiceClientTests
         greeter.Offer(link.Server);
 
         Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock)("now")(Call).WaitAsync(Patience, Cancelled));
-        Assert.Equal((ushort)ProtocolCode.SessionRequired, (await Assert.ThrowsAsync<FailureException>(() =>
+        var refusal = await Assert.ThrowsAsync<FailureException>(() =>
         {
             return greeter.CommandOf(GreeterProcedures.Guarded)("who")(Call).WaitAsync(Patience, Cancelled);
-        })).Code);
+        });
+
+        Assert.Equal((ushort)ProtocolCode.SessionRequired, refusal.Code);
+        Assert.Equal("the call runs in no session", refusal.Detail);
 
         // a session learned by the client: the server's command runs in it
         await client.RequesterOf(GreeterProcedures.Login)("ada")().WaitAsync(Patience, Cancelled);

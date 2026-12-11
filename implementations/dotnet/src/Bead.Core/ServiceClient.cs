@@ -57,7 +57,7 @@ public sealed class ServiceClient<TService>
         {
             return request.Session is not null;
         },
-        Failure.OfProtocol(ProtocolCode.SessionRequired));
+        Failure.OfProtocol(ProtocolCode.SessionRequired, AdmissionRefusals.CallInNoSession));
 
     private readonly Lock _gate = new();
     private readonly ServiceManager _services;
