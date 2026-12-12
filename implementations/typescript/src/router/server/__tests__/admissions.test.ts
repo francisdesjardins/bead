@@ -47,7 +47,11 @@ test.describe('requireSession', () => {
       [true, false],
       [true, false],
     ]);
-    expect(requireSession.refusal).toBe(SERVER_FAILURES.sessionRequired);
+    expect(requireSession.refusal).toEqual({
+      ...SERVER_FAILURES.sessionRequired,
+      detail: 'the call runs in no session',
+    });
+    expect(Object.isFrozen(requireSession.refusal)).toBe(true);
   });
 });
 
@@ -97,6 +101,10 @@ test.describe('shareLegBSession', () => {
       [true, true],
       [true, true],
     ]);
-    expect(shareLegBSession.refusal).toBe(SERVER_FAILURES.sessionRequired);
+    expect(shareLegBSession.refusal).toEqual({
+      ...SERVER_FAILURES.sessionRequired,
+      detail: 'the call runs in no session',
+    });
+    expect(Object.isFrozen(shareLegBSession.refusal)).toBe(true);
   });
 });

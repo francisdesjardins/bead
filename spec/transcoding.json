@@ -7608,7 +7608,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         }
@@ -7741,7 +7741,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         },
@@ -7785,7 +7785,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "c"
         },
@@ -7807,7 +7807,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "d"
         },
@@ -7829,7 +7829,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "e"
         }
@@ -7865,7 +7865,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         },
@@ -7887,7 +7887,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "b"
         },

@@ -1746,9 +1746,14 @@ async fn presents_the_authorization_field_elsewhere_or_as_a_jwt_under_bearer_jwt
             scheme.head.status,
             field(&scheme, "www-authenticate"),
             &problem["code"],
-            problem.get("detail")
+            &problem["detail"]
         ),
-        (401, Some("Bearer"), &serde_json::json!(32), None)
+        (
+            401,
+            Some("Bearer"),
+            &serde_json::json!(32),
+            &serde_json::json!("the call runs in no session")
+        )
     );
 
     // a token its request's block holds, 1,004 bytes, and one past it
@@ -1940,9 +1945,14 @@ async fn presents_no_credential_under_bearer_jwt_for_another_auth_scheme_or_bear
                 who.head.status,
                 field(&who, "www-authenticate"),
                 &problem["code"],
-                problem.get("detail")
+                &problem["detail"]
             ),
-            (401, Some("Bearer"), &serde_json::json!(32), None),
+            (
+                401,
+                Some("Bearer"),
+                &serde_json::json!(32),
+                &serde_json::json!("the call runs in no session")
+            ),
             "{authorization:?}"
         );
     }

@@ -554,7 +554,7 @@ Its token is announced to the connection on the next answer after it changes, an
 way: a procedure that closes a session deletes it before it answers. Its connection timeout closes
 the connection, its session timeout ends the session — the connection takes the server's own
 timeout, counted from that end, and each subscription the session bounds is ended with
-`SESSION_REQUIRED`, which its client hears as `dropped` — and a connection that closes takes its
+`SESSION_REQUIRED`, detail `its connection's session ended`, which its client hears as `dropped` — and a connection that closes takes its
 sessions; a session stored once its connection closed goes at once. A session stored without its
 timeouts holds both without end: the application gives its own, OWASP ASVS 4.0.3 V3.3.2's for one
 that authenticates, 30 minutes of inactivity at level 2, 15 at level 3. A connection without a
@@ -602,7 +602,7 @@ came; a `JWT` or an `ELSEWHERE` by its `credentials`, in a later turn,
 whether its verifier waits or not. A cancel, or its connection's close, meanwhile aborts the signal
 its verifier holds, and what it settles to then is dropped. `requireSession` is the `beforeRequest`
 of every other procedure: it tests the call's session, never the connection's, and refuses a call in
-none with `SESSION_REQUIRED`; an admission's `SESSION_REQUIRED` to a call that presented a
+none with `SESSION_REQUIRED`, detail `the call runs in no session`; an admission's `SESSION_REQUIRED` to a call that presented a
 credential goes out `ACCESS_DENIED`, so its client keeps a credential that may hold; composed with
 `&&`, it loses that refusal and the composition refuses with `ACCESS_DENIED` — a caller that wants
 to keep it puts `refusal` on its own function.
@@ -798,7 +798,7 @@ The client side takes its Bead client and, after it, its options, `IServiceClien
 a requester of each procedure its server answers, `request.<name>`, and a notification of each that
 notifies, `notifications.<name>`, at the window its caller gives, unpaced by default; a request to a
 procedure that notifies opens no subscription. Its `on` answers a command, its `session` admission
-refused with the client router's own `SESSION_REQUIRED`; a client side is given no hooks, so a
+refused with the client router's own `SESSION_REQUIRED`, detail `the call runs in no session`; a client side is given no hooks, so a
 command a hook admits is a `ProgrammerError` there. Each requester and resolver is declared once. A
 call stays curried, `request.sayHello(payload)(options)`: what the payload gives is a bound call,
 `IBoundCall`, `IBoundCommand` for a command, or `IRegistrar` for a notification, whose `then` no
@@ -953,8 +953,8 @@ and the call's session: a server's `requireCredential` by default, which admits 
 `JWT` or an `ELSEWHERE`, by its scheme alone unless the relay verifies, and refuses any other — one
 that presents none or `OPAQUE`, in leg A's connection's session or in none — `ACCESS_DENIED`, its
 detail `a relay admits by default only a credential it forwards`, since leg A's session opens
-nothing at the destination; `requireSession` in its place refuses, `ACCESS_DENIED`, every credential
-the relay forwards without verifying, and a router's relay admits nobody without one. Then its
+nothing at the destination; `requireSession` in its place refuses, `ACCESS_DENIED`, detail
+`the call runs in no session`, every credential the relay forwards without verifying, and a router's relay admits nobody without one. Then its
 destination is looked up. Then its credential is held to what leg B carries: a `JWT` whose `aud`
 does not name its destination's audience, a destination registered with none, an `ELSEWHERE` over a
 leg B that cannot carry what leg A's transport carried — one that carries none, or a WebSocket whose
@@ -1771,6 +1771,7 @@ credential, any part of it, a claim, or an admission's detail, as OWASP's ASVS l
 and authorization failures. A verifier or an admission that fails is reported on `error` instead,
 and a call refused as it would wait for its issuer is neither. The record is built only while a
 listener listens; what one throws is reported with its connection, and the refusal stands.
+`requireSession` and `shareLegBSession` refuse with the detail `the call runs in no session`.
 
 ### Debugging and metrics
 
@@ -2095,8 +2096,8 @@ sequenceDiagram
    request, then `router.unregisterNotification`: the call id is reserved, and cancelled unless
    `unsubscribe` was acknowledged. On the server, `unsubscribe` or the cancel takes the
    subscription away. A session that ends sends `SESSION_REQUIRED` on each subscription it bounds
-   — a connection's session through `dropSubscriptions`, a credential's at its end or by
-   `endSession` — and the client's `onUnpairedFailure` drops the notification, and tells its
+   — a connection's session through `dropSubscriptions`, detail `its connection's session ended`,
+   a credential's at its end or by `endSession`, detail `its credential's session ended` — and the client's `onUnpairedFailure` drops the notification, and tells its
    callbacks through `dropped`.
 
 ```mermaid

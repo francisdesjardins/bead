@@ -666,7 +666,7 @@ test('presents the Authorization field ELSEWHERE, or as a JWT under bearer-jwt',
   expect(
     await send(jwt.port, { ...whoAmI, headers: { authorization: 'Basic YTpi' } })
   ).toMatchObject({
-    body: NO_CREDENTIAL,
+    body: '{"code":32,"detail":"the call runs in no session","scope":"protocol","status":401,"title":"SESSION_REQUIRED","type":"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED"}',
     headers: { 'www-authenticate': 'Bearer' },
     status: 401,
   });
@@ -785,7 +785,7 @@ test('presents no credential under bearer-jwt for another auth-scheme or Bearer 
       }),
       authorization
     ).toMatchObject({
-      body: NO_CREDENTIAL,
+      body: '{"code":32,"detail":"the call runs in no session","scope":"protocol","status":401,"title":"SESSION_REQUIRED","type":"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED"}',
       headers: { 'www-authenticate': 'Bearer' },
       status: 401,
     });

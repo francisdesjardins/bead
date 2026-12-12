@@ -11,6 +11,9 @@ from conformance import (PIPELINED, advance, armed, citing_no_detail, detail_by_
 from interop import PROCEDURES, SERVICE_ID
 from jws import signed, unbase64url
 from mqtt_packets import largest_payload, receive_bound
+from refusals import (CALL_IN_NO_SESSION, CONNECTION_SESSION_ENDED, NO_CREDENTIAL, DOES_NOT_HOLD,
+                      NO_TRANSFER, NO_NOTIFICATION_BACK, TRANSPORT_CARRIES_NO_CREDENTIAL,
+                      CARRIES_NO_REQUEST, unreachable, lost)
 from spec_version import spec_version
 
 REQUEST, RESULT, FAILURE, NOTIFICATION = 16, 17, 18, 19
@@ -64,6 +67,8 @@ def result(call_id, value, credential=None):
 
 def failure(call_id, code, scope=PROTOCOL, credential=None, detail=None):
     detail = detail_by_default(code, scope, detail)
+    if detail is None:
+        raise ValueError(f'failure code {code} requires its detail')
     return {'kind': FAILURE, 'callId': call_id,
             'failure': {'code': code, 'scope': scope, 'relays': 0, **({'detail': detail} if detail is not None else {})},
             **({'credential': credential} if credential else {})}
@@ -247,12 +252,6 @@ REAL_CLOCK_MARGIN = 2000
 HEAD_408_WITHIN = HEAD_TIMEOUT + HEAD_408_LATE + REAL_CLOCK_MARGIN
 # what a 503 busy carries besides its mark
 BUSY ={'retry-after': {'shape': 'delay-seconds'}}
-# what SESSION_REQUIRED's detail says of an ELSEWHERE whose transport carried nothing (9.2, step 6),
-# and of one its verifier does not hold, or whose end the wall clock has reached (13.11)
-NO_CREDENTIAL = 'no credential came'
-DOES_NOT_HOLD = 'the credential does not hold'
-
-
 def elsewhere(call_id):
     # whoami, presenting ELSEWHERE: a CREDENTIAL block of the scheme 3 and no bytes, its credential
     # what the transport carries beside it, which the interop server's verifier reads
@@ -381,7 +380,7 @@ cases = [
         post('echo', ECHO), answered('echo', result(1, '"x"'))]),
     ('HTTP carries no transfer: a request that opens one is answered PAYLOAD_TOO_LARGE', ['15.11'], None, [
         *drawn(), post('opening', request(1, 'echo', '"', flags=0x04, words=5, tail=word(256, 8))),
-        answered('opening', failure(1, PAYLOAD_TOO_LARGE))]),
+        answered('opening', failure(1, PAYLOAD_TOO_LARGE, detail=NO_TRANSFER))]),
     # 15.6: the transport's own refusals, marked, with empty bodies
     ('a connect with a body is refused 400, marked', ['15.6.4'], None, [
         connect(body='A1'), refused('connect', 400, 'malformed')]),
@@ -1148,7 +1147,7 @@ cases = [
         post('after', request(7, 'echo', '"x"')), refused('after', 404, 'connection-unknown')]),
     ('to a client that does not listen, a request that opens a subscription is answered SUBSCRIPTION_UNSUPPORTED',
      ['15.8', '9.2.7'], None, [
-         *drawn(), post('subscribe', SUBSCRIBE), answered('subscribe', failure(1, SUBSCRIPTION_UNSUPPORTED))]),
+         *drawn(), post('subscribe', SUBSCRIBE), answered('subscribe', failure(1, SUBSCRIPTION_UNSUPPORTED, detail=NO_NOTIFICATION_BACK))]),
     ('to a client that does not listen, a request of the server\'s own fails before it goes', ['15.8'], None, [
         *drawn(), post('ask', request(1, 'ask', 'null')), answered('ask', failure(1, PROCEDURE_FAILED)),
         {'report': 'exception'}]),
@@ -1232,7 +1231,7 @@ cases = [
          listen('first', 0, 5000), until('listens', 1), armed(5000), advance(5000), expect('first', 204, body=''),
          listen('listen', 0, 20000), until('listens', 1), armed(10_000), advance(10_000),
          expect('listen', 200, fields={'content-type': BATCH, 'bead-sequence': '1'},
-                batch=[failure(1, SESSION_REQUIRED, credential=ENDED)])]),
+                batch=[failure(1, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED)])]),
 ]
 
 
@@ -1299,7 +1298,7 @@ def relayed_over_http():
              registered, answered('register', result(1, str(destination))),
              *drawn(),
              post('elsewhere', relayed(1, elsewhere_block), fields={'authorization': BEARER}),
-             answered('elsewhere', failure(1, DESTINATION_UNREACHABLE)),
+             answered('elsewhere', failure(1, DESTINATION_UNREACHABLE, detail=unreachable(destination, TRANSPORT_CARRIES_NO_CREDENTIAL))),
              post('jwt', relayed(3, jwt_block)),
              as_device('listen', 'GET', fields=[('bead-after', '0'), ('bead-wait', '60000')]),
              expect('listen', 200, fields={'content-type': BATCH, 'bead-sequence': '1'}, batch=[LEG_B]),
@@ -1315,7 +1314,7 @@ def relayed_over_http():
              registered, answered('register', result(1, str(destination))),
              *drawn(), post('relayed', relayed(1, jwt_block)),
              answered('relayed', failure(1, DESTINATION_UNREACHABLE,
-                                         detail=f'destination {destination} is unreachable: its connection carries no request'))]),
+                                         detail=unreachable(destination, CARRIES_NO_REQUEST)))]),
         # 14.5.5 and 15.9: leg B's request past the outbox of a destination that listens is one its
         # transport had: the connection closes, and the request is lost with it
         ('a relay\'s request past its destination\'s outbox closes that connection, and leg A is answered DESTINATION_LOST, reported',
@@ -1323,7 +1322,7 @@ def relayed_over_http():
              connect('device', listen=True), expect('device', 201, fields={
                  'bead-connection-token': {'capture': 'device', 'shape': 'token'}, 'bead-listen': '?1'}),
              registered, answered('register', result(1, str(destination))),
-             *drawn(), post('relayed', relayed(1, jwt_block)), answered('relayed', failure(1, DESTINATION_LOST)),
+             *drawn(), post('relayed', relayed(1, jwt_block)), answered('relayed', failure(1, DESTINATION_LOST, detail=lost(destination))),
              {'report': 'exception'},
              until('connections', 1),
              as_device('after', 'POST', body=request(3, 'echo', '"x"')), refused('after', 404, 'connection-unknown')]),
@@ -1808,7 +1807,7 @@ websocket = [
          *upgrade('ada', {'authorization': 'Interop sub=ada'}),
          message('ada', binary=elsewhere(1)), heard('ada', envelope=result(1, '"ada"')),
          message('ada', binary=elsewhere(3)), heard('ada', envelope=result(3, '"ada"')),
-         message('ada', binary=request(5, 'whoami', 'null')), heard('ada', envelope=failure(5, SESSION_REQUIRED)),
+         message('ada', binary=request(5, 'whoami', 'null')), heard('ada', envelope=failure(5, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION)),
          *upgrade('bob', {'authorization': ' \tInterop sub=bob\t '}),
          message('bob', binary=elsewhere(1)), heard('bob', envelope=result(1, '"bob"'))]),
     ('an upgrade that carries no Authorization, or an empty one, carries none: a request presenting ELSEWHERE on its connection is answered SESSION_REQUIRED, no credential came',
@@ -2259,8 +2258,8 @@ websocket = [
          message('socket', binary=request(1, 'login', '{"name":"ada","sessionTimeout":10000,"connectionTimeout":20000}')),
          heard('socket', envelope=result(1, '"ada"', OPENED)),
          message('socket', binary=request(3, 'ticks', 'null', flags=0x10)), heard('socket', envelope=result(3, 'null')),
-         armed(10_000), advance(10_000), heard('socket', envelope=failure(3, SESSION_REQUIRED, credential=ENDED)),
-         message('socket', binary=request(5, 'whoami', 'null')), heard('socket', envelope=failure(5, SESSION_REQUIRED))]),
+         armed(10_000), advance(10_000), heard('socket', envelope=failure(3, SESSION_REQUIRED, credential=ENDED, detail=CONNECTION_SESSION_ENDED)),
+         message('socket', binary=request(5, 'whoami', 'null')), heard('socket', envelope=failure(5, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION))]),
     ('a session\'s connection, silent past its connection timeout, is closed with 1000, each message starting it anew',
      ['13.7', '15.3'], {}, [
          *upgrade(),
@@ -2279,7 +2278,7 @@ websocket = [
          heard('device', envelope=result(1, str(DESTINATION))),
          message('client', binary=relayed(1, RELAY_JWT_BLOCK)), heard('device', envelope=LEG_B),
          message('device', close=NORMAL), heard('device', close=NORMAL),
-         heard('client', envelope=failure(1, DESTINATION_LOST)), {'report': 'exception', 'on': 'client'}]),
+         heard('client', envelope=failure(1, DESTINATION_LOST, detail=lost(DESTINATION))), {'report': 'exception', 'on': 'client'}]),
 ]
 
 # ── Broker ──────────────────────────────────────────────────────────────────────────────────────
@@ -3031,7 +3030,7 @@ def elsewhere_carried(transport):
     return ('a request presenting ELSEWHERE hands the verifier the credential its DATA carried, whoami answering the sub it names; whoami presenting none is refused SESSION_REQUIRED',
             ['15.22', '9.2.6', '13.11'], {}, [
                 *opened(captures, first), asks(first, elsewhere(1), credential=ADA), answers(first, result(1, '"ada"')),
-                asks(first, request(3, 'whoami', 'null')), answers(first, failure(3, SESSION_REQUIRED))])
+                asks(first, request(3, 'whoami', 'null')), answers(first, failure(3, SESSION_REQUIRED, detail=CALL_IN_NO_SESSION))])
 
 
 @case(IN_MEMORY, MQTT, AMQP)

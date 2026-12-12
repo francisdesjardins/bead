@@ -10,6 +10,13 @@ use crate::errors::ResolverError;
 use crate::failure::Failure;
 use crate::router::core::{AdmissionRefusal, AdmissionRequest, AdmitFn, handed_header_of};
 
+/// The refusal of a call that requires a session and runs in none.
+pub(crate) const CALL_IN_NO_SESSION: &str = "the call runs in no session";
+
+/// The relay's default admission requires a credential it forwards.
+const RELAY_ADMITS_CREDENTIALS_ALONE: &str =
+    "a relay admits by default only a credential it forwards";
+
 /// A `before_request`: whether a request may reach its procedure, on its connection, its header and
 /// its call's session, never a bearer credential; and the failure it refuses with.
 #[derive(Clone)]
@@ -88,15 +95,15 @@ impl BeforeRequest {
 }
 
 /// A `before_request`, or a relay's `before_route`, that lets through only a call with a session,
-/// its call's (spec 13.5), refusing with `SESSION_REQUIRED`.
+/// its call's (spec 13.5), refusing with `SESSION_REQUIRED`, detail `the call runs in no session`.
 #[must_use]
 pub fn require_session() -> BeforeRequest {
     BeforeRequest {
         admits: Arc::new(|request: &AdmissionRequest| request.session.is_some()),
-        refusal: Some(Failure::protocol(
-            ProtocolCode::SESSION_REQUIRED,
-            RouterSide::Server,
-        )),
+        refusal: Some(
+            Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Server)
+                .saying(CALL_IN_NO_SESSION),
+        ),
         name: Some("requireSession"),
     }
 }
@@ -118,25 +125,27 @@ pub fn require_credential() -> BeforeRequest {
         admits: Arc::new(presents_forwarded),
         refusal: Some(
             Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server)
-                .saying("a relay admits by default only a credential it forwards"),
+                .saying(RELAY_ADMITS_CREDENTIALS_ALONE),
         ),
         name: Some("requireCredential"),
     }
 }
 
 /// A relay's `before_route` that lends leg B's session to every session of leg A's (spec 14.3,
-/// step 1): a call in a session, or one presenting a credential it forwards; any other refused
-/// `SESSION_REQUIRED`.
+/// step 1).
+///
+/// A call in a session, or one presenting a credential it forwards, is admitted. Any other is
+/// refused with `SESSION_REQUIRED`, detail `the call runs in no session`.
 #[must_use]
 pub fn share_leg_b_session() -> BeforeRequest {
     BeforeRequest {
         admits: Arc::new(|request: &AdmissionRequest| {
             request.session.is_some() || presents_forwarded(request)
         }),
-        refusal: Some(Failure::protocol(
-            ProtocolCode::SESSION_REQUIRED,
-            RouterSide::Server,
-        )),
+        refusal: Some(
+            Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Server)
+                .saying(CALL_IN_NO_SESSION),
+        ),
         name: Some("shareLegBSession"),
     }
 }

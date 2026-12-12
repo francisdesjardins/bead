@@ -1191,10 +1191,10 @@ export const createRouterCore = <Handle extends string>(
 
       return undefined;
     };
-    // a bound of the side's own refuses the call: nothing failed, so nothing is reported
+    // a key set's bound refuses the call: nothing failed, so nothing is reported
     const fail = (reason: unknown): void => {
       if (reason instanceof CapacityError) {
-        // ! a detail of the side's own words: a bound of the side's own, its own words
+        // ! a detail of the side's own words: a key set's bound, whose words conversations.json fixes
         const detail = reason.message;
 
         return (refuse({ ...failures.capacityExceeded, detail }, dispatched), undefined);

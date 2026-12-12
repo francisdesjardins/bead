@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
+  expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
+  relay is seen carrying a destination's detail unchanged.
+
 - `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
   value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
   `connectionTimeout` rounded once until the connection closes.
@@ -17,6 +21,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   −2⁶³ as no integer.
 
 ### Changed
+
+- The gateway exchanges of a procedure that needs a session expect its failure's detail.
+
+- `requireSession` and `shareLegBSession`, and a client's admission of a command that
+  requires a session, refuse with the detail `the call runs in no session` on every side. A
+  subscription that its connection's session ends is answered `its connection's session ended`.
+- Section 14.6 says that a relay's refusal before leg B is tried names its
+  destination and why in its detail.
 
 - `tools/check-examples.mjs` holds every example's Rust formatter copy and lint tables to the
   Rust side's, including each lint's level and priority, with its own lints held to the tool's
@@ -40,6 +52,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   aimed at the gap. Two conversations play it, a request's and a result's.
 
 ### Fixed
+
+- The TypeScript and Rust sides answer a subscription that a credential's session ends with
+  the detail `its credential's session ended`, as the C# side does. They sent none.
+- The C# side's broker player compares a parcel's failure detail, as its HTTP and
+  WebSocket players do.
 
 - The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed

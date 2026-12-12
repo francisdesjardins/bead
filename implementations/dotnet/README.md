@@ -447,7 +447,9 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   `JWT` or an `ELSEWHERE`, by its scheme alone unless the relay verifies, for its destination to
   verify; any other, one that presents none or `OPAQUE`, in leg A's connection's session or in none,
   is refused `ACCESS_DENIED`, its detail `a relay admits by default only a credential it forwards`,
-  since leg A's session opens nothing at the destination (spec 14.3, 14.7). A relay whose requesters
+  since leg A's session opens nothing at the destination (spec 14.3, 14.7). In its place,
+  `RequireSession` refuses a call in none, detail `the call runs in no session`: `SESSION_REQUIRED`
+  when it presents none, `ACCESS_DENIED` when it presents a credential. A relay whose requesters
   log in at it gives a `BeforeRoute` of its own, which checks the destination against the
   requester's session:
 
@@ -469,7 +471,8 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
 
   Its refusal is `ACCESS_DENIED`, without the default's detail. `ShareLegBSession`, in its place,
   lends leg B's session to every requester in a session at the relay, at every destination: it
-  reads none, so a requester in any session acts at every destination with leg B's rights, as a
+  reads none, and refuses a call in none that presents none with `SESSION_REQUIRED`, detail
+  `the call runs in no session`. A requester in any session acts at every destination with leg B's rights, as a
   deputy that lends its own authority (CWE-441).
 
 - **The client's router** presents its `Credential` on every call that gives none of its own. A
@@ -905,7 +908,8 @@ the server takes none of, or the admission of Bead's own that refused, `requireS
 connection, and the refused request's own address and port, over HTTP its exchange's, never its
 connect's; never the credential, a claim of a token nor an admission's detail (spec 13.12). A
 scanner's every token is an event: what the listener writes, and at what rate, is the
-application's.
+application's. `RequireSession` and `ShareLegBSession` refuse with the detail
+`the call runs in no session`.
 
 ```csharp
 server.Router.AccessRefused += (refusal) =>

@@ -156,6 +156,9 @@ type ServerCall = ICallAddress<TransportServerConnectionHandle>;
 
 // constants
 
+// the failure of a subscription its credential's session ends
+const CREDENTIAL_SESSION_ENDED = "its credential's session ended";
+
 // what a subscription carries of its series while its router counts nothing
 const UNCOUNTED = Object.freeze({});
 
@@ -232,7 +235,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     clock,
     notifications: createNotificationManager({ pacing: options?.pacing }),
     onEnd: (subscriber) => {
-      return endSession(subscriber);
+      return endSession(subscriber, {
+        ...SERVER_FAILURES.sessionRequired,
+        detail: CREDENTIAL_SESSION_ENDED,
+      });
     },
   });
   const { notifications } = credentialSessions;
@@ -533,7 +539,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       connectionHandle: TransportServerConnectionHandle;
       identifier?: SessionIdentifier | undefined;
     },
-    failure: IFailure = SERVER_FAILURES.sessionRequired
+    failure: IFailure
   ): Promise<void> => {
     const ending = places.drop({ connectionHandle, identifier }).map(({ callId, series }) => {
       return endSubscription({ callId, connectionHandle, series }, failure);

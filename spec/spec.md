@@ -1310,7 +1310,8 @@ transport did not take goes nowhere again, and is reported (section 9.4).
 
 14.6. A failure through a relay counts the relays it crossed, one more per relay, 255 at most
 (section 7.5); its side is not known. The relay's own failures cross no relay, and name no address
-behind it: why leg B failed is the relay's to report, with leg A's connection.
+behind it. A refusal of section 14.3's steps 4 and 5 names in its detail its destination and why
+nothing was tried; why leg B failed once tried is the relay's to report, with leg A's connection.
 
 14.7. A requester behind a relay that presents none or `OPAQUE`, and that the relay's
 `beforeRoute` admits, shares its leg B: one session at the destination, one space of call ids, its

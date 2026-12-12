@@ -164,11 +164,13 @@ async fn admits_a_command_by_its_rule() {
         command(&greeter.clock, "now").await.expect("answered"),
         "noon"
     );
+    let refusal = failure_of(command(&greeter.guarded, "who").await);
     assert_eq!(
-        failure_of(command(&greeter.guarded, "who").await).protocol_code(),
+        refusal.protocol_code(),
         Some(ProtocolCode::SESSION_REQUIRED),
         "in no session"
     );
+    assert_eq!(refusal.detail(), "the call runs in no session");
 
     // a session learned by the client: the server's command runs in it
     client
