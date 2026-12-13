@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
 
+### Security
+
+- `tar` 8 everywhere `tar` comes in. `node-gyp` 13.2 takes it in the site and in the fuzz
+  harnesses of beadc and the TypeScript side, where Jazzer.js's `cmake-js` resolves to 9. The
+  advisories against `tar` 7 are fixed in 8 alone, and CI's advisory scan keeps no exception.
+  Jazzer.js asks for `cmake-js` 8 but comes prebuilt, so `cmake-js` never runs there.
+
 ## [0.18.2] - 2026-12-10
 
 ### Added
