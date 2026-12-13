@@ -40,6 +40,99 @@ internal static class BrokerUrls
         return SpanHoldsAt(text, SchemeEndOf((text, start)) ?? start);
     }
 
+    /// <summary>The text's scheme in ASCII lower case, or none (RFC 3986 §3.1).</summary>
+    public static string? SchemeOf(string url)
+    {
+        var text = WithoutTabsOrBreaks(url);
+        var start = 0;
+
+        while (start < text.Length && IsLeading(text[start]))
+        {
+            start++;
+        }
+
+        return SchemeEndOf((text, start)) is { } end ? text[start..(end - 1)].ToLowerInvariant() : null;
+    }
+
+    /// <summary>Whether the URL's text has the form of spec 15.26, before a parser reads it.</summary>
+    public static bool IsWellFormed(string url)
+    {
+        var text = WithoutTabsOrBreaks(url);
+        var start = 0;
+        var end = text.Length;
+
+        while (start < end && text[start] <= ' ')
+        {
+            start++;
+        }
+
+        while (end > start && text[end - 1] <= ' ')
+        {
+            end--;
+        }
+
+        text = text[start..end];
+
+        if (SchemeEndOf((text, 0)) is not { } scheme || text.Contains('\\', StringComparison.Ordinal) || !text[scheme..].StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var authority = text[(scheme + 2)..];
+        var after = authority.IndexOfAny(['/', '?', '#']);
+
+        if (after >= 0)
+        {
+            authority = authority[..after];
+        }
+
+        if (authority.Length == 0)
+        {
+            return false;
+        }
+
+        string? port;
+
+        if (authority.StartsWith('['))
+        {
+            var closing = authority.IndexOf(']', StringComparison.Ordinal);
+            var suffix = authority[(closing + 1)..];
+
+            if (closing < 0 || (suffix.Length > 0 && suffix[0] != ':'))
+            {
+                return false;
+            }
+
+            port = suffix.Length == 0 ? null : suffix[1..];
+        }
+        else
+        {
+            var colon = authority.LastIndexOf(':');
+
+            port = colon < 0 ? null : authority[(colon + 1)..];
+        }
+
+        return string.IsNullOrEmpty(port) || (port.All(char.IsAsciiDigit) && ushort.TryParse(port, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0);
+    }
+
+    /// <summary>The URL without user information, a query or a fragment, for printed options.</summary>
+    public static string PrintableOf(Uri uri)
+    {
+        if (HoldsUserInformation(uri.OriginalString))
+        {
+            return "(holds user information)";
+        }
+
+        if (uri.IsAbsoluteUri)
+        {
+            return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+        }
+
+        var end = uri.OriginalString.IndexOfAny(['?', '#']);
+
+        return end < 0 ? uri.OriginalString : uri.OriginalString[..end];
+    }
+
     // the text without its tabs, line feeds and carriage returns, as the URL Standard removes them before it parses
     private static string WithoutTabsOrBreaks(string url)
     {
@@ -56,6 +149,11 @@ internal static class BrokerUrls
     private static int? SchemeEndOf((string Text, int Start) at)
     {
         var (text, start) = at;
+        if (start >= text.Length || !char.IsAsciiLetter(text[start]))
+        {
+            return null;
+        }
+
         var index = start;
 
         while (index < text.Length && (char.IsAsciiLetterOrDigit(text[index]) || text[index] is '+' or '-' or '.'))

@@ -72,30 +72,165 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Refuses_simultaneous_invalid_AMQP_options_in_its_sides_order()
+    public async Task Refuses_an_AMQP_1_0_id_that_is_no_token()
     {
-        var options = new AmqpBrokerAdapterOptions { Id = "", IdleTimeout = TimeSpan.Zero, Uri = new Uri("https://broker.invalid/path") };
-
-        foreach (var invalid in new[] { options, options with { IdleTimeout = TimeSpan.FromSeconds(1) } })
+        foreach (var id in new[] { "", "a\0b", new string('a', 65), new string('a', 65_536), "a.b", "é", "a b" })
         {
             var error = Assert.Throws<ArgumentException>(() =>
             {
-                return new AmqpBrokerAdapter(invalid);
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = id, Uri = new Uri("amqp://127.0.0.1"), Password = Password });
             });
 
-            Assert.StartsWith("an AMQP 1.0 broker is reached by amqp or amqps, not https", error.Message, StringComparison.Ordinal);
+            Assert.Equal("an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters (Parameter 'options')", error.Message);
+        }
+
+        foreach (var id in new[] { "ada", new string('a', 64), "A-_0" })
+        {
+            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = id, Uri = new Uri("amqp://127.0.0.1"), Password = Password });
+
+            Assert.Equal(id, adapter.Id);
         }
     }
 
     [Fact]
-    public void Names_a_refused_AMQP_scheme_as_its_side_does()
+    public async Task Refuses_an_AMQP_1_0_URL_in_words_that_name_nothing_of_it()
     {
-        var error = Assert.Throws<ArgumentException>(() =>
-        {
-            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = "ada", Uri = new Uri("https://broker.invalid/path") });
-        });
+        const string Words = "an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host";
+        string[] urls =
+        [
+            "http://sentinel.example/p?token=sentinel#sentinel", "unknown://sentinel.example/",
+            "sentinel.example:1883", "localhost:1883", "ada:pw＠sentinel.example",
+            "amqp:127.0.0.1", "amqp:/127.0.0.1", "amqp://",
+            "amqp://sentinel.example:0", "amqp://sentinel.example:+1883", "amqp://sentinel.example:65536",
+            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x",
+        ];
 
-        Assert.Equal("an AMQP 1.0 broker is reached by amqp or amqps, not https (Parameter 'options')", error.Message);
+        foreach (var url in urls)
+        {
+            if (!Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out var uri))
+            {
+                // * the platform row: a caller's Uri can refuse before an adapter exists
+                var refused = Assert.Throws<UriFormatException>(() =>
+                {
+                    return new Uri(url, UriKind.RelativeOrAbsolute);
+                });
+
+                Assert.DoesNotContain("sentinel", refused.Message, StringComparison.Ordinal);
+                Assert.Null(refused.InnerException);
+                TestContext.Current.TestOutputHelper?.WriteLine($"Uri refuses: {url}");
+                continue;
+            }
+
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            });
+
+            Assert.Equal(Words + " (Parameter 'options')", error.Message);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain("sentinel", error.Message, StringComparison.Ordinal);
+        }
+
+        foreach (var url in new[] { "amqp://sentinel.example/?token=sentinel", "amqp://sentinel.example/#sentinel" })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = new Uri(url), Tls = CertifiedOf(false) });
+            });
+
+            Assert.Equal("an adapter's tls is carried over amqps (Parameter 'options')", error.Message);
+            Assert.Null(error.InnerException);
+        }
+        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0" })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = new Uri(url, UriKind.RelativeOrAbsolute), Password = Password });
+            });
+
+            Assert.Equal(Words + ": no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket (Parameter 'options')", error.Message);
+            Assert.Null(error.InnerException);
+        }
+        foreach (var url in new[] { "amqp://127.0.0.1:05672", "amqp://127.0.0.1:" })
+        {
+            var uri = new Uri(url);
+            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+
+            Assert.True(adapter.IsSecure);
+            Assert.True(uri.Port is 5672 or -1);
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_simultaneous_invalid_AMQP_options_in_one_order()
+    {
+        var asked = 0;
+        ValueTask<string> Provider(CancellationToken _)
+        {
+            asked++;
+
+            return ValueTask.FromResult(Password);
+        }
+
+        var options = new AmqpBrokerAdapterOptions { Id = "", Uri = new Uri("ftp://user@sentinel.example:0/?token=sentinel"), IdleTimeout = TimeSpan.Zero, LinkCredit = 0, MaximumMessageSize = 0, ConnectTimeout = TimeSpan.Zero, Tls = new TlsOptions { Certificate = CertifiedOf(false).Certificate }, Password = "", PasswordProvider = Provider };
+        (Func<AmqpBrokerAdapterOptions, AmqpBrokerAdapterOptions> Change, string Words, bool Exact)[] rows =
+        [
+            ((given) => { return given; }, "IdleTimeout", false),
+            ((given) => { return given with { IdleTimeout = TimeSpan.FromSeconds(1) }; }, "ConnectTimeout", false),
+            ((given) => { return given with { ConnectTimeout = TimeSpan.FromSeconds(1) }; }, "LinkCredit", false),
+            ((given) => { return given with { LinkCredit = 1 }; }, "MaximumMessageSize", false),
+            ((given) => { return given with { MaximumMessageSize = 2_048 }; }, "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters", true),
+            ((given) => { return given with { Id = Id }; }, BrokerUrls.UserInformationRefusal, true),
+            ((given) => { return given with { Uri = new Uri("ws://sentinel.example:0") }; }, "an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket", true),
+            ((given) => { return given with { Uri = new Uri("amqp://sentinel.123:0") }; }, "an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", true),
+            ((given) => { return given with { Uri = new Uri("amqp://127.0.0.1") }; }, "an adapter's tls is carried over amqps", true),
+            ((given) => { return given with { Uri = new Uri("amqps://127.0.0.1") }; }, "a TLS client certificate is given with its key, and a key with its certificate", true),
+            ((given) => { return given with { Tls = CertifiedOf(false) }; }, "a link takes a password or a password provider, not both", true),
+            ((given) => { return given with { PasswordProvider = null }; }, "a link authenticates by its client certificate or by a password, not both", true),
+            ((given) => { return given with { Tls = null, Password = null }; }, "an AMQP link authenticates by a password or by its client certificate", true),
+            ((given) => { return given with { Tls = null, Password = "" }; }, "a password is a non-empty string holding no NUL", true),
+            ((given) => { return given with { Password = Password, Uri = new Uri("amqp://broker.example") }; }, "a password crosses off the machine under TLS or over a leg secured elsewhere: link over amqps, or to a host on the loopback, or say its leg is secured elsewhere", true),
+        ];
+
+        foreach (var (change, expected, exact) in rows)
+        {
+            options = change(options);
+            var error = Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                return new AmqpBrokerAdapter(options);
+            });
+
+            if (exact)
+            {
+                Assert.IsType<ArgumentException>(error);
+                Assert.Equal(expected + " (Parameter 'options')", error.Message);
+            }
+            else
+            {
+                Assert.IsType<ArgumentOutOfRangeException>(error);
+                Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+            }
+        }
+
+        await using var adapter = new AmqpBrokerAdapter(options with { SecuredElsewhere = true });
+
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void Prints_its_URL_without_its_user_information_query_or_fragment()
+    {
+        var options = new AmqpBrokerAdapterOptions { Id = Id, Uri = new Uri("amqp://broker.example:1883/mqtt?token=sentinel#sentinel") };
+        var written = options.ToString();
+
+        Assert.Contains("broker.example", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
+        written = (options with { Uri = new Uri("amqp://ada:sentinel@broker.example/") }).ToString();
+        Assert.Contains("(holds user information)", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
+        written = (options with { Uri = new Uri("relative/path?token=sentinel#sentinel", UriKind.Relative) }).ToString();
+        Assert.Contains("relative/path", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -541,7 +676,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("amqp://foo.123:5672") });
         });
 
-        Assert.Equal("foo.123 is no host a URL can name", refused.Message);
+        Assert.Equal("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host (Parameter 'options')", refused.Message);
 
         // ! .NET's Uri, which the options take, refuses a percent-escaped host as it parses it
         Assert.Throws<UriFormatException>(() =>
@@ -1140,7 +1275,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // and its TLS are one record (spec 15.39)
         foreach (var tls in new[] { CertifiedOf(false), new TlsOptions { Authorities = SelfSigned.Value.Pem } })
         {
-            Assert.StartsWith($"a TLS client certificate is carried over amqps, not {_script.Uri.OriginalString}", Assert.Throws<ArgumentException>(() =>
+            Assert.StartsWith("an adapter's tls is carried over amqps", Assert.Throws<ArgumentException>(() =>
             {
                 return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Tls = tls, Uri = _script.Uri });
             }).Message, StringComparison.Ordinal);
@@ -4337,7 +4472,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         // ! in one order on every side: its password's other refusals, then its host's, then its leg's
         Assert.Equal("a link takes a password or a password provider, not both", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, PasswordProvider = provider, Uri = new Uri("amqp://broker.example") }));
         Assert.Equal("a password is a non-empty string holding no NUL", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = "", Uri = new Uri("amqp://broker.example") }));
-        Assert.Equal("foo.123 is no host a URL can name", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("amqp://foo.123") }));
+        Assert.Equal("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", RefusalOf(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("amqp://foo.123") }));
 
         // * refused as it is built, before any task exists: no provider was asked, and none can be
         Assert.Equal(0, asked);
@@ -4523,7 +4658,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = new Uri(uri) });
             });
 
-            Assert.StartsWith("AMQP 1.0 is carried over TCP or TLS alone: no open-source RabbitMQ 4 carries it over a WebSocket", refused.Message, StringComparison.Ordinal);
+            Assert.StartsWith("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket", refused.Message, StringComparison.Ordinal);
             Assert.Equal("options", refused.ParamName);
         }
 

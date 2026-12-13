@@ -58,11 +58,11 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// <summary>
     /// An adapter of <see cref="AmqpBrokerAdapterOptions.Id"/> to the broker at
     /// <see cref="AmqpBrokerAdapterOptions.Uri"/>, not yet started. A scheme but <c>amqp</c> or
-    /// <c>amqps</c>, a certificate in the clear, an empty id, or a password refused (a password and
+    /// <c>amqps</c>, a certificate in the clear, an id that is no token, or a password refused (a password and
     /// its provider both, either beside a client certificate, neither nor a certificate, or one that is
     /// empty or holds a NUL), is an <see cref="ArgumentException"/>; a bound or a duration out of its
     /// range an <see cref="ArgumentOutOfRangeException"/> naming it. A URL that holds user information
-    /// is refused first, before its scheme is judged, in words that name nothing of it; a password or
+    /// is refused before its scheme is judged, in words that name nothing of it; a password or
     /// its provider over <c>amqp</c> to a host off the loopback last, unless
     /// <see cref="AmqpBrokerAdapterOptions.SecuredElsewhere"/> says its leg is secured elsewhere
     /// (spec 15.33).
@@ -73,35 +73,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(options.Uri, nameof(options));
         ArgumentNullException.ThrowIfNull(options.Id, nameof(options));
 
-        // ! its URL's text read before anything reads its scheme, which a relative URI has none of,
-        // and refused in words that name nothing of it: its id is its user (spec 15.33)
-        if (BrokerUrls.HoldsUserInformation(options.Uri.OriginalString))
-        {
-            throw new ArgumentException(BrokerUrls.UserInformationRefusal, nameof(options));
-        }
+        var idleTimeout = Clocks.AssertHeldWithin((nameof(AmqpBrokerAdapterOptions.IdleTimeout), nameof(AmqpBrokerAdapterOptions.IdleTimeout)), (options.IdleTimeout, LongestIdleTimeout));
+        var connectTimeout = Clocks.AssertHeldFinite((nameof(AmqpBrokerAdapterOptions.ConnectTimeout), nameof(AmqpBrokerAdapterOptions.ConnectTimeout)), options.ConnectTimeout);
 
-        if (options.Uri.Scheme is "ws" or "wss")
+        if (options.LinkCredit < 1)
         {
-            throw new ArgumentException("AMQP 1.0 is carried over TCP or TLS alone: no open-source RabbitMQ 4 carries it over a WebSocket", nameof(options));
-        }
-
-        if (options.Uri.Scheme is not ("amqp" or "amqps"))
-        {
-            throw new ArgumentException($"an AMQP 1.0 broker is reached by amqp or amqps, not {options.Uri.Scheme}", nameof(options));
-        }
-
-        // * its URL and its TLS are one record: a TLS given over a URL that is not TLS is refused
-        // (spec 15.39)
-        if (Tls.IsGiven(options.Tls) && options.Uri.Scheme != "amqps")
-        {
-            throw new ArgumentException($"a TLS client certificate is carried over amqps, not {options.Uri.OriginalString}", nameof(options));
-        }
-
-        var tls = Tls.Assert(options.Tls, nameof(options));
-
-        if (options.Id.Length == 0)
-        {
-            throw new ArgumentException("an AMQP adapter's id, its user, is not empty", nameof(options));
+            throw new ArgumentOutOfRangeException(nameof(options), string.Create(CultureInfo.InvariantCulture, $"{nameof(AmqpBrokerAdapterOptions.LinkCredit)} is a whole number from 1 to {int.MaxValue}, not {options.LinkCredit}"));
         }
 
         if (options.MaximumMessageSize is < 1 or > AmqpMessages.LargestBound)
@@ -109,39 +86,64 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options), string.Create(CultureInfo.InvariantCulture, $"{nameof(AmqpBrokerAdapterOptions.MaximumMessageSize)} is a whole number from 1 to {AmqpMessages.LargestBound}, not {options.MaximumMessageSize}"));
         }
 
-        if (options.LinkCredit < 1)
+        if (!BrokerParcels.IsToken(options.Id))
         {
-            throw new ArgumentOutOfRangeException(nameof(options), string.Create(CultureInfo.InvariantCulture, $"{nameof(AmqpBrokerAdapterOptions.LinkCredit)} is a whole number from 1 to {int.MaxValue}, not {options.LinkCredit}"));
+            throw new ArgumentException("an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters", nameof(options));
         }
 
-        var hasCertificate = tls?.Certificate is not null;
+        // * the URL's text, scheme and host are judged before TLS and authentication
+        if (BrokerUrls.HoldsUserInformation(options.Uri.OriginalString))
+        {
+            throw new ArgumentException(BrokerUrls.UserInformationRefusal, nameof(options));
+        }
 
-        if (BrokerPasswords.RefusalOf((options.Password, options.PasswordProvider is not null), hasCertificate) is { } refusal)
+        if (BrokerUrls.SchemeOf(options.Uri.OriginalString) is "ws" or "wss")
+        {
+            throw new ArgumentException("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket", nameof(options));
+        }
+
+        if (!BrokerUrls.IsWellFormed(options.Uri.OriginalString) || !options.Uri.IsAbsoluteUri || options.Uri.Scheme is not ("amqp" or "amqps"))
+        {
+            throw new ArgumentException("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", nameof(options));
+        }
+
+        string host;
+
+        try
+        {
+            host = TransportSecurity.DialedHost(options.Uri.Host);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", nameof(options));
+        }
+
+        if (Tls.IsGiven(options.Tls) && options.Uri.Scheme is not ("amqps"))
+        {
+            throw new ArgumentException("an adapter's tls is carried over amqps", nameof(options));
+        }
+
+        var tls = Tls.Assert(options.Tls, nameof(options));
+
+        if (BrokerPasswords.RefusalOf((options.Password, options.PasswordProvider is not null), tls?.Certificate is not null) is { } refusal)
         {
             throw new ArgumentException(refusal, nameof(options));
         }
 
-        // * PLAIN's password is one octet at least, and ANONYMOUS no mechanism of its link (spec 15.33)
-        if (options.Password is null && options.PasswordProvider is null && !hasCertificate)
+        // * PLAIN's password is one octet at least; ANONYMOUS carries no link (spec 15.33)
+        if (options.Password is null && options.PasswordProvider is null && tls?.Certificate is null)
         {
             throw new ArgumentException("an AMQP link authenticates by a password or by its client certificate", nameof(options));
         }
-
-        // * its host read once, as the URL Standard reads a special scheme's (spec 13.4): judged,
-        // dialed and named as read, one that parser fails on refused as it is built
-        var host = TransportSecurity.DialedHost(options.Uri.Host);
 
         _options = options with
         {
             Uri = new UriBuilder(options.Uri) { Host = host }.Uri,
             Tls = tls,
             // ! never without end: a link that counts nothing lost waits on a dead connection forever
-            IdleTimeout = Clocks.AssertHeldWithin((nameof(AmqpBrokerAdapterOptions.IdleTimeout), nameof(AmqpBrokerAdapterOptions.IdleTimeout)), (options.IdleTimeout, LongestIdleTimeout)),
-            ConnectTimeout = Clocks.AssertHeldFinite((nameof(AmqpBrokerAdapterOptions.ConnectTimeout), nameof(AmqpBrokerAdapterOptions.ConnectTimeout)), options.ConnectTimeout),
+            IdleTimeout = idleTimeout,
+            ConnectTimeout = connectTimeout,
         };
-#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
-        _platform = _options.Platform ?? TimeProvider.System;
-#pragma warning restore RS0030
         _isSecure = TransportSecurity.IsSecure((options.Uri.Scheme == "amqps", host));
 
         // * PLAIN carries its password in the clear unless something beneath it keeps it
@@ -151,6 +153,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException(clear, nameof(options));
         }
 
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
         _tls = tls is null ? null : Tls.CredentialsOf(tls);
     }
 
