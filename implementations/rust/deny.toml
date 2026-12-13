@@ -10,15 +10,6 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-# ecdsa 0.17.0 is yanked for P-521's prehash, a curve no side here uses (p256 alone), and serde
-# 1.0.229 for a build that locks its versions, no defect of its own: ecdsa 0.17.1, published
-# 2026-12-09, and serde 1.0.230, published 2026-12-08, are taken once their three days end
-ignore = [
-    { crate = "ecdsa@0.17.0", reason = "yanked for P-521's prehash; Bead signs and verifies P-256 alone; 0.17.1 taken on 2026-12-12, past its cooldown" },
-    { crate = "serde@1.0.229", reason = "yanked for a build that locks its versions; 1.0.230 taken on 2026-12-11, past its cooldown" },
-    { crate = "serde_core@1.0.229", reason = "yanked with serde 1.0.229; 1.0.230 taken on 2026-12-11, past its cooldown" },
-    { crate = "serde_derive@1.0.229", reason = "yanked with serde 1.0.229; 1.0.230 taken on 2026-12-11, past its cooldown" },
-]
 
 [licenses]
 version = 2
