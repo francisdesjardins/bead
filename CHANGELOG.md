@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
+  expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
+  relay is seen carrying a destination's detail unchanged.
+
 - `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
   value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
   `connectionTimeout` rounded once until the connection closes.
@@ -18,6 +22,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The gateway exchanges of a procedure that needs a session expect its failure's detail.
+
+- `requireSession` and `shareLegBSession`, and a client's admission of a command that
+  requires a session, refuse with the detail `the call runs in no session` on every side. A
+  subscription that its connection's session ends is answered `its connection's session ended`.
+- Section 14.6 says that a relay's refusal before leg B is tried names its
+  destination and why in its detail.
+
+- `tools/check-examples.mjs` holds every example's Rust formatter copy and lint tables to the
+  Rust side's, including each lint's level and priority, with its own lints held to the tool's
+  `RUST_OWN_LINTS`.
+- CI's commits job also scans the Rust side under Semgrep's community rules for Rust.
 - `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
   9.5. The conversation citing 1.4 holds 1.4's refusals alone.
 - On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
@@ -27,8 +43,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
   and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
   over every member's name ahead. `docs/maintaining.md` lists the gate.
+- Spec 12.5 has a sender start each chunk where the payload's bytes in its opening end, or a whole
+  number of full chunks past that, and 12.6.4 refuses `CHUNK_INVALID` a chunk off those places once
+  it is clear of every byte received: "a chunk from 45 is off its transfer's chunks, which start at
+  44 and every 48 bytes after". Every side placed such a chunk, and its transfer could then never
+  be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
+  call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
+  aimed at the gap. Two conversations play it, a request's and a result's.
 
 ### Fixed
+
+- The TypeScript and Rust sides answer a subscription that a credential's session ends with
+  the detail `its credential's session ended`, as the C# side does. They sent none.
+- The C# side's broker player compares a parcel's failure detail, as its HTTP and
+  WebSocket players do.
 
 - The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
   a body of two faults: a number past a double, a name given twice or a surrogate alone followed

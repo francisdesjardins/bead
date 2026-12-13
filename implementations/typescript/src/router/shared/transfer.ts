@@ -56,8 +56,9 @@ export interface IIncomingTransfer {
    * Places a chunk's bytes, checked in this order: within the total, not empty, `isLast` when it
    * reaches the total and only then, full when it does not and full at most when it does — or
    * `chunkInvalid`; within the credit — or `creditExceeded`; received already, whole — a duplicate;
-   * clear of every byte received — or `chunkInvalid`. Too many runs of bytes apart is `chunkInvalid`
-   * too.
+   * clear of every byte received — or `chunkInvalid`; then where its sender starts a chunk, the
+   * opening's end or a whole number of full chunks past it — or `chunkInvalid`. Too many runs of
+   * bytes apart is `chunkInvalid` too.
    */
   place(
     bytes: Uint8Array,
@@ -141,9 +142,9 @@ export const createOutgoingTransfer = (
  * A payload as its receiver receives it: `total` bytes, the opening's first, each chunk after placed
  * at its offset, in any order, and joined once whole. Credit is granted a `windowBytes` at a time;
  * `maximumChunkRuns` bounds the runs of bytes apart it holds. A chunk before the last carries
- * `payloadBytesPerChunk`, exactly, and the last that many at most, as its sender sends them, and a
- * chunk comes whole again or not at all over bytes received: each piece it holds is a chunk's own
- * bytes, never a sliver of them.
+ * `payloadBytesPerChunk`, exactly, and the last that many at most, as its sender sends them, each
+ * where its sender starts one, and a chunk comes whole again or not at all over bytes received: each
+ * piece it holds is a chunk's own bytes, never a sliver of them.
  */
 export const createIncomingTransfer = (
   opening: Uint8Array,
@@ -182,6 +183,8 @@ export const createIncomingTransfer = (
       `an opening of ${byteCountOf(opening.length)} holds its whole total of ${String(total)}`
     );
   }
+
+  const openingBytes = opening.length;
 
   // bytes clear of every byte received, placed, and the runs joined around them
   const receive = (bytes: Uint8Array, offset: number): void => {
@@ -304,6 +307,15 @@ export const createIncomingTransfer = (
 
       if (isOverlapping) {
         return invalid(`bytes from ${String(offset)} overlap bytes received in part`);
+      }
+
+      // ! past the duplicate and overlap checks, so no offset below the opening's end reaches it,
+      // where the three sides' remainders would part; off its sender's places, a chunk leaves a gap
+      // no chunk can fill (spec 12.6.4)
+      if ((offset - openingBytes) % payloadBytesPerChunk !== 0) {
+        return invalid(
+          `a chunk from ${String(offset)} is off its transfer's chunks, which start at ${String(openingBytes)} and every ${byteCountOf(payloadBytesPerChunk)} after`
+        );
       }
 
       receive(bytes, offset);

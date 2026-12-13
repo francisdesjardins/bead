@@ -87,6 +87,14 @@ internal readonly record struct CredentialResolution(CallSession? Session, strin
 /// </summary>
 internal static class AdmissionRefusals
 {
+    /// <summary>The refusal of a call that requires a session and runs in none.</summary>
+    internal const string CallInNoSession = "the call runs in no session";
+
+    /// <summary>The relay's default admission requires a credential it forwards.</summary>
+    // what a relay's default admission tells a call it refuses, the same bytes on every side, so a
+    // hub whose requesters present none finds the default by its own words
+    internal const string RelayAdmitsCredentialsAlone = "a relay admits by default only a credential it forwards";
+
     private static readonly ConditionalWeakTable<Failure, Mark> Marks = [];
 
     /// <summary>A copy of <paramref name="refusal"/>, marked as an admission's, by <paramref name="name"/> when Bead's own.</summary>

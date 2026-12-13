@@ -168,13 +168,15 @@ public sealed record ServerOptions
 /// the router, and the sessions whose tokens the router announces to their connections as they
 /// change. A session is made by a request: the resolver of the procedure that opens one stores it,
 /// and the others take <see cref="RequireSession"/>, which refuses a call in none that presented no
-/// credential with SESSION_REQUIRED, and one that presented a credential with ACCESS_DENIED. A
-/// request presenting none runs in its connection's session, with its data, and one presenting
+/// credential with SESSION_REQUIRED, and one that presented a credential with ACCESS_DENIED, both
+/// with the detail "the call runs in no session". A request presenting none runs in its
+/// connection's session, with its data, and one presenting
 /// OPAQUE in that session when it carries its token. A procedure that closes a session deletes it
 /// before it answers, so the next answer announces the end. Each
 /// message is activity. Past a session's connection timeout, its connection is closed; past its
-/// session timeout, the session ends — each subscription of its connection with SESSION_REQUIRED —
-/// and the connection stays, its silence counted afresh against the server's own timeout. A listen
+/// session timeout, the session ends — each subscription of its connection with SESSION_REQUIRED,
+/// detail "its connection's session ended" — and the connection stays, its silence counted afresh
+/// against the server's own timeout. A listen
 /// held over HTTP is no silence: no connection timeout runs while one is, and each counts anew from
 /// its end; a session timeout counts messages alone (spec 13.7). A connection that closes takes its
 /// session, and a session stored for a connection already closed goes at once.
@@ -182,9 +184,8 @@ public sealed record ServerOptions
 /// <typeparam name="TData">What a session keeps.</typeparam>
 public sealed class Server<TData> : IBeadServer<TData>
 {
-    // what a relay's default admission tells a call it refuses, the same bytes on every side, so a
-    // hub whose requesters present none finds the default by its own words
-    private const string RelayAdmitsCredentialsAlone = "a relay admits by default only a credential it forwards";
+    // the failure of a subscription its connection's session ends
+    private const string ConnectionSessionEnded = "its connection's session ended";
 
     private readonly Lock _gate = new();
     private readonly TimeSpan _connectionInactivityTimeout;
@@ -232,7 +233,7 @@ public sealed class Server<TData> : IBeadServer<TData>
             {
                 return request.Session is not null;
             },
-            Failure.OfProtocol(ProtocolCode.SessionRequired))
+            Failure.OfProtocol(ProtocolCode.SessionRequired, AdmissionRefusals.CallInNoSession))
         {
             Name = "requireSession",
         };
@@ -241,7 +242,7 @@ public sealed class Server<TData> : IBeadServer<TData>
             {
                 return request.Header.Credential?.Scheme is CredentialScheme.Jwt or CredentialScheme.Elsewhere;
             },
-            Failure.OfProtocol(ProtocolCode.AccessDenied, RelayAdmitsCredentialsAlone))
+            Failure.OfProtocol(ProtocolCode.AccessDenied, AdmissionRefusals.RelayAdmitsCredentialsAlone))
         {
             Name = "requireCredential",
         };
@@ -250,7 +251,7 @@ public sealed class Server<TData> : IBeadServer<TData>
             {
                 return request.Session is not null || request.Header.Credential?.Scheme is CredentialScheme.Jwt or CredentialScheme.Elsewhere;
             },
-            Failure.OfProtocol(ProtocolCode.SessionRequired))
+            Failure.OfProtocol(ProtocolCode.SessionRequired, AdmissionRefusals.CallInNoSession))
         {
             Name = "shareLegBSession",
         };
@@ -377,8 +378,9 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     /// <summary>
     /// The admission of a procedure that needs a session: a call in none — its call's session, never
-    /// its connection's — is refused with SESSION_REQUIRED, which a call that presented a credential
-    /// is answered ACCESS_DENIED in place of (spec 9.2, step 6). A relay's in its place so refuses
+    /// its connection's — is refused with SESSION_REQUIRED, detail "the call runs in no session",
+    /// which a call that presented a credential is answered ACCESS_DENIED in place of (spec 9.2,
+    /// step 6). A relay's in its place so refuses
     /// every credential it forwards without verifying, which resolves to no session there, and a call
     /// in none that presented none with SESSION_REQUIRED.
     /// </summary>
@@ -401,8 +403,8 @@ public sealed class Server<TData> : IBeadServer<TData>
     /// session of leg A's connection's, whatever its destination, which then runs in leg B's session
     /// there, or one whose header presents a <see cref="CredentialScheme.Jwt"/> or an
     /// <see cref="CredentialScheme.Elsewhere"/>, read from its scheme alone; a call in none that
-    /// presented none is refused with SESSION_REQUIRED. It reads no destination: a
-    /// <see cref="RelayOptions.BeforeRoute"/> that checks the destination against the session is
+    /// presented none is refused with SESSION_REQUIRED, detail "the call runs in no session". It
+    /// reads no destination: a <see cref="RelayOptions.BeforeRoute"/> that checks the destination against the session is
     /// the one to write.
     /// </summary>
     public BeforeRequest ShareLegBSession { get; }
@@ -676,7 +678,7 @@ public sealed class Server<TData> : IBeadServer<TData>
             return;
         }
 
-        _ = Router.DropSubscriptions(session.ConnectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired));
+        _ = Router.DropSubscriptions(session.ConnectionHandle, Failure.OfProtocol(ProtocolCode.SessionRequired, ConnectionSessionEnded));
         Wait(session.ConnectionHandle);
     }
 

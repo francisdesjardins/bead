@@ -3,16 +3,29 @@
 // dependencies
 
 import type { TransportServerConnectionHandle } from '../../transport/server/types';
-import { namedAdmissionOf } from '../shared/admission';
+import {
+  CALL_IN_NO_SESSION,
+  namedAdmissionOf,
+  RELAY_ADMITS_CREDENTIALS_ALONE,
+} from '../shared/admission';
 import { CredentialScheme, SERVER_FAILURES } from '../shared/constants';
 import type { IAdmissionRequest } from '../shared/types';
+
+// constants
+
+// the refusal shared by the named admissions that require a session
+const SESSION_REFUSAL: typeof SERVER_FAILURES.sessionRequired = Object.freeze({
+  ...SERVER_FAILURES.sessionRequired,
+  detail: CALL_IN_NO_SESSION,
+});
 
 // definition
 
 /**
  * A `beforeRequest`, or a relay's `beforeRoute`, that lets through only a call with a session, its
  * call's, never its connection's (spec 13.5): what every procedure but the one that makes the
- * session asks for. It refuses with its `refusal`, SESSION_REQUIRED, which its router answers a
+ * session asks for. It refuses with its `refusal`, SESSION_REQUIRED, detail `the call runs in no
+ * session`, which its router answers a
  * call that presented a credential with ACCESS_DENIED (spec 9.2, step 6): a relay given it so
  * refuses every credential it forwards without verifying, which resolves to no session there, and a
  * call in none that presented none with SESSION_REQUIRED. A composition by `&&` loses that refusal
@@ -28,7 +41,9 @@ export const requireSession = namedAdmissionOf(
       }: Pick<IAdmissionRequest<TransportServerConnectionHandle>, 'session'>): boolean => {
         return session !== undefined;
       },
-      { refusal: SERVER_FAILURES.sessionRequired }
+      {
+        refusal: SESSION_REFUSAL,
+      }
     )
   )
 );
@@ -54,7 +69,7 @@ export const requireCredential = namedAdmissionOf(
       {
         refusal: Object.freeze({
           ...SERVER_FAILURES.accessDenied,
-          detail: 'a relay admits by default only a credential it forwards',
+          detail: RELAY_ADMITS_CREDENTIALS_ALONE,
         }),
       }
     )
@@ -67,7 +82,7 @@ export const requireCredential = namedAdmissionOf(
  * presents a `JWT`, or an `ELSEWHERE` its transport carried, read from its credential scheme alone.
  * It reads no destination; a `beforeRoute` that checks the destination against the session is the
  * one to write. Any other, a call in none that presented none, is refused with its `refusal`,
- * SESSION_REQUIRED.
+ * SESSION_REQUIRED, detail `the call runs in no session`.
  */
 export const shareLegBSession = namedAdmissionOf(
   'shareLegBSession',
@@ -82,7 +97,9 @@ export const shareLegBSession = namedAdmissionOf(
       >): boolean => {
         return session !== undefined || requireCredential({ header });
       },
-      { refusal: SERVER_FAILURES.sessionRequired }
+      {
+        refusal: SESSION_REFUSAL,
+      }
     )
   )
 );

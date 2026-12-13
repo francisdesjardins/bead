@@ -579,7 +579,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         // the call's session, never its connection's
         Assert.False(Server.RequireSession.Admits(request));
-        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired), Server.RequireSession.Refusal);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session"), Server.RequireSession.Refusal);
         Assert.True(Server.RequireSession.Admits(request with { Session = new CallSession() }));
     }
 
@@ -744,7 +744,7 @@ public sealed class ServerTests : IAsyncLifetime
 
                 return new[] { requireSession.Admits(request with { Session = new CallSession() }), requireSession.Admits(request) };
             }));
-        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired), requireSession.Refusal);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session"), requireSession.Refusal);
     }
 
     // spec 14.3.1
@@ -852,7 +852,7 @@ public sealed class ServerTests : IAsyncLifetime
 
                 return new[] { shareLegBSession.Admits(request with { Session = new CallSession() }), shareLegBSession.Admits(request) };
             }));
-        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired), shareLegBSession.Refusal);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired, "the call runs in no session"), shareLegBSession.Refusal);
     }
 
     [Fact]

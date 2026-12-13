@@ -361,6 +361,10 @@ async fn require_session_refuses_a_call_in_none_with_session_required_testing_th
         admission.refusal().expect("its refusal").protocol_code(),
         Some(ProtocolCode::SESSION_REQUIRED)
     );
+    assert_eq!(
+        admission.refusal().expect("its refusal").detail(),
+        "the call runs in no session"
+    );
     request.session = Some(Arc::new(CallSession::default()));
     assert!(
         admission.admission(RouterSide::Server)(&request)

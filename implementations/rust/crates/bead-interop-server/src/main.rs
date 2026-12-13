@@ -119,6 +119,8 @@ fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
 
 // the WebSocket server's port: the one argument given, else 0, any free one
 fn port_of_arguments() -> Result<u16, String> {
+    // the port to listen on, parsed as a number
+    // nosemgrep: rust.lang.security.args.args
     std::env::args().nth(1).map_or(Ok(0), |given| {
         given
             .parse::<u16>()

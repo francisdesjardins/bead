@@ -30,6 +30,7 @@ from bounds import DEFAULTS
 from conformance import CODES, PIPELINED, hexadecimal, pipelined, unit_order, write_json, write_text
 from details import canonical, es, number_text
 from proto_wire import EGROUP, LEN, SGROUP, f32, length_delimited, scalar_bytes, tag
+from refusals import CALL_IN_NO_SESSION
 from spec_version import transcoding_version
 
 B = chr(92)
@@ -3827,7 +3828,7 @@ EXCHANGES = [
              [json_post('/api/Transcoding/fail', '{"detail":"no"}'),
               call_failed({'code': 1, 'scope': 'application', 'arose': 'server', 'detail': 'no'})]),
     exchange("a procedure that needs a session, no credential: 401 and its challenge", ['2.5', '7.6.8'],
-             [json_post('/api/Transcoding/whoAmI', '{}'), call_failed({'code': 32, 'arose': 'server'})]),
+             [json_post('/api/Transcoding/whoAmI', '{}'), call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION})]),
     exchange("ELSEWHERE presents the authorization field whole", ['2.4', '2.4.1'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization:   Bearer good  ']),
               answered(result('WhoAmIResponse', {'session': 'ada'}))]),
@@ -3842,21 +3843,21 @@ EXCHANGES = [
     exchange("under bearer-jwt, another auth-scheme, or none, presents no credential: a procedure that needs a "
              "session answers 401, its challenge alone, and one that needs none runs", ['2.4', '2.4.2', '2.5', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Basic YTpi'], on='a'),
-              call_failed({'code': 32, 'arose': 'server'}, on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
               json_post('/api/Transcoding/echo', '{}', ['authorization: Basic YTpi'], on='b'),
               answered('{}', on='b'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Basic\tYTpi'], on='c'),
-              call_failed({'code': 32, 'arose': 'server'}, on='c'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='c'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearerabc'], on='d'),
-              call_failed({'code': 32, 'arose': 'server'}, on='d'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='d'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: =abc'], on='e'),
-              call_failed({'code': 32, 'arose': 'server'}, on='e')],
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='e')],
              options={'authorization': 'bearer-jwt'}),
     exchange("under bearer-jwt, Bearer alone presents no credential", ['2.4', '2.4.2', '2.5', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer'], on='a'),
-              call_failed({'code': 32, 'arose': 'server'}, on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer   '], on='b'),
-              call_failed({'code': 32, 'arose': 'server'}, on='b'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='b'),
               json_post('/api/Transcoding/echo', '{}', ['authorization: Bearer'], on='c'),
               answered('{}', on='c')],
              options={'authorization': 'bearer-jwt'}),

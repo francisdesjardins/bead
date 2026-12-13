@@ -54,6 +54,9 @@ use crate::transport::{
     Listened, ListenerId, Panicked, Sent, ServerListener, ServerTransport, caught, caught_future,
 };
 
+// the failure of a subscription its credential's session ends
+const CREDENTIAL_SESSION_ENDED: &str = "its credential's session ended";
+
 #[cfg(test)]
 #[path = "tests/server_places.rs"]
 mod tests;
@@ -754,7 +757,12 @@ fn forget_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)
 // ends a session kept: forgotten first, so what its end takes away finds nothing to release
 fn end_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
     if let Some(session) = forget_kept(state, (handle, key)) {
-        end_session(state, (handle, Some(&session.identifier), None));
+        let failure = state
+            .core
+            .failure(ProtocolCode::SESSION_REQUIRED)
+            .saying(CREDENTIAL_SESSION_ENDED);
+
+        end_session(state, (handle, Some(&session.identifier), failure));
     }
 }
 
@@ -1363,14 +1371,8 @@ fn exceed(state: &mut ServerState, call: CallAddress) {
 /// identifier: each established subscription, and each call waiting, with a failure on its call id.
 pub(crate) fn end_session(
     state: &mut ServerState,
-    (handle, identifier, failure): (
-        &ConnectionHandle,
-        Option<&SessionIdentifier>,
-        Option<Failure>,
-    ),
+    (handle, identifier, failure): (&ConnectionHandle, Option<&SessionIdentifier>, Failure),
 ) {
-    let failure = failure.unwrap_or_else(|| state.core.failure(ProtocolCode::SESSION_REQUIRED));
-
     for (call_id, series) in drop_places(state, (handle, identifier)) {
         end_subscription(
             state,
@@ -2145,7 +2147,7 @@ impl RouterServer {
         }
 
         let posted = self.shared.owner.run(move |state: &mut ServerState| {
-            end_session(state, (&connection_handle, None, Some(failure)));
+            end_session(state, (&connection_handle, None, failure));
         });
 
         Box::pin(async move {

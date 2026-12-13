@@ -136,6 +136,7 @@ test.describe('createServiceClient', () => {
     await expect(greeter.command.clock('now')(call)).resolves.toBe('noon');
     await expect(greeter.command.guarded('who')(call)).rejects.toMatchObject({
       code: ProtocolCode.SESSION_REQUIRED,
+      detail: 'the call runs in no session',
     });
 
     // a session learned by the client: the server's command runs in it

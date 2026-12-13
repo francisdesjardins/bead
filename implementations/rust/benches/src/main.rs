@@ -687,6 +687,8 @@ fn report_of((options, measures): (&Options, &Measures)) -> Result<Value, String
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    // the bench's options, never trusted as a path
+    // nosemgrep: rust.lang.security.args.args
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let options = options_of(&arguments)?;
 

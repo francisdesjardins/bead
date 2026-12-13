@@ -889,6 +889,11 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
             var message = await _received.Reader.ReadAsync(waiting.Token);
 
             Assert.Equal(ConversationPlayer.ExpectedOf((received, null)), EnvelopeOf(message.Bytes));
+
+            if (received.TryGetProperty("failure", out var failure) && failure.TryGetProperty("detail", out var detail))
+            {
+                Assert.Equal(detail.GetString(), ConversationPlayer.DetailOf(message.Bytes));
+            }
         }
         else if (expected.TryGetProperty("placed", out var placed))
         {
@@ -1001,6 +1006,12 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
 
             wanted.Add($"{field.Name} {ExpectedFieldOf(field)}");
             came.Add($"{field.Name} {value}");
+
+            if (field.Name == "envelope" && field.Value.TryGetProperty("failure", out var failure) && failure.TryGetProperty("detail", out var detail))
+            {
+                wanted.Add($"detail {detail.GetString()}");
+                came.Add($"detail {ConversationPlayer.DetailOf(parcel.Carried)}");
+            }
         }
 
         // ! a DATA read without a credential carries none

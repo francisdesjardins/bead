@@ -53,7 +53,7 @@ a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of t
 
 Each side's own gates and suites are its section of the README: [TypeScript](../README.md#typescript),
 [C#](../README.md#c), [Rust](../README.md#rust), [the builder](../README.md#the-builder),
-[an example](../README.md#an-example), [interop](../README.md#interop-both-ways). CI's jobs
+[an example](../README.md#an-example), [interop](../README.md#interop-every-way). CI's jobs
 `typescript`, `dotnet`, `rust`, `interop-rust`, `mqtt`, `amqp`, `builder` and `examples` run them.
 
 ### The order before a push
@@ -385,7 +385,7 @@ cargo clippy --workspace --all-targets --all-features --locked
 
 These commands keep the dependency locks fixed. Rust's denied warnings and lints make a lint
 introduced by stable fail the clippy step. Broker cases skip without a broker; the
-[README's interop instructions](../README.md#interop-both-ways) give the fuller run.
+[README's interop instructions](../README.md#interop-every-way) give the fuller run.
 
 Bead's Kestrel limits live in
 [`HttpTransportServer.cs`](../implementations/dotnet/src/Bead.Transport.Http/HttpTransportServer.cs)

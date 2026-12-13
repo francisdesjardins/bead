@@ -133,8 +133,9 @@ internal sealed class OutgoingTransfer
 /// placed at its offset, in any order, and joined once whole. Credit is granted a window at a time;
 /// <see cref="RouterLimits.MaximumChunkRuns"/> bounds the runs of bytes apart it holds. A chunk before
 /// the last carries a full chunk, exactly, and the last a full one at most, as its sender sends them,
-/// and a chunk comes whole again or not at all over bytes received: each piece it holds is a chunk's
-/// own bytes, never a sliver of them. Touched on its router's scheduler alone.
+/// each where its sender starts one, and a chunk comes whole again or not at all over bytes
+/// received: each piece it holds is a chunk's own bytes, never a sliver of them. Touched on its
+/// router's scheduler alone.
 /// </summary>
 internal sealed class IncomingTransfer
 {
@@ -145,6 +146,7 @@ internal sealed class IncomingTransfer
     private readonly List<(ReadOnlyMemory<byte> Bytes, long Offset)> _pieces = [];
     private readonly RouterLimits _limits;
     private readonly int _payloadBytesPerChunk;
+    private readonly long _openingBytes;
     private byte[]? _whole;
     private long _creditEnd;
 
@@ -153,6 +155,7 @@ internal sealed class IncomingTransfer
         _limits = options.Limits;
         _payloadBytesPerChunk = options.PayloadBytesPerChunk;
         Total = options.Total;
+        _openingBytes = opening.Length;
 
         // the opening came without credit: its own bytes are its credit
         _creditEnd = opening.Length;
@@ -254,8 +257,9 @@ internal sealed class IncomingTransfer
     /// Places a chunk's bytes, checked in this order: within the total, not empty, last when it
     /// reaches the total and only then, full when it does not, full at most when it does — or
     /// <c>CHUNK_INVALID</c>; within the credit — or <c>CREDIT_EXCEEDED</c>; received already, whole —
-    /// a duplicate; clear of every byte received — or <c>CHUNK_INVALID</c>. Too many runs of bytes
-    /// apart is <c>CHUNK_INVALID</c> too.
+    /// a duplicate; clear of every byte received — or <c>CHUNK_INVALID</c>; then where its sender
+    /// starts a chunk, the opening's end or a whole number of full chunks past it — or
+    /// <c>CHUNK_INVALID</c>. Too many runs of bytes apart is <c>CHUNK_INVALID</c> too.
     /// </summary>
     public (ChunkOutcome Outcome, Failure? Refusal) Place(ReadOnlyMemory<byte> bytes, (bool IsLast, long Offset) chunk)
     {
@@ -312,6 +316,14 @@ internal sealed class IncomingTransfer
         }))
         {
             return Refused(Invalid($"bytes from {offset} overlap bytes received in part"));
+        }
+
+        // ! past the duplicate and overlap checks, so no offset below the opening's end reaches it,
+        // where the three sides' remainders would part; off its sender's places, a chunk leaves a
+        // gap no chunk can fill (spec 12.6.4)
+        if ((offset - _openingBytes) % _payloadBytesPerChunk != 0)
+        {
+            return Refused(Invalid($"a chunk from {offset} is off its transfer's chunks, which start at {_openingBytes} and every {FailureException.ByteCountOf(_payloadBytesPerChunk)} after"));
         }
 
         Receive(bytes, offset);

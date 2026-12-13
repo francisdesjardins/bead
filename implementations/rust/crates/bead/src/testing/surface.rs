@@ -274,6 +274,8 @@ impl Consumer {
     /// The running test's package that cargo does not build, its folder unread, a library it names
     /// missing, or its probe refused, in the compiler's words.
     pub fn of(options: &ConsumerOptions) -> Result<Self, String> {
+        // the test binary finds its own folder, no trust decided on it
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let executable = std::env::current_exe()
             .map_err(|error| format!("the running test has no path: {error}"))?;
         let folder = executable

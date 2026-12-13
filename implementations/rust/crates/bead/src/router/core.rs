@@ -2433,12 +2433,12 @@ fn resolve_session<S: Side>(
                 *locked(&dispatch.session) = session;
                 admit_routed(state, (dispatch, (payload, opening_bytes), handler));
             }
-            // a bound of the side's own refuses the call: nothing failed, so nothing is reported
+            // a key set's bound refuses the call: nothing failed, so nothing is reported
             Err(Unresolved::Capacity(error)) => {
                 let failure = state
                     .core()
                     .failure(ProtocolCode::CAPACITY_EXCEEDED)
-                    // ! a detail of the side's own words: a bound of the side's own, its own words
+                    // ! a detail of the side's own words: a key set's bound, whose words conversations.json fixes
                     .saying(error.message().to_owned());
 
                 refuse(state, (failure, &dispatch));

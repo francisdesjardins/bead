@@ -476,9 +476,9 @@
           "$ref": "common.schema.json#/$defs/u32"
         },
         "failure": {
-          "description": "Its code, its scope, and the relays it crossed; its detail, where given, the detail every side writes, compared (spec 7.6), and not compared elsewhere.",
+          "description": "Its code, its scope, the relays it crossed and its detail, the detail every side writes, compared (spec 7.6).",
           "type": "object",
-          "required": ["code", "scope", "relays"],
+          "required": ["code", "scope", "relays", "detail"],
           "additionalProperties": false,
           "properties": {
             "code": {

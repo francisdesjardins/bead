@@ -14,6 +14,13 @@ import type {
 
 // constants
 
+/** The refusal of a call that requires a session and runs in none. */
+export const CALL_IN_NO_SESSION = 'the call runs in no session';
+
+/** The relay's default admission requires a credential it forwards. */
+export const RELAY_ADMITS_CREDENTIALS_ALONE =
+  'a relay admits by default only a credential it forwards';
+
 // the admissions this package gives, by the name an access refused tells (spec 13.12); an
 // application's own is none of them
 const NAMED_ADMISSIONS = new WeakMap<object, string>();
