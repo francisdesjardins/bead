@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The Rust side takes serde 1.0.230 and ecdsa 0.17.1 in place of their yanked versions;
+  `cargo deny` keeps no exception.
+
 ### Added
 
 - Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
