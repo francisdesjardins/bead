@@ -40,12 +40,18 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from './clock';
-import { isOfTokens } from './broker-parcel';
+import { isOfTokens, isToken } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
 import { isConnectFailure, isLocalhostName, loopbackSentenceOf, raceLoopback } from './loopback';
-import { holdsUserInformation, isSecureUrl, urlHostOf } from './secure';
+import {
+  holdsUserInformation,
+  isBrokerUrlWellFormed,
+  isSecureUrl,
+  schemeOf,
+  urlHostOf,
+} from './secure';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
   BrokerDelivery,
@@ -493,9 +499,9 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     value: options.maximumMessageSize ?? MAXIMUM_MESSAGE_SIZE,
   });
 
-  if (typeof id !== 'string' || id.length === 0) {
+  if (typeof id !== 'string' || !isToken(id)) {
     throw new ProgrammerError(
-      `an AMQP 1.0 adapter's id is the user its broker authenticates, not ${JSON.stringify(id)}`
+      "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters"
     );
   }
 
@@ -504,33 +510,46 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     throw new ProgrammerError(USER_INFORMATION);
   }
 
+  const scheme = schemeOf(url);
+
+  if (scheme === 'ws' || scheme === 'wss') {
+    throw new ProgrammerError(
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket'
+    );
+  }
+
+  if (!isBrokerUrlWellFormed(url)) {
+    throw new ProgrammerError(
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
+    );
+  }
+
   let parsed: URL;
 
   try {
     parsed = new URL(url);
   } catch {
-    throw new ProgrammerError(`an AMQP 1.0 adapter's url is amqp or amqps, not ${url}`);
-  }
-
-  // * no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket, so no page reaches one
-  if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
     throw new ProgrammerError(
-      `an AMQP 1.0 adapter's url is amqp or amqps, not ${url}: RabbitMQ 4 carries AMQP 1.0 over no WebSocket`
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
     );
   }
 
-  if (parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') {
-    throw new ProgrammerError(`an AMQP 1.0 adapter's url is amqp or amqps, not ${url}`);
+  const read = urlHostOf(url);
+
+  if ((parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') || read === undefined) {
+    throw new ProgrammerError(
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
+    );
   }
 
   if (!isNode()) {
     throw new ProgrammerError(
-      'an AMQP 1.0 adapter runs in Node alone: a page opens no TCP connection, and RabbitMQ 4 carries AMQP 1.0 over no WebSocket'
+      'an AMQP 1.0 adapter runs in Node alone: a page opens no TCP connection, and no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket'
     );
   }
 
   if (tls !== undefined && parsed.protocol !== 'amqps:') {
-    throw new ProgrammerError(`a TLS client certificate is carried over amqps, not ${url}`);
+    throw new ProgrammerError("an adapter's tls is carried over amqps");
   }
 
   if (tls !== undefined) {
@@ -538,14 +557,6 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   }
 
   assertAuthentication({ password, passwordProvider, tls });
-
-  // * its host read once, as the URL Standard reads a special scheme's host, whatever its scheme:
-  // judged, dialed, written in its OPEN and sent as its TLS name; one it fails on refused here
-  const read = urlHostOf(url);
-
-  if (read === undefined) {
-    throw new ProgrammerError(`${parsed.hostname} is no host a URL can name`);
-  }
 
   // * PLAIN's password crosses off the machine under TLS, or over a leg its application says is
   // secured elsewhere (RFC 4616 §5); its leg's security stays as its URL says

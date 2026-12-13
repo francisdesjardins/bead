@@ -16,7 +16,7 @@ const AROUND_A_HOST = /[\t\n\r/?#\\@]/u;
 const TAB_OR_NEWLINE = /[\t\n\r]/gu;
 
 // a scheme and its colon, as a URL's text opens with one (RFC 3986 §3.1)
-const SCHEME = /^[A-Za-z0-9+.-]+:/u;
+const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/u;
 
 // what ends an authority: a path, a query or a fragment
 const PAST_AN_AUTHORITY = /[/?#]/u;
@@ -78,6 +78,71 @@ export const urlHostOf = (url: string): string | undefined => {
   }
 };
 
+/** The scheme a URL's text opens with, in ASCII lower case, or none (RFC 3986 §3.1). */
+export const schemeOf = (url: string): string | undefined => {
+  const text = url.replace(TAB_OR_NEWLINE, '');
+  let leading = 0;
+
+  while (leading < text.length && isLeading(text.charCodeAt(leading))) {
+    leading += 1;
+  }
+
+  return SCHEME.exec(text.slice(leading))?.[0].slice(0, -1).toLowerCase();
+};
+
+/** Whether a broker URL's text has the form of spec 15.26, before a parser reads it. */
+export const isBrokerUrlWellFormed = (url: string): boolean => {
+  const removed = url.replace(TAB_OR_NEWLINE, '');
+  let from = 0;
+  let to = removed.length;
+
+  while (from < to && removed.charCodeAt(from) <= 0x20) {
+    from += 1;
+  }
+
+  while (to > from && removed.charCodeAt(to - 1) <= 0x20) {
+    to -= 1;
+  }
+
+  const text = removed.slice(from, to);
+  const scheme = SCHEME.exec(text)?.[0];
+
+  if (scheme === undefined || text.includes('\\') || !text.slice(scheme.length).startsWith('//')) {
+    return false;
+  }
+
+  const rest = text.slice(scheme.length + 2);
+  const end = rest.search(PAST_AN_AUTHORITY);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+
+  if (authority.length === 0) {
+    return false;
+  }
+
+  let port: string | undefined;
+
+  if (authority.startsWith('[')) {
+    const closing = authority.indexOf(']');
+    const suffix = authority.slice(closing + 1);
+
+    if (closing === -1 || (suffix !== '' && !suffix.startsWith(':'))) {
+      return false;
+    }
+
+    port = suffix === '' ? undefined : suffix.slice(1);
+  } else {
+    const colon = authority.lastIndexOf(':');
+
+    port = colon === -1 ? undefined : authority.slice(colon + 1);
+  }
+
+  return (
+    port === undefined ||
+    port === '' ||
+    (/^[0-9]+$/u.test(port) && Number(port) >= 1 && Number(port) <= 65_535)
+  );
+};
+
 /**
  * Whether a broker's `url` holds user information, read from its text before any parser does (spec
  * 15.26): its tabs and line breaks removed, as the URL Standard removes them, an `@` in either of
@@ -102,9 +167,9 @@ export const holdsUserInformation = (url: string): boolean => {
   }
 
   const rest = text.slice(leading);
-  const scheme = SCHEME.exec(rest);
+  const scheme = schemeOf(url);
 
-  return spanHoldsAt(rest, scheme === null ? 0 : scheme[0].length);
+  return spanHoldsAt(rest, scheme === undefined ? 0 : scheme.length + 1);
 };
 
 /**
