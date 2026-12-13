@@ -544,98 +544,59 @@ async fn refuses_simultaneous_invalid_mqtt_options_in_one_order() {
         counted.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(PASSWORD.to_owned()) })
     }));
-    let rows = [
-        (options.clone(), "keepAlive", false),
-        (
-            {
-                options.keep_alive = Some(Duration::from_secs(1));
-                options.clone()
-            },
-            "connectTimeout",
-            false,
-        ),
-        (
-            {
-                options.connect_timeout = Some(Duration::from_secs(1));
-                options.clone()
-            },
-            "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters",
-            true,
-        ),
-        (
-            {
-                options.id = ID.to_owned();
-                options.clone()
-            },
-            "maximumPacketSize",
-            false,
-        ),
-        (
-            {
-                options.maximum_packet_size = Some(2_048);
-                options.clone()
-            },
-            "a broker's URL holds no user information: its id is its user, and its password its own",
-            true,
-        ),
-        (
-            {
-                options.url = "mqtt://sentinel.123:0".to_owned();
-                options.clone()
-            },
-            "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host",
-            true,
-        ),
-        (
-            {
-                options.url = "mqtt://127.0.0.1".to_owned();
-                options.clone()
-            },
-            "an adapter's tls is carried over mqtts or wss",
-            true,
-        ),
-        (
-            {
-                options.url = "mqtts://127.0.0.1".to_owned();
-                options.clone()
-            },
-            "a TLS client certificate is given with its key, and a key with its certificate",
-            true,
-        ),
-        (
-            {
-                options.tls = Some(tls::pki_client().unwrap());
-                options.clone()
-            },
-            "a link takes a password or a password provider, not both",
-            true,
-        ),
-        (
-            {
-                options.password_provider = None;
-                options.clone()
-            },
-            "a link authenticates by its client certificate or by a password, not both",
-            true,
-        ),
-        (
-            {
-                options.tls = None;
-                options.clone()
-            },
-            "a password is a non-empty string holding no NUL",
-            true,
-        ),
-        (
-            {
-                options.password = Some(PASSWORD.to_owned());
-                options.url = "mqtt://broker.example".to_owned();
-                options.clone()
-            },
-            "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere",
-            true,
-        ),
-    ];
+    let mut rows = vec![(options.clone(), "keepAlive", false)];
+
+    options.keep_alive = Some(Duration::from_secs(1));
+    rows.push((options.clone(), "connectTimeout", false));
+    options.connect_timeout = Some(Duration::from_secs(1));
+    rows.push((options.clone(), "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters", true));
+    options.id = ID.to_owned();
+    rows.push((options.clone(), "maximumPacketSize", false));
+    options.maximum_packet_size = Some(2_048);
+    rows.push((
+        options.clone(),
+        "a broker's URL holds no user information: its id is its user, and its password its own",
+        true,
+    ));
+    options.url = "mqtt://sentinel.123:0".to_owned();
+    rows.push((
+        options.clone(),
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host",
+        true,
+    ));
+    options.url = "mqtt://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "an adapter's tls is carried over mqtts or wss",
+        true,
+    ));
+    options.url = "mqtts://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "a TLS client certificate is given with its key, and a key with its certificate",
+        true,
+    ));
+    options.tls = Some(tls::pki_client().unwrap());
+    rows.push((
+        options.clone(),
+        "a link takes a password or a password provider, not both",
+        true,
+    ));
+    options.password_provider = None;
+    rows.push((
+        options.clone(),
+        "a link authenticates by its client certificate or by a password, not both",
+        true,
+    ));
+    options.tls = None;
+    rows.push((
+        options.clone(),
+        "a password is a non-empty string holding no NUL",
+        true,
+    ));
+    options.password = Some(PASSWORD.to_owned());
+    options.url = "mqtt://broker.example".to_owned();
+    rows.push((options.clone(), "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere", true));
 
     for (options, expected, exact) in rows {
         let error = refusal_of(&options).unwrap();
