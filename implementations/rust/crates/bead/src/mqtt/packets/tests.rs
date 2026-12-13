@@ -597,17 +597,15 @@ fn writes_a_connect_that_keeps_no_session_its_will_and_its_password() {
     })
     .unwrap();
     let expected: Vec<u8> = [
-        // CONNECT, a Remaining Length of 58
-        &[0x10, 0x3A][..],
+        // CONNECT, a Remaining Length of 50
+        &[0x10, 0x32][..],
         // MQTT, version 5, User Name, Password, Will QoS 1, Will, Clean Start, Keep Alive 30
         &[0x00, 0x04, b'M', b'Q', b'T', b'T', 0x05, 0xCE, 0x00, 0x1E],
-        // Receive Maximum 65,535, Maximum Packet Size 2,048, Topic Alias Maximum 0
-        &[
-            0x0B, 0x21, 0xFF, 0xFF, 0x27, 0x00, 0x00, 0x08, 0x00, 0x22, 0x00, 0x00,
-        ],
+        // Receive Maximum 65,535, Maximum Packet Size 2,048
+        &[0x08, 0x21, 0xFF, 0xFF, 0x27, 0x00, 0x00, 0x08, 0x00],
         &[0x00, 0x03, b'a', b'd', b'a'],
-        // its will: a Will Delay Interval of 0, its topic, its payload
-        &[0x05, 0x18, 0x00, 0x00, 0x00, 0x00],
+        // its will: no properties, its topic, its payload
+        &[0x00],
         &[
             0x00, 0x0A, b'b', b'e', b'a', b'd', b'/', b'd', b'/', b'a', b'd', b'a',
         ],
