@@ -22,6 +22,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a broker adapter's id is a token, as a participant's is (spec 15.16): an
+  adapter is refused as it is built given one that is not, on every side. Its URL takes one form
+  on every side: a scheme followed by `://`, no `\`, an authority, and a port of digits from 1 to
+  65,535. The TypeScript side took `ws:host` and a port of 0, the C# side a port of 0, and the Rust
+  side a signed port. Its other refusals as built come in one order on every side: its bounds and
+  its id, its URL, its `tls`, its authentication, then its password in the clear. The C# AMQP 1.0
+  adapter refuses an IPv6 literal followed by anything but its port, as the MQTT 5 adapter does.
+  The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
+  carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
+  `]` in its path and query, as RFC 3986 asks.
+
 - The gateway exchanges of a procedure that needs a session expect its failure's detail.
 
 - `requireSession` and `shareLegBSession`, and a client's admission of a command that
@@ -52,6 +63,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   aimed at the gap. Two conversations play it, a request's and a result's.
 
 ### Fixed
+
+- An MQTT 5 link's Client Identifier is its participant's id whatever its URL's query
+  names: the TypeScript side took a `clientId` from it. Every side's CONNECT leaves out its
+  Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
+  TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
+  space or a tab at either end, as the URL Standard does.
 
 - The TypeScript and Rust sides answer a subscription that a credential's session ends with
   the detail `its credential's session ended`, as the C# side does. They sent none.
@@ -101,6 +118,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
 
 ### Security
+
+- A broker adapter's refusals as built name nothing of its URL on every side. Every
+  side printed some of it in some refusal: the TypeScript and Rust sides the whole URL in each URL
+  refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
+  others, a token in its query among it. The C# and Rust options print their URL without its user
+  information, query or fragment.
 
 - `tar` 8 everywhere `tar` comes in. `node-gyp` 13.2 takes it in the site and in the fuzz
   harnesses of beadc and the TypeScript side, where Jazzer.js's `cmake-js` resolves to 9. The
