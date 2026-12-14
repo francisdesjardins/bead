@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Authentication;
@@ -19,6 +20,52 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportClientTests
 {
+    [Fact]
+    public async Task Uses_HTTP_1_1_against_a_TLS_server_that_offers_HTTP_2_too()
+    {
+        using var certificate = Pki.Serving("server");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        async Task<(SslApplicationProtocol Protocol, List<string> Requests)> Serve()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(Cancelled);
+            using var secure = new SslStream(peer.GetStream());
+            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
+            }, Cancelled);
+            using var reader = new StreamReader(secure, Encoding.ASCII, leaveOpen: true);
+            var requests = new List<string>();
+            for (var index = 0; index < 2; index += 1)
+            {
+                requests.Add(await reader.ReadLineAsync(Cancelled) ?? "");
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                {
+                }
+                var answer = index == 0
+                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\n\r\n"
+                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+                await secure.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+            }
+            return (secure.NegotiatedApplicationProtocol, requests);
+        }
+        var serving = Serve();
+        await using var client = new HttpTransportClient(NotListening with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } });
+        await client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            Secured = true,
+            CancellationToken = Cancelled,
+        }).WaitAsync(Patience, Cancelled);
+        await client.CloseConnection().WaitAsync(Patience, Cancelled);
+        var observed = await serving.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(default, observed.Protocol);
+        Assert.Equal(["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"], observed.Requests);
+    }
+
     // constants
 
     private const string Host = "127.0.0.1";
