@@ -20,6 +20,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
+- **Breaking:** spec 15.12 reads an empty name before a port, as in `Host: :8080` or the target
+  `http://:8080/`, as no host, as RFC 9110 §4.2.1 asks. The TypeScript and Rust servers and gateways
+  answer it 400 unmarked over HTTP/1.1 and HTTP/1.0, at an HTTP address, at a WebSocket's address
+  and at a gateway, whatever their hosts, and tell no refusal. Over HTTP/2 an HTTP address and a
+  gateway reset its stream `PROTOCOL_ERROR`. They took it under `hosts: ['*']` and refused it 403
+  `host-refused` otherwise. The C# side's Kestrel already answered it so. `spec/transports.json`
+  and `spec/transcoding.json` hold the HTTP/1 answers.
 
 ## [0.18.3] - 2026-12-14
 

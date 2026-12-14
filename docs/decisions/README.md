@@ -119,14 +119,6 @@ that meets the Tenth Man:
   that holds `Expect` to its own judgement, with no 100 and no 417, as a sentence of spec 15.2 or
   15.12 states and a `websocket` case of `spec/transports.json` plays; and the C# server answering a
   request whose `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
-- **an empty host name before a port read as no host on every side**, `:8080` say: 400 unmarked
-  over HTTP/1.1 and at a WebSocket's address, the HTTP/2 stream reset `PROTOCOL_ERROR`, as the C#
-  side does. [RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1) and
-  [§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2) call such a URI invalid, and
-  [RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2) answers a `Host` with an
-  invalid value 400. A round of its own adds its cases
-  ([0004](0004-one-behaviour-in-every-language.md), and the matrix's row "An HTTP authority whose
-  host name is empty before its port");
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
