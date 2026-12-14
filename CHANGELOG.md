@@ -62,6 +62,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   aimed at the gap. Two conversations play it, a request's and a result's.
 - The documents are brought to 0.18.3: the records, the matrix and the READMEs state what 0.18.3
   carries as what holds, and the index states as ahead what this release's rounds leave.
+- The guides for teams take 0.18.3's image, tarball and packages, and quote what its beadc prints,
+  spec 0.21.0 among it. Their scenario is built and run again against them.
 
 ### Fixed
 
