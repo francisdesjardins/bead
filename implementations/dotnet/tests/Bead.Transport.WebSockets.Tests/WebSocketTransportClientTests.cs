@@ -3410,6 +3410,51 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // the next frame the client sends on `stream`, its opcode and its payload unmasked; none once
     // its socket ended or was reset
+    [Fact]
+    public async Task Sends_its_automatic_WebSocket_pong_after_the_application_frame_that_holds_its_send()
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        var connecting = _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            var stream = peer.GetStream();
+            var payload = new byte[1024 * 1024];
+            var sending = Enumerable.Range(0, 64).Select((_) =>
+            {
+                return _client.Send(new TransportMessage(payload, false));
+            }).ToArray();
+            await stream.WriteAsync(new byte[] { 0x89, 0x01, 0x07 }, Cancelled);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+            Assert.Contains(sending, (task) => { return !task.IsCompleted; });
+
+            var messages = 0;
+            var hasPong = false;
+            while (messages < sending.Length || !hasPong)
+            {
+                var frame = await FrameFrom(stream);
+                Assert.NotNull(frame);
+                if (frame.Value.Opcode == 0xA)
+                {
+                    Assert.True(messages > 0);
+                    Assert.Equal(new byte[] { 7 }, frame.Value.Payload);
+                    hasPong = true;
+                }
+                else
+                {
+                    Assert.Equal(0x2, frame.Value.Opcode);
+                    Assert.Equal(payload.Length, frame.Value.Payload.Length);
+                    messages += 1;
+                }
+            }
+
+            await Task.WhenAll(sending).WaitAsync(Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, _client.ReadyState);
+        }
+    }
+
     private static async Task<(int Opcode, byte[] Payload)?> FrameFrom(NetworkStream stream)
     {
         try

@@ -27,6 +27,49 @@ namespace Bead.Transport.Mqtt.Tests;
 public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 {
     [Fact]
+    public async Task Keeps_its_MQTT_link_while_publications_at_most_once_keep_its_blocked_send_busy()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2) };
+        });
+        var (_, downs) = HeardOf(adapter);
+        var link = await LinkUp((adapter, _script));
+        var payload = new byte[1_048_576];
+        link.Pause();
+        var pending = Enumerable.Range(0, 64).Select((_) =>
+        {
+            return adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = payload });
+        }).ToList();
+        var failures = pending.Select((publishing) =>
+        {
+            return Record.ExceptionAsync(() => { return publishing; }).AsTask();
+        }).ToList();
+        try
+        {
+            for (var index = 0; index < 16; index += 1)
+            {
+                var publishing = adapter.Publish(new BrokerPublication { Topic = Inbox, Payload = new byte[] { 7 } });
+                pending.Add(publishing);
+                failures.Add(Record.ExceptionAsync(() => { return publishing; }).AsTask());
+                await Task.Delay(150, Cancelled);
+            }
+
+            Assert.Contains(pending, (publishing) => { return !publishing.IsCompleted; });
+            Assert.DoesNotContain(pending, (publishing) => { return publishing.IsFaulted; });
+            Assert.True(adapter.IsLinked);
+            Assert.Empty(downs);
+            Assert.Empty(link.PacketsOf<MqttPingReqPacket>());
+        }
+        finally
+        {
+            link.Resume();
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            await Task.WhenAll(failures).WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
     public async Task Stops_an_MQTT_link_after_its_CONNACK_is_read_while_its_library_still_connects()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
