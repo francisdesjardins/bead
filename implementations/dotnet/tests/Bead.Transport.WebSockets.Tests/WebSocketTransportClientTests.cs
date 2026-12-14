@@ -1709,6 +1709,46 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Writes_path_data_through_a_WebSocket_connect()
+    {
+        var cases = new List<(string Pathname, string Target)>
+        {
+            ("/a b", "/a%20b"), ("/a ", "/a"),
+            ("/a<>`b", "/a%3C%3E%60b"), ("/a\u007fb", "/a%7Fb"),
+            ("/a\"{}^b", "/a%22%7B%7D%5Eb"), ("/aéb", "/a%C3%A9b"),
+            ("/a|b", "/a%7Cb"), ("/a?b=1", "/a?b=1"), ("/a#b", "/a"),
+            ("/a\\b", "/a/b"), ("/a/../b", "/b"), ("/a/%2e%2e/b", "/b"),
+            ("/%41/%7e/%zz", "/A/~/%25zz"), ("///rpc", "///rpc"),
+        };
+
+        for (var code = 0; code < 32; code += 1)
+        {
+            var escaped = $"%{code:X2}";
+            cases.Add(($"/a{(char)code}b", $"/a{escaped}b"));
+            cases.Add(($"/a{(char)code}", code is 9 or 10 or 13 ? "/a" : $"/a{escaped}"));
+        }
+
+        foreach (var (pathname, expected) in cases)
+        {
+            using var listener = new Listener(IPAddress.Loopback);
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+            await using var client = new WebSocketTransportClient();
+            var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, Pathname = pathname, CancellationToken = source.Token });
+            var (peer, head) = await listener.Next();
+
+            using (peer)
+            {
+                Assert.StartsWith($"GET {expected} HTTP/1.1\r\n", Encoding.ASCII.GetString(head), StringComparison.Ordinal);
+                await source.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return connecting.WaitAsync(Patience, Cancelled);
+                });
+            }
+        }
+    }
+
+    [Fact]
     public async Task Offers_no_extension_in_its_upgrade_permessage_deflate_among_them()
     {
         using var listener = new Listener(IPAddress.Loopback);

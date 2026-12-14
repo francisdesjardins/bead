@@ -3669,6 +3669,68 @@ public sealed partial class HttpTransportClientTests
         }
     }
 
+    [Fact]
+    public async Task Writes_path_data_through_an_HTTP_connect()
+    {
+        var cases = new List<(string Pathname, string Target)>
+        {
+            ("/a b", "/a%20b"), ("/a ", "/a"),
+            ("/a<>`b", "/a%3C%3E%60b"), ("/a\u007fb", "/a%7Fb"),
+            ("/a\"{}^b", "/a%22%7B%7D%5Eb"), ("/aéb", "/a%C3%A9b"),
+            ("/a|b", "/a%7Cb"), ("/a?b=1", "/a?b=1"), ("/a#b", "/a"),
+            ("/a\\b", "/a/b"), ("/a/../b", "/b"), ("/a/%2e%2e/b", "/b"),
+            ("/%41/%7e/%zz", "/A/~/%25zz"), ("///rpc", "///rpc"),
+        };
+
+        for (var code = 0; code < 32; code += 1)
+        {
+            var escaped = $"%{code:X2}";
+            cases.Add(($"/a{(char)code}b", $"/a{escaped}b"));
+            cases.Add(($"/a{(char)code}", code is 9 or 10 or 13 ? "/a" : $"/a{escaped}"));
+        }
+
+        foreach (var (pathname, expected) in cases)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var serving = Task.Run(async () =>
+            {
+                var targets = new List<string>();
+                for (var index = 0; index < 2; index += 1)
+                {
+                    using var socket = await listener.AcceptTcpClientAsync(Cancelled);
+                    using var stream = socket.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                    var line = await reader.ReadLineAsync(Cancelled) ?? "";
+                    targets.Add(line);
+                    while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                    {
+                    }
+
+                    var answer = index == 0
+                        ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+                }
+
+                return targets;
+            }, Cancelled);
+
+            try
+            {
+                await using var client = new HttpTransportClient(NotListening);
+                await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, client.ReadyState);
+                await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
+                Assert.Equal(new[] { $"POST {expected} HTTP/1.1", $"DELETE {expected} HTTP/1.1" }, await serving.WaitAsync(Patience, Cancelled));
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        }
+    }
+
     // a socket here is a POST, which draws a connection
     [Fact]
     public async Task Refuses_a_second_connect_while_the_first_is_connecting_opening_one_socket_only()
