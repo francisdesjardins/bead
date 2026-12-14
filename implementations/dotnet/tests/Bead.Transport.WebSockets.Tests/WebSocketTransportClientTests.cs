@@ -3426,6 +3426,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             {
                 return _client.Send(new TransportMessage(payload, false));
             }).ToArray();
+            // the ping once its first frame is on the wire, or its pong may go before any frame
+            using (var patience = CancellationTokenSource.CreateLinkedTokenSource(Cancelled))
+            {
+                patience.CancelAfter(Patience);
+                while (peer.Available == 0) { await Task.Delay(1, patience.Token); }
+            }
             await stream.WriteAsync(new byte[] { 0x89, 0x01, 0x07 }, Cancelled);
             await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
             Assert.Contains(sending, (task) => { return !task.IsCompleted; });
