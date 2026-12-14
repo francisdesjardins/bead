@@ -17,6 +17,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** each router limit has a range (spec 12.2), and a router refuses a value outside
+  it as it is built, in one sentence naming the limit, its range and the value. The same
+  sentence refuses a value that is not a whole number, in an order 12.2 states. A payload, an
+  envelope and a chunk are at most 1,073,741,823 bytes. A failure's detail is at most 16,777,215
+  bytes, since it is read into a string and escaped. `windowBytes`, `maximumAnsweringCalls`,
+  `maximumTransfers` and `maximumChunkRuns` are at most 2,147,483,647, and the transfer budget at
+  most 2⁵³ − 1 bytes. Over HTTP, a `maximumEnvelopeBytes` past 1,073,741,823 is refused under its
+  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. On the C# side,
+  `RouterLimits.BufferedBytesBudget` is a `long`, so an application built against 0.18 must be
+  rebuilt, and a refusal writes its numbers alike in every culture.
+
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
@@ -78,19 +89,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   carries as what holds, and the index states as ahead what this release's rounds leave.
 - The guides for teams take 0.18.3's image, tarball and packages, and quote what its beadc prints,
   spec 0.21.0 among it. Their scenario is built and run again against them.
-
-### Changed
-
-- **Breaking:** each router limit has a range (spec 12.2), and a router refuses a value outside
-  it as it is built, in one sentence naming the limit, its range and the value. The same
-  sentence refuses a value that is not a whole number, in an order 12.2 states. A payload, an
-  envelope and a chunk are at most 1,073,741,823 bytes. A failure's detail is at most 16,777,215
-  bytes, since it is read into a string and escaped. `windowBytes`, `maximumAnsweringCalls`,
-  `maximumTransfers` and `maximumChunkRuns` are at most 2,147,483,647, and the transfer budget at
-  most 2⁵³ − 1 bytes. Over HTTP, a `maximumEnvelopeBytes` past 1,073,741,823 is refused under its
-  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. On the C# side,
-  `RouterLimits.BufferedBytesBudget` is a `long`, so an application built against 0.18 must be
-  rebuilt, and a refusal writes its numbers alike in every culture.
 
 ### Fixed
 
