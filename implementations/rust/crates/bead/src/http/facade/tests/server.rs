@@ -28,6 +28,25 @@ use crate::testing::wire::{Exchange, ExchangeOptions};
 use crate::transport::{ClientListener, RouterClientTransport, ServerTransport};
 
 #[tokio::test]
+async fn judges_an_http_transport_with_a_router_envelope_limit_of_2_30() {
+    let server = HttpServer::new(&HttpServerOptions {
+        server: Some(ServerOptions {
+            limits: Some(RouterLimitsOptions {
+                maximum_envelope_bytes: Some(1 << 30),
+                ..RouterLimitsOptions::default()
+            }),
+            ..ServerOptions::default()
+        }),
+        ..HttpServerOptions::default()
+    })
+    .expect("the large envelope limit builds");
+
+    assert_eq!(server.router().limits().maximum_envelope_bytes, 1 << 30);
+    assert_eq!(server.router().limits().window_bytes, 1 << 31);
+    server.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
 async fn runs_its_router_on_its_transports_clock_which_a_facade_is_given_through_its_transports_options_and_refuses_a_router_on_another()
  {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
