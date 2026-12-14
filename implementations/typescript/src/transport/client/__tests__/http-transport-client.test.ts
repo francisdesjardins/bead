@@ -237,6 +237,55 @@ test('sends a pathname holding a space percent-encoded, and connects', async () 
   }
 });
 
+test('writes path data through an HTTP connect', async () => {
+  const targets: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    if (request.method === 'POST') {
+      targets.push(request.url);
+    }
+    response.writeHead(request.method === 'POST' ? 201 : 204, {
+      [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
+    });
+    response.end();
+  });
+  const cases: [string, string][] = [
+    ['/a b', '/a%20b'],
+    ['/a b ', '/a%20b'],
+    ['/a<>`b', '/a%3C%3E%60b'],
+    ['/a\x7fb', '/a%7Fb'],
+    ['/a"{}^b', '/a%22%7B%7D%5Eb'],
+    ['/aéb', '/a%C3%A9b'],
+    ['/a|b', '/a|b'],
+    ['/a?b=1', '/a?b=1'],
+    ['/a#b', '/a'],
+    ['/a\\b', '/a/b'],
+    ['/a/../b', '/b'],
+    ['/a/%2e%2e/b', '/b'],
+    ['/%41/%7e/%zz', '/%41/%7e/%zz'],
+  ];
+  for (let code = 0; code < 32; code += 1) {
+    const written = [9, 10, 13].includes(code)
+      ? ''
+      : `%${code.toString(16).toUpperCase().padStart(2, '0')}`;
+    cases.push([`/a${String.fromCharCode(code)}b`, `/a${written}b`]);
+    cases.push([`/ab${String.fromCharCode(code)}`, '/ab']);
+  }
+  server.listen(0, host);
+  await once(server, 'listening');
+  try {
+    const { port } = server.address() as AddressInfo;
+    for (const [pathname, expected] of cases) {
+      await using client = createHTTPTransportClient({ isListening: false });
+      await client.connect({ host, pathname, port });
+      expect(targets.at(-1), JSON.stringify(pathname)).toBe(expected);
+      await client.disconnect();
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test('refuses a connect while its close is under way, and connects again once closed', async () => {
   const { client, fake } = await connectFake();
   await using _held = client;

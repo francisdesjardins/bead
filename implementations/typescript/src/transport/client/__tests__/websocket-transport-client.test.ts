@@ -81,6 +81,60 @@ import {
   withoutUndici,
 } from '../../shared/__tests__/loopback-fixtures';
 
+test('writes path data through a WebSocket connect', async () => {
+  const cases: [string, string][] = [
+    ['/a b', '/a%20b'],
+    ['/a b ', '/a%20b'],
+    ['/a<>`b', '/a%3C%3E%60b'],
+    ['/a\x7fb', '/a%7Fb'],
+    ['/a"{}^b', '/a%22%7B%7D%5Eb'],
+    ['/aéb', '/a%C3%A9b'],
+    ['/a|b', '/a|b'],
+    ['/a?b=1', '/a?b=1'],
+    ['/a\\b', '/a/b'],
+    ['/a/../b', '/b'],
+    ['/a/%2e%2e/b', '/b'],
+    ['/%41/%7e/%zz', '/%41/%7e/%zz'],
+  ];
+  for (let code = 0; code < 32; code += 1) {
+    const written = [9, 10, 13].includes(code)
+      ? ''
+      : `%${code.toString(16).toUpperCase().padStart(2, '0')}`;
+    cases.push([`/a${String.fromCharCode(code)}b`, `/a${written}b`]);
+    cases.push([`/ab${String.fromCharCode(code)}`, '/ab']);
+  }
+  for (const [, WebSocket] of IMPLEMENTATIONS) {
+    const server = new WebSocketServer({ host, port: 0 });
+    let connections = 0;
+    server.on('connection', () => {
+      connections += 1;
+    });
+    await once(server, 'listening');
+    try {
+      for (const [pathname, expected] of cases) {
+        await using client = createWebSocketTransportClient({ WebSocket });
+        const connected = nextConnection(server);
+        await client.connect({ host, pathname, port: (server.address() as AddressInfo).port });
+        expect((await connected).url, JSON.stringify(pathname)).toBe(expected);
+      }
+      await using refused = createWebSocketTransportClient({ WebSocket });
+      await expect(
+        refused.connect({ host, pathname: '/a#b', port: (server.address() as AddressInfo).port })
+      ).rejects.toThrow();
+      expect(connections).toBe(cases.length);
+    } finally {
+      for (const socket of server.clients) {
+        socket.terminate();
+      }
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
+});
+
 test('reads a message of frames past 64 KiB whose first came with its 101', async () => {
   for (const [, WebSocket] of IMPLEMENTATIONS) {
     const http = createNodeServer();
