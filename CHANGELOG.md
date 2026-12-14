@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
+  with trailing space and tab as one chunked body, as the C# and Rust sides do.
 - The gateway exchanges of a procedure that needs a session expect its failure's detail.
 
 - `requireSession` and `shareLegBSession`, and a client's admission of a command that

@@ -128,7 +128,7 @@ interface IRead {
 /** HTTP/2's error code of a malformed request (RFC 9113 §7). */
 const PROTOCOL_ERROR = http2Constants.NGHTTP2_PROTOCOL_ERROR;
 
-// A CANCEL in one chunk, followed by a canary: each platform's outcome is a support matrix row.
+// A CANCEL in one chunk, followed by a canary: differences between platforms have a support matrix row.
 const platformFramingOf = async ({
   coding = 'chunked',
   ending = '\r\n',
@@ -266,7 +266,7 @@ test.describe('createHTTPTransportServer', () => {
   });
 
   test('shows how the platform reads chunked with trailing space and tab', async () => {
-    await platformFramingOf({ coding: 'chunked \t' });
+    await platformFramingOf({ coding: 'chunked \t', isTaken: true });
   });
 
   test('shows how the platform reads a chunk extension after whitespace', async () => {

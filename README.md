@@ -325,7 +325,7 @@ compare with its line in `SHA256SUMS`; the `gh attestation verify` command is th
 
 ### TypeScript, from a tarball
 
-Node 24.9 or later. Install the checked tarball by path from the application's folder:
+Node 24.24 or later. Install the checked tarball by path from the application's folder:
 
 ```sh
 npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
@@ -397,7 +397,7 @@ edition 2024 are required; no Rust archive is attached to the release.
 
 ## TypeScript
 
-In `implementations/typescript`. Node 24.9 or later. Yarn 4 is vendored under `.yarn/releases/`, and
+In `implementations/typescript`. Node 24.24 or later. Yarn 4 is vendored under `.yarn/releases/`, and
 `.yarnrc.yml` points every `yarn` there; where no `yarn` is installed,
 `node .yarn/releases/yarn-4.18.1.cjs` stands for it.
 
@@ -494,7 +494,7 @@ In `builder/`, `beadc`: it compiles a `.proto` with buf, resolves it into a blue
 release, `beadc breaking`, and generates a typed server and client, in TypeScript, in C# and in
 Rust: each side's interop is its output
 ([0022](docs/decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)).
-Node 24.9 or later, and a toolchain of its own, as the TypeScript side's: Yarn 4 vendored under
+Node 24.24 or later, and a toolchain of its own, as the TypeScript side's: Yarn 4 vendored under
 `.yarn/releases/`, buf from its lockfile, and protoc, which writes the C# messages, by its pin,
 `protoc.json`, whose archive `tools/fetch-protoc.mjs` fetches and checks by its sha256.
 protoc-gen-buffa writes the Rust messages by its pin, `protoc-gen-buffa.json`, whose binary
@@ -928,7 +928,7 @@ inside its start/stop interval:
 `allocated = usedEnd - usedStart + sum(beforeGC.heapStatistics.usedHeapSize - afterGC.heapStatistics.usedHeapSize)`.
 The sum counts bytes reclaimed by every collection, so transient allocations count too. The
 profiler's camelCase fields and the heap reading's snake_case field carry those names on Node
-24.9. `--expose-gc` is optional: it allows a full GC before profiling, reducing garbage carried
+24.24. `--expose-gc` is optional: it allows a full GC before profiling, reducing garbage carried
 into the interval. The calculation requires no explicit GC. A negative or non-finite allocation
 value fails the run. Both counters include client and server in `local`, and only the client
 process in `interop`. Neither counts the remote server or native allocations; V8 also excludes
@@ -1435,7 +1435,7 @@ release or a hotfix branch, and a run by hand, run every job. The jobs run on pi
 `ubuntu-26.04`, and `windows-2025` and `ubuntu-26.04-arm` for the builder's: `spec`
 (regenerate, then diff, then `spec/check.py`); `playwright` (the exact version of `@playwright/test`
 the TypeScript side pins, which names Microsoft's image of it, the one the `typescript` and `dotnet`
-jobs run in, its Chromium already there); `typescript` on Node 26 and on the floor, 24.9 (install,
+jobs run in, its Chromium already there); `typescript` on Node 26 and on the floor, 24.24 (install,
 the builder's packages too, which the type-check reaches, check, the public surface held to its
 list among it, the demo's static build and the DevTools extension built, then the tests, in two
 shards by Playwright's `--shard`, each under c8 on Node 26), with `typescript-apps` beside it on
@@ -1476,17 +1476,17 @@ over the interop's blueprint, its rules and its form, `beadc generate --check` o
 `beadc.yaml`, each side's interop, and over the demo's, and `tools/check-validations.mjs` and
 `tools/check-transcoding.mjs`, every side's validators of `spec/validations.proto` and every
 side's route table and document of `spec/transcoding.proto` held to what beadc
-writes, on Node 26 on Linux and Windows and on 24.9 on Linux; then `beadc breaking` over the interop's blueprint and
+writes, on Node 26 on Linux and Windows and on 24.24 on Linux; then `beadc breaking` over the interop's blueprint and
 `examples/hello`, against the last release, which carries both, on Linux; its types, the goldens'
 among them, lint and format, buf's among them, on Linux; and on the image's legs, Linux on Node 26,
 amd64 and arm64, each natively: beadc's image built, each wrapper run against it with
 `BEADC_IMAGE_REQUIRED=1`, over the repository and `examples/hello`, and the wrappers' lint, each
 linter at its pin), with `builder-image` beside it on both architectures (the image's test stage
-run on the image itself); `examples` on Node 26 and on 24.9, the floor the
+run on the image itself); `examples` on Node 26 and on 24.24, the floor the
 TypeScript half declares (what each example copies, or takes from beadc's wrapper and init, held to
 its source; beadc on Node holding `examples/hello`'s generated files; buf's lint and layout over its
 `.proto`; each half's gates and both its builds; then each client against each server, both modes of
-each half, thirty-six pairs on Node 26 and the TypeScript and C# halves' sixteen on 24.9, each
+each half, thirty-six pairs on Node 26 and the TypeScript and C# halves' sixteen on 24.24, each
 server's gateway asked after its client);
 `protobuf-conformance`
 (protobuf's conformance suite, its runner by its pin's sha512, through each side's generated `proto`
