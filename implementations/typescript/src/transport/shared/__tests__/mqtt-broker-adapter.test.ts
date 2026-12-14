@@ -3538,6 +3538,90 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('counts a turn’s burst of publications at most once while its broker reads nothing', async () => {
+    test.skip(process.platform !== 'win32', 'Windows takes MQTT.js’s corked write as a whole');
+    const counts: number[] = [];
+    const payload = new Uint8Array(1_048_576);
+    for (const isBurst of [true, false]) {
+      const adapter = adapterOf(script, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+      const link = await linkUp({ adapter, script });
+      const pending: Promise<unknown>[] = [];
+      const progress = { taken: 0 };
+      link.pause();
+      try {
+        for (let index = 0; index < 64; index += 1) {
+          pending.push(
+            adapter.publish({ payload, topic: INBOX }).then((outcome) => {
+              expect(outcome).toBe(BROKER_PUBLISHED.TAKEN);
+              progress.taken += 1;
+            })
+          );
+          if (!isBurst) {
+            await new Promise<void>((resolve) => {
+              setImmediate(resolve);
+            });
+          }
+        }
+        await sleep(100);
+        counts.push(progress.taken);
+      } finally {
+        link.resume();
+        await Promise.all(pending);
+        await adapter.stop();
+      }
+    }
+    expect(counts[0]).toBe(64);
+    expect(counts[1]).toBeGreaterThan(0);
+    expect(counts[1]).toBeLessThan(64);
+  });
+
+  test('fails unwritten publications at most once at its stop and sends their buffered bytes before DISCONNECT', async () => {
+    const adapter = adapterOf(script, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+    const { downs } = heardOf(adapter);
+    const link = await linkUp({ adapter, script });
+    const payload = new Uint8Array(1_048_576);
+    const pending: Promise<unknown>[] = [];
+    const failed: unknown[] = [];
+    link.pause();
+    try {
+      for (let index = 0; index < 64; index += 1) {
+        pending.push(
+          adapter.publish({ payload, topic: INBOX }).catch((error: unknown) => {
+            failed.push(error);
+            return error;
+          })
+        );
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+      }
+      const stopping = adapter.stop();
+      await until(() => {
+        return failed.length > 0;
+      });
+      expect(failed.length).toBeGreaterThan(0);
+      for (const failure of failed) {
+        expect(failure).toBeInstanceOf(GenericError);
+        expect((failure as Error).message).toBe('the link of ada stopped');
+      }
+      link.resume();
+      await stopping;
+      await Promise.all(pending);
+      await link.next('disconnect');
+      expect(
+        link.packets.filter(({ cmd }) => {
+          return cmd === 'publish';
+        })
+      ).toHaveLength(64);
+      expect(downs).toEqual([]);
+      expect(adapter.isLinked).toBe(false);
+    } finally {
+      link.resume();
+      await adapter.stop();
+      await Promise.all(pending);
+    }
+  });
+
   test('retires its link where a publication at most once is given up before its packet is written (spec 15.26, 15.28)', async () => {
     const adapter = adapterOf(script, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
     const { downs } = heardOf(adapter);
