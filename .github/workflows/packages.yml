@@ -56,7 +56,7 @@ jobs:
           test "v$(jq -r .version implementations/typescript/package.json)" = "$TAG"
           version="$(sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' implementations/dotnet/Directory.Build.props)"
           test "v$version" = "$TAG"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
