@@ -1020,7 +1020,7 @@ test.describe('createRelay', () => {
     expect(limitOf(createTarget({ maximumPayloadBytes: 500, maximumTransfers: 0 }).target)).toBe(
       500
     );
-    expect(limitOf(createTarget({ maximumPayloadBytes: 2 ** 30 }).target)).toBe(
+    expect(limitOf(createTarget({ maximumPayloadBytes: 1_073_741_823 }).target)).toBe(
       LIMIT_DEFAULTS.maximumPayloadBytes
     );
     // a request's header, 12 bytes, and the rest of an envelope of 1 024

@@ -1317,3 +1317,17 @@ test('answers leg A DESTINATION_LOST when its leg B over WebSocket is dropped be
     await allClosed();
   }
 });
+
+// spec 15.12
+test('builds a WebSocket server whose limits’ sum passes 2⁵³ − 1', async () => {
+  await using server = createWebSocketServer({
+    limits: {
+      maximumAnsweringCalls: 2 ** 23,
+      chunkBytes: 1_073_741_823,
+      maximumEnvelopeBytes: 1_073_741_823,
+      windowBytes: 2_147_483_646,
+    },
+    transport: { WebSocketServer },
+  });
+  expect(server).toBeDefined();
+});

@@ -30,6 +30,25 @@ export const wholeEnvelopeLimitsOf = (
     );
   }
 
+  if (
+    !Number.isInteger(maximumEnvelopeBytes) ||
+    maximumEnvelopeBytes < 64 ||
+    maximumEnvelopeBytes > 2 ** 30 - 1
+  ) {
+    const written =
+      typeof maximumEnvelopeBytes === 'number'
+        ? Number.isInteger(maximumEnvelopeBytes)
+          ? String(BigInt(maximumEnvelopeBytes))
+          : String(maximumEnvelopeBytes)
+        : typeof maximumEnvelopeBytes === 'bigint'
+          ? String(maximumEnvelopeBytes)
+          : JSON.stringify(maximumEnvelopeBytes);
+
+    throw new ProgrammerError(
+      `maximumEnvelopeBytes is a whole number from 64 to 1073741823, not ${written}`
+    );
+  }
+
   return {
     ...limits,
     chunkBytes: maximumEnvelopeBytes,
