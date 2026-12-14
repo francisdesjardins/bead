@@ -1,0 +1,1129 @@
+{
+  "$schema": "schemas/limits.schema.json",
+  "$comment": [
+    "The router's limit ranges and first refusal, spec 12.2, and whole-envelope limits, spec 15.11.",
+    "given holds each option as supplied; nan, infinity and json carry values JSON numbers cannot.",
+    "taken reads held from the built limits; refused names the first limit or rule that fails."
+  ],
+  "specVersion": "0.21.0",
+  "ranges": [
+    {
+      "limit": "bufferedBytesBudget",
+      "row": "12.2.5",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    {
+      "limit": "chunkBytes",
+      "row": "12.2.2",
+      "minimum": 64,
+      "maximum": 1073741823
+    },
+    {
+      "limit": "maximumAnsweringCalls",
+      "row": "12.2.10",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    {
+      "limit": "maximumChunkRuns",
+      "row": "12.2.7",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    {
+      "limit": "maximumDetailBytes",
+      "row": "12.2.9",
+      "minimum": 0,
+      "maximum": 16777215
+    },
+    {
+      "limit": "maximumEnvelopeBytes",
+      "row": "12.2.1",
+      "minimum": 64,
+      "maximum": 1073741823
+    },
+    {
+      "limit": "maximumPayloadBytes",
+      "row": "12.2.4",
+      "minimum": 1,
+      "maximum": 1073741823
+    },
+    {
+      "limit": "maximumTransfers",
+      "row": "12.2.6",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    {
+      "limit": "windowBytes",
+      "row": "12.2.3",
+      "minimum": 128,
+      "maximum": 2147483647
+    }
+  ],
+  "rules": [
+    "chunkWithinEnvelope",
+    "windowOfTwoChunks",
+    "payloadWithinBudget"
+  ],
+  "cases": [
+    {
+      "name": "bufferedBytesBudget 0",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "bufferedBytesBudget": 0,
+        "maximumPayloadBytes": 1
+      },
+      "outcome": "refused",
+      "names": "bufferedBytesBudget"
+    },
+    {
+      "name": "bufferedBytesBudget 1",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "bufferedBytesBudget": 1,
+        "maximumPayloadBytes": 1
+      },
+      "outcome": "taken",
+      "held": {
+        "bufferedBytesBudget": 1
+      }
+    },
+    {
+      "name": "bufferedBytesBudget 9007199254740991",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "bufferedBytesBudget": 9007199254740991,
+        "maximumPayloadBytes": 1
+      },
+      "outcome": "taken",
+      "held": {
+        "bufferedBytesBudget": 9007199254740991
+      }
+    },
+    {
+      "name": "bufferedBytesBudget 9007199254740992",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "bufferedBytesBudget": 9007199254740992,
+        "maximumPayloadBytes": 1
+      },
+      "outcome": "refused",
+      "names": "bufferedBytesBudget"
+    },
+    {
+      "name": "chunkBytes 63",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 63,
+        "maximumEnvelopeBytes": 64,
+        "windowBytes": 128
+      },
+      "outcome": "refused",
+      "names": "chunkBytes"
+    },
+    {
+      "name": "chunkBytes 64",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 64,
+        "maximumEnvelopeBytes": 64,
+        "windowBytes": 128
+      },
+      "outcome": "taken",
+      "held": {
+        "chunkBytes": 64
+      }
+    },
+    {
+      "name": "chunkBytes 1073741823",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 1073741823,
+        "maximumEnvelopeBytes": 1073741823,
+        "windowBytes": 2147483646
+      },
+      "outcome": "taken",
+      "held": {
+        "chunkBytes": 1073741823
+      }
+    },
+    {
+      "name": "chunkBytes 1073741824",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 1073741824,
+        "maximumEnvelopeBytes": 1073741823,
+        "windowBytes": 2147483646
+      },
+      "outcome": "refused",
+      "names": "chunkBytes"
+    },
+    {
+      "name": "maximumAnsweringCalls 0",
+      "clauses": [
+        "12.2",
+        "12.2.10"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumAnsweringCalls": 0
+      },
+      "outcome": "refused",
+      "names": "maximumAnsweringCalls"
+    },
+    {
+      "name": "maximumAnsweringCalls 1",
+      "clauses": [
+        "12.2",
+        "12.2.10"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumAnsweringCalls": 1
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumAnsweringCalls": 1
+      }
+    },
+    {
+      "name": "maximumAnsweringCalls 2147483647",
+      "clauses": [
+        "12.2",
+        "12.2.10"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumAnsweringCalls": 2147483647
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumAnsweringCalls": 2147483647
+      }
+    },
+    {
+      "name": "maximumAnsweringCalls 2147483648",
+      "clauses": [
+        "12.2",
+        "12.2.10"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumAnsweringCalls": 2147483648
+      },
+      "outcome": "refused",
+      "names": "maximumAnsweringCalls",
+      "differs": [
+        {
+          "row": "A count past a C# `int`",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "maximumChunkRuns 0",
+      "clauses": [
+        "12.2",
+        "12.2.7"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumChunkRuns": 0
+      },
+      "outcome": "refused",
+      "names": "maximumChunkRuns"
+    },
+    {
+      "name": "maximumChunkRuns 1",
+      "clauses": [
+        "12.2",
+        "12.2.7"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumChunkRuns": 1
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumChunkRuns": 1
+      }
+    },
+    {
+      "name": "maximumChunkRuns 2147483647",
+      "clauses": [
+        "12.2",
+        "12.2.7"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumChunkRuns": 2147483647
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumChunkRuns": 2147483647
+      }
+    },
+    {
+      "name": "maximumChunkRuns 2147483648",
+      "clauses": [
+        "12.2",
+        "12.2.7"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumChunkRuns": 2147483648
+      },
+      "outcome": "refused",
+      "names": "maximumChunkRuns",
+      "differs": [
+        {
+          "row": "A count past a C# `int`",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "maximumDetailBytes -1",
+      "clauses": [
+        "12.2",
+        "12.2.9"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumDetailBytes": -1
+      },
+      "outcome": "refused",
+      "names": "maximumDetailBytes",
+      "differs": [
+        {
+          "row": "A limit under zero",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumDetailBytes 0",
+      "clauses": [
+        "12.2",
+        "12.2.9"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumDetailBytes": 0
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumDetailBytes": 0
+      }
+    },
+    {
+      "name": "maximumDetailBytes 16777215",
+      "clauses": [
+        "12.2",
+        "12.2.9"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumDetailBytes": 16777215
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumDetailBytes": 16777215
+      }
+    },
+    {
+      "name": "maximumDetailBytes 16777216",
+      "clauses": [
+        "12.2",
+        "12.2.9"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumDetailBytes": 16777216
+      },
+      "outcome": "refused",
+      "names": "maximumDetailBytes"
+    },
+    {
+      "name": "maximumEnvelopeBytes 63",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumEnvelopeBytes": 63,
+        "chunkBytes": 64
+      },
+      "outcome": "refused",
+      "names": "maximumEnvelopeBytes"
+    },
+    {
+      "name": "maximumEnvelopeBytes 64",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumEnvelopeBytes": 64,
+        "chunkBytes": 64
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumEnvelopeBytes": 64
+      }
+    },
+    {
+      "name": "maximumEnvelopeBytes 1073741823",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumEnvelopeBytes": 1073741823,
+        "chunkBytes": 64
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumEnvelopeBytes": 1073741823
+      }
+    },
+    {
+      "name": "maximumEnvelopeBytes 1073741824",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumEnvelopeBytes": 1073741824,
+        "chunkBytes": 64
+      },
+      "outcome": "refused",
+      "names": "maximumEnvelopeBytes"
+    },
+    {
+      "name": "maximumPayloadBytes 0",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 0,
+        "bufferedBytesBudget": 1
+      },
+      "outcome": "refused",
+      "names": "maximumPayloadBytes"
+    },
+    {
+      "name": "maximumPayloadBytes 1",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 1,
+        "bufferedBytesBudget": 1
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumPayloadBytes": 1
+      }
+    },
+    {
+      "name": "maximumPayloadBytes 1073741823",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 1073741823,
+        "bufferedBytesBudget": 1073741823
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumPayloadBytes": 1073741823
+      }
+    },
+    {
+      "name": "maximumPayloadBytes 1073741824",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 1073741824,
+        "bufferedBytesBudget": 1073741824
+      },
+      "outcome": "refused",
+      "names": "maximumPayloadBytes"
+    },
+    {
+      "name": "maximumTransfers -1",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": -1
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit under zero",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers 0",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": 0
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumTransfers": 0
+      }
+    },
+    {
+      "name": "maximumTransfers 2147483647",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": 2147483647
+      },
+      "outcome": "taken",
+      "held": {
+        "maximumTransfers": 2147483647
+      }
+    },
+    {
+      "name": "maximumTransfers 2147483648",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": 2147483648
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A count past a C# `int`",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "windowBytes 127",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "windowBytes": 127,
+        "chunkBytes": 64,
+        "maximumEnvelopeBytes": 64
+      },
+      "outcome": "refused",
+      "names": "windowBytes"
+    },
+    {
+      "name": "windowBytes 128",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "windowBytes": 128,
+        "chunkBytes": 64,
+        "maximumEnvelopeBytes": 64
+      },
+      "outcome": "taken",
+      "held": {
+        "windowBytes": 128
+      }
+    },
+    {
+      "name": "windowBytes 2147483647",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "windowBytes": 2147483647,
+        "chunkBytes": 64,
+        "maximumEnvelopeBytes": 64
+      },
+      "outcome": "taken",
+      "held": {
+        "windowBytes": 2147483647
+      }
+    },
+    {
+      "name": "windowBytes 2147483648",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3"
+      ],
+      "builder": "router",
+      "given": {
+        "windowBytes": 2147483648,
+        "chunkBytes": 64,
+        "maximumEnvelopeBytes": 64
+      },
+      "outcome": "refused",
+      "names": "windowBytes",
+      "differs": [
+        {
+          "row": "A count past a C# `int`",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes -1",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": -1
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit under zero",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes 1.5",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 1.5
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes NaN",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": {
+          "nan": true
+        }
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes Infinity",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": {
+          "infinity": true
+        }
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes \"64\"",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": {
+          "json": "64"
+        }
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes true",
+      "clauses": [
+        "12.2",
+        "12.2.2"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": {
+          "json": true
+        }
+      },
+      "outcome": "refused",
+      "names": "chunkBytes",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers 1.5",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": 1.5
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers NaN",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": {
+          "nan": true
+        }
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers Infinity",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": {
+          "infinity": true
+        }
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers \"4\"",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": {
+          "json": "4"
+        }
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "maximumTransfers true",
+      "clauses": [
+        "12.2",
+        "12.2.6"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumTransfers": {
+          "json": true
+        }
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers",
+      "differs": [
+        {
+          "row": "A limit that is not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A limit that is not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "chunkBytes 1073741824 beside maximumAnsweringCalls 0",
+      "clauses": [
+        "12.2",
+        "12.2.2",
+        "12.2.10"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 1073741824,
+        "maximumAnsweringCalls": 0
+      },
+      "outcome": "refused",
+      "names": "chunkBytes"
+    },
+    {
+      "name": "bufferedBytesBudget 9007199254740992 beside chunkBytes 0",
+      "clauses": [
+        "12.2",
+        "12.2.2",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "bufferedBytesBudget": 9007199254740992,
+        "chunkBytes": 0
+      },
+      "outcome": "refused",
+      "names": "bufferedBytesBudget"
+    },
+    {
+      "name": "maximumDetailBytes 16777216 beside a chunk past its envelope",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.9"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumDetailBytes": 16777216,
+        "chunkBytes": 128,
+        "maximumEnvelopeBytes": 64
+      },
+      "outcome": "refused",
+      "names": "maximumDetailBytes"
+    },
+    {
+      "name": "a chunk past its envelope beside a payload past its budget",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.4",
+        "12.2.5"
+      ],
+      "builder": "router",
+      "given": {
+        "chunkBytes": 128,
+        "maximumEnvelopeBytes": 64,
+        "maximumPayloadBytes": 2,
+        "bufferedBytesBudget": 1
+      },
+      "outcome": "refused",
+      "rule": "chunkWithinEnvelope"
+    },
+    {
+      "name": "maximumPayloadBytes 0 beside transferInactivityTimeout 0",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.8"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 0,
+        "transferInactivityTimeout": 0
+      },
+      "outcome": "refused",
+      "names": "maximumPayloadBytes"
+    },
+    {
+      "name": "a payload past its budget beside transferInactivityTimeout 0",
+      "clauses": [
+        "12.2",
+        "12.2.4",
+        "12.2.5",
+        "12.2.8"
+      ],
+      "builder": "router",
+      "given": {
+        "maximumPayloadBytes": 2,
+        "bufferedBytesBudget": 1,
+        "transferInactivityTimeout": 0
+      },
+      "outcome": "refused",
+      "rule": "payloadWithinBudget"
+    },
+    {
+      "name": "whole envelope 1073741823",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 1073741823
+      },
+      "outcome": "taken",
+      "held": {
+        "chunkBytes": 1073741823,
+        "windowBytes": 2147483646
+      }
+    },
+    {
+      "name": "whole envelope 1073741824",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 1073741824
+      },
+      "outcome": "refused",
+      "names": "maximumEnvelopeBytes"
+    },
+    {
+      "name": "whole envelope 63",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 63
+      },
+      "outcome": "refused",
+      "names": "maximumEnvelopeBytes"
+    },
+    {
+      "name": "whole envelope 1073741824 beside maximumTransfers 1",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.6",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 1073741824,
+        "maximumTransfers": 1
+      },
+      "outcome": "refused",
+      "names": "maximumTransfers"
+    },
+    {
+      "name": "whole envelope 1073741824 beside bufferedBytesBudget 0",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.5",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 1073741824,
+        "bufferedBytesBudget": 0
+      },
+      "outcome": "refused",
+      "names": "maximumEnvelopeBytes"
+    },
+    {
+      "name": "whole envelope 1024 beside chunkBytes 0 and windowBytes 0",
+      "clauses": [
+        "12.2",
+        "12.2.1",
+        "12.2.2",
+        "12.2.3",
+        "15.11"
+      ],
+      "builder": "wholeEnvelope",
+      "given": {
+        "maximumEnvelopeBytes": 1024,
+        "chunkBytes": 0,
+        "windowBytes": 0
+      },
+      "outcome": "taken",
+      "held": {
+        "chunkBytes": 1024,
+        "windowBytes": 2048
+      }
+    }
+  ]
+}
