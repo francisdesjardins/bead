@@ -1507,12 +1507,12 @@ not, `API` holding buf's whole `FILE`, every language's file options among them;
 a project's, are ignored; buf's `SERVICE_NO_DELETE` and every `RPC_*` rule are excepted, since buf
 keys a service and an rpc by name, and Bead keys them by id and holds them by its own rules. A
 failure's enum stays buf's too: `ENUM_VALUE_NO_DELETE_UNLESS_NUMBER_RESERVED` under `WIRE`,
-`ENUM_VALUE_NO_DELETE` and `ENUM_VALUE_SAME_NAME` under `API`. Each finding is an error, its rule
-`buf:` and buf's, `buf:FIELD_SAME_TYPE`, its message buf's, at buf's line and column in the current
-roots, or, for a file the current lost, at the earlier's path, on disk where the earlier is a
-folder, else by the path its import names. buf's exit 100 is its findings, 0 none, any other its
-refusal, exit 2. `WIRE_JSON` is not run: a `json` binding's bytes are the payload itself (spec 17),
-never protobuf's JSON mapping.
+`ENUM_VALUE_NO_DELETE`, `ENUM_VALUE_SAME_NAME` and `ENUM_VALUE_SAME_JSON_NAME` under `API`. Each
+finding is an error, its rule `buf:` and buf's, `buf:FIELD_SAME_TYPE`, its message buf's, at buf's
+line and column in the current roots, or, for a file the current lost, at the earlier's path, on
+disk where the earlier is a folder, else by the path its import names. buf's exit 100 is its
+findings, 0 none, any other its refusal, exit 2. `WIRE_JSON` is not run: a `json` binding's bytes
+are the payload itself (spec 17), never protobuf's JSON mapping.
 
 | `--against`                           | Bead's rules read                                                                                                                                                                                                            | buf's rules read                                                          |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
