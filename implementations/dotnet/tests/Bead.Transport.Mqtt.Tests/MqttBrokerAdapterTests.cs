@@ -31,7 +31,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     {
         await using var adapter = AdapterOf((options) =>
         {
-            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2) };
+            return options with { Delivery = BrokerDelivery.AtMostOnce, KeepAlive = TimeSpan.FromSeconds(2), ConnectTimeout = TimeSpan.FromSeconds(1) };
         });
         var (_, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
@@ -63,11 +63,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
         finally
         {
+            // stopped while its peer reads nothing: its drain and its DISCONNECT are each bounded by
+            // its connectTimeout, where a resumed peer would first read the 64 MiB, at 2 MiB a second
+            // on Linux
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
             link.Resume();
-            // the stop waits for the 64 MiB at most once that the resumed peer reads ahead of its
-            // DISCONNECT (docs/support.md), no claim of the test: a CI runner's read has passed a
-            // claim's patience
-            await adapter.Stop().WaitAsync(TimeSpan.FromSeconds(30), Cancelled);
             await Task.WhenAll(failures).WaitAsync(Patience, Cancelled);
         }
     }
