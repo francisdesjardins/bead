@@ -250,6 +250,12 @@ public sealed class ParticipantDebugEventTests
             {
                 await WaitUntil(() => { return control.Calls == before + 1; });
                 Assert.Equal(before + 1, control.Calls);
+                if (!inOrder)
+                {
+                    // its unsubscription answered first: the let-go is told before the subscription
+                    // is answered, or the two answers race
+                    await WaitUntil(() => { return TransitionSteps(pair.ServerEvents.Skip(from)).Contains("let-go"); });
+                }
                 held.SetResult();
                 await stopping;
                 await pair.Scheduler.WhenIdle();
