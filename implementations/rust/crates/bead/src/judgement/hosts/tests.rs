@@ -37,7 +37,6 @@ const EVERY_SERVERS: &[&str] = &[
 const NO_SERVERS: &[Option<&str>] = &[
     None,
     Some(""),
-    Some(":8080"),
     Some("elsewhere.test"),
     Some("localhost."),
     Some("localhost.example"),
@@ -73,13 +72,11 @@ const TAKEN_HOSTS: &[&str] = &[
 const OTHER_HOSTS: &[Option<&str>] = &[
     None,
     Some(""),
-    Some(":80"),
     Some("sub.bead.test"),
     Some("bead.test."),
     Some("bead.testx"),
     Some("b\u{e9}ad.test"),
     Some("xn--a.test"),
-    Some(":8080"),
     Some("elsewhere.test"),
     Some("bead.testing"),
 ];
@@ -96,7 +93,6 @@ const WELL_FORMED_HOSTS: &[&str] = &[
     "bead.test:65536",
     "BEAD.TEST",
     "",
-    ":8080",
     "127.0.0.1",
     "127.0.0.1:8080",
     "127.1",
@@ -116,6 +112,8 @@ const MALFORMED_HOSTS: &[&str] = &[
     "bead.test:",
     "localhost:",
     "[::1]:",
+    ":8080",
+    ":0",
     "a%41.test",
     "bead%2Etest",
     "b%C3%A9ad.test",
@@ -404,7 +402,7 @@ fn trims_only_spaces_and_tabs_around_a_carried_credential_and_keeps_its_scheme_a
     }
 }
 
-fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_or_a_colon_with_no_port_scenario()
+fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_an_empty_name_before_a_port_or_a_colon_with_no_port_scenario()
  {
     for is_required in [false, true] {
         let well_formed: Vec<&str> = WELL_FORMED_HOSTS
@@ -1187,15 +1185,15 @@ fn reads_an_absolute_form_targets_scheme_in_any_case_http_as_http_cuts_nothing_a
 }
 
 #[test]
-fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_or_a_colon_with_no_port()
+fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_an_empty_name_before_a_port_or_a_colon_with_no_port()
  {
-    takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_or_a_colon_with_no_port_scenario();
+    takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_an_empty_name_before_a_port_or_a_colon_with_no_port_scenario();
 }
 
 #[test]
-fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_in_a_name_an_ipv_future_literal_or_a_colon_with_no_port()
+fn takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_in_a_name_an_ipv_future_literal_an_empty_name_before_a_port_or_a_colon_with_no_port()
  {
-    takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_or_a_colon_with_no_port_scenario();
+    takes_a_host_http_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_ipv_future_literal_an_empty_name_before_a_port_or_a_colon_with_no_port_scenario();
 }
 
 #[test]
