@@ -111,6 +111,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every notification family parted by role.
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- The support matrix states that a `Transfer-Encoding: chunked` with trailing space and tab is
+  taken by the TypeScript side from llhttp 9.5.0 (Node 24.24.0 and 26.15.0), as by the C# and Rust
+  sides, and refused below it. Its test follows the platform's llhttp.
 
 ### Security
 
