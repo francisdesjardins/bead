@@ -9,16 +9,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
-  expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
-  relay is seen carrying a destination's detail unchanged.
-
-- `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
-  value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
-  `connectionTimeout` rounded once until the connection closes.
-- `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
-  as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
-  −2⁶³ as no integer.
 - `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
   holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
@@ -30,6 +20,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
+
+## [0.18.3] - 2026-12-14
+
+### Added
+
+- Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
+  expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
+  relay is seen carrying a destination's detail unchanged.
+
+- `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
+  value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
+  `connectionTimeout` rounded once until the connection closes.
+- `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
+  as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
+  −2⁶³ as no integer.
+
+### Changed
+
+- `tools/ci-scope.mjs` gives the fuzz harnesses rules of their own: a change to a harness of beadc
+  or of the TypeScript side runs that side's job, and their Yarn files the commits job alone.
+  `--explain <path>…` names each path's jobs and its rule's reason, and `--paths` each changed
+  path and the jobs it reaches.
+- The spec moves to 0.21.0 (`spec-v0.21.0`), the debugging companion, `spec/debugging.md`, to
+  0.13.0 (`debugging-v0.13.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.11.0
+  (`transcoding-v0.11.0`).
+
 - The gateway exchanges of a procedure that needs a session expect its failure's detail.
 
 - `requireSession` and `shareLegBSession`, and a client's admission of a command that
@@ -58,6 +74,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
   call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
   aimed at the gap. Two conversations play it, a request's and a result's.
+- The documents are brought to 0.18.3: the records, the matrix and the READMEs state what 0.18.3
+  carries as what holds, and the index states as ahead what this release's rounds leave.
+- The guides for teams take 0.18.3's image, tarball and packages, and quote what its beadc prints,
+  spec 0.21.0 among it. Their scenario is built and run again against them.
 
 ### Fixed
 
@@ -107,6 +127,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every notification family parted by role.
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- The support matrix states that a `Transfer-Encoding: chunked` with trailing space and tab is
+  taken by the TypeScript side from llhttp 9.5.0 (Node 24.24.0 and 26.15.0), as by the C# and Rust
+  sides, and refused below it. Its test follows the platform's llhttp.
 
 ### Security
 
@@ -4277,7 +4300,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.3...develop
+[0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0
