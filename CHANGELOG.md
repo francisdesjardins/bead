@@ -24,6 +24,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `tools/ci-scope.mjs` gives the fuzz harnesses rules of their own: a change to a harness of beadc
+  or of the TypeScript side runs that side's job, and their Yarn files the commits job alone.
+  `--explain <path>…` names each path's jobs and its rule's reason, and `--paths` each changed
+  path and the jobs it reaches.
+- The spec moves to 0.21.0 (`spec-v0.21.0`), the debugging companion, `spec/debugging.md`, to
+  0.13.0 (`debugging-v0.13.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.11.0
+  (`transcoding-v0.11.0`).
+
 - The gateway exchanges of a procedure that needs a session expect its failure's detail.
 
 - `requireSession` and `shareLegBSession`, and a client's admission of a command that
@@ -52,6 +60,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
   call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
   aimed at the gap. Two conversations play it, a request's and a result's.
+- The documents are brought to 0.18.3: the records, the matrix and the READMEs state what 0.18.3
+  carries as what holds, and the index states as ahead what this release's rounds leave.
 
 ### Fixed
 

@@ -57,7 +57,7 @@ refused on the TypeScript side but to the document, and taken on the C# side; an
 `embed` navigation is taken on both. A gateway's `limits` is the TypeScript side's alone.
 
 **Buffa's JSON is not Bead's mapping.** Buffa's own ProtoJSON parts from `spec/transcoding.json` on
-31 of 192 readings and 20 of 78 writings, and none of its refusals carries the companion's words or
+dozens of its readings and writings, and none of its refusals carries the companion's words or
 places; prost-reflect 0.16.5 panics on the corpus's edition 2023 file, and it and pbjson stand on a
 second protobuf runtime; `bead::json` sorts an object's members and rounds past a double.
 

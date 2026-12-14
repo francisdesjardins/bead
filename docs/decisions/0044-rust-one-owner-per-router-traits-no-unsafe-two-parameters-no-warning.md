@@ -854,14 +854,17 @@ bench's comparison in CI, and its broker trial plays every case no row of the ma
 - **A typed read's stack is the application's**: a typed `proto` read recurses once a level on
   its caller's stack, through Buffa's generated decoder, and Bead starts no thread to give it
   more. On a stack too small for the message's depth, the process ends. The application sizes
-  the stack by its runtime, as the Rust README's "The runtime" says. The player of
-  `spec/transcoding.json` gives its workers 8 MiB, and the support matrix's row on a typed
-  `proto` read nested up to 100 deep gives the stack a level. Ahead: Buffa's generated decoder, its
-  view and its owned conversion, made iterative or small-framed, upstream; a message nested 100
-  deep played over a Bead transport by every side; the interop server's stack set, with an interop
-  case that sends it a deep message; `beadc init`'s Rust runtime given its stack, or a comment that
-  points at the Rust README; a wasm32 build of the codec's read run 100 deep in an engine; a rule of
-  spec 17.2 for a reader whose stack is too small for its message; the revision of spec 17.9 and
+  the stack by its runtime, as the Rust README's "The runtime" says. The runtime `beadc init`
+  writes, hello's Rust server and client and the Rust interop server give their workers 16 MiB,
+  each pointing at that section. A test holds `beadc init`'s alone; the interop server's and
+  hello's stand without a gate until the interop case below lands, which 0006 lists among the
+  gates owed. The player of `spec/transcoding.json` gives its workers 8 MiB,
+  and the support matrix's row on a typed `proto` read nested up to 100 deep gives the stack a
+  level. Ahead: Buffa's generated decoder, its view and its owned conversion, made iterative or
+  small-framed, upstream; a message nested 100 deep played over a Bead transport by every side; an
+  interop case that sends the interop server a deep message; a wasm32 build of the codec's read
+  run 100 deep in an engine; a rule of spec 17.2 for a reader whose stack is too small for its
+  message; the revision of spec 17.9 and
   [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md) that a decoder of
   Bead's own needs, by a round of its own; and clippy's list closed to every way to start a thread.
 - **A port beneath the service manager**, the inner half of the matrix's row
@@ -943,7 +946,8 @@ scheduler, the clocks, the codec, the in-memory transport or the broker: the mat
 clippy for `wasm32-unknown-unknown`; rustfmt; cargo-deny; `bead-house`'s parameter rule, options
 structs, surfaces, comment tags and lints' inheritance; the players of every conformance file the
 core reaches and the twins, which `spec/check.py` holds by Rust's row of `SIDES` and its `AHEAD`;
-the coverage floor of lines and regions; and CI's `rust` job, on Linux and on Windows.
+the coverage floor of lines and regions; CI's `rust` job, on Linux and on Windows; and Semgrep's
+community rules for Rust, in CI's `commits` job.
 
 ## The Tenth Man
 

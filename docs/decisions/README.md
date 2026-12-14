@@ -90,12 +90,12 @@ that meets the Tenth Man:
 - what [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) keeps
   ahead of a typed `proto` read's stack: Buffa's generated decoder, its view and its owned
   conversion, made iterative or small-framed, upstream; a message nested 100 deep played over a
-  Bead transport by every side; the interop server's stack set, with an interop case that sends it
-  a deep message; `beadc init`'s Rust runtime given its stack, or a comment that points at the Rust
-  README; a wasm32 build of the codec's read run 100 deep in an engine; a rule of spec 17.2 for a
-  reader whose stack is too small for its message; the revision of spec 17.9 and
-  [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md) that a decoder of
-  Bead's own needs, by a round of its own; and clippy's list closed to every way to start a thread;
+  Bead transport by every side; an interop case that sends the interop server a deep message; a
+  wasm32 build of the codec's read run 100 deep in an engine; a rule of spec 17.2 for a reader
+  whose stack is too small for its message; the revision of spec 17.9 and
+  [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md) that a decoder
+  of Bead's own needs, by a round of its own; and clippy's list closed to every way to start a
+  thread;
 - **the core in a page and in a worker**, the Rust side's and the C# side's in one stage, with its
   executor, its clock and its tests, then what it serves there: the transports in a page, the Rust
   side's client over the page's `WebSocket` and `fetch` among them
@@ -119,6 +119,14 @@ that meets the Tenth Man:
   that holds `Expect` to its own judgement, with no 100 and no 417, as a sentence of spec 15.2 or
   15.12 states and a `websocket` case of `spec/transports.json` plays; and the C# server answering a
   request whose `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
+- **an empty host name before a port read as no host on every side**, `:8080` say: 400 unmarked
+  over HTTP/1.1 and at a WebSocket's address, the HTTP/2 stream reset `PROTOCOL_ERROR`, as the C#
+  side does. [RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1) and
+  [§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2) call such a URI invalid, and
+  [RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2) answers a `Host` with an
+  invalid value 400. A round of its own adds its cases
+  ([0004](0004-one-behaviour-in-every-language.md), and the matrix's row "An HTTP authority whose
+  host name is empty before its port");
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
@@ -128,6 +136,9 @@ that meets the Tenth Man:
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the durations' conformance:
   `1.4999999 ms` among the inputs of `spec/durations.json`, with the Rust side's harness rounding it
   once, as its interop server does, or a `differs` row that names the Rust side;
+- what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the interop service's
+  `register`: what it does with an audience that is no string, and with no destination, where the
+  sides part, decided by a round of its own and played by a conversation;
 - **a relay across languages in the interop**, one side's relay in front of the other's
   destination, in the twin tests' place for a relay's two legs' limits and the session its
   requesters share ([0004](0004-one-behaviour-in-every-language.md),
@@ -142,6 +153,15 @@ that meets the Tenth Man:
 - **a counted call's cost, measured**: a call counted against one not counted, on each side, a
   measure beside those the benches take
   ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
+- the registry's families under OpenTelemetry's own names and attributes for RPC, weighed by a
+  round of its own against Bead's text appended to an application's 0.0.4 scrape, where a name
+  the application also writes would split a family
+  ([0004](0004-one-behaviour-in-every-language.md)'s round on five clauses' words,
+  [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md));
+- the form of a parcel event's `kind` for every byte spec 15.17 names no kind for, the advisory
+  kinds included, in one notation, by a round of its own
+  ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md),
+  [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
 - **the Rust bench's loopback layers**, beside its in-memory one, as the TypeScript and C# benches
   measure theirs
   ([0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md));
@@ -221,9 +241,11 @@ that meets the Tenth Man:
   tells `Lagged`, for the TypeScript and C# sides at once with an iterator on the C# side, the Rust
   side's events being callbacks
   ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md));
-- what [0047](0047-every-side-shows-one-public-surface.md) keeps ahead of the public surface,
-  additions that break nothing: the C# side's twins of the declared defaults the TypeScript and Rust
-  sides export, and the twins of the TypeScript defaults that `tools/names.tsv` marks `alone`;
+- what [0047](0047-every-side-shows-one-public-surface.md) keeps ahead of the public surface: the
+  C# side's twins of the declared defaults the TypeScript and Rust sides export, and the twins of
+  the TypeScript defaults that `tools/names.tsv` marks `alone`, additions that break nothing; and
+  a pass over every member, each member's name held to a row of `tools/names.tsv` as each public
+  name is, with a list of exceptions;
 - what
   [0057](0057-a-wire-formats-numbers-are-named-after-their-standard-one-name-on-every-side.md)
   keeps ahead: merging the duplicated base64 codecs;
