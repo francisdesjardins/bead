@@ -2602,6 +2602,53 @@ async fn lets_go_at_its_stop_of_a_filter_whose_subscribe_went_with_no_suback_yet
     );
 }
 
+// spec 15.21, 15.27
+#[tokio::test]
+async fn sends_an_unsubscribe_asked_while_its_filter_s_suback_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_unsuback()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let subscribing = spawn(adapter.subscribe(&name(), group("interop")));
+    let subscribe = link.next(None, PATIENCE).await.unwrap();
+
+    // * its UNSUBSCRIBE goes at once, never behind that SUBACK, and what is asked after it behind it
+    let leaving = spawn(adapter.unsubscribe(&name()));
+    let publishing = spawn(adapter.publish(publication(topic(&["bead", "i", "bob"]), &[1])));
+    let unsubscribe = link.next(None, PATIENCE).await.unwrap();
+    let published = link.next(None, PATIENCE).await.unwrap();
+
+    assert_eq!(
+        [subscribe.kind(), unsubscribe.kind(), published.kind()],
+        [Kind::Subscribe, Kind::Unsubscribe, Kind::Publish],
+        "its SUBSCRIBE, its UNSUBSCRIBE, then its PUBLISH, before any answer"
+    );
+    assert_eq!(
+        unsubscribe.filters(),
+        vec!["$share/interop/bead/s/interop".to_owned()],
+        "the filter its SUBSCRIBE named"
+    );
+    assert!(
+        !subscribing.is_finished() && !leaving.is_finished(),
+        "neither answered yet"
+    );
+
+    // * its SUBACK resolves the subscription, its UNSUBACK the unsubscription
+    link.send(suback(subscribe.identifier(), 1));
+    subscribing.await.unwrap().unwrap();
+    link.send(unsuback(unsubscribe.identifier(), 0));
+    leaving.await.unwrap().unwrap();
+    link.send(puback(published.identifier(), 0));
+    publishing.await.unwrap().unwrap();
+
+    // * let go: its stop has no filter of it left to let go
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        Vec::<String>::new(),
+        "the filter let go on its UNSUBACK"
+    );
+}
+
 // spec 15.27
 #[tokio::test]
 async fn keeps_a_subscription_asked_again_while_its_unsubscribe_awaits_its_unsuback_which_its_stop_then_lets_go()
