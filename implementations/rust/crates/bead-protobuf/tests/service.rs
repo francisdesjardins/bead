@@ -33,6 +33,63 @@ const PATIENCE: Duration = Duration::from_secs(10);
 // the words the codec refuses the unset value in, reading and writing: its reason (spec 17.2)
 const WORDS: &str = "a required field unset";
 
+#[test]
+fn reads_a_typed_proto_message_nested_100_deep_over_a_bead_transport() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_stack_size(8 * 1024 * 1024)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        bead::testing::spawn(async {
+            let pair = pair().await.expect("a pair connected");
+            pair.server
+                .services()
+                .get_request_resolver(&echo(), RequestResolverDependencies::new(typed(), typed()))
+                .expect("echo resolved")
+                .on(Arc::new(
+                    |request, response: Response<ProtoCodec<Probe>>| {
+                        response.result(request.payload)
+                    },
+                ))
+                .expect("echo registered");
+            let mut payload = Probe {
+                text: "leaf".to_owned(),
+                ..Probe::default()
+            };
+            for _ in 0..100 {
+                payload = Probe {
+                    child: MessageField::some(payload),
+                    ..Probe::default()
+                };
+            }
+            let expected = typed()
+                .encode(&payload)
+                .expect("the 100-level message writes");
+            let call = pair
+                .client
+                .services()
+                .get_request(&echo(), RequestDependencies::new(typed(), typed()))
+                .expect("echo asked")
+                .call(payload, &RequestOptions::default())
+                .expect("a call");
+            let answered = tokio::time::timeout(PATIENCE, call)
+                .await
+                .expect("answered within patience")
+                .expect("answered");
+            assert_eq!(
+                typed().encode(&answered).expect("the result writes"),
+                expected
+            );
+            pair.client.dispose().await.expect("client disposed");
+            pair.server.dispose().await.expect("server disposed");
+        })
+        .await
+        .expect("the RPC worker ends");
+    });
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

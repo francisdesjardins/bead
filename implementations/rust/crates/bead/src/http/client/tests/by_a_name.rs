@@ -10,6 +10,46 @@ use crate::testing::platform_clock;
 use crate::testing::tls::{PkiLeaf, PkiServerOptions, pki, pki_server_config};
 use crate::transport::ServerTransport;
 
+#[tokio::test]
+async fn ignores_the_platforms_proxy_for_a_host_off_the_machine() {
+    const CHILD: &str = "BEAD_TEST_OFF_MACHINE_PROXY";
+    if std::env::var_os(CHILD).is_some() {
+        let client = client_of(&not_listening());
+        let attempt = client.connect(&HttpTransportClientConnectOptions {
+            timeout: Some(Duration::from_millis(500)),
+            ..HttpTransportClientConnectOptions::new("bead.invalid", 80)
+        });
+        assert!(settled(attempt).await.is_err());
+        client.dispose().await.unwrap();
+        return;
+    }
+
+    let proxy = std::net::TcpListener::bind((HOST, 0)).unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let url = format!("http://{HOST}:{}", proxy.local_addr().unwrap().port());
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "http::client::tests::by_a_name::ignores_the_platforms_proxy_for_a_host_off_the_machine", "--nocapture"])
+        .env(CHILD, "1")
+        .env("HTTP_PROXY", &url)
+        .env("http_proxy", &url)
+        .env("HTTPS_PROXY", &url)
+        .env("https_proxy", &url)
+        .env("ALL_PROXY", &url)
+        .env("all_proxy", &url)
+        .env("NO_PROXY", "")
+        .env("no_proxy", "")
+        .output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        proxy.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
 // a client of `options` whose resolver answers 192.0.2.7 and records each name it is asked
 fn resolving_client(
     asked: &Arc<Mutex<Vec<String>>>,
