@@ -1,7 +1,8 @@
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, request as requestHTTP, type Server } from 'node:http';
 import { createSecureServer } from 'node:http2';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import {
   createHTTPTransportServer,
@@ -4060,6 +4061,57 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
   });
 
   // spec 13.4.2; RFC 7301
+  test('shows Node’s native fetch HTTP version against a TLS server that offers both', async () => {
+    const expectedVersion = new Map([
+      ['7', '1.1'],
+      ['8', '2.0'],
+    ]).get(process.versions['undici']?.split('.')[0] ?? '');
+    expect(expectedVersion, 'the bundled undici major has a measured expectation').toBeDefined();
+    const roots = getCACertificates('default');
+    const versions: string[] = [];
+    const sockets = new Set<Socket>();
+    const server = createSecureServer(
+      { allowHTTP1: true, cert: PKI.server, key: PKI.serverKey },
+      (request, response) => {
+        versions.push(`${request.method} ${request.httpVersion}`);
+        request.resume();
+        response.writeHead(request.method === 'POST' ? 201 : 204, {
+          [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
+        });
+        response.end();
+      }
+    );
+    server.on('connection', (socket: Socket) => {
+      sockets.add(socket);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    setDefaultCACertificates([...roots, PKI.root]);
+    try {
+      await using client = createHTTPTransportClient({
+        isListening: false,
+        fetch: globalThis.fetch as FetchLike,
+      });
+      await client.connect({
+        host: '127.0.0.1',
+        port: (server.address() as AddressInfo).port,
+        secured: true,
+      });
+      await client.disconnect();
+      expect(versions).toEqual([`POST ${expectedVersion}`, `DELETE ${expectedVersion}`]);
+    } finally {
+      setDefaultCACertificates(roots);
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
   test('negotiates the HTTP version with a localhost name that it negotiates with 127.0.0.1', async () => {
     // * a server that offers h2 and http/1.1 by ALPN, its certificate naming both
     const versions: string[] = [];

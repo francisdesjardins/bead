@@ -1,4 +1,5 @@
-import { createPrivateKey } from 'node:crypto';
+import { checkServerIdentity } from 'node:tls';
+import { createPrivateKey, X509Certificate } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../errors';
 import { assertTls, isNode, nodeTlsOf, tlsOf } from '../tls';
@@ -42,6 +43,39 @@ const refusalOf = (tls: Parameters<typeof assertTls>[0]): string => {
 // definition
 
 test.describe('assertTls', () => {
+  test('takes a server name from its common name and from a wildcard inside a label', () => {
+    const certificates = [
+      `-----BEGIN CERTIFICATE-----
+MIIBmzCCAUGgAwIBAgIEALjL0TAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA0MDFaFw0zNjEyMTExMDA0MDFaMBsxGTAX
+BgNVBAMMEGFkYS5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6po2OB+eNK
+OIMHU/dl+2VPsrs/KbvPRe9To3UwczAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQE
+AwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQUl+g00YrLBfMD1IxY
+QVDLZB12VVIwHwYDVR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZI
+zj0EAwIDSAAwRQIgIpJL6vBRFX6RJmGEnFAnBlIFDRFzNOTr9I0f2HWdzRoCIQDX
+arGIO7cP9LNke8HNQMXUqMWl80YEy2h8infWeRi1LA==
+-----END CERTIFICATE-----`,
+      `-----BEGIN CERTIFICATE-----
+MIIBwDCCAWWgAwIBAgIEALjL0jAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA4MTJaFw0zNjEyMTExMDA4MTJaMCExHzAd
+BgNVBAMMFnVucmVsYXRlZC5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6p
+o2OB+eNKOIMHU/dl+2VPsrs/KbvPRe9To4GSMIGPMAwGA1UdEwEB/wQCMAAwDgYD
+VR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMBoGA1UdEQQTMBGCD2Eq
+LmV4YW1wbGUudGVzdDAdBgNVHQ4EFgQUl+g00YrLBfMD1IxYQVDLZB12VVIwHwYD
+VR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZIzj0EAwIDSQAwRgIh
+AIlc8TstdqeJehGqr76Ul79e6+211ZX64lBNZ5lOAN97AiEA3UHkisTqoCQCOdR0
+eOg1Q62YKE2ryVG1aE6CEx/i7ts=
+-----END CERTIFICATE-----`,
+    ];
+    for (const pem of certificates) {
+      const certificate = new X509Certificate(pem).toLegacyObject();
+      expect(checkServerIdentity('ada.example.test', certificate)).toBeUndefined();
+      expect(checkServerIdentity('other.example.test', certificate)).toBeInstanceOf(Error);
+    }
+  });
+
   test('refuses a TLS private key whose PEM label is valid and whose DER is not', () => {
     for (const label of ['PRIVATE KEY', 'EC PRIVATE KEY', 'RSA PRIVATE KEY']) {
       expect(
