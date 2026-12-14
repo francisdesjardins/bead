@@ -1,6 +1,7 @@
 //! A participant's parcel trace, by the other sides' sentences (debugging 13), and the parcels it
 //! publishes, the same whether anyone listens or not (debugging 2.1).
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -33,6 +34,372 @@ use crate::transport::{
 };
 
 type Events = Arc<Mutex<Vec<ParticipantDebugEvent>>>;
+
+#[derive(Debug, Default)]
+struct NameControl {
+    lose: AtomicBool,
+    calls: AtomicUsize,
+    refusal: Mutex<Option<tokio::sync::oneshot::Receiver<Result<(), BrokerError>>>>,
+    holding: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    asked: AtomicBool,
+    ordered: AtomicBool,
+    joined: AtomicBool,
+    joined_notice: tokio::sync::Notify,
+}
+
+#[derive(Debug)]
+struct ControlledNames {
+    inner: MemoryBrokerAdapter,
+    control: Arc<NameControl>,
+    at_once: bool,
+}
+
+impl BrokerAdapter for ControlledNames {
+    fn transport_type(&self) -> &str {
+        self.inner.transport_type()
+    }
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+    fn capabilities(&self) -> BrokerCapabilities {
+        self.inner.capabilities()
+    }
+    fn delivery(&self) -> BrokerDelivery {
+        self.inner.delivery()
+    }
+    fn is_secure(&self) -> bool {
+        self.inner.is_secure()
+    }
+    fn receive_bound(&self, topic: &[String]) -> u64 {
+        self.inner.receive_bound(topic)
+    }
+    fn maximum_payload_bytes(&self, topic: &[String]) -> u64 {
+        self.inner.maximum_payload_bytes(topic)
+    }
+    fn listen(&self, listener: Arc<dyn BrokerListener>) {
+        self.inner.listen(listener);
+    }
+    fn unlisten(&self, listener: &Arc<dyn BrokerListener>) {
+        self.inner.unlisten(listener);
+    }
+    fn start(&self, options: BrokerStart) -> BoxFuture<Result<(), BrokerError>> {
+        self.inner.start(options)
+    }
+    fn subscribe(
+        &self,
+        topic: &[String],
+        options: BrokerSubscription,
+    ) -> BoxFuture<Result<(), BrokerError>> {
+        let subscribing = self.inner.subscribe(topic, options);
+        if topic.get(1).is_none_or(|part| part != "s") {
+            return subscribing;
+        }
+        let Some(holding) = locked(&self.control.holding).take() else {
+            return subscribing;
+        };
+        self.control.asked.store(true, Ordering::SeqCst);
+        let control = Arc::clone(&self.control);
+        Box::pin(async move {
+            holding.await.ok();
+            let result = subscribing.await;
+            control.joined.store(true, Ordering::SeqCst);
+            control.joined_notice.notify_waiters();
+            result
+        })
+    }
+    fn unsubscribe(&self, topic: &[String]) -> BoxFuture<Result<(), BrokerError>> {
+        let leaving = self.inner.unsubscribe(topic);
+        if topic.get(1).is_none_or(|part| part != "s") {
+            return leaving;
+        }
+        self.control.calls.fetch_add(1, Ordering::SeqCst);
+        if self.control.lose.swap(false, Ordering::SeqCst) {
+            self.inner.lose();
+        }
+        let refusing = locked(&self.control.refusal).take();
+        if let Some(refusing) = refusing {
+            drop(leaving);
+            return Box::pin(async move {
+                refusing
+                    .await
+                    .unwrap_or_else(|_| Err(BrokerError::failed("the test releases its refusal")))
+            });
+        }
+        if self.control.ordered.load(Ordering::SeqCst) {
+            let control = Arc::clone(&self.control);
+            return Box::pin(async move {
+                while !control.joined.load(Ordering::SeqCst) {
+                    let notice = control.joined_notice.notified();
+                    if !control.joined.load(Ordering::SeqCst) {
+                        notice.await;
+                    }
+                }
+                leaving.await
+            });
+        }
+        if self.at_once {
+            drop(crate::testing::spawn(leaving));
+            return Box::pin(async { Ok(()) });
+        }
+        leaving
+    }
+    fn publish(
+        &self,
+        publication: BrokerPublication,
+    ) -> BoxFuture<Result<BrokerPublished, BrokerError>> {
+        self.inner.publish(publication)
+    }
+    fn stop(&self) -> BoxFuture<()> {
+        self.inner.stop()
+    }
+}
+
+fn transition_steps(events: &[ParticipantDebugEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| {
+            match event.event {
+                "names" => Some(if event.is_held == Some(true) {
+                    "held"
+                } else {
+                    "let-go"
+                }),
+                "link" => event.state,
+                "report" => Some("report"),
+                _ if is_close(event) => Some("close"),
+                _ => None,
+            }
+            .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn orders_a_served_name_against_link_up_on_a_server_start_and_a_participant_restart() {
+    let pair = TracePair::of().await;
+    assert_eq!(
+        transition_steps(&locked(&pair.server_events)),
+        ["held", "up"]
+    );
+    pair.server.stop().await.unwrap();
+    pair.server_participant.stop().await;
+    let from = locked(&pair.server_events).len();
+    pair.server.start().await.unwrap();
+    assert_eq!(
+        transition_steps(&told_from(&pair.server_events, from)),
+        ["held", "up"]
+    );
+    pair.server_participant.stop().await;
+    let from = locked(&pair.server_events).len();
+    pair.server_participant.start().await.unwrap();
+    assert_eq!(
+        transition_steps(&told_from(&pair.server_events, from)),
+        ["held", "up"]
+    );
+    assert_eq!(
+        pair.server_participant
+            .names()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["interop"]
+    );
+    pair.stop().await;
+}
+
+#[tokio::test]
+async fn orders_a_server_let_go_against_a_participant_link_lost_at_stop_and_at_capacity() {
+    for at_once in [false, true] {
+        for at_capacity in [false, true] {
+            let control = Arc::new(NameControl::default());
+            let pair = TracePair::with(&TracePairOptions {
+                is_at_once: at_once,
+                maximum_connections: at_capacity.then_some(1),
+                control: Some(Arc::clone(&control)),
+            })
+            .await;
+            if at_capacity {
+                pair.client
+                    .disconnect(&TransportClientDisconnectOptions::default())
+                    .unwrap()
+                    .await;
+                settle(&pair.clock, &pair.server_clock).await;
+                assert_eq!(
+                    pair.server_participant
+                        .names()
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    ["interop"]
+                );
+            }
+            let from = locked(&pair.server_events).len();
+            control.lose.store(true, Ordering::SeqCst);
+            if at_capacity {
+                pair.client
+                    .connect(&BrokerTransportClientConnectOptions::new("interop"))
+                    .await
+                    .expect("the connection opens before its link is lost");
+            } else {
+                pair.server.stop().await.unwrap();
+            }
+            settle(&pair.clock, &pair.server_clock).await;
+            let expected = if at_capacity {
+                vec!["down", "let-go", "held", "up"]
+            } else if at_once {
+                vec!["close", "let-go", "down", "up"]
+            } else {
+                vec!["close", "down", "let-go", "up"]
+            };
+            assert_eq!(
+                transition_steps(&told_from(&pair.server_events, from)),
+                expected
+            );
+            assert_eq!(
+                pair.server_participant
+                    .names()
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                if at_capacity { vec!["interop"] } else { vec![] }
+            );
+            pair.stop().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn counts_a_name_let_go_by_a_server_stop_and_a_participant_stop_called_together() {
+    for is_at_once in [false, true] {
+        let pair = TracePair::with(&TracePairOptions {
+            is_at_once,
+            ..TracePairOptions::default()
+        })
+        .await;
+        let from = locked(&pair.server_events).len();
+        let server = pair.server.stop();
+        let participant = pair.server_participant.stop();
+        server.await.unwrap();
+        participant.await;
+        settle(&pair.clock, &pair.server_clock).await;
+        assert_eq!(
+            transition_steps(&told_from(&pair.server_events, from)),
+            ["close", "let-go", "let-go", "stopped"]
+        );
+        assert!(pair.server_participant.names().is_empty());
+        pair.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn reports_a_refused_server_let_go_after_its_participant_loses_and_regains_its_link() {
+    let control = Arc::new(NameControl::default());
+    let pair = TracePair::with(&TracePairOptions {
+        control: Some(Arc::clone(&control)),
+        ..TracePairOptions::default()
+    })
+    .await;
+    let (refuse, refusing) = tokio::sync::oneshot::channel();
+    *locked(&control.refusal) = Some(refusing);
+    control.lose.store(true, Ordering::SeqCst);
+    let from = locked(&pair.server_events).len();
+    let stopping = pair.server.stop();
+    settle(&pair.clock, &pair.server_clock).await;
+    assert!(pair.server_participant.is_linked());
+    refuse
+        .send(Err(BrokerError::failed(
+            "the broker refuses to let the name go",
+        )))
+        .unwrap();
+    stopping.await.unwrap();
+    settle(&pair.clock, &pair.server_clock).await;
+    assert_eq!(
+        transition_steps(&told_from(&pair.server_events, from)),
+        ["close", "down", "up", "report"]
+    );
+    assert!(pair.server_participant.names().is_empty());
+    pair.stop().await;
+}
+
+#[tokio::test]
+async fn counts_a_refused_server_let_go_and_its_names_with_and_without_an_open_connection() {
+    for connected in [false, true] {
+        let control = Arc::new(NameControl::default());
+        let pair = TracePair::with(&TracePairOptions {
+            control: Some(Arc::clone(&control)),
+            ..TracePairOptions::default()
+        })
+        .await;
+        if !connected {
+            pair.client
+                .disconnect(&TransportClientDisconnectOptions::default())
+                .unwrap()
+                .await;
+            settle(&pair.clock, &pair.server_clock).await;
+        }
+        let before = control.calls.load(Ordering::SeqCst);
+        let from = locked(&pair.server_events).len();
+        let (refuse, refusing) = tokio::sync::oneshot::channel();
+        *locked(&control.refusal) = Some(refusing);
+        let stopping = pair.server.stop();
+        settle(&pair.clock, &pair.server_clock).await;
+        refuse
+            .send(Err(BrokerError::failed(
+                "the broker refuses to let the name go",
+            )))
+            .unwrap();
+        stopping.await.unwrap();
+        settle(&pair.clock, &pair.server_clock).await;
+        assert_eq!(control.calls.load(Ordering::SeqCst) - before, 1);
+        assert_eq!(
+            pair.server_participant
+                .names()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["interop"]
+        );
+        assert_eq!(
+            transition_steps(&told_from(&pair.server_events, from)),
+            if connected {
+                vec!["close", "report"]
+            } else {
+                vec!["report"]
+            }
+        );
+        pair.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn orders_a_pending_capacity_rejoin_against_a_server_stop() {
+    for in_order in [false, true] {
+        let control = Arc::new(NameControl::default());
+        let pair = TracePair::with(&TracePairOptions {
+            maximum_connections: Some(1),
+            control: Some(Arc::clone(&control)),
+            ..TracePairOptions::default()
+        })
+        .await;
+        assert!(pair.server_participant.names().is_empty());
+        let (release, holding) = tokio::sync::oneshot::channel();
+        *locked(&control.holding) = Some(holding);
+        control.ordered.store(in_order, Ordering::SeqCst);
+        pair.client_participant.stop().await;
+        settle(&pair.clock, &pair.server_clock).await;
+        assert!(control.asked.load(Ordering::SeqCst));
+        let from = locked(&pair.server_events).len();
+        let before = control.calls.load(Ordering::SeqCst);
+        let stopping = pair.server.stop();
+        settle(&pair.clock, &pair.server_clock).await;
+        assert_eq!(control.calls.load(Ordering::SeqCst), before + 1);
+        release.send(()).unwrap();
+        stopping.await.unwrap();
+        settle(&pair.clock, &pair.server_clock).await;
+        assert_eq!(
+            transition_steps(&told_from(&pair.server_events, from)),
+            ["let-go"]
+        );
+        assert!(pair.server_participant.names().is_empty());
+        pair.stop().await;
+    }
+}
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -97,6 +464,8 @@ struct TracePairOptions {
     is_at_once: bool,
     /// The server's transport in a group of this many connections at most.
     maximum_connections: Option<u64>,
+    /// The subscription and unsubscription completions a matrix case controls.
+    control: Option<Arc<NameControl>>,
 }
 
 impl TracePair {
@@ -132,7 +501,13 @@ impl TracePair {
             },
         )
         .expect("a participant");
-        let adapter: Arc<dyn BrokerAdapter> = if options.is_at_once {
+        let adapter: Arc<dyn BrokerAdapter> = if let Some(control) = &options.control {
+            Arc::new(ControlledNames {
+                inner: server_adapter.clone(),
+                control: Arc::clone(control),
+                at_once: options.is_at_once,
+            })
+        } else if options.is_at_once {
             Arc::new(AtOnce {
                 inner: server_adapter.clone(),
             })
