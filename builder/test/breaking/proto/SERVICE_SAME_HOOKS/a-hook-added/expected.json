@@ -10,7 +10,7 @@
     {
       "rule": "SERVICE_SAME_HOOKS",
       "line": 19,
-      "column": 10
+      "column": 3
     },
     {
       "rule": "PROCEDURE_ADMISSION_TIGHTENED",

@@ -978,7 +978,9 @@ timeout governs, end to end, by its cancel.
 | nothing: leg A ended first                                                   | nothing                                        |
 
 The relay's own failures name no address behind it: why leg B failed goes to the router's `error`
-event, with leg A's connection.
+event, with leg A's connection. A refusal before leg B is tried, at spec 14.3's steps 4 and 5,
+names in its detail its destination and why nothing was tried,
+`destination 12 is unreachable: its connection closed` say.
 
 A failure through a relay counts the relays it crossed, and its side is not known. A requester
 behind a relay that presents none or `OPAQUE`, and that its `beforeRoute` admits, shares its leg B:

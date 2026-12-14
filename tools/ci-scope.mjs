@@ -283,6 +283,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'builder'],
   },
   {
+    why: "every Cargo lock's alignment, which the rust job checks before cargo-deny",
+    patterns: tool('cargo-lock-align'),
+    areas: ['commits', 'rust'],
+  },
+  {
     why: 'what the examples copy',
     patterns: tool('check-examples'),
     areas: ['commits', 'examples'],

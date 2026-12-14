@@ -108,7 +108,7 @@ export const EXAMPLES = Object.freeze({
   },
   invalid: {
     label: [
-      'A PAYLOAD_INVALID FAILURE: A1 12 00 02, 00 00 00 09, then the failure 00 34 00 00 and its detail, one violation a line',
+      'A PAYLOAD_INVALID FAILURE: A1 12 00 02, 00 00 00 09, then the failure 00 34 00 00 and its detail, one violation per line',
       'Une FAILURE PAYLOAD_INVALID : A1 12 00 02, 00 00 00 09, puis l’échec 00 34 00 00 et son détail, une violation par ligne',
     ],
     segments: [
@@ -122,7 +122,7 @@ export const EXAMPLES = Object.freeze({
       ['00', ['PROTOCOL', 'PROTOCOL'], 'record'],
       [
         '7B 22 62 6F …',
-        ['detail: {"bo…, one violation a line', 'détail : {"bo…, une violation par ligne'],
+        ['detail: {"bo…, one violation per line', 'détail : {"bo…, une violation par ligne'],
         'payload',
       ],
       ['0A 7B 22 6D …', ['then {"more":0}', 'puis {"more":0}'], 'payload'],
@@ -201,8 +201,8 @@ export const EXAMPLES = Object.freeze({
   },
   ended: {
     label: [
-      'A FAILURE that announces the session’s end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00',
-      'Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l’échec 00 20 00 00',
+      'A FAILURE that announces the session’s end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00 and its detail',
+      'Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l’échec 00 20 00 00 et son détail',
     ],
     segments: [
       LAYOUT,
@@ -215,6 +215,14 @@ export const EXAMPLES = Object.freeze({
       ['00 20', ['code 32', 'code 32'], 'record'],
       ['00', ['0 relays', '0 relais'], 'record'],
       ['00', ['PROTOCOL', 'PROTOCOL'], 'record'],
+      [
+        '69 74 73 20 …',
+        [
+          "detail: “its connection's session ended”, 30 bytes",
+          "détail : « its connection's session ended », 30 octets",
+        ],
+        'payload',
+      ],
     ],
   },
   opening: {
@@ -590,8 +598,8 @@ export const STATUSES = Object.freeze([
   [
     500,
     [
-      'PROCEDURE_FAILED; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw',
-      'PROCEDURE_FAILED ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu',
+      'PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw',
+      'PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu',
     ],
   ],
   [501, ['SERVICE_UNKNOWN, PROCEDURE_UNKNOWN', 'SERVICE_UNKNOWN, PROCEDURE_UNKNOWN']],
