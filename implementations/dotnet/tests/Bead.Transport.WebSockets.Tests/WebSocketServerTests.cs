@@ -1381,4 +1381,15 @@ public sealed class WebSocketServerTests
             $"{legB} is dropped: what waits for its socket would pass maximumUnsentBytes, 256 bytes",
             Assert.IsType<IOException>(Assert.Single(reported).Reason).Message);
     }
+
+    // spec 15.12
+    [Fact]
+    public async Task Builds_a_WebSocket_server_whose_limits_sum_passes_2_53_1()
+    {
+        await using var server = new WebSocketServer<string>(new()
+        {
+            Server = new() { Limits = new() { MaximumAnsweringCalls = 1 << 23, ChunkBytes = 1_073_741_823, MaximumEnvelopeBytes = 1_073_741_823, WindowBytes = 2_147_483_646 } },
+        });
+        Assert.NotNull(server);
+    }
 }

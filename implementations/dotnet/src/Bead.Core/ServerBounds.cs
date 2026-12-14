@@ -83,11 +83,11 @@ internal static class ServerBounds
     /// What a peer that keeps every rule can be owed at once on a connection under
     /// <paramref name="limits"/> (spec 15.12): the answers to the calls it has answered, each of a
     /// chunk, the server's own commands to it, as many, the transfers it receives, each a window, and
-    /// two envelopes of the server's own besides, as an HTTP outbox holds.
+    /// two envelopes of the server's own besides, as an HTTP outbox holds, at most 2⁵³ − 1.
     /// </summary>
     public static long UnsentBytesOf(RouterLimits limits)
     {
-        return (2L * limits.MaximumAnsweringCalls * limits.ChunkBytes) + ((long)limits.MaximumTransfers * limits.WindowBytes) + (2L * limits.MaximumEnvelopeBytes);
+        return Math.Min((2L * limits.MaximumAnsweringCalls * limits.ChunkBytes) + ((long)limits.MaximumTransfers * limits.WindowBytes) + (2L * limits.MaximumEnvelopeBytes), 9_007_199_254_740_991L);
     }
 
     /// <summary>

@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Bead.RouterLimits.BufferedBytesBudget.get -> int
+Bead.RouterLimits.BufferedBytesBudget.get -> long
