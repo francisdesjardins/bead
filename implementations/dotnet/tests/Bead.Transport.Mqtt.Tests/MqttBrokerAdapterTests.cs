@@ -5089,6 +5089,49 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Sends_an_UNSUBSCRIBE_asked_while_its_filter_s_SUBACK_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_UNSUBACK_spec_15_21_15_27()
+    {
+        await using var adapter = AdapterOf();
+        var link = await LinkUp((adapter, _script));
+
+        _script.IsHoldingUnsubscribes = true;
+
+        // * its SUBSCRIBE gone, no SUBACK yet: its unsubscription, then a publication
+        var subscribing = adapter.Subscribe(Name);
+        var subscribe = await link.Next<MqttSubscribePacket>();
+        var leaving = adapter.Unsubscribe(Name);
+        var publishing = adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "bob"], Payload = (byte[])[1] });
+        var publish = await link.Next<MqttPublishPacket>();
+
+        // * its broker reads the UNSUBSCRIBE at once, never behind that SUBACK, and the publication after it
+        Assert.Equal([nameof(MqttSubscribePacket), nameof(MqttUnsubscribePacket), nameof(MqttPublishPacket)], link.Packets.Where((packet) =>
+        {
+            return packet is MqttSubscribePacket or MqttUnsubscribePacket or MqttPublishPacket;
+        }).Select((packet) =>
+        {
+            return packet.GetType().Name;
+        }));
+        Assert.False(subscribing.IsCompleted);
+        Assert.False(leaving.IsCompleted);
+
+        var unsubscribe = Assert.Single(link.PacketsOf<MqttUnsubscribePacket>());
+
+        Assert.Equal(["bead/s/interop"], unsubscribe.TopicFilters);
+
+        // * its SUBACK of 0x01 settles the subscription, then its UNSUBACK of 0x00 lets the filter go
+        await link.Send(new MqttSubAckPacket { PacketIdentifier = subscribe.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] });
+        await subscribing.WaitAsync(Patience, Cancelled);
+        Assert.False(leaving.IsCompleted);
+        await link.Send(new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] });
+        await leaving.WaitAsync(Patience, Cancelled);
+        await PubAckOf((link, publish.PacketIdentifier, 0));
+        await publishing.WaitAsync(Patience, Cancelled);
+        _script.IsHoldingUnsubscribes = false;
+        await adapter.Stop().WaitAsync(Patience, Cancelled);
+        Assert.Equal(["bead/s/interop"], LetGoOf(link));
+    }
+
+    [Fact]
     public async Task Keeps_a_subscription_asked_again_while_its_UNSUBSCRIBE_awaits_its_UNSUBACK_which_its_stop_then_lets_go_spec_15_27()
     {
         await using var adapter = AdapterOf();

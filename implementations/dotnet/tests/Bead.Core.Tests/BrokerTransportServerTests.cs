@@ -593,17 +593,21 @@ public sealed class BrokerTransportServerTests
         Assert.Equal((ReadyState.Closed, 1L), (server.ReadyState, server.Gauges().Counts["names"]));
         Assert.Equal(["its broker refused to let bead/s/echo go: 0x80"], reported);
 
-        // * a name its broker refuses fails its start as it is refused, and is counted none; the one
-        // its broker holds still is asked nothing
+        // * at its next start, the name let go and the one its broker holds still are asked anew, a
+        // grant of the second telling nothing; a name its broker refuses fails its start as it is
+        // refused, and is counted none (spec 15.21)
         var refusing = server.Start();
 
         await BrokerPair.Until(
             () =>
             {
-                return holding.Subscribing.Count == 1;
+                return holding.Subscribing.Count == 2;
             },
-            "the name let go asked anew");
-        holding.Subscribing.Dequeue().SetException(new InvalidOperationException("its broker refused bead/s/interop"));
+            "each name asked anew");
+        var refused = holding.Subscribing.Dequeue();
+
+        holding.Subscribing.Dequeue().SetResult();
+        refused.SetException(new InvalidOperationException("its broker refused bead/s/interop"));
         Assert.Equal("its broker refused bead/s/interop", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
             return refusing.WaitAsync(BrokerPair.Patience, Cancelled);
@@ -611,6 +615,7 @@ public sealed class BrokerTransportServerTests
         await participant.Scheduler.WhenIdle();
         Assert.Empty(holding.Subscribing);
         Assert.Equal(1, server.Gauges().Counts["names"]);
+        Assert.Equal(["echo"], participant.Names);
         Assert.Single(reported);
 
         // its participant's stop lets go of the name its broker holds still
@@ -737,7 +742,9 @@ public sealed class BrokerTransportServerTests
                 return !closes.IsEmpty;
             },
             "the connection closed");
-        await participant.Scheduler.WhenIdle();
+
+        // ! its rejoin waits behind the let-go, covered by its scheduler: its idle would wait on it
+        await BrokerPair.Drained(participant.Scheduler);
         Assert.Empty(holding.Subscribing);
         holding.Unsubscribing.Dequeue().SetResult();
         await BrokerPair.Until(
@@ -754,8 +761,8 @@ public sealed class BrokerTransportServerTests
             },
             "its name served again");
 
-        // * one its broker refuses to let go is reported, and held still: nothing is asked of it once
-        // it holds fewer
+        // * one its broker refuses to let go is reported, and held still: its subscription is asked
+        // again once it holds fewer, a grant telling nothing (spec 15.18)
         await using var second = clients.Client();
 
         await second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
@@ -780,8 +787,16 @@ public sealed class BrokerTransportServerTests
                 return closes.Count == 2;
             },
             "the connection closed");
+        await BrokerPair.Until(
+            () =>
+            {
+                return holding.Subscribing.Count == 1;
+            },
+            "its subscription asked again");
+        holding.Subscribing.Dequeue().SetResult();
         await participant.Scheduler.WhenIdle();
         Assert.Empty(holding.Subscribing);
+        Assert.Equal(1, server.Gauges().Counts["names"]);
 
         // and one its broker refuses to serve again is reported, and left unheld
         await using var third = clients.Client();
