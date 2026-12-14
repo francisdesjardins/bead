@@ -1357,6 +1357,90 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([{ isTakenOver: true }, { isTakenOver: false }, { isTakenOver: false }]);
   });
 
+  test('handles a broker DISCONNECT while its network connection stays open', async () => {
+    for (const reasonCode of [0x00, 0x8e, 0x95]) {
+      await withClients(async (clients) => {
+        const adapter = adapterOf(script);
+        const { downs } = heardOf(adapter);
+        try {
+          const link = await linkUp({ adapter, script });
+          expect(clients[0]).toBeDefined();
+          const read = new Promise<void>((resolve) => {
+            clients[0]!.once('disconnect', () => {
+              resolve();
+            });
+          });
+          link.send({ cmd: 'disconnect', reasonCode });
+          await read;
+          expect(adapter.isLinked).toBe(true);
+          expect(downs).toEqual([]);
+          expect(link.isClosed).toBe(false);
+          link.cut();
+          await until(() => {
+            return downs.length > 0;
+          });
+          expect(downs).toEqual([{ isTakenOver: reasonCode === 0x8e }]);
+          expect(adapter.isLinked).toBe(false);
+        } finally {
+          await adapter.stop();
+        }
+      });
+    }
+  });
+
+  test('handles an MQTT AUTH that its CONNECT never asks for', async () => {
+    const adapter = adapterOf(script);
+    const { downs, messages } = heardOf(adapter);
+    try {
+      const link = await linkUp({ adapter, script });
+      link.write(Uint8Array.of(0xf0, 0x02, 0x00, 0x00));
+      expect(await closedWithin(link)).toBe(true);
+      await until(() => {
+        return downs.length > 0;
+      });
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      expect(messages).toEqual([]);
+      expect(adapter.isLinked).toBe(false);
+      expect(cmdsOf(link)).toEqual(['connect']);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('handles an MQTT PUBLISH of QoS 3 and a PUBACK with reserved flags', async () => {
+    const publish = generate(
+      {
+        cmd: 'publish',
+        dup: false,
+        retain: false,
+        qos: 1,
+        topic: `bead/i/${ID}`,
+        payload: Buffer.from('x'),
+        messageId: 1,
+      },
+      { protocolVersion: 5 }
+    );
+    publish[0] = 0x36;
+    for (const bytes of [publish, Uint8Array.of(0x41, 0x02, 0x00, 0x01)]) {
+      const adapter = adapterOf(script);
+      const { downs, messages } = heardOf(adapter);
+      try {
+        const link = await linkUp({ adapter, script });
+        link.write(bytes);
+        expect(await closedWithin(link)).toBe(true);
+        await until(() => {
+          return downs.length > 0;
+        });
+        expect(downs).toEqual([{ isTakenOver: false }]);
+        expect(messages).toEqual([]);
+        expect(adapter.isLinked).toBe(false);
+        expect(cmdsOf(link)).toEqual(['connect']);
+      } finally {
+        await adapter.stop();
+      }
+    }
+  });
+
   test('tells its link taken over on a DISCONNECT of 0x8E whatever else it carries, a Session Expiry Interval among it (spec 15.21)', async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
@@ -4392,6 +4476,84 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
   });
 
   // [MQTT-6.0.0-1] closes the link on a text message: MQTT.js reads its bytes, a row of docs/support.md
+  test('loses an MQTT WebSocket link on text that is not UTF-8', async () => {
+    await using broker = await wsBrokerOf();
+    const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
+    const { downs, messages } = heardOf(adapter);
+    try {
+      await adapter.start();
+      const socket = [...broker.broker.clients][0];
+      expect(socket).toBeDefined();
+      const received: Buffer[] = [];
+      socket!.on('message', (data: Buffer) => {
+        received.push(data);
+      });
+      const closed = new Promise<number>((resolve) => {
+        socket!.once('close', (code) => {
+          resolve(code);
+        });
+      });
+      socket!.send(Buffer.from([0xc3, 0x28]), { binary: false });
+      expect(await closed).toBe(1007);
+      await until(() => {
+        return downs.length > 0;
+      });
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      expect(adapter.isLinked).toBe(false);
+      expect(messages).toEqual([]);
+      expect(received).toEqual([]);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('judges an MQTT WebSocket upgrade that names no subprotocol', async () => {
+    const broker = new WsServer({
+      handleProtocols: () => {
+        return false;
+      },
+      host: '127.0.0.1',
+      port: 0,
+    });
+    await once(broker, 'listening');
+    const headers: string[][] = [];
+    const messages: Buffer[] = [];
+    broker.on('headers', (fields) => {
+      headers.push([...fields]);
+    });
+    broker.on('connection', (socket) => {
+      socket.on('message', (data: Buffer) => {
+        messages.push(data);
+      });
+    });
+    const adapter = createMqttBrokerAdapter({
+      id: ID,
+      password: PASSWORD,
+      url: `ws://127.0.0.1:${String((broker.address() as AddressInfo).port)}/mqtt`,
+    });
+    try {
+      await expect(adapter.start()).rejects.toThrow();
+      expect(adapter.isLinked).toBe(false);
+      expect(headers).toHaveLength(1);
+      expect(
+        headers[0]?.some((field) => {
+          return /^sec-websocket-protocol:/iu.test(field);
+        })
+      ).toBe(false);
+      expect(messages).toEqual([]);
+    } finally {
+      await adapter.stop();
+      for (const socket of broker.clients) {
+        socket.terminate();
+      }
+      await new Promise<void>((resolve) => {
+        broker.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
   test('reads a CONNACK sent as a text WebSocket message, its link up', async () => {
     await using broker = await wsBrokerOf((socket) => {
       socket.send(Buffer.from(CONNACK_BYTES), { binary: false });
