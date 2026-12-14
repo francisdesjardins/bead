@@ -112,6 +112,11 @@ pub const LIMIT_DEFAULTS: RouterLimits = RouterLimits {
     window_bytes: 4_194_304,
 };
 
+const BYTE_CEILING: u64 = 1_073_741_823;
+const COUNT_CEILING: u64 = 2_147_483_647;
+const BUDGET_CEILING: u64 = 9_007_199_254_740_991;
+const DETAIL_CEILING: u64 = 16_777_215;
+
 const _: () = {
     assert!(
         MAXIMUM_DETAIL_BYTES == 1_024,
@@ -123,12 +128,62 @@ const _: () = {
     );
 };
 
+// each whole-number limit's floor and ceiling, in spec 12.2's order
+fn limit_ranges(limits: &RouterLimits) -> [(&str, u64, u64, u64); 9] {
+    [
+        (
+            "bufferedBytesBudget",
+            limits.buffered_bytes_budget,
+            1,
+            BUDGET_CEILING,
+        ),
+        ("chunkBytes", limits.chunk_bytes, 64, BYTE_CEILING),
+        (
+            "maximumAnsweringCalls",
+            limits.maximum_answering_calls,
+            1,
+            COUNT_CEILING,
+        ),
+        (
+            "maximumChunkRuns",
+            limits.maximum_chunk_runs,
+            1,
+            COUNT_CEILING,
+        ),
+        (
+            "maximumDetailBytes",
+            limits.maximum_detail_bytes,
+            0,
+            DETAIL_CEILING,
+        ),
+        (
+            "maximumEnvelopeBytes",
+            limits.maximum_envelope_bytes,
+            64,
+            BYTE_CEILING,
+        ),
+        (
+            "maximumPayloadBytes",
+            limits.maximum_payload_bytes,
+            1,
+            BYTE_CEILING,
+        ),
+        (
+            "maximumTransfers",
+            limits.maximum_transfers,
+            0,
+            COUNT_CEILING,
+        ),
+        ("windowBytes", limits.window_bytes, 128, COUNT_CEILING),
+    ]
+}
+
 /// `given` over [`LIMIT_DEFAULTS`], where it says nothing.
 ///
 /// # Errors
 ///
-/// A [`ProgrammerError`] for a limit of 0 — but the transfers and the detail — for limits that do
-/// not hold together, or for a transfer's inactivity spec 1.4 does not hold, held rounded.
+/// A [`ProgrammerError`] for the first limit outside its range in spec 12.2's order, then for
+/// limits that do not hold together, then for a transfer's inactivity spec 1.4 refuses, held rounded.
 pub fn limits_of(given: &RouterLimitsOptions) -> Result<RouterLimits, ProgrammerError> {
     let defaults = LIMIT_DEFAULTS;
     let limits = RouterLimits {
@@ -160,30 +215,18 @@ pub fn limits_of(given: &RouterLimitsOptions) -> Result<RouterLimits, Programmer
         window_bytes: given.window_bytes.unwrap_or(defaults.window_bytes),
     };
 
-    for (name, value) in [
-        ("bufferedBytesBudget", limits.buffered_bytes_budget),
-        ("chunkBytes", limits.chunk_bytes),
-        ("maximumAnsweringCalls", limits.maximum_answering_calls),
-        ("maximumChunkRuns", limits.maximum_chunk_runs),
-        ("maximumEnvelopeBytes", limits.maximum_envelope_bytes),
-        ("maximumPayloadBytes", limits.maximum_payload_bytes),
-        ("windowBytes", limits.window_bytes),
-    ] {
-        if value < 1 {
+    for (name, value, minimum, maximum) in limit_ranges(&limits) {
+        if value < minimum || value > maximum {
             return Err(ProgrammerError::new(format!(
-                "{name} is a whole number above 0, not {value}"
+                "{name} is a whole number from {minimum} to {maximum}, not {value}"
             )));
         }
     }
 
-    let rules: [(bool, &str); 4] = [
+    let rules: [(bool, &str); 3] = [
         (
-            limits.maximum_envelope_bytes >= 64,
-            "an envelope is 64 bytes at least",
-        ),
-        (
-            limits.chunk_bytes >= 64 && limits.chunk_bytes <= limits.maximum_envelope_bytes,
-            "a chunk's envelope is 64 bytes at least, and an envelope at most",
+            limits.chunk_bytes <= limits.maximum_envelope_bytes,
+            "a chunk's envelope is an envelope at most",
         ),
         (
             limits.window_bytes >= limits.chunk_bytes.saturating_mul(2),
@@ -218,7 +261,8 @@ pub fn limits_of(given: &RouterLimitsOptions) -> Result<RouterLimits, Programmer
 ///
 /// # Errors
 ///
-/// A [`ProgrammerError`] for a transfer asked for.
+/// A [`ProgrammerError`] for a transfer asked for, then for an envelope outside its range,
+/// before the chunk and the window are derived.
 pub fn whole_envelope_limits_of(
     limits: &RouterLimitsOptions,
 ) -> Result<RouterLimitsOptions, ProgrammerError> {
@@ -230,6 +274,12 @@ pub fn whole_envelope_limits_of(
     if maximum_transfers != 0 {
         return Err(ProgrammerError::new(format!(
             "a transport of whole envelopes carries no transfer: maximumTransfers is 0, not {maximum_transfers}"
+        )));
+    }
+
+    if !(64..=1_073_741_823).contains(&maximum_envelope_bytes) {
+        return Err(ProgrammerError::new(format!(
+            "maximumEnvelopeBytes is a whole number from 64 to 1073741823, not {maximum_envelope_bytes}"
         )));
     }
 

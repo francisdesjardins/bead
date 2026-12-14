@@ -145,6 +145,9 @@ name = "durations"
 harness = false
 
 [[test]]
+name = "limits"
+
+[[test]]
 name = "identities"
 harness = false
 

@@ -28,7 +28,7 @@ use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServe
 mod tests;
 
 // what a peer that keeps every rule can be owed at once under `limits` (spec 15.12): a chunk a
-// call each way, a window a transfer, and two envelopes of this side's own
+// call each way, a window a transfer, and two envelopes of this side's own, at most 2⁵³ − 1
 fn unsent_bytes_of(limits: &RouterLimits) -> u64 {
     limits
         .maximum_answering_calls
@@ -36,6 +36,7 @@ fn unsent_bytes_of(limits: &RouterLimits) -> u64 {
         .saturating_mul(2)
         .saturating_add(limits.maximum_transfers.saturating_mul(limits.window_bytes))
         .saturating_add(limits.maximum_envelope_bytes.saturating_mul(2))
+        .min(9_007_199_254_740_991)
 }
 
 // the message bound `given` says, or an envelope's under `limits`; less is refused, since the
