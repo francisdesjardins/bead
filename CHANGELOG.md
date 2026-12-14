@@ -19,6 +19,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
   as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
   −2⁶³ as no integer.
+- `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
+  holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
+  winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
+  as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
+  that fixes the locks.
 
 ### Changed
 
