@@ -1152,6 +1152,49 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
+  test('pings during publications at most once and lets a SUBACK extend its unanswered ping wait', async () => {
+    const adapter = adapterOf(script, {
+      delivery: BROKER_DELIVERIES.AT_MOST_ONCE,
+      keepAlive: 1_000,
+    });
+    const { downs } = heardOf(adapter);
+    const link = await linkUp({ adapter, script });
+    const flow = { ends: false, taken: 0 };
+    const failures: unknown[] = [];
+    const publishing = (async () => {
+      while (!flow.ends) {
+        try {
+          await adapter.publish({ topic: INBOX, payload: Uint8Array.of(7) });
+          flow.taken += 1;
+        } catch (error) {
+          failures.push(error);
+          break;
+        }
+        await sleep(80);
+      }
+    })();
+    try {
+      await link.next('pingreq', { within: 2_000 });
+      expect(flow.taken).toBeGreaterThan(1);
+      expect(flow.ends).toBe(false);
+      const subscribing = adapter.subscribe(INBOX);
+      const subscribe = (await link.next('subscribe')) as ISubscribePacket;
+      await sleep(200);
+      expect(subscribe.messageId).toBeDefined();
+      link.send({ cmd: 'suback', messageId: subscribe.messageId!, granted: [1] });
+      await subscribing;
+      await sleep(450);
+      expect(adapter.isLinked).toBe(true);
+      expect(downs).toEqual([]);
+      expect(failures).toEqual([]);
+      link.send({ cmd: 'pingresp' });
+    } finally {
+      flow.ends = true;
+      await publishing;
+      await adapter.stop();
+    }
+  });
+
   test('keeps a Server Keep Alive shorter than its own: a PINGREQ once nothing went for that long (spec 15.26)', async () => {
     const adapter = adapterOf(script, { keepAlive: 30_000 });
     const link = await linkUp({ adapter, script }, { properties: { serverKeepAlive: 1 } });

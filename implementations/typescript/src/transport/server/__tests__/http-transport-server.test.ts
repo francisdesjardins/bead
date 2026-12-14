@@ -123,6 +123,19 @@ interface IRead {
   text: string;
 }
 
+test('judges an HTTP authority whose host name is empty before its port', async () => {
+  for (const hosts of [['*'], ['localhost']]) {
+    await using started = await startTransport({ hosts });
+    for (const target of ['/bead', 'http://:8080/bead']) {
+      const response = await rawAnswerOf(
+        portOf(started.url),
+        `POST ${target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(response.answer).toEqual(hosts[0] === '*' ? [201, null] : [403, HTTP_REFUSALS.HOST]);
+    }
+  }
+});
+
 test('compares a configured pathname with the raw request path', async () => {
   for (const [pathname, target, status] of [
     ['/bead path', '/bead%20path', 404],
@@ -160,6 +173,13 @@ test('compares a configured pathname with the raw request path', async () => {
 
 /** HTTP/2's error code of a malformed request (RFC 9113 §7). */
 const PROTOCOL_ERROR = http2Constants.NGHTTP2_PROTOCOL_ERROR;
+
+/** Whether Node's HTTP parser is llhttp 9.5.0 or later, which takes whitespace around a coding. */
+const isWhitespaceAroundACodingTaken = (() => {
+  const [major = 0, minor = 0] = (process.versions['llhttp'] ?? '0.0').split('.').map(Number);
+
+  return major > 9 || (major === 9 && minor >= 5);
+})();
 
 // A CANCEL in one chunk, followed by a canary: each platform's outcome is a support matrix row.
 const platformFramingOf = async ({
@@ -299,7 +319,7 @@ test.describe('createHTTPTransportServer', () => {
   });
 
   test('shows how the platform reads chunked with trailing space and tab', async () => {
-    await platformFramingOf({ coding: 'chunked \t' });
+    await platformFramingOf({ coding: 'chunked \t', isTaken: isWhitespaceAroundACodingTaken });
   });
 
   test('shows how the platform reads a chunk extension after whitespace', async () => {
@@ -2253,6 +2273,15 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       [415, HTTP_REFUSALS.TYPE],
       [415, HTTP_REFUSALS.TYPE],
     ]);
+  });
+
+  test('judges an HTTP/2 authority whose host name is empty before its port', async () => {
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
+      expect(await answerOverHTTP2(started.session, { ':authority': ':8080' })).toEqual(
+        hosts[0] === '*' ? [201, undefined] : [403, HTTP_REFUSALS.HOST]
+      );
+    }
   });
 
   test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {

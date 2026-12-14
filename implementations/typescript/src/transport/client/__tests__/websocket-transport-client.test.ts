@@ -4,6 +4,7 @@ import { createServer as createNodeServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { mock } from 'node:test';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
@@ -4559,6 +4560,45 @@ test.describe('WebSocketTransportClient, paused by its router', () => {
     expect(delivered).toEqual(payloads);
     expect(told).toEqual([['close', false, false]]);
   });
+});
+
+test('writes each automatic WebSocket pong to a socket that reports backpressure', async () => {
+  const server = await startServer();
+  await using client = createWebSocketTransportClient({ WebSocket: WsClient });
+  let restore: (() => void) | undefined;
+
+  try {
+    const connected = nextConnection(server);
+    await client.connect({ host, port: portOf(server) });
+    const { socket: peer } = await connected;
+    const native = client.socket as unknown as WsWebSocket & { _socket: Socket };
+    const writes: Buffer[] = [];
+    const held = mock.method(native._socket, 'write', (chunk: unknown) => {
+      writes.push(
+        typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array)
+      );
+      return false;
+    });
+    restore = () => {
+      held.mock.restore();
+    };
+
+    for (let index = 0; index < 4; index += 1) {
+      writes.length = 0;
+      const ping = once(native, 'ping');
+      peer.ping(Uint8Array.of(index));
+      await ping;
+      expect(writes.length).toBeGreaterThan(0);
+      expect(writes[0]![0]! & 0x0f).toBe(0x0a);
+      expect(writes[0]![1]! & 0x80).toBe(0x80);
+      expect(native.readyState).toBe(WsClient.OPEN);
+    }
+  } finally {
+    restore?.();
+    await client.disconnect({ isQuick: true });
+    await stopServer(server);
+    await allClosed();
+  }
 });
 
 test('delivers binary as bytes', async () => {
