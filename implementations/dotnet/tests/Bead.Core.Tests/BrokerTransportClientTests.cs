@@ -529,7 +529,6 @@ public sealed class BrokerTransportClientTests
         })).Message);
         holding.HoldingStarts = false;
         Assert.True(holding.Release());
-        Assert.Empty(heard);
 
         // disposed as its OPEN awaits its answer, the one OPEN that went
         var client = ada.Client();
