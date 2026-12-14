@@ -19,6 +19,7 @@ use crate::identity::Procedure;
 use crate::managers::service::{
     Command, CommandOptions, RequestDependencies, RequestResolverDependencies,
 };
+use crate::managers::sessions::SessionManagerOptions;
 use crate::router::admissions::require_session;
 use crate::router::core::AdmissionRequest;
 use crate::router::types::{CallSession, ConnectionHandle, RouterError, TransportMessage};
@@ -57,6 +58,40 @@ struct Fixture {
     transport: Arc<ScriptedServer>,
     server: Server,
     first: ConnectionHandle,
+}
+
+#[tokio::test]
+async fn takes_the_sessions_defaults_through_its_server_options() {
+    let fixture = Fixture::new(&ServerOptions {
+        sessions: Some(SessionManagerOptions {
+            connection_inactivity_timeout: Some(Duration::from_millis(33)),
+            session_inactivity_timeout: Some(Duration::from_millis(47)),
+            ..SessionManagerOptions::default()
+        }),
+        ..ServerOptions::default()
+    });
+    fixture.transport.open(&fixture.first, true);
+    fixture.clock.settle().await;
+    let sessions = fixture.server.sessions();
+    let mut session = sessions.create(Arc::clone(&fixture.first));
+    session.connection_inactivity_timeout = None;
+    session.session_inactivity_timeout = None;
+    let stored = sessions
+        .set(session)
+        .expect("a session")
+        .await
+        .expect("stored");
+
+    assert_eq!(
+        stored.connection_inactivity_timeout,
+        Some(Duration::from_millis(33))
+    );
+    assert_eq!(
+        stored.session_inactivity_timeout,
+        Some(Duration::from_millis(47))
+    );
+    assert_eq!(sessions.get(Arc::clone(&fixture.first)).await, Some(stored));
+    fixture.server.dispose().await.expect("disposed");
 }
 
 impl Fixture {

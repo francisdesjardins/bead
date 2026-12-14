@@ -1,4 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { expect, test } from '@playwright/test';
 import { createWebSocketTransportClient } from '../../../transport/client/websocket-transport-client';
 import { createEmitter } from '../../../transport/shared/emitter';
@@ -62,6 +64,35 @@ const service: IProcedure = {
   serviceRevision: 3,
 };
 const options = { timeout: 1_000 };
+
+test('collects a router never disposed and the resolver its service manager registers', async () => {
+  setFlagsFromString('--expose_gc');
+  const collect = runInNewContext('gc') as () => void;
+  setFlagsFromString('--no-expose_gc');
+  const references = (() => {
+    const { transport } = createScriptedTransport();
+    const router = createRouterClient(transport);
+    const manager = createServiceManager(router);
+    const resolver = () => {
+      return Promise.resolve();
+    };
+    manager.getCommandResolver(service, { serializer: text })(resolver);
+    return {
+      manager: new WeakRef(manager),
+      resolver: new WeakRef(resolver),
+      router: new WeakRef(router),
+    };
+  })();
+  await expect
+    .poll(async () => {
+      collect();
+      await sleep(0);
+      return Object.values(references).every((reference) => {
+        return reference.deref() === undefined;
+      });
+    })
+    .toBe(true);
+});
 
 test('reports an application error without sending anything', () => {
   const { sent, transport } = createScriptedTransport();

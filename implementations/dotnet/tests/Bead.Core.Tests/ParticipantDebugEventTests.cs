@@ -6,6 +6,275 @@ namespace Bead.Tests;
 
 public sealed class ParticipantDebugEventTests
 {
+    private sealed class NameControl
+    {
+        public bool ConnectInitially { get; init; } = true;
+        public bool Lose { get; set; }
+        public bool AtOnce { get; init; }
+        public int Calls { get; set; }
+        public TaskCompletionSource? Refusal { get; set; }
+        public TaskCompletionSource? Holding { get; set; }
+        public bool Asked { get; set; }
+        public bool Ordered { get; set; }
+        public TaskCompletionSource Joined { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class ControlledNames(MemoryBrokerAdapter inner, NameControl control) : IBrokerAdapter
+    {
+        public event Action<BrokerMessage>? Message
+        {
+            add { inner.Message += value; }
+            remove { inner.Message -= value; }
+        }
+        public event Action<BrokerDown>? Down
+        {
+            add { inner.Down += value; }
+            remove { inner.Down -= value; }
+        }
+        public string Type { get { return inner.Type; } }
+        public string Id { get { return inner.Id; } }
+        public BrokerCapabilities Capabilities { get { return inner.Capabilities; } }
+        public BrokerDelivery Delivery { get { return inner.Delivery; } }
+        public bool IsSecure { get { return inner.IsSecure; } }
+        public long ReceiveBound(IReadOnlyList<string> topic) { return inner.ReceiveBound(topic); }
+        public long MaximumPayloadBytes(IReadOnlyList<string> topic) { return inner.MaximumPayloadBytes(topic); }
+        public Task Start(BrokerStart? start = null) { return inner.Start(start); }
+        public Task Stop() { return inner.Stop(); }
+        public Task<BrokerPublished> Publish(BrokerPublication publication) { return inner.Publish(publication); }
+        public Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
+        {
+            var subscribing = inner.Subscribe(topic, subscription);
+            if (topic[1] != "s" || control.Holding is not { } holding) { return subscribing; }
+            control.Holding = null;
+            control.Asked = true;
+            return Held();
+            async Task Held()
+            {
+                await holding.Task;
+                await subscribing;
+                control.Joined.TrySetResult();
+            }
+        }
+        public Task Unsubscribe(IReadOnlyList<string> topic)
+        {
+            var leaving = inner.Unsubscribe(topic);
+            if (topic[1] != "s") { return leaving; }
+            control.Calls += 1;
+            if (control.Lose) { control.Lose = false; inner.Lose(); }
+            if (control.Refusal is { } refusing)
+            {
+                control.Refusal = null;
+                Observe(leaving);
+                return refusing.Task;
+            }
+            if (control.Ordered) { return After(control.Joined.Task, leaving); }
+            if (control.AtOnce) { Observe(leaving); return Task.CompletedTask; }
+            return leaving;
+        }
+        private static async Task After(Task before, Task operation) { await before; await operation; }
+        private static void Observe(Task operation)
+        {
+            _ = operation.ContinueWith((failed) => { _ = failed.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    private static string[] TransitionSteps(IEnumerable<ParticipantDebugEvent> events)
+    {
+        var result = new List<string>();
+        foreach (var item in events)
+        {
+            if (item.Event == "names") { result.Add(item.IsHeld == true ? "held" : "let-go"); }
+            else if (item.Event == "link") { result.Add(item.State ?? "unknown"); }
+            else if (item.Event == "report") { result.Add("report"); }
+            else if (item.Direction == "tx" && item.Kind == "CLOSE") { result.Add("close"); }
+        }
+        return result.ToArray();
+    }
+
+    [Fact]
+    public async Task Orders_a_served_name_against_link_up_on_a_server_start_and_a_participant_restart()
+    {
+        await using var pair = await TracePair.Of();
+        Assert.Equal(["held", "up"], TransitionSteps(pair.ServerEvents));
+        await pair.Server.Stop();
+        await pair.ServerParticipant.Stop();
+        var from = pair.ServerEvents.Count;
+        await pair.Server.Start();
+        await pair.Scheduler.WhenIdle();
+        Assert.Equal(["held", "up"], TransitionSteps(pair.ServerEvents.Skip(from)));
+        await pair.ServerParticipant.Stop();
+        from = pair.ServerEvents.Count;
+        await pair.ServerParticipant.Start();
+        await pair.Scheduler.WhenIdle();
+        Assert.Equal(["held", "up"], TransitionSteps(pair.ServerEvents.Skip(from)));
+        Assert.Equal(["interop"], pair.ServerParticipant.Names);
+    }
+
+    [Fact]
+    public async Task Orders_a_server_let_go_against_a_participant_link_lost_at_stop_and_at_capacity()
+    {
+        foreach (var atOnce in new[] { false, true })
+        {
+            foreach (var atCapacity in new[] { false, true })
+            {
+                var control = new NameControl { AtOnce = atOnce, ConnectInitially = !atCapacity };
+                await using var pair = await TracePair.ForMatrix(control, atCapacity ? 1 : null);
+                if (atCapacity)
+                {
+                    Assert.Equal(["interop"], pair.ServerParticipant.Names);
+                }
+                var from = pair.ServerEvents.Count;
+                control.Lose = true;
+                if (atCapacity)
+                {
+                    var refused = await Record.ExceptionAsync(() =>
+                    {
+                        return pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
+                    });
+                    if (refused is not null)
+                    {
+                        Assert.Equal("the server closed the connection as it opened", Assert.IsType<ConnectException>(refused).Message);
+                    }
+                }
+                else { await pair.Server.Stop(); }
+                await pair.Scheduler.WhenIdle();
+                var expected = atCapacity
+                    ? (atOnce ? new[] { "let-go", "down", "held", "up" } : ["down", "held", "up"])
+                    : (atOnce ? new[] { "close", "let-go", "down", "up" } : ["close", "down", "up"]);
+                var steps = TransitionSteps(pair.ServerEvents.Skip(from));
+                Assert.True(steps.SequenceEqual(expected) || (atCapacity && steps.SequenceEqual(expected.Append("held"))), string.Join(",", steps));
+                string[] heldNames = atCapacity ? ["interop"] : [];
+                Assert.Equal(heldNames, pair.ServerParticipant.Names);
+                Assert.Equal(atCapacity ? 1 : 0, pair.Server.Gauges().Counts["names"]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Counts_a_name_let_go_by_a_server_stop_and_a_participant_stop_called_together()
+    {
+        foreach (var atOnce in new[] { false, true })
+        {
+            await using var pair = await TracePair.ForMatrix(new NameControl { AtOnce = atOnce });
+            var from = pair.ServerEvents.Count;
+            var server = pair.Server.Stop();
+            var participant = pair.ServerParticipant.Stop();
+            await Task.WhenAll(server, participant);
+            await pair.Scheduler.WhenIdle();
+            var steps = TransitionSteps(pair.ServerEvents.Skip(from));
+            Assert.Equal("close", steps[0]);
+            Assert.Equal("stopped", steps[^1]);
+            Assert.InRange(steps.Count((step) => { return step == "let-go"; }), 1, 2);
+            Assert.All(steps[1..^1], (step) => { Assert.Equal("let-go", step); });
+            Assert.Empty(pair.ServerParticipant.Names);
+            Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+        }
+    }
+
+    [Fact]
+    public async Task Reports_a_refused_server_let_go_after_its_participant_loses_and_regains_its_link()
+    {
+        var control = new NameControl();
+        await using var pair = await TracePair.ForMatrix(control);
+        var refusal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var from = pair.ServerEvents.Count;
+        control.Refusal = refusal;
+        control.Lose = true;
+        var stopping = pair.Server.Stop();
+        try
+        {
+            await WaitUntil(() => { return TransitionSteps(pair.ServerEvents.Skip(from)).Contains("up", StringComparer.Ordinal); });
+            Assert.True(pair.ServerParticipant.IsLinked);
+            refusal.SetException(new IOException("the broker refuses to let the name go"));
+            await stopping;
+            await pair.Scheduler.WhenIdle();
+            Assert.Equal("close,down,up,report", string.Join(",", TransitionSteps(pair.ServerEvents.Skip(from))));
+            Assert.Empty(pair.ServerParticipant.Names);
+            Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+        }
+        finally { refusal.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task Counts_a_refused_server_let_go_and_its_names_with_and_without_an_open_connection()
+    {
+        foreach (var connected in new[] { false, true })
+        {
+            var control = new NameControl();
+            await using var pair = await TracePair.ForMatrix(control);
+            if (!connected)
+            {
+                await pair.Client.CloseConnection();
+                await WaitUntil(() => { return pair.Server.Gauges().Counts["connections"] == 0; });
+            }
+            var refusal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var from = pair.ServerEvents.Count;
+            var before = control.Calls;
+            control.Refusal = refusal;
+            var stopping = pair.Server.Stop();
+            try
+            {
+                await WaitUntil(() => { return control.Calls == before + 1 && (!connected || TransitionSteps(pair.ServerEvents.Skip(from)).Contains("close", StringComparer.Ordinal)); });
+                refusal.SetException(new IOException("the broker refuses to let the name go"));
+                await stopping;
+                await pair.Scheduler.WhenIdle();
+                Assert.Equal(1, control.Calls - before);
+                Assert.Equal(["interop"], pair.ServerParticipant.Names);
+                Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+                string[] expected = connected ? ["close", "report"] : ["report"];
+                Assert.Equal(string.Join(",", expected), string.Join(",", TransitionSteps(pair.ServerEvents.Skip(from))));
+            }
+            finally { refusal.TrySetResult(); }
+        }
+    }
+
+    [Fact]
+    public async Task Orders_a_pending_capacity_rejoin_against_a_server_stop()
+    {
+        foreach (var inOrder in new[] { false, true })
+        {
+            var control = new NameControl();
+            await using var pair = await TracePair.ForMatrix(control, 1);
+            Assert.Empty(pair.ServerParticipant.Names);
+            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            control.Holding = held;
+            control.Ordered = inOrder;
+            await pair.ClientParticipant.Stop();
+            await WaitUntil(() => { return control.Asked; });
+            Assert.True(control.Asked);
+            var from = pair.ServerEvents.Count;
+            var before = control.Calls;
+            var stopping = pair.Server.Stop();
+            try
+            {
+                await WaitUntil(() => { return control.Calls == before + 1; });
+                Assert.Equal(before + 1, control.Calls);
+                if (!inOrder)
+                {
+                    // its unsubscription answered first: the let-go is told before the subscription
+                    // is answered, or the two answers race
+                    await WaitUntil(() => { return TransitionSteps(pair.ServerEvents.Skip(from)).Contains("let-go"); });
+                }
+                held.SetResult();
+                await stopping;
+                await pair.Scheduler.WhenIdle();
+                string[] expected = inOrder ? ["held", "let-go"] : ["let-go", "held"];
+                Assert.Equal(expected, TransitionSteps(pair.ServerEvents.Skip(from)));
+                Assert.Equal(inOrder ? Array.Empty<string>() : ["interop"], pair.ServerParticipant.Names);
+                Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+            }
+            finally { held.TrySetResult(); }
+        }
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        patience.CancelAfter(TimeSpan.FromSeconds(5));
+        while (!condition()) { await Task.Delay(1, patience.Token); }
+    }
+
     // debugging 2.1
     [Fact]
     public async Task Publishes_the_same_parcels_whether_it_is_traced_or_nobody_listens()
@@ -613,6 +882,7 @@ public sealed class ParticipantDebugEventTests
             });
             IBrokerAdapter serverAdapter = made switch
             {
+                { Control: { } control } => new ControlledNames(ServerAdapter, control),
                 { IsAtOnce: true } => new AtOnceAdapter(ServerAdapter),
                 { IsRecorded: true } => ServerRecording,
                 _ => ServerAdapter,
@@ -666,6 +936,11 @@ public sealed class ParticipantDebugEventTests
             return Of(new Made { IsTraced = true });
         }
 
+        public static Task<TracePair> ForMatrix(NameControl control, int? maximumConnections = null)
+        {
+            return Of(new Made { IsTraced = true, Control = control, MaximumConnections = maximumConnections });
+        }
+
         // a pair that records what each participant publishes, listened to or not
         public static Task<TracePair> Recorded(bool isTraced)
         {
@@ -689,10 +964,24 @@ public sealed class ParticipantDebugEventTests
         {
             var pair = new TracePair(made);
             await pair.Server.Start();
-            await pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
+            if (made.Control?.ConnectInitially != false)
+            {
+                await pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
+            }
             await pair.Scheduler.WhenIdle();
-            Assert.NotNull(pair.Accept);
-            Assert.NotEmpty(pair.Handle);
+            if (made.Control?.ConnectInitially != false)
+            {
+                Assert.NotNull(pair.Accept);
+                Assert.NotEmpty(pair.Handle);
+                if (made.Control is not null)
+                {
+                    await WaitUntil(() => { return pair.Server.Gauges().Counts["connections"] == 1; });
+                    if (made.MaximumConnections == 1)
+                    {
+                        await WaitUntil(() => { return pair.ServerParticipant.Names.Count == 0; });
+                    }
+                }
+            }
             return pair;
         }
 
@@ -712,6 +1001,7 @@ public sealed class ParticipantDebugEventTests
         // and its server's transport in a group of that many connections
         private sealed record Made
         {
+            public NameControl? Control { get; init; }
             public bool IsTraced { get; init; }
 
             public bool IsRecorded { get; init; }

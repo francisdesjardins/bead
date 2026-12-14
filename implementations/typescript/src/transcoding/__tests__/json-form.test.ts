@@ -146,6 +146,21 @@ const textRefusalOf = (text: string): string | undefined => {
   return undefined;
 };
 
+test('reports a gateway body with two JSON faults by the first fault its reader meets', () => {
+  for (const [body, reason] of [
+    ['[1e400,]', 'a number past a double'],
+    ['[1e400x]', 'a number past a double'],
+    ['[1e400 x]', 'a number past a double'],
+    ['{"a":1,"a",}', 'a member named twice'],
+    ['{"a":1,"a"x}', 'a member named twice'],
+    ['{"\\ud800",}', 'a surrogate alone'],
+    ['{"\\ud800"x}', 'a surrogate alone'],
+    ['"\\ud800\\x"', 'not JSON'],
+  ]) {
+    expect(textRefusalOf(body!), JSON.stringify(body)).toBe(reason);
+  }
+});
+
 /** An `Edges`'s Value, as the JSON it holds. */
 const valueJsonOf = (edges: Edges): unknown => {
   return toJson(ValueSchema, edges.value ?? create(ValueSchema));

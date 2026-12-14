@@ -31,6 +31,8 @@ interface IPairOptions {
   isLettingGoAtOnce?: boolean;
   /** The server's transport serves its name in a group, let go while it holds this many connections. */
   maximumConnections?: number;
+  /** The adapter seam the scenario controls while each other operation passes through. */
+  wrapAdapter?: (adapter: IBrokerAdapter) => IBrokerAdapter;
 }
 
 /** An adapter that settles each unsubscription at once, as it asks `adapter` for it. */
@@ -44,11 +46,16 @@ const lettingGoAtOnceOf = (adapter: IBrokerAdapter): IBrokerAdapter => {
   });
 };
 
-const pairOf = async ({ isLettingGoAtOnce = false, maximumConnections }: IPairOptions = {}) => {
+const pairOf = async ({
+  isLettingGoAtOnce = false,
+  maximumConnections,
+  wrapAdapter,
+}: IPairOptions = {}) => {
   const broker = createMemoryBroker();
   const clock = createTestClock();
   const clientAdapter = broker.adapter({ id: 'client' });
   const serverAdapter = broker.adapter({ id: 'server' });
+  const selected = isLettingGoAtOnce ? lettingGoAtOnceOf(serverAdapter) : serverAdapter;
   const clientParticipant = createBrokerParticipant({
     adapter: clientAdapter,
     clock,
@@ -56,7 +63,7 @@ const pairOf = async ({ isLettingGoAtOnce = false, maximumConnections }: IPairOp
     reconnect: { delay: 0 },
   });
   const serverParticipant = createBrokerParticipant({
-    adapter: isLettingGoAtOnce ? lettingGoAtOnceOf(serverAdapter) : serverAdapter,
+    adapter: wrapAdapter?.(selected) ?? selected,
     heartbeat: Infinity,
   });
   const events: IParticipantDebugEvent[] = [];
@@ -112,6 +119,296 @@ const pairOf = async ({ isLettingGoAtOnce = false, maximumConnections }: IPairOp
     stop,
   };
 };
+
+const transitionStepsOf = (events: readonly IParticipantDebugEvent[]): string[] => {
+  return events.flatMap((event) => {
+    if (event.event === 'names') {
+      return [event.isHeld ? 'held' : 'let-go'];
+    }
+    if (event.event === 'link') {
+      return [event.state ?? 'unknown'];
+    }
+    if (event.event === 'report') {
+      return ['report'];
+    }
+    return event.direction === 'tx' && event.kind === 'CLOSE' ? ['close'] : [];
+  });
+};
+
+test('orders a served name against link up on a server start and a participant restart', async () => {
+  const pair = await pairOf();
+  try {
+    expect(transitionStepsOf(pair.serverEvents)).toEqual(['up', 'held']);
+    await pair.server.stop();
+    await pair.serverParticipant.stop();
+    let from = pair.serverEvents.length;
+    await pair.server.start();
+    expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(['up', 'held']);
+    await pair.serverParticipant.stop();
+    from = pair.serverEvents.length;
+    await pair.serverParticipant.start();
+    expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(['held', 'up']);
+    expect([...pair.serverParticipant.names]).toEqual(['interop']);
+  } finally {
+    await pair.stop();
+  }
+});
+
+test('orders a server let-go against a participant link lost at stop and at capacity', async () => {
+  for (const isAtOnce of [false, true]) {
+    for (const atCapacity of [false, true]) {
+      let armed = false;
+      let loseLink = () => {};
+      const pair = await pairOf({
+        ...(atCapacity ? { maximumConnections: 1 } : {}),
+        wrapAdapter: (adapter) => {
+          return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+            unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+              const leaving = adapter.unsubscribe(topic);
+              if (armed && topic[1] === 's') {
+                armed = false;
+                loseLink();
+              }
+              if (isAtOnce) {
+                void leaving.catch(() => {});
+                return Promise.resolve();
+              }
+              return leaving;
+            },
+          });
+        },
+      });
+      loseLink = () => {
+        pair.serverAdapter.lose();
+      };
+      try {
+        if (atCapacity) {
+          await pair.client.disconnect();
+          await expect
+            .poll(() => {
+              return [...pair.serverParticipant.names];
+            })
+            .toEqual(['interop']);
+        }
+        const from = pair.serverEvents.length;
+        armed = true;
+        if (atCapacity) {
+          await expect(pair.client.connect({ server: 'interop' })).rejects.toThrow(
+            'the server closed the connection as it opened'
+          );
+        } else {
+          await pair.server.stop();
+        }
+        await expect
+          .poll(() => {
+            return transitionStepsOf(pair.serverEvents.slice(from));
+          })
+          .toEqual(atCapacity ? ['down', 'held', 'up'] : ['close', 'down', 'up']);
+        expect([...pair.serverParticipant.names]).toEqual(atCapacity ? ['interop'] : []);
+        expect(pair.server.gauges().counts['names']).toBe(atCapacity ? 1 : 0);
+      } finally {
+        armed = false;
+        await pair.stop();
+      }
+    }
+  }
+});
+
+test('counts a name let go by a server stop and a participant stop called together', async () => {
+  for (const isLettingGoAtOnce of [false, true]) {
+    const pair = await pairOf({ isLettingGoAtOnce });
+    try {
+      const from = pair.serverEvents.length;
+      const serverStopping = pair.server.stop();
+      const participantStopping = pair.serverParticipant.stop();
+      await Promise.all([serverStopping, participantStopping]);
+      await settled();
+      expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual([
+        'close',
+        'let-go',
+        'stopped',
+      ]);
+      expect([...pair.serverParticipant.names]).toEqual([]);
+      expect(pair.server.gauges().counts['names']).toBe(0);
+    } finally {
+      await pair.stop();
+    }
+  }
+});
+
+test('reports a refused server let-go after its participant loses and regains its link', async () => {
+  let armed = false;
+  let loseLink = () => {};
+  const refusal = Promise.withResolvers<void>();
+  const pair = await pairOf({
+    wrapAdapter: (adapter) => {
+      return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+          const leaving = adapter.unsubscribe(topic);
+          if (!armed || topic[1] !== 's') {
+            return leaving;
+          }
+          armed = false;
+          void leaving.catch(() => {});
+          loseLink();
+          return refusal.promise;
+        },
+      });
+    },
+  });
+  loseLink = () => {
+    pair.serverAdapter.lose();
+  };
+  pair.serverParticipant.on('error', () => {});
+  try {
+    const from = pair.serverEvents.length;
+    armed = true;
+    const stopping = pair.server.stop();
+    await expect
+      .poll(() => {
+        return {
+          linked: pair.serverParticipant.isLinked,
+          steps: transitionStepsOf(pair.serverEvents.slice(from)),
+        };
+      })
+      .toEqual({ linked: true, steps: ['close', 'down'] });
+    refusal.reject(new Error('the broker refuses to let the name go'));
+    await stopping;
+    await settled();
+    expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(['close', 'down', 'up']);
+    expect([...pair.serverParticipant.names]).toEqual([]);
+    expect(pair.server.gauges().counts['names']).toBe(0);
+  } finally {
+    refusal.resolve();
+    await pair.stop();
+  }
+});
+
+test('counts a refused server let-go and its names with and without an open connection', async () => {
+  for (const isConnected of [false, true]) {
+    let armed = false;
+    let calls = 0;
+    const refusal = Promise.withResolvers<void>();
+    const pair = await pairOf({
+      wrapAdapter: (adapter) => {
+        return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+          unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+            const leaving = adapter.unsubscribe(topic);
+            if (topic[1] !== 's') {
+              return leaving;
+            }
+            calls += 1;
+            if (!armed) {
+              return leaving;
+            }
+            armed = false;
+            void leaving.catch(() => {});
+            return refusal.promise;
+          },
+        });
+      },
+    });
+    pair.serverParticipant.on('error', () => {});
+    try {
+      if (!isConnected) {
+        await pair.client.disconnect();
+        await settled();
+      }
+      const from = pair.serverEvents.length;
+      const before = calls;
+      armed = true;
+      const stopping = pair.server.stop();
+      await expect
+        .poll(() => {
+          return calls;
+        })
+        .toBe(before + 1);
+      refusal.reject(new Error('the broker refuses to let the name go'));
+      await stopping;
+      await settled();
+      expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(
+        isConnected ? ['close', 'report', 'let-go'] : ['report']
+      );
+      expect(calls - before).toBe(isConnected ? 2 : 1);
+      expect([...pair.serverParticipant.names]).toEqual(isConnected ? [] : ['interop']);
+      expect(pair.server.gauges().counts['names']).toBe(isConnected ? 0 : 1);
+    } finally {
+      refusal.resolve();
+      await pair.stop();
+    }
+  }
+});
+
+test('orders a pending capacity rejoin against a server stop', async () => {
+  for (const isInOrder of [false, true]) {
+    let gate: Promise<void> | undefined;
+    let answered: Promise<void> | undefined;
+    let asked = false;
+    let unsubscriptions = 0;
+    const held = Promise.withResolvers<void>();
+    const pair = await pairOf({
+      maximumConnections: 1,
+      wrapAdapter: (adapter) => {
+        return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+          subscribe: (
+            topic: Parameters<IBrokerAdapter['subscribe']>[0],
+            options: Parameters<IBrokerAdapter['subscribe']>[1]
+          ) => {
+            const subscribing = adapter.subscribe(topic, options);
+            if (topic[1] !== 's' || gate === undefined) {
+              return subscribing;
+            }
+            const waiting = gate;
+            gate = undefined;
+            asked = true;
+            answered = waiting.then(() => {
+              return subscribing;
+            });
+            return answered;
+          },
+          unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+            const leaving = adapter.unsubscribe(topic);
+            if (topic[1] !== 's') {
+              return leaving;
+            }
+            unsubscriptions += 1;
+            if (!isInOrder || answered === undefined) {
+              return leaving;
+            }
+            return answered.then(() => {
+              return leaving;
+            });
+          },
+        });
+      },
+    });
+    try {
+      expect([...pair.serverParticipant.names]).toEqual([]);
+      gate = held.promise;
+      await pair.clientParticipant.stop();
+      await expect
+        .poll(() => {
+          return asked;
+        })
+        .toBe(true);
+      const from = pair.serverEvents.length;
+      const before = unsubscriptions;
+      const stopping = pair.server.stop();
+      expect(unsubscriptions).toBe(before);
+      await settled();
+      held.resolve();
+      await stopping;
+      await settled();
+      expect(unsubscriptions).toBe(before + 1);
+      expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(['held', 'let-go']);
+      expect([...pair.serverParticipant.names]).toEqual([]);
+      expect(pair.server.gauges().counts['names']).toBe(0);
+    } finally {
+      held.resolve();
+      await pair.stop();
+    }
+  }
+});
 
 /** What an adapter published: its topic, and its payload's bytes. */
 interface IPublished {

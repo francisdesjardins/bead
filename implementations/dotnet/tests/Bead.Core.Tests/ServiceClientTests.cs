@@ -1,4 +1,5 @@
 using Bead.Codecs.V1;
+using Bead.Protobuf;
 using Google.Protobuf;
 
 namespace Bead.Tests;
@@ -11,6 +12,33 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class ServiceClientTests
 {
+    [Fact]
+    public async Task Reads_a_typed_proto_message_nested_100_deep_over_a_Bead_transport()
+    {
+        await using var link = await ServiceLink.Open();
+        var codec = ProtoCodecs.Of<Probe>();
+        var procedure = new RequestProcedure<GreeterProcedures, Probe, Probe, NoFailure>(
+            new Procedure { ServiceId = 8, ServiceRevision = 1, ProcedureId = 41, ProcedureName = "deep" },
+            new ProcedureBindings<Probe, Probe> { Admission = AdmissionRule.None, Request = codec, Result = codec });
+        var server = new ServiceServer<GreeterProcedures, string>([procedure]);
+        server.On(procedure, (request, response) => { return response.Answer(request.Payload); });
+        server.Offer(link.Server);
+        var client = new ServiceClient<GreeterProcedures>([procedure], link.Client);
+        var payload = new Probe { Text = "leaf" };
+        for (var depth = 0; depth < 100; depth += 1)
+        {
+            payload = new Probe { Child = payload };
+        }
+
+        var leaf = await client.RequesterOf(procedure)(payload)().WaitAsync(Patience, Cancelled);
+        for (var depth = 0; depth < 100; depth += 1)
+        {
+            Assert.NotNull(leaf.Child);
+            leaf = leaf.Child;
+        }
+        Assert.Equal("leaf", leaf.Text);
+    }
+
     // constants
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
