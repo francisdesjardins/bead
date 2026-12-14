@@ -38,6 +38,7 @@ const BESIDE_THE_FORM: Readonly<Record<string, string>> = Object.freeze({
   "a oneof's null member after its other": "null beside a oneof's member",
   'an int32 as a string of an exponent': 'a 32-bit integer as a string',
   'an int32 as a string of a fraction of zero': 'a 32-bit integer as a string',
+  'an int32 of 0 as a string of an exponent past 2^63': 'a 32-bit integer as a string',
   'an sint32 as a string': 'a 32-bit integer as a string',
   'an sfixed32 at its least, as a string': 'a 32-bit integer as a string',
   'a fixed32 as a string of an exponent': 'a 32-bit integer as a string',

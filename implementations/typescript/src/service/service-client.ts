@@ -6,6 +6,7 @@
 
 // dependencies
 
+import { CALL_IN_NO_SESSION } from '../router/shared/admission';
 import type { IClient } from '../client/types';
 import type { RouterClientConnectionHandle } from '../router/client/types';
 import { ProcedureKind } from '../router/shared/constants';
@@ -225,7 +226,7 @@ export const createServiceClient = <const S extends ServiceProcedures>(
               ({ session }: IAdmissionRequest<RouterClientConnectionHandle>) => {
                 return session !== undefined;
               },
-              { refusal: client.router.failures.sessionRequired }
+              { refusal: { ...client.router.failures.sessionRequired, detail: CALL_IN_NO_SESSION } }
             )
           : undefined;
 

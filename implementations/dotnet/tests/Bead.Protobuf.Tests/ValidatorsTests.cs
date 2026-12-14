@@ -98,9 +98,10 @@ public sealed class ValidatorsTests
         };
     }
 
+    // bytes as the conformance files write them, in hexadecimal, spaces and bars aside
     private static byte[] BytesOf(string hexadecimal)
     {
-        return Convert.FromHexString(hexadecimal.Replace(" ", "", StringComparison.Ordinal));
+        return Convert.FromHexString(hexadecimal.Replace(" ", "", StringComparison.Ordinal).Replace("|", "", StringComparison.Ordinal));
     }
 
     // a verdict's payload: its bytes, or its runs end to end

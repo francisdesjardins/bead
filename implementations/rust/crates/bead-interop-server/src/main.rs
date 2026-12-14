@@ -39,6 +39,10 @@ const HOST: &str = "127.0.0.1";
 const GATEWAY_MAXIMUM_BODY_BYTES: u64 = 1024;
 const GATEWAY_MAXIMUM_CONNECTIONS_PER_ADDRESS: u64 = 1;
 
+// ! its runtime's worker stack: a typed proto read recurses on it, up to 100 levels, and a stack
+// too small ends the process, as the Rust README's "The runtime" says
+const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+
 // its participant's id over a broker, and the names it serves there: its own alone, and the one
 // every side serves in a group
 const BROKER_ID: &str = "rs-server";
@@ -115,6 +119,8 @@ fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
 
 // the WebSocket server's port: the one argument given, else 0, any free one
 fn port_of_arguments() -> Result<u16, String> {
+    // the port to listen on, parsed as a number
+    // nosemgrep: rust.lang.security.args.args
     std::env::args().nth(1).map_or(Ok(0), |given| {
         given
             .parse::<u16>()
@@ -225,6 +231,7 @@ async fn served(port: u16) -> Result<Served, String> {
 fn serve() -> Result<(), String> {
     let port = port_of_arguments()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(WORKER_STACK_BYTES)
         .enable_all()
         .build()
         .map_err(|error| format!("no runtime: {error}"))?;

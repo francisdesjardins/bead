@@ -150,8 +150,10 @@ const transcoding = (reader) => {
   const every = file.writings.find((entry) => {
     return entry.message === 'bead.transcoding.v1.Everything' && entry.body !== undefined;
   });
-  const payload = Uint8Array.from(every.payload.split(' ').filter(Boolean), (pair) => {
-    return Number.parseInt(pair, 16);
+  // spaces and bars aside, then digit pairs, as the tests' fromHexadecimal reads the file
+  const digits = every.payload.replaceAll(/[\s|]/g, '');
+  const payload = Uint8Array.from({ length: digits.length / 2 }, (_, index) => {
+    return Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16);
   });
   const schema = reader.EverythingSchema;
   const form = reader.createJsonForm([schema]);

@@ -29,6 +29,7 @@
 //                                                     holds each one's output, a line for one
 //                                                     that passes, its end for one that fails
 //   node tools/ci-scope.mjs --paths [<base> [<head>]] each changed path and the areas it reaches
+//   node tools/ci-scope.mjs --explain <path>...      each given path, its areas and its rule's reason
 //   node tools/ci-scope.mjs --github                  in CI: the areas of the event, to
 //                                                     $GITHUB_OUTPUT as `areas`, a JSON array
 //   node tools/ci-scope.mjs --verdict                 in CI's `ci-ok`: each job's result against
@@ -224,6 +225,7 @@ export const RULES = Object.freeze([
         'release',
         'flow',
         'git-floor',
+        'check-unchanged',
         'caches',
         'bench-compare',
         'bench-release',
@@ -319,6 +321,24 @@ export const RULES = Object.freeze([
     why: 'the page: its layout, and its accessibility in typescript-apps, which serves it',
     patterns: ['site/**'],
     areas: ['commits', 'typescript', 'site'],
+  },
+  {
+    why: 'the JavaScript fuzz installs belong to fuzz.yml; commits scans their lockfiles',
+    patterns: [
+      'implementations/typescript/tools/fuzz/{yarn.lock,.yarnrc.yml}',
+      'builder/tools/fuzz/{yarn.lock,.yarnrc.yml}',
+    ],
+    areas: ['commits'],
+  },
+  {
+    why: 'the TypeScript fuzz targets and their package scope, which the TypeScript job checks',
+    patterns: ['implementations/typescript/tools/fuzz/**'],
+    areas: ['typescript'],
+  },
+  {
+    why: "the builder's fuzz target and its package scope, which the builder job checks",
+    patterns: ['builder/tools/fuzz/**'],
+    areas: ['builder'],
   },
   {
     why: "the builder's TypeScript goldens, which the TypeScript job runs",
@@ -745,19 +765,24 @@ export const LOCAL = Object.freeze({
     step('.', 'node tools/check-names.mjs'),
     step('.', 'node tools/check-durations.mjs'),
     step('.', 'node tools/check-twins.mjs'),
-    step('.', 'node tools/check-versions.mjs'),
+    step('.', 'node tools/check-versions.mjs --python python', {
+      note: "python: the virtual environment of spec/requirements.txt, which a release branch's floor runs",
+    }),
     step('.', 'node --test "tools/__tests__/*.test.mjs"'),
     step('.', 'node tools/check-format.mjs', {
       note: "the supply chain's steps, the actions' pins, OSV-Scanner and Semgrep, are ci.yml's commits job's",
     }),
   ],
   spec: [
+    step('.', 'node tools/check-unchanged.mjs --take spec', {
+      note: 'the tree before the generators, so they are held to it, uncommitted work included, not to the index',
+    }),
     ...GENERATORS.map((name, index) => {
       return step('.', `python spec/generators/make_${name}.py`, {
         note: index === 0 ? 'python: the virtual environment of spec/requirements.txt' : undefined,
       });
     }),
-    step('.', 'git diff --exit-code -- spec'),
+    step('.', 'node tools/check-unchanged.mjs spec'),
     step('.', 'python spec/check.py'),
   ],
   playwright: [],
@@ -957,8 +982,9 @@ export const LOCAL = Object.freeze({
   examples: [
     step('.', 'node tools/check-examples.mjs'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate --check'),
+    step('examples/hello', 'node ../../tools/check-unchanged.mjs --take .'),
     step('examples/hello', 'node ../../builder/src/cli.ts generate'),
-    step('examples/hello', 'git diff --exit-code -- .'),
+    step('examples/hello', 'node ../../tools/check-unchanged.mjs .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
     step('examples/hello/typescript', 'yarn build && yarn build:external'),
@@ -1207,6 +1233,7 @@ export const runSteps = (steps, options = {}) => {
 // ── Main ───────────────────────────────────────────────────────────────────────
 
 const USAGE = `usage: node tools/ci-scope.mjs [--local | --run [--quiet] | --paths] [--gates] [--all | <base> [<head>]]
+       node tools/ci-scope.mjs --explain <path>...
        node tools/ci-scope.mjs --github | --verdict
 --local prints the commands; --run prints and runs them, stopping with the first failure's exit code;
 --quiet holds each command's output, a line for one that passes, the end of it for one that fails.
@@ -1271,6 +1298,7 @@ if (import.meta.main) {
     '--quiet',
     '--all',
     '--paths',
+    '--explain',
     '--github',
     '--verdict',
     '--help',
@@ -1278,11 +1306,19 @@ if (import.meta.main) {
   const unknown = [...flags].filter((flag) => {
     return !known.has(flag);
   });
-  if (unknown.length > 0 || positional.length > 2 || flags.has('--help')) {
+  const explain = flags.has('--explain');
+  const badPaths = explain ? positional.length === 0 || flags.size !== 1 : positional.length > 2;
+  if (unknown.length > 0 || badPaths || flags.has('--help')) {
     console.error(USAGE);
     process.exit(flags.has('--help') && unknown.length === 0 ? 0 : 1);
   }
-  if (flags.has('--github')) {
+  if (explain) {
+    for (const path of positional) {
+      console.log(
+        `${path}\t${reachOf(path).join(' ')}\t${ruleOf(path)?.why ?? 'no rule: every area'}`
+      );
+    }
+  } else if (flags.has('--github')) {
     github();
   } else if (flags.has('--verdict')) {
     verdict();

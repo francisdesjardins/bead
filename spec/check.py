@@ -41,6 +41,8 @@ integers alone, laid out two spaces with a final newline; and interop-service.js
 interop blueprint's procedures, by name and in their order, what each admits where its admission is not
 none and what it notifies where it notifies, and each code it names a failure of the blueprint's
 catalogue that its procedure lists; a conversation's listener calls a command of that blueprint's;
+the conversation of the name that holds an escape holds onTheSill, as text or as bytes, and no other
+entry of a conformance file does;
 and every count the tables of files of docs/support.md and the
 README state is what the files it counts hold, protobuf's conformance suite's tests the floor of its
 runner, and no other number stands in a row of either, a unit cited and a code span aside; and the spec
@@ -60,6 +62,15 @@ printing what plays each. A unit whose text moved and that it does not name stil
 
 writes each blueprint of spec/ in its form from its value, and nothing else.
 
+  python spec/check.py --refused-by <schemas> <file>…
+
+judges each file by the schema of its name in the folder <schemas>, <name>.json by
+<name>.schema.json, under JSON Schema 2020-12, and prints one line of JSON for each file refused: the
+file as given and the places of its refusals, JSON Pointers (RFC 6901), sorted, a document's version
+aside. tools/check-versions.mjs gives it the schemas of a document's last release (decision 0008). It
+loads nothing else and needs no git. Exit 1 on a schema or a file it cannot judge, with a line for
+each, and 2 without a folder or a file.
+
 It needs jsonschema, locked in spec/requirements.txt.
 """
 import base64
@@ -73,8 +84,9 @@ from decimal import Decimal
 
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
+from referencing.exceptions import CannotDetermineSpecification
 
-from generators.conformance import BEHIND_BOUND, PUT_IN, octets_written
+from generators.conformance import BEHIND_BOUND, ESCAPED_NAME, PUT_IN, SILL, octets_of, octets_written
 from generators.spec_version import debugging_version, spec_version, transcoding_version
 
 SPEC = os.path.dirname(os.path.abspath(__file__))
@@ -318,6 +330,95 @@ def report_and_exit():
         print(f'  {problem}', file=sys.stderr)
 
     sys.exit(1)
+
+
+# ── Files judged by another release's schemas ───────────────────────────────────────────────────
+
+# the members that repeat a document's version, which a release moves and its last one's schemas may
+# pin: a refusal at one is none
+VERSION_PLACES = {'/specVersion', '/debuggingVersion', '/transcodingVersion'}
+
+
+def pointer(path):
+    """A place as a JSON Pointer (RFC 6901): each step after a /, ~ written ~0 and / written ~1, and the
+    whole file the empty pointer."""
+    return ''.join('/' + str(step).replace('~', '~0').replace('/', '~1') for step in path)
+
+
+def refused_by(folder, judged):
+    """Judges each file by the schema of its name in folder under JSON Schema 2020-12, printing one line
+    of JSON for each file refused, with the places of its refusals, and exits; exits 1 when a schema or a
+    file cannot be judged, after a line for each cause."""
+    causes, schemas = [], {}
+
+    try:
+        listed = sorted(name for name in os.listdir(folder) if name.endswith('.schema.json'))
+    except OSError as error:
+        listed = []
+        causes.append(f'{folder}: {error.strerror}')
+
+    for name in listed:
+        path = f'{folder}/{name}'
+
+        try:
+            schema = load(path)
+            Draft202012Validator.check_schema(schema)
+            schemas[name] = Resource.from_contents(schema)
+        except CannotDetermineSpecification:
+            causes.append(f'{path}: names no dialect in its $schema')
+        except Exception as error:
+            causes.append(f'{path}: {str(error).splitlines()[0][:300]}')
+
+    registry = Registry().with_resources(schemas.items())
+    lines = []
+
+    for path in judged:
+        name = os.path.basename(path)
+        name = (name[:-len('.json')] if name.endswith('.json') else name) + '.schema.json'
+
+        if name not in schemas:
+            if name not in listed:
+                causes.append(f'{path}: no {name} in {folder}')
+            continue
+
+        try:
+            document = load(path)
+        except json.JSONDecodeError as error:
+            causes.append(f'{path}: not JSON: {error}')
+            continue
+        except (OSError, ValueError) as error:
+            causes.append(f'{path}: {str(error).splitlines()[0][:300]}')
+            continue
+
+        try:
+            validator = Draft202012Validator(schemas[name].contents, registry=registry)
+            places = sorted({pointer(error.absolute_path) for error in validator.iter_errors(document)}
+                            - VERSION_PLACES)
+        except Exception as error:
+            causes.append(f'{path}: {str(error).splitlines()[0][:300]}')
+            continue
+
+        if places:
+            lines.append(json.dumps({'file': path, 'places': places}))
+
+    for cause in causes:
+        print(f'refused-by: {cause}', file=sys.stderr)
+
+    if causes:
+        sys.exit(1)
+
+    for line in lines:
+        print(line)
+
+    sys.exit(0)
+
+
+if sys.argv[1:2] == ['--refused-by']:
+    if len(sys.argv) < 4:
+        print('usage: python spec/check.py --refused-by <schemas> <file>...', file=sys.stderr)
+        sys.exit(2)
+
+    refused_by(sys.argv[2], sys.argv[3:])
 
 
 # ── Each file and its schema ────────────────────────────────────────────────────────────────────
@@ -741,8 +842,8 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
         steps = entry['steps']
         behind = {step['on'] for step in steps if 'behind' in step}
         written, read = {}, {}
-        # per exchange, the length its last head declared, what its send wrote of that body and whether
-        # a send of body alone wrote the rest; and the step of a 100 no final status followed yet
+        # per exchange, the length its last head declared, as its digits, what its send wrote of that body
+        # and whether a send of body alone wrote the rest; and the step of a 100 no final status followed yet
         declared, rested, interim = {}, {}, {}
 
         for number, step in enumerate(steps, 1):
@@ -751,7 +852,7 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
             sent = step.get('send') if isinstance(step.get('send'), dict) else {}
 
             if 'body' in sent and 'head' not in sent:
-                octets = len(sent['body'].replace('|', ' ').split())
+                octets = octets_of(sent['body'])
 
                 if not written.get(on):
                     problems.append(f'{where} sends the rest of a body on {on!r}, which no send with a head opened '
@@ -761,7 +862,7 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
                                     'content-length of digits')
                 elif rested.get(on):
                     problems.append(f'{where} sends the rest of a body on {on!r} a second time for the same head')
-                elif declared[on][1] + octets != declared[on][0]:
+                elif str(declared[on][1] + octets) != declared[on][0]:
                     problems.append(f'{where} sends {octets} octets of a body on {on!r}, where its head declared '
                                     f'{declared[on][0]} and its send wrote {declared[on][1]}')
 
@@ -770,8 +871,11 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
                 written[on] = written.get(on, 0) + 1
                 lengths = [line.split(':', 1)[1].strip(' \t') for line in sent['head'].split('\r\n')[1:]
                            if line.lower().startswith('content-length:')]
-                body = len(sent.get('body', '').replace('|', ' ').split())
-                declared[on] = (int(lengths[0]), body) if len(lengths) == 1 and lengths[0].isdigit() else None
+                body = octets_of(sent.get('body', ''))
+                # a content-length is 1*DIGIT, ASCII's digits alone (RFC 9110 §8.6), kept as its digits with
+                # leading zeros aside and compared as text, never through int(), which refuses past 4,300
+                declared[on] = ((lengths[0].lstrip('0') or '0', body)
+                                if len(lengths) == 1 and re.fullmatch(r'[0-9]+', lengths[0]) else None)
                 rested[on] = False
             elif 'behind' in step:
                 octets = octets_written(step['behind'], put_in=PUT_IN)
@@ -862,6 +966,44 @@ for entry in named['filters']:
 for entry in named['sources']:
     if any(step['event'] >= fixtures[entry['listener']] for step in entry['steps'] if 'event' in step):
         problems.append(f'sources: {entry["name"]!r} names a fixture of its {entry["listener"]}s the file does not have')
+
+# ── The escaped name's payload, in its one conversation ─────────────────────────────────────────
+
+# * the conversation of an escaped name proves a reader only while no other payload a side's process
+# reads holds its shape: no entry of any conformance file but it names SILL, as text or as bytes. An
+# entry is named by its name, or by its group and its place in it
+
+
+def holders(value, where):
+    if isinstance(value, dict):
+        return {holder for each in value.values() for holder in holders(each, where)}
+
+    if isinstance(value, list):
+        return {holder for each in value for holder in holders(each, where)}
+
+    if not isinstance(value, str):
+        return set()
+
+    digits = value.replace('|', ' ').replace(' ', '')
+    decoded = bytes.fromhex(digits) if re.fullmatch(r'(?:[0-9A-Fa-f]{2})+', digits) else b''
+    return {where} if SILL in value or SILL.encode('ascii') in decoded else set()
+
+
+sill_holders = set()
+
+for name, document in sorted(documents.items()):
+    for key, entries in document.items():
+        for index, entry in enumerate(entries if isinstance(entries, list) else [entries]):
+            sill_holders |= holders(entry, (f'{name}.json', entry.get('name', f'{key}[{index}]')
+                                            if isinstance(entry, dict) else f'{key}[{index}]'))
+
+for file, entry in sorted(sill_holders - {('conversations.json', ESCAPED_NAME)}):
+    problems.append(f'an entry of {file}, {entry}, holds {SILL}, which only conversations.json\'s '
+                    f'{ESCAPED_NAME!r} may hold')
+
+if ('conversations.json', ESCAPED_NAME) not in sill_holders:
+    problems.append(f'conversations.json\'s {ESCAPED_NAME!r} no longer holds {SILL}, the mark of the payload it reads '
+                    'on two connections')
 
 # ── The spec's sections and the groups of vectors name each other ───────────────────────────────
 

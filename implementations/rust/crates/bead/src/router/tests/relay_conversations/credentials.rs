@@ -265,6 +265,7 @@ async fn answers_a_jwt_and_an_elsewhere_it_forwards_without_verifying_access_den
             (failure.code, failure.scope, failure.relays),
             (expected.get(), FailureScope::Protocol, 0)
         );
+        assert_eq!(failure.detail, "the call runs in no session");
     }
     assert_eq!(sent.len(), 4);
     assert_eq!(sent.last(), Some(&result(7, b"HI")));

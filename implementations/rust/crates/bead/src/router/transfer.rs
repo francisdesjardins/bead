@@ -121,7 +121,7 @@ pub(crate) struct IncomingBounds {
 }
 
 /// A payload as its receiver receives it: `total` bytes, the opening's first, each chunk placed at
-/// its offset, in any order, and joined once whole.
+/// its offset, where its sender starts one, in any order, and joined once whole.
 #[derive(Debug, Clone)]
 pub(crate) struct IncomingTransfer {
     bounds: IncomingBounds,
@@ -132,6 +132,8 @@ pub(crate) struct IncomingTransfer {
     pieces: Vec<(u64, Bytes)>,
     whole: Option<Bytes>,
     credit_end: u64,
+    // the opening's length, where its sender starts its first chunk
+    opening_bytes: u64,
 }
 
 impl IncomingTransfer {
@@ -167,6 +169,7 @@ impl IncomingTransfer {
             pieces: Vec::new(),
             whole: None,
             credit_end: opening_length,
+            opening_bytes: opening_length,
         };
 
         transfer.receive(opening.clone(), 0);
@@ -260,7 +263,8 @@ impl IncomingTransfer {
     }
 
     /// Places a chunk's bytes, checked in order: within the total, not empty, last as it reaches
-    /// the total, full; within the credit; received already, whole; clear of every byte received.
+    /// the total, full; within the credit; received already, whole; clear of every byte received,
+    /// then where its sender starts a chunk.
     pub(crate) fn place(
         &mut self,
         bytes: &Bytes,
@@ -339,6 +343,21 @@ impl IncomingTransfer {
         {
             return Err(invalid(format!(
                 "bytes from {offset} overlap bytes received in part"
+            )));
+        }
+
+        // ! past the duplicate and overlap checks, so no offset below the opening's end reaches it,
+        // where the three sides' remainders would part; off its sender's places, a chunk leaves a
+        // gap no chunk can fill (spec 12.6.4)
+        if offset
+            .checked_sub(self.opening_bytes)
+            .and_then(|past| past.checked_rem(per_chunk))
+            != Some(0)
+        {
+            return Err(invalid(format!(
+                "a chunk from {offset} is off its transfer's chunks, which start at {} and every {} after",
+                self.opening_bytes,
+                byte_count_of(per_chunk)
             )));
         }
 

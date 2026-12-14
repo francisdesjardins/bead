@@ -39,17 +39,13 @@ interface IJudged {
 
 type Validate = (request: unknown, options?: object) => IJudged;
 
+// the octets a conformance file's bytes spell: digit pairs, spaces and bars aside
 const bytesOf = (hex: string): Uint8Array => {
-  return Uint8Array.from(
-    hex
-      .split(' ')
-      .filter((part) => {
-        return part !== '';
-      })
-      .map((part) => {
-        return Number.parseInt(part, 16);
-      })
-  );
+  const digits = hex.replaceAll(/[ |]/gu, '');
+
+  return Uint8Array.from({ length: digits.length / 2 }, (_, index) => {
+    return Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16);
+  });
 };
 
 // a verdict's payload: its bytes, or its runs end to end

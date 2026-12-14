@@ -29,8 +29,9 @@ more.
 `DESTINATION_UNREACHABLE` (17) while the relay's transport was never handed the request, or refused
 it, so nothing was tried, and `DESTINATION_LOST` (65) once that transport had it and the destination
 was lost, the procedure run or not: a gateway's 503 against its 502 (`spec/transcoding.md`'s table),
-and what gRPC's retry rules turn on. Those failures name no address behind the relay: why leg B
-failed is reported where the relay runs.
+and what gRPC's retry rules turn on. Those failures name no address behind the relay. A refusal
+before leg B is tried, at spec 14.3's steps 4 and 5, names in its detail its destination and why
+nothing was tried. Why leg B failed once tried is reported where the relay runs.
 
 **An answer leg A cannot carry is the relay's own `PROCEDURE_FAILED`, with no detail**, whatever
 refused it: the relay terminates leg A, so a result past leg A's limit is a result its side cannot

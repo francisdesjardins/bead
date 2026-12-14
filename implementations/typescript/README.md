@@ -368,31 +368,31 @@ the code is the procedure's own, and a readable detail — `maximumDetailBytes` 
 default, and never past what its envelope holds. The protocol's codes come in blocks of 16, by how
 far a request went:
 
-| Code | Name                       | Raised when                                                                                                                                                                                                                                         |
-| ---- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `ENVELOPE_MALFORMED`       | the bytes are not an envelope this layout reads                                                                                                                                                                                                     |
-| 2    | `LAYOUT_UNSUPPORTED`       | the layout is one to come                                                                                                                                                                                                                           |
-| 3    | `KIND_UNSUPPORTED`         | the kind is one to come, or one this side does not take                                                                                                                                                                                             |
-| 4    | `ENVELOPE_TOO_LARGE`       | the envelope is larger than this peer reads                                                                                                                                                                                                         |
-| 16   | `DESTINATION_UNKNOWN`      | the request names a destination its relay has none of — or its router relays nothing                                                                                                                                                                |
-| 17   | `DESTINATION_UNREACHABLE`  | the relay could not hand the request to its destination, or a transport cannot carry its credential — leg B's, or the requester's own: nothing was tried                                                                                            |
-| 18   | `SERVICE_UNKNOWN`          | no resolver is registered for the service among those its connection's transport takes                                                                                                                                                              |
-| 19   | `PROCEDURE_UNKNOWN`        | the service is known there, the procedure is not                                                                                                                                                                                                    |
-| 20   | `CALL_UNKNOWN`             | an answer or a chunk belongs to no call, nor to a call id reserved or a call abandoned                                                                                                                                                              |
-| 21   | `SUBSCRIPTION_UNKNOWN`     | a notification comes under no subscription, nor a call id reserved                                                                                                                                                                                  |
-| 22   | `SUBSCRIPTION_UNSUPPORTED` | the request opens a subscription on a path that carries no notification back: a relay, a connection over HTTP whose client does not listen                                                                                                          |
-| 32   | `SESSION_REQUIRED`         | the procedure needs a session the call has not, or the credential the request presents does not hold                                                                                                                                                |
-| 33   | `ACCESS_DENIED`            | `beforeRequest` refused the request, on its header and the call's session                                                                                                                                                                           |
-| 34   | `PAYLOAD_TOO_LARGE`        | a payload or an envelope going out passes its limit, a transfer declares no bytes, or a payload needs a transfer it cannot have                                                                                                                     |
-| 35   | `CAPACITY_EXCEEDED`        | every call id of the side is in use or reserved, or the transfers received hold every place, or an opening waited for the budget past half `transferInactivityTimeout`: a request's, or a result's, after its procedure ran                         |
-| 36   | `CREDENTIAL_UNSUPPORTED`   | the request presents a credential of a scheme the side takes none of, and its detail names those it takes                                                                                                                                           |
-| 48   | `CHUNK_INVALID`            | a chunk runs past the total or past full, is empty, does not read, is short with MORE set, says wrongly if it is the last, overlaps bytes received in part, or leaves too many runs apart, or an opening carries other than its sender places in it |
-| 49   | `CREDIT_EXCEEDED`          | a chunk runs past the credit granted                                                                                                                                                                                                                |
-| 50   | `PAYLOAD_UNDECODABLE`      | the procedure's serializer cannot read the payload                                                                                                                                                                                                  |
-| 51   | `TRANSFER_STALLED`         | nothing came for a transfer through its inactivity timeout                                                                                                                                                                                          |
-| 52   | `PAYLOAD_INVALID`          | the payload reads, and its procedure's rules refuse it: its violations in its detail (spec 18)                                                                                                                                                      |
-| 64   | `PROCEDURE_FAILED`         | the resolver failed before it answered, its admission threw or a verifier failed, or its result could not go out: past what its side sends, or past what leg A of a relay carries                                                                   |
-| 65   | `DESTINATION_LOST`         | the relay handed the request on, then lost its destination: the procedure may have run                                                                                                                                                              |
+| Code | Name                       | Raised when                                                                                                                                                                                                                                                                       |
+| ---- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `ENVELOPE_MALFORMED`       | the bytes are not an envelope this layout reads                                                                                                                                                                                                                                   |
+| 2    | `LAYOUT_UNSUPPORTED`       | the layout is one to come                                                                                                                                                                                                                                                         |
+| 3    | `KIND_UNSUPPORTED`         | the kind is one to come, or one this side does not take                                                                                                                                                                                                                           |
+| 4    | `ENVELOPE_TOO_LARGE`       | the envelope is larger than this peer reads                                                                                                                                                                                                                                       |
+| 16   | `DESTINATION_UNKNOWN`      | the request names a destination its relay has none of — or its router relays nothing                                                                                                                                                                                              |
+| 17   | `DESTINATION_UNREACHABLE`  | the relay could not hand the request to its destination, or a transport cannot carry its credential — leg B's, or the requester's own: nothing was tried                                                                                                                          |
+| 18   | `SERVICE_UNKNOWN`          | no resolver is registered for the service among those its connection's transport takes                                                                                                                                                                                            |
+| 19   | `PROCEDURE_UNKNOWN`        | the service is known there, the procedure is not                                                                                                                                                                                                                                  |
+| 20   | `CALL_UNKNOWN`             | an answer or a chunk belongs to no call, nor to a call id reserved or a call abandoned                                                                                                                                                                                            |
+| 21   | `SUBSCRIPTION_UNKNOWN`     | a notification comes under no subscription, nor a call id reserved                                                                                                                                                                                                                |
+| 22   | `SUBSCRIPTION_UNSUPPORTED` | the request opens a subscription on a path that carries no notification back: a relay, a connection over HTTP whose client does not listen                                                                                                                                        |
+| 32   | `SESSION_REQUIRED`         | the procedure needs a session the call has not, or the credential the request presents does not hold                                                                                                                                                                              |
+| 33   | `ACCESS_DENIED`            | `beforeRequest` refused the request, on its header and the call's session                                                                                                                                                                                                         |
+| 34   | `PAYLOAD_TOO_LARGE`        | a payload or an envelope going out passes its limit, a transfer declares no bytes, or a payload needs a transfer it cannot have                                                                                                                                                   |
+| 35   | `CAPACITY_EXCEEDED`        | every call id of the side is in use or reserved, or the transfers received hold every place, or an opening waited for the budget past half `transferInactivityTimeout`: a request's, or a result's, after its procedure ran                                                       |
+| 36   | `CREDENTIAL_UNSUPPORTED`   | the request presents a credential of a scheme the side takes none of, and its detail names those it takes                                                                                                                                                                         |
+| 48   | `CHUNK_INVALID`            | a chunk runs past the total or past full, is empty, does not read, is short with MORE set, says wrongly if it is the last, overlaps bytes received in part, is off its transfer's chunks, or leaves too many runs apart, or an opening carries other than its sender places in it |
+| 49   | `CREDIT_EXCEEDED`          | a chunk runs past the credit granted                                                                                                                                                                                                                                              |
+| 50   | `PAYLOAD_UNDECODABLE`      | the procedure's serializer cannot read the payload                                                                                                                                                                                                                                |
+| 51   | `TRANSFER_STALLED`         | nothing came for a transfer through its inactivity timeout                                                                                                                                                                                                                        |
+| 52   | `PAYLOAD_INVALID`          | the payload reads, and its procedure's rules refuse it: its violations in its detail (spec 18)                                                                                                                                                                                    |
+| 64   | `PROCEDURE_FAILED`         | the resolver failed before it answered, its admission threw or a verifier failed, or its result could not go out: past what its side sends, or past what leg A of a relay carries                                                                                                 |
+| 65   | `DESTINATION_LOST`         | the relay handed the request on, then lost its destination: the procedure may have run                                                                                                                                                                                            |
 
 A requester catches a `FailureError`: `isProtocol(codes, side?)` for the protocol's codes,
 `isApplication(codes?)` for the procedure's own, so a service's code 19 never passes for
@@ -554,7 +554,7 @@ Its token is announced to the connection on the next answer after it changes, an
 way: a procedure that closes a session deletes it before it answers. Its connection timeout closes
 the connection, its session timeout ends the session — the connection takes the server's own
 timeout, counted from that end, and each subscription the session bounds is ended with
-`SESSION_REQUIRED`, which its client hears as `dropped` — and a connection that closes takes its
+`SESSION_REQUIRED`, detail `its connection's session ended`, which its client hears as `dropped` — and a connection that closes takes its
 sessions; a session stored once its connection closed goes at once. A session stored without its
 timeouts holds both without end: the application gives its own, OWASP ASVS 4.0.3 V3.3.2's for one
 that authenticates, 30 minutes of inactivity at level 2, 15 at level 3. A connection without a
@@ -602,7 +602,7 @@ came; a `JWT` or an `ELSEWHERE` by its `credentials`, in a later turn,
 whether its verifier waits or not. A cancel, or its connection's close, meanwhile aborts the signal
 its verifier holds, and what it settles to then is dropped. `requireSession` is the `beforeRequest`
 of every other procedure: it tests the call's session, never the connection's, and refuses a call in
-none with `SESSION_REQUIRED`; an admission's `SESSION_REQUIRED` to a call that presented a
+none with `SESSION_REQUIRED`, detail `the call runs in no session`; an admission's `SESSION_REQUIRED` to a call that presented a
 credential goes out `ACCESS_DENIED`, so its client keeps a credential that may hold; composed with
 `&&`, it loses that refusal and the composition refuses with `ACCESS_DENIED` — a caller that wants
 to keep it puts `refusal` on its own function.
@@ -798,7 +798,7 @@ The client side takes its Bead client and, after it, its options, `IServiceClien
 a requester of each procedure its server answers, `request.<name>`, and a notification of each that
 notifies, `notifications.<name>`, at the window its caller gives, unpaced by default; a request to a
 procedure that notifies opens no subscription. Its `on` answers a command, its `session` admission
-refused with the client router's own `SESSION_REQUIRED`; a client side is given no hooks, so a
+refused with the client router's own `SESSION_REQUIRED`, detail `the call runs in no session`; a client side is given no hooks, so a
 command a hook admits is a `ProgrammerError` there. Each requester and resolver is declared once. A
 call stays curried, `request.sayHello(payload)(options)`: what the payload gives is a bound call,
 `IBoundCall`, `IBoundCommand` for a command, or `IRegistrar` for a notification, whose `then` no
@@ -820,12 +820,13 @@ bytes, and its first bytes, sent without credit. The receiver answers with a CRE
 below which the sender may send, absolute, so a credit repeated, late or out of order never grants
 too much, as QUIC's `MAX_STREAM_DATA` does. The sender sends CHUNKs — each its offset on eight bytes,
 MORE on all but the last — full ones only, exactly, the last reaching the total and full at most,
-and waits for credit when a full one does not fit. The receiver places them in any order, drops what
-it has, refuses a chunk before the last that is not exactly full, a last one past full, or one over
-bytes it holds in part — so it holds each byte once, in whole chunks, and no CHUNK's envelope passes
-`chunkBytes` — grants a window past what it holds from the start each time half of the last one
-is used, and hands the payload on once whole: to the resolver, or to the caller as the call's
-result.
+each starting where the opening's bytes end or a whole number of full chunks past that, and waits
+for credit when a full one does not fit. The receiver places them in any order, drops what it has,
+refuses a chunk before the last that is not exactly full, a last one past full, one over bytes it
+holds in part, or one off those places — so it holds each byte once, in whole chunks, every byte
+left can still come, and no CHUNK's envelope passes `chunkBytes` — grants a window past what it
+holds from the start each time half of the last one is used, and hands the payload on once whole:
+to the resolver, or to the caller as the call's result.
 
 ```text
 A1 10 04 05  00 00 00 07  00 02 00 05  00 00 00 00 01 40 00 00 | <1,048,556 bytes>
@@ -952,8 +953,8 @@ and the call's session: a server's `requireCredential` by default, which admits 
 `JWT` or an `ELSEWHERE`, by its scheme alone unless the relay verifies, and refuses any other — one
 that presents none or `OPAQUE`, in leg A's connection's session or in none — `ACCESS_DENIED`, its
 detail `a relay admits by default only a credential it forwards`, since leg A's session opens
-nothing at the destination; `requireSession` in its place refuses, `ACCESS_DENIED`, every credential
-the relay forwards without verifying, and a router's relay admits nobody without one. Then its
+nothing at the destination; `requireSession` in its place refuses, `ACCESS_DENIED`, detail
+`the call runs in no session`, every credential the relay forwards without verifying, and a router's relay admits nobody without one. Then its
 destination is looked up. Then its credential is held to what leg B carries: a `JWT` whose `aud`
 does not name its destination's audience, a destination registered with none, an `ELSEWHERE` over a
 leg B that cannot carry what leg A's transport carried — one that carries none, or a WebSocket whose
@@ -977,7 +978,9 @@ timeout governs, end to end, by its cancel.
 | nothing: leg A ended first                                                   | nothing                                        |
 
 The relay's own failures name no address behind it: why leg B failed goes to the router's `error`
-event, with leg A's connection.
+event, with leg A's connection. A refusal before leg B is tried, at spec 14.3's steps 4 and 5,
+names in its detail its destination and why nothing was tried,
+`destination 12 is unreachable: its connection closed` say.
 
 A failure through a relay counts the relays it crossed, and its side is not known. A requester
 behind a relay that presents none or `OPAQUE`, and that its `beforeRoute` admits, shares its leg B:
@@ -1770,6 +1773,7 @@ credential, any part of it, a claim, or an admission's detail, as OWASP's ASVS l
 and authorization failures. A verifier or an admission that fails is reported on `error` instead,
 and a call refused as it would wait for its issuer is neither. The record is built only while a
 listener listens; what one throws is reported with its connection, and the refusal stands.
+`requireSession` and `shareLegBSession` refuse with the detail `the call runs in no session`.
 
 ### Debugging and metrics
 
@@ -2094,8 +2098,8 @@ sequenceDiagram
    request, then `router.unregisterNotification`: the call id is reserved, and cancelled unless
    `unsubscribe` was acknowledged. On the server, `unsubscribe` or the cancel takes the
    subscription away. A session that ends sends `SESSION_REQUIRED` on each subscription it bounds
-   — a connection's session through `dropSubscriptions`, a credential's at its end or by
-   `endSession` — and the client's `onUnpairedFailure` drops the notification, and tells its
+   — a connection's session through `dropSubscriptions`, detail `its connection's session ended`,
+   a credential's at its end or by `endSession`, detail `its credential's session ended` — and the client's `onUnpairedFailure` drops the notification, and tells its
    callbacks through `dropped`.
 
 ```mermaid

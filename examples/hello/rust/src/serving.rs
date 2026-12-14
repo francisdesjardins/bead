@@ -16,7 +16,7 @@ use tokio::runtime::Builder;
 
 use crate::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
 use crate::resolvers::offer_hello;
-use crate::run::line_of;
+use crate::run::{WORKER_STACK_BYTES, line_of};
 
 // the address it listens on, which its clients connect to, and its gateway's callers
 const HOST: &str = "127.0.0.1";
@@ -115,6 +115,7 @@ async fn disposed(serving: Serving) -> Result<(), RouterError> {
 /// start, the ports unsaid, the input unread, or the server not stopped.
 pub(crate) fn serve(port: u16) -> Result<(), String> {
     let runtime = Builder::new_multi_thread()
+        .thread_stack_size(WORKER_STACK_BYTES)
         .enable_all()
         .build()
         .map_err(|error| format!("no runtime: {}", line_of(&error)))?;

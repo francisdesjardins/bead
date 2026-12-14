@@ -4,7 +4,7 @@ import {
   type IParcel,
   type IParcelPrefix,
   hexOfByte,
-  kindNamed,
+  KIND_NAMES,
   ParcelFlag,
   ParcelKind,
 } from './broker-parcel';
@@ -46,6 +46,7 @@ export interface IParticipantDebugEvent {
   readonly topic?: BrokerTopic | undefined;
   readonly bytes?: number | undefined;
   readonly layout?: number | undefined;
+  /** Its kind's name, hexadecimal byte, or `advisory` and its byte. */
   readonly kind?: string | undefined;
   readonly flags?: number | undefined;
   readonly sequence?: number | undefined;
@@ -90,9 +91,7 @@ export const participantParcelOf = (parcel: IParcelPrefix): Partial<IParticipant
     kind:
       parcel.kind >= 0x80
         ? `advisory ${parcel.kind}`
-        : parcel.kind > ParcelKind.GONE
-          ? hexOfByte(parcel.kind)
-          : kindNamed(parcel.kind).replace(/^an? /u, ''),
+        : (KIND_NAMES[parcel.kind] ?? hexOfByte(parcel.kind)),
     layout: parcel.layout,
     opener: participantHexOf(parcel.opener),
     sequence: parcel.sequence,

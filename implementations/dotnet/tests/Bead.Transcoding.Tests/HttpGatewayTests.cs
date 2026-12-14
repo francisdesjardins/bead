@@ -687,7 +687,7 @@ public sealed class HttpGatewayTests
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // the problem of a call that needs a session and presented no credential
-    private const string NoCredential = "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}";
+    private const string NoCredential = "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}";
 
     // what a server that stops reading takes at most of what one socket pipelines: its platform's
     // buffers and the loopback's are far below it

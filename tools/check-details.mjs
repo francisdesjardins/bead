@@ -53,8 +53,8 @@ import { execFileSync } from 'node:child_process';
 // the marked sites allowed, by file: how many each holds. Each marker says why its site's words
 // are the side's own: a payload's codec's reason, in spec 17.2's words, which conversations.json
 // checks at a request's PAYLOAD_UNDECODABLE; an envelope that does not decode, reported alone; a
-// bound of the side's own; or the gateway's mapping's own refusal, whose words transcoding.json
-// fixes. Every implementation's sources are read, but what another generator writes.
+// key set's bound, whose words conversations.json fixes; or the gateway's mapping's own refusal,
+// whose words transcoding.json fixes. Every implementation's sources are read, but what another generator writes.
 export const ALLOWED = Object.freeze({
   'implementations/typescript/src/router/shared/notification.ts': 1,
   'implementations/typescript/src/router/shared/router-core.ts': 2,

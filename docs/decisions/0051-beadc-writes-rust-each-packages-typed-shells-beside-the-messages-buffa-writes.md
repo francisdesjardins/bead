@@ -532,8 +532,10 @@ parity test; `generate --check` over every Rust output, the interop's and `examp
 them; the builder's tests of the Rust target and its goldens; `spec/validations.json`'s verdicts
 through `bead-protobuf/tests/validations.rs`, a trial each, and the differential's Rust testee;
 `tools/check-validations.mjs` over the Rust side's validators of `spec/validations.proto`; the test
-that holds the plugin's pin to Buffa's requirement; and the `cargo deny` lines and the `examples`
-job's Rust leg.
+that holds the plugin's pin to Buffa's requirement; the `cargo deny` lines and the `examples`
+job's Rust leg; and `tools/check-examples.mjs`, in that job, which holds hello's Rust half's
+`rustfmt.toml` and lint tables to the Rust side's, each lint's level and priority, and its own
+lints to the tool's `RUST_OWN_LINTS`.
 
 ## The Tenth Man
 

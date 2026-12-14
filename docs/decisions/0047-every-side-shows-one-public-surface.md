@@ -174,6 +174,9 @@ side, a required member that is the call's operand. As `tools/check-names.mjs` s
 drops one name a side alone holds and adds another, keeping the count, is held by the review of its
 file's diff alone.
 
+**A pass over every member is ahead**: each member's name held to a row of `tools/names.tsv` as each
+public name is, with a list of exceptions.
+
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in

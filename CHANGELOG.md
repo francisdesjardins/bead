@@ -7,6 +7,125 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-14
+
+### Added
+
+- Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
+  expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
+  relay is seen carrying a destination's detail unchanged.
+
+- `spec/conversations.json` sends `register`'s `timeout` and `login`'s `connectionTimeout` every
+  value it refuses `sessionTimeout`, `null`, `"1000"` and `true` among them, and holds a
+  `connectionTimeout` rounded once until the connection closes.
+- `spec/transcoding.json` reads 32-bit integer strings whose exponent is 2³², past 2⁴⁰ or past 2⁶³
+  as past their range, one of 0 whose exponent is past 2⁶³ as 0, and one whose exponent is under
+  −2⁶³ as no integer.
+
+### Changed
+
+- `tools/ci-scope.mjs` gives the fuzz harnesses rules of their own: a change to a harness of beadc
+  or of the TypeScript side runs that side's job, and their Yarn files the commits job alone.
+  `--explain <path>…` names each path's jobs and its rule's reason, and `--paths` each changed
+  path and the jobs it reaches.
+- The spec moves to 0.21.0 (`spec-v0.21.0`), the debugging companion, `spec/debugging.md`, to
+  0.13.0 (`debugging-v0.13.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.11.0
+  (`transcoding-v0.11.0`).
+
+- The gateway exchanges of a procedure that needs a session expect its failure's detail.
+
+- `requireSession` and `shareLegBSession`, and a client's admission of a command that
+  requires a session, refuse with the detail `the call runs in no session` on every side. A
+  subscription that its connection's session ends is answered `its connection's session ended`.
+- Section 14.6 says that a relay's refusal before leg B is tried names its
+  destination and why in its detail.
+
+- `tools/check-examples.mjs` holds every example's Rust formatter copy and lint tables to the
+  Rust side's, including each lint's level and priority, with its own lints held to the tool's
+  `RUST_OWN_LINTS`.
+- CI's commits job also scans the Rust side under Semgrep's community rules for Rust.
+- `slow`'s refusals of 0 and of a missing number are a conversation of their own, citing 9.0 and
+  9.5. The conversation citing 1.4 holds 1.4's refusals alone.
+- On a release, `tools/check-versions.mjs` and `tools/release.mjs prepare` hold a document to its
+  minor at least when one of its conformance files holds what its last release's schemas refuse,
+  judged by `spec/check.py --refused-by` through `--python`. CI's commits job installs the spec's
+  Python requirements for it (decision 0008).
+- `tools/check-plan-words.mjs` also refuses a plan's line or box and a round's proofs, `verify/`
+  and `verified.md`. The records that named one no longer do, and decision 0047 states the pass
+  over every member's name ahead. `docs/maintaining.md` lists the gate.
+- Spec 12.5 has a sender start each chunk where the payload's bytes in its opening end, or a whole
+  number of full chunks past that, and 12.6.4 refuses `CHUNK_INVALID` a chunk off those places once
+  it is clear of every byte received: "a chunk from 45 is off its transfer's chunks, which start at
+  44 and every 48 bytes after". Every side placed such a chunk, and its transfer could then never
+  be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
+  call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
+  aimed at the gap. Two conversations play it, a request's and a result's.
+- The documents are brought to 0.18.3: the records, the matrix and the READMEs state what 0.18.3
+  carries as what holds, and the index states as ahead what this release's rounds leave.
+- The guides for teams take 0.18.3's image, tarball and packages, and quote what its beadc prints,
+  spec 0.21.0 among it. Their scenario is built and run again against them.
+
+### Fixed
+
+- The TypeScript and Rust sides answer a subscription that a credential's session ends with
+  the detail `its credential's session ended`, as the C# side does. They sent none.
+- The C# side's broker player compares a parcel's failure detail, as its HTTP and
+  WebSocket players do.
+
+- The support matrix says where the C# gateway's reader parts from the TypeScript and Rust ones on
+  a body of two faults: a number past a double, a name given twice or a surrogate alone followed
+  at once by a fault of the grammar is `not JSON` there. It said the readers parted only on a
+  surrogate alone.
+- `make_conversations.py` takes the durations from `make_durations.py`'s module, so one
+  regeneration in any order writes `conversations.json` for a new duration input. `spec/check.py`
+  holds the escaped name's payload to its one conversation, reads a `content-length` of any digits
+  without `int()`, and counts a body's octets as digit pairs. Every reader of a conformance file's
+  bytes, in the tests, the builder's tests, the protovalidate differential and the benches, reads
+  digit pairs with spaces and bars aside.
+- The Rust project `beadc init` writes, hello's Rust server and client, and the Rust interop
+  server give their tokio workers a 16 MiB stack, as the Rust side's README asks. A debug build
+  then reads a typed `proto` message nested 100 deep. On tokio's default 2 MiB, the spec's own
+  `Edges` body nested 100 deep ended a debug interop server.
+- The Rust gateway refuses a 32-bit integer string whose exponent is 2³² or more,
+  `{"anInt32":"1e4294967296"}` say, with "an int32 past its range", as the TypeScript and C#
+  gateways do. It answered "an int32 that is no integer".
+- Spec 15.12 sends to the support matrix a platform that answers a head, or closes an idle socket,
+  before its time as well as more than 2 seconds past it. Kestrel does so on a kept connection once
+  its heartbeat is held over a second. The transports' conformance comment and the matrix's rows "A
+  request's head held to `headersTimeout`, …" and "An idle socket's close" say the same, and so do
+  the C# servers' `HeadersTimeout` docs, the WebSocket server's naming a kept socket gone idle
+  beside one silent from its open.
+- Spec 13.4.2 writes the draft's and RFC 6761's sections with §, the draft's in its link, and says
+  that the draft's §5.1 allows a `localhost` name judged by the name alone only where the
+  environment is known to keep it on the loopback.
+- Spec 12.2 says that 1,024 bytes, the least chunk and envelope of a side that takes or presents a
+  `JWT`, is past the 1,021 that a header of 1,020 bytes and an opening's byte of payload need,
+  where it gave 1,024 as the need. The C# `CredentialResolver.AssertLimits` doc says the same.
+- The debugging companion's 8.1 cites OpenTelemetry's RPC metrics at 1.45.0, where they are
+  Stable, and says that its two histograms take them. It called them a Release Candidate and gave
+  all nine families to them. It names each place the histograms part from them: A66's buckets,
+  which the conventions give gRPC; no `rpc.system.name`; `rpc.method` as `service` and
+  `procedure`; no `error.type` or `rpc.status_code`. 8.4 says that a failure's `code` holds what
+  `rpc.status_code` and `error.type` hold, where it called `code` `error.type`. Decision 0013 says
+  the same.
+- The debugging companion's 8.1 says that a subscription dropped counts once at each of its ends,
+  with no label for the end, and that one registry given to both ends writes 2 for it. It said
+  every notification family parted by role.
+- The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
+  as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- The support matrix states that a `Transfer-Encoding: chunked` with trailing space and tab is
+  taken by the TypeScript side from llhttp 9.5.0 (Node 24.24.0 and 26.15.0), as by the C# and Rust
+  sides, and refused below it. Its test follows the platform's llhttp.
+
+### Security
+
+- `tar` 8 everywhere `tar` comes in. `node-gyp` 13.2 takes it in the site and in the fuzz
+  harnesses of beadc and the TypeScript side, where Jazzer.js's `cmake-js` resolves to 9. The
+  advisories against `tar` 7 are fixed in 8 alone, and CI's advisory scan keeps no exception.
+  Jazzer.js asks for `cmake-js` 8 but comes prebuilt, so `cmake-js` never runs there.
+- The Rust side takes serde 1.0.230 and ecdsa 0.17.1 in place of their yanked versions;
+  `cargo deny` keeps no exception.
+
 ## [0.18.2] - 2026-12-10
 
 ### Added
@@ -4167,7 +4286,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.3...develop
+[0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0

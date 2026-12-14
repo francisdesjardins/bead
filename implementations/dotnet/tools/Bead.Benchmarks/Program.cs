@@ -216,7 +216,8 @@ internal static class Program
         {
             return entry.GetProperty("message").GetString() == "bead.transcoding.v1.Everything" && entry.TryGetProperty("body", out _);
         });
-        var payload = Convert.FromHexString(every.GetProperty("payload").GetString()!.Replace(" ", "", StringComparison.Ordinal));
+        // the payload in hexadecimal, spaces and bars aside
+        var payload = Convert.FromHexString(every.GetProperty("payload").GetString()!.Replace(" ", "", StringComparison.Ordinal).Replace("|", "", StringComparison.Ordinal));
         var form = new Transcoding.JsonForm([Everything.Descriptor]);
         var body = form.Write(Everything.Parser.ParseFrom(payload));
         var row = new Dimensions { SizeBytes = body.Length, Unit = "ns" };

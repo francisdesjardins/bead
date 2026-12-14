@@ -14,7 +14,7 @@
     "defaults are the gateway's options where a case gives none, by the names of transcoding 2.4, 7.6, 8.7, 8.8, 9.2, 10.3 and 11.1, and of spec 15.12, in milliseconds for a time; options, where given, are a case's beside them. service is what each procedure's resolver does, by its name, what its server verifies, and the counts an exchange waits on. A case marked realTime plays on the real clock.",
     "clauses are the units of transcoding.md an entry checks: a clause, 5.2; an item of its numbered list, 5.2.1; a row of its table, counted from 1, 7.6.8; and a unit of spec.md behind spec:, spec:9.2.5, after them."
   ],
-  "transcodingVersion": "0.10.0",
+  "transcodingVersion": "0.11.0",
   "defaults": {
     "hosts": [],
     "origins": [
@@ -1244,6 +1244,71 @@
       "body": "{\"anInt32\":2147483648}",
       "refused": "an int32 past its range",
       "pointer": "#/anInt32"
+    },
+    {
+      "name": "an int32 as a string of an exponent of 2^32",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e4294967296\"}",
+      "refused": "an int32 past its range",
+      "pointer": "#/anInt32"
+    },
+    {
+      "name": "a fixed32 as a string of an exponent past 2^40",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"aFixed32\":\"1e372036854775807\"}",
+      "refused": "a fixed32 past its range",
+      "pointer": "#/aFixed32"
+    },
+    {
+      "name": "an int32 as a string of an exponent past 2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e9999999999999999999\"}",
+      "refused": "an int32 past its range",
+      "pointer": "#/anInt32"
+    },
+    {
+      "name": "an int32 of 0 as a string of an exponent past 2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"0e9999999999999999999\"}",
+      "payload": ""
+    },
+    {
+      "name": "an int32 as a string of an exponent under -2^63",
+      "clauses": [
+        "5.2",
+        "5.2.3",
+        "5.3",
+        "5.3.1"
+      ],
+      "message": "bead.transcoding.v1.Edges",
+      "body": "{\"anInt32\":\"1e-9999999999999999999\"}",
+      "refused": "an int32 that is no integer",
+      "pointer": "#/anInt32",
+      "upb": "it reads a 32-bit integer's string through a double, one under the smallest double as 0"
     },
     {
       "name": "an int32 of -0",
@@ -7543,7 +7608,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         }
@@ -7676,7 +7741,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         },
@@ -7720,7 +7785,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "c"
         },
@@ -7742,7 +7807,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "d"
         },
@@ -7764,7 +7829,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "e"
         }
@@ -7800,7 +7865,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "a"
         },
@@ -7822,7 +7887,7 @@
               "bead-refusal": null,
               "www-authenticate": "Bearer"
             },
-            "body": "{\"code\":32,\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
+            "body": "{\"code\":32,\"detail\":\"the call runs in no session\",\"scope\":\"protocol\",\"status\":401,\"title\":\"SESSION_REQUIRED\",\"type\":\"tag:francisdesjardins.ca,2026:bead/SESSION_REQUIRED\"}"
           },
           "on": "b"
         },

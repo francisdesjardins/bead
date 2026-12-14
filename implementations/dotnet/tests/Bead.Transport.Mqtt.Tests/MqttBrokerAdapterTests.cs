@@ -784,6 +784,8 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 catch (DisconnectException) { break; }
                 // separate writes need real I/O turns while the broker reads nothing
                 await Task.Delay(1, Cancelled);
+                // ! the send is posted to its participant's turns: the gauge counts it once a turn behind it ran
+                await participant.Scheduler.Run(() => { return Task.CompletedTask; });
                 var unsent = participant.Gauges().Counts["largestUnsentBytes"];
                 Assert.True(unsent <= Bound);
                 largest = Math.Max(largest, unsent);

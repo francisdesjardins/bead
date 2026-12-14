@@ -440,8 +440,14 @@ pub(crate) fn integer_of_digits(text: &str) -> Integer {
     let exponent = exponent
         .saturating_sub(i64::try_from(fraction.len()).unwrap_or(i64::MAX))
         .saturating_add(i64::try_from(trailing).unwrap_or(i64::MAX));
+    // an exponent too large for a u32 puts the digits past every range, and one under 0
+    // that a u32 cannot hold leaves a fraction
     let Ok(exponent) = u32::try_from(exponent) else {
-        return Integer::Fraction;
+        return if exponent > 0 {
+            Integer::Past
+        } else {
+            Integer::Fraction
+        };
     };
 
     if digits

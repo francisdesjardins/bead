@@ -696,7 +696,9 @@ document = {
                                             'observed', 'outcomes') if key in place} for place in places],
 }
 
-write_json('durations.json', document)
+# written when run, and not when make_conversations.py takes its document from here
+if __name__ == '__main__':
+    write_json('durations.json', document)
 
-print(len(places), 'places,', sum(len(place['ways']) for place in places), 'ways,', len(inputs), 'inputs,',
-      sum(len(place['outcomes']) for place in places), 'outcomes')
+    print(len(places), 'places,', sum(len(place['ways']) for place in places), 'ways,', len(inputs), 'inputs,',
+          sum(len(place['outcomes']) for place in places), 'outcomes')

@@ -199,7 +199,7 @@ beadc.yaml                    the interop's code, generated from its blueprint b
 docs/
   decisions/                  the decision records, and their index
   support.md                  the support matrix: each feature in each language, and its test
-tools/                        repository checks, a feature's finish, the release, the coverage report, bench-release.mjs, bench-compare.mjs and fuzz.mjs, the brokers' fixtures, mqtt-broker.mjs, amqp-broker.mjs and broker-fixture.mjs, verify-image.mjs, which runs a document's verify block for beadc's image, Node without dependencies
+tools/                        repository checks, a feature's finish, the release, the coverage report, bench-release.mjs, bench-compare.mjs and fuzz.mjs, the brokers' fixtures, mqtt-broker.mjs, amqp-broker.mjs and broker-fixture.mjs, verify-image.mjs, which runs a document's verify block for beadc's image, Node without dependencies; check-versions.mjs runs the spec's check through the Python it is given
   fuzz/                       fuzzer.json, the pin of the C# side's fuzzer and of its instrumenter
   protobuf-conformance/       runner.json, the pin of protobuf's conformance runner and its floor, and the testees' service.proto
   protovalidate-differential/ pin.json, the pin of protovalidate-es and the packages it needs
@@ -238,7 +238,7 @@ procedures, each under a version of its own. Beside them:
 | [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                         |
 | [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                             |
 | [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 192 readings, 78 writings, 66 bindings, 45 failures, 10 events and 109 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 197 readings, 78 writings, 66 bindings, 45 failures, 10 events and 109 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                   |
 | [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                      |
 | [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                               |
 | [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                             |
@@ -405,7 +405,7 @@ In `implementations/typescript`. Node 24.9 or later. Yarn 4 is vendored under `.
 cd implementations/typescript
 yarn install --immutable
 yarn check        # types, lint and its plugin's cases, format, comment budget, the doc examples, the generated Probe, the public surface
-yarn test         # the unit tests, and the interop against the C# server
+yarn test         # the unit tests, and the interop against the C# server and the Rust one (below)
 ```
 
 The package is `@francisdesjardins/bead`; its checkout keeps `private: true` and its `exports`
@@ -514,8 +514,8 @@ node src/cli.ts blueprint --check ../spec/interop-blueprint.json
 
 The last two hold the interop's blueprint to beadc's rules and to its form, as CI does. The root's
 [`beadc.yaml`](beadc.yaml) names what beadc generates from that blueprint, each side's interop: from
-the root, `generate` writes both, and `generate --check`, CI's step, holds them there; the
-interop's blueprint binds no message, so neither needs protoc:
+the root, `generate` writes all three, and `generate --check`, CI's step, holds them there; the
+interop's blueprint binds no message, so none needs protoc or protoc-gen-buffa:
 
 ```sh
 node builder/src/cli.ts generate --check
@@ -654,7 +654,7 @@ from it the same way and held to the matrix's Transports: each of its rows in on
 listed as not on the page, and each transport's sides those whose cells carry every row it stands
 for, a cell ahead whole or "not available" or "not tested" carrying none.
 
-## Interop, both ways
+## Interop, every way
 
 Each side starts the others' interop servers and calls them with its own client, over WebSocket,
 over HTTP and, against a broker of the run's own, over MQTT 5; and the TypeScript and C# sides each
@@ -822,7 +822,7 @@ same commands as CI's, the TypeScript side's tests in one run:
 
 ```sh
 cd implementations/typescript
-yarn test:coverage --grep-invert "the C# server of the interop service"
+yarn test:coverage --grep-invert "the (C#|Rust) server of the interop service"
 node ../../tools/coverage-report.mjs coverage/coverage-final.json --under implementations/typescript/src --floor typescript
 ```
 
@@ -1148,7 +1148,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node tools/check-links.mjs`: every relative link of the repository's Markdown resolves, to a file
   or a folder git keeps, and its anchor to a heading of the file it names. Given files, those alone.
 - `node tools/check-plan-words.mjs`: no Markdown file under `docs/` or `spec/` points at what git
-  does not keep: a clone's plan, its items (`m16`), its scratch folders, an agent's queue. Code
+  does not keep: a clone's plan, its items (`m16`) and lines, its scratch folders, a round's proofs
+  (`verify/`, `verified.md`), an agent's queue. Code
   spans count as prose. Given files, those alone.
 - `node tools/check-citations.mjs`: every test `docs/support.md` cites, wherever it stands — a
   file, a C# class or method, a Rust function or trial, a title — is one its side's tests declare,
@@ -1206,15 +1207,21 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   release's folder and files, the tag cloned, downloaded or named by a dependency, the version
   `dotnet add package` takes, or the version a `sh` or `powershell` block sets. Each refusal gives
   its file and line. `--ref` and `--base` judge the tree as another ref, as CI does.
+  `--python <path>` names a Python with `spec/requirements.txt` installed. On a release, the gate
+  runs `spec/check.py --refused-by` through it to judge the floor of the last release's schemas:
+  a conformance file that changed and that those schemas refuse holds its document to its minor
+  at least. Without `--python`, the gate skips that floor and prints a line saying so, which
+  names CI's commits job, where the floor is judged.
 - `node tools/check-format.mjs`: the root's own files — the README to the CI, the spec's texts and
   schemas, the tools, the workflows, an example's files outside its halves — in the layout the
   TypeScript side's formatter gives them; with `--staged`, the staged ones alone. It needs the
   TypeScript side installed.
 - `node tools/check-examples.mjs`: each project of `examples/` keeps what it copies of the house as
   the house has it — the C# half's `global.json`, `nuget.config` and `.editorconfig`, the TypeScript
-  half's oxfmt options and its packages' descriptors — and its wrappers, its `buf.yaml` and its git
-  lines as `beadc wrapper` and `beadc init` write them, under a name `init` takes. It needs the
-  builder installed.
+  half's oxfmt options and its packages' descriptors, the Rust half's `rustfmt.toml` and every lint
+  table's levels and priorities, with its own lints held to the tool's `RUST_OWN_LINTS` — and its
+  wrappers, its `buf.yaml` and its git lines as `beadc wrapper` and `beadc init` write them, under a
+  name `init` takes. It needs the builder installed.
 - `node tools/protobuf-conformance.mjs typescript|csharp|rust|differential`: protobuf's conformance
   suite through one side's generated `proto` codec, its failure list held both ways and its count
   of tests to the floor `tools/protobuf-conformance/runner.json` pins with the runner, fetched by
@@ -1269,7 +1276,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   prints and runs each command from its folder, with the caller's environment, stopping at the
   first failure with its exit code and the command named; it exits 0 when every command passes.
   `--quiet` holds what each command prints: a line for one that passes, with its time, and the
-  last 150 lines of one that fails.
+  last 150 lines of one that fails. `--paths [<base> [<head>]]` lists each changed path and the
+  jobs it reaches, and `--explain <path>…` each given path, its jobs and its rule's reason.
   One table maps each path to the jobs that read it, a path no rule names reaching every job; CI's
   `scope` job applies it.
 - `node tools/caches.mjs [--repo <path>] [--min <size>]`: the ignored folders of the clone and
@@ -1284,7 +1292,9 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node --test "tools/__tests__/*.test.mjs"`: the root's tools' own tests, in Node's runner, each in
   repositories it makes under the system's temporary folder. Those of `check-a11y.mjs` skip,
   saying why, where the TypeScript side or its Chromium is not installed; `BEAD_A11Y_REQUIRED=1`
-  fails them there instead.
+  fails them there instead. Those of `check-versions.mjs` that run `spec/check.py` skip, saying
+  why, where no Python imports jsonschema (`BEAD_PYTHON`, then `python3`, then `python`);
+  `BEAD_PYTHON_REQUIRED=1` fails them there instead, as CI's commits job sets it.
 
 Two run before each commit, once a clone opts in with `git config core.hooksPath .githooks`:
 `pre-commit` holds the staged root files to their format, when the TypeScript side is installed,
@@ -1335,9 +1345,11 @@ each C# project's `PublicAPI.Unshipped.txt` into its `PublicAPI.Shipped.txt`, a 
 taking its symbol out, so the next change is read against what the release ships; it runs the
 generators, dates the CHANGELOG's version and links it, then runs the gate as a release,
 `spec/check.py` and the root's format check, naming any whose tool is absent with the CI job that
-holds it.
+holds it. The gate judges the floor of the last release's schemas through `--python`; a Python
+without jsonschema skips the floor, with a line that names CI's commits job, which judges it.
 `tools/release.mjs tag`, after the finish, tags each document whose version no tag names yet at the
-release's `v*`, runs the gate as `main`'s run will, and prints the one push:
+release's `v*`, runs the gate as `main`'s run will, the floor of the last release's schemas
+aside, which `prepare` and CI judged on the release branch, and prints the one push:
 
 ```sh
 git flow release start 0.2.0
@@ -1408,7 +1420,8 @@ its minor, and a release of fixes alone its patch
 ([0008](docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)). A document
 whose files changed takes `--spec`, `--debugging` or `--transcoding`: `minor` when an
 implementation must change to keep passing, `patch` when a conforming one passes unchanged, and
-`minor` at least when a file, a key or a property was added
+`minor` at least when a conformance file, a top-level key of one or a property of its schemas was
+added, or when a conformance file holds what its last release's schemas refuse
 ([0008](docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)). Nothing is
 staged, committed, tagged or pushed except by these commands. If `tag` reports an entry the
 back-merge filed under the released version, it goes back under `[Unreleased]` in a commit on
@@ -1487,7 +1500,7 @@ every change (the subjects, the links, the cited tests, the details, the page an
 tests, the names, the durations' members, the twins, the versions, the root's tools' own tests, the
 root's files under the TypeScript side's formatter, then the supply chain: every action pinned by
 its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's community rules for
-TypeScript, C#, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
+TypeScript, C#, Rust, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
 one check stands for every job: it passes when every job in scope passed and every other was
 skipped.
 

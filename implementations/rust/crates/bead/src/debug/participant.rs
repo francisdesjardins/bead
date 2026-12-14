@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::broker::parcel::{Parcel, flags, hex_of_byte, is_advisory, kind_named, kinds};
+use crate::broker::parcel::{Parcel, flags, hex_of_byte, is_advisory, kind_name, kinds};
 use crate::debug::DebugDirection;
 use crate::router::types::ConnectionHandle;
 
@@ -128,13 +128,8 @@ impl ParticipantDebugEvent {
             layout: Some(parcel.layout),
             kind: Some(if is_advisory(parcel.kind) {
                 format!("advisory {}", parcel.kind)
-            } else if parcel.kind > kinds::GONE {
-                hex_of_byte(parcel.kind)
             } else {
-                kind_named(parcel.kind)
-                    .trim_start_matches("an ")
-                    .trim_start_matches("a ")
-                    .to_owned()
+                kind_name(parcel.kind).map_or_else(|| hex_of_byte(parcel.kind), str::to_owned)
             }),
             flags: parcel.flags,
             sequence: Some(parcel.sequence),

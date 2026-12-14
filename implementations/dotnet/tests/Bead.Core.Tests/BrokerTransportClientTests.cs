@@ -507,19 +507,28 @@ public sealed class BrokerTransportClientTests
     public async Task Fails_a_connect_under_way_once_disposed_its_link_up_or_not_yet()
     {
         var broker = new MemoryBroker();
-        await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
+        var holding = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" })) { HoldingStarts = true };
+        await using var ada = new BrokerParticipant(holding);
         var (_, heard) = await PeerOf(broker);
         const string Disposed = "the transport client was disposed as it connected";
 
-        // * disposed before its link is up: no OPEN goes
+        // * disposed before its link is up: no OPEN goes, its start held until then
         var early = ada.Client();
         var linking = early.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
 
+        await BrokerPair.Until(
+            () =>
+            {
+                return holding.Holding == 1;
+            },
+            "its start is held");
         await early.DisposeAsync();
         Assert.Equal(Disposed, (await Assert.ThrowsAsync<ConnectException>(() =>
         {
             return linking.WaitAsync(BrokerPair.Patience, Cancelled);
         })).Message);
+        holding.HoldingStarts = false;
+        Assert.True(holding.Release());
 
         // disposed as its OPEN awaits its answer, the one OPEN that went
         var client = ada.Client();

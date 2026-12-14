@@ -1,7 +1,8 @@
-"""What the generators share: the folder the conformance files sit in and the writer of each file, bytes
-as the files write them, the steps of a case on the server's clock, the requests a case writes behind
-an exchange's and their bound, the order of an entry's units, the spec's codes, a failure's detail,
-and the small searches and values more than one generator draws on."""
+"""What the generators share, and what spec/check.py reads of it: the folder the conformance files sit
+in and the writer of each file, bytes as the files write them and the octets they spell, the steps of a
+case on the server's clock, the requests a case writes behind an exchange's and their bound, the name
+that holds an escape and its payload's mark, the order of an entry's units, the spec's codes, a
+failure's detail, and the small searches and values more than one generator draws on."""
 import json
 import os
 import re
@@ -37,6 +38,12 @@ def text(value):
     return hexadecimal(value.encode('utf-8'))
 
 
+def octets_of(hexadecimal):
+    """The octets a bytes string spells: its hexadecimal digits halved, spaces and bars aside, as
+    common.schema.json writes them, two capital digits each."""
+    return len(hexadecimal.replace(' ', '').replace('|', '')) // 2
+
+
 # ── A case's steps on the server's clock ────────────────────────────────────────────────────────
 
 
@@ -70,7 +77,7 @@ def octets_written(requests, *, put_in=None):
     """The octets requests take in one write: each head's characters, one octet each, and its body's
     octets; each value put in, {name}, counted as written, or as put_in octets where it is given."""
     return sum(len(request['head'] if put_in is None else re.sub(r'\{[a-z][a-zA-Z0-9]*\}', 'x' * put_in, request['head']))
-               + len(request.get('body', '').replace('|', ' ').split())
+               + octets_of(request.get('body', ''))
                for request in requests)
 
 
@@ -81,6 +88,14 @@ def pipelined(step):
     assert len(requests) > 32 and octets_written(requests) > HYPER_FIRST_READ, 'past every read-ahead a case reaches'
     assert octets_written(requests, put_in=PUT_IN) <= BEHIND_BOUND, 'within what one behind writes'
     return step
+
+
+# ── A name that holds an escape ─────────────────────────────────────────────────────────────────
+
+# a name that holds an escape, read on two connections, and the first name of its shape, which no other
+# entry of a conformance file holds
+ESCAPED_NAME = 'a name that holds an escape is read as its escapes say, whatever a payload of its shape read on another connection held'
+SILL = 'onTheSill'
 
 
 # ── A failure's detail ──────────────────────────────────────────────────────────────────────────

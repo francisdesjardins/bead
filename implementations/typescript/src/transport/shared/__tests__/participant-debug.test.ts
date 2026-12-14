@@ -731,7 +731,7 @@ test('reads no clock and builds no trace while nobody watches a parcel taken or 
 });
 
 test('traces malformed held parcels, copies and gaps of a kind to come, and a layout to come before their connection ends', async () => {
-  for (const scenario of ['malformed', 'next-kind', 'gap-kind', 'next-layout']) {
+  for (const scenario of ['malformed', 'kind-zero', 'next-kind', 'gap-kind', 'next-layout']) {
     const pair = await pairOf();
     try {
       pair.events.length = 0;
@@ -753,6 +753,9 @@ test('traces malformed held parcels, copies and gaps of a kind to come, and a la
       });
       if (scenario === 'malformed') {
         payload[3] = 1;
+      }
+      if (scenario === 'kind-zero') {
+        payload[1] = 0;
       }
       await pair.send(payload);
       const rx = pair.events.filter(({ direction }) => {
@@ -785,6 +788,9 @@ test('traces malformed held parcels, copies and gaps of a kind to come, and a la
         })
       ).toHaveLength(1);
       expect(pair.client.isOpen()).toBe(false);
+      if (scenario === 'kind-zero' || scenario === 'next-kind') {
+        expect(rx.at(-1)?.kind).toBe(scenario === 'kind-zero' ? '0x00' : '0x0A');
+      }
     } finally {
       await pair.stop();
     }
@@ -865,7 +871,7 @@ test('keeps only each parcel kind’s body fields and the prefix when no body re
     layout: 0xb1,
     kind: ParcelKind.OPEN,
     flags: ParcelFlag.SECURE | ParcelFlag.MORE | ParcelFlag.CREDENTIAL,
-    opener: Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8),
+    opener: Uint8Array.of(0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11),
     acceptor: Uint8Array.of(8, 7, 6, 5, 4, 3, 2, 1),
     sequence: 3,
     id: 'ada',
@@ -887,23 +893,30 @@ test('keeps only each parcel kind’s body fields and the prefix when no body re
     [ParcelKind.GONE, { id: 'ada', incarnation: '01'.repeat(16) }],
     [ParcelKind.PING, {}],
     [ParcelKind.RESET, {}],
+    [0x00, {}],
     [0x0a, {}],
+    [0x7f, {}],
     [0x80, {}],
+    [0xff, {}],
   ];
+  const unnamed: Readonly<Record<number, string>> = {
+    [0x00]: '0x00',
+    [0x0a]: '0x0A',
+    [0x7f]: '0x7F',
+    [0x80]: 'advisory 128',
+    [0xff]: 'advisory 255',
+  };
   for (const [kind, body] of cases) {
     const fields = participantParcelOf({ ...sample, kind });
     expect(fields).toEqual({
       flags: 7,
       kind:
-        kind === 0x80
-          ? 'advisory 128'
-          : kind === 0x0a
-            ? '0x0A'
-            : Object.keys(ParcelKind).find((key) => {
-                return ParcelKind[key as keyof typeof ParcelKind] === kind;
-              }),
+        unnamed[kind] ??
+        Object.keys(ParcelKind).find((key) => {
+          return ParcelKind[key as keyof typeof ParcelKind] === kind;
+        }),
       layout: 0xb1,
-      opener: '0102030405060708',
+      opener: '0a0b0c0d0e0f1011',
       sequence: 3,
       ...body,
     });

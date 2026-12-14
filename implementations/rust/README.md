@@ -306,14 +306,15 @@ build. A read of a message nested 100 deep, spec 17.9.3's bound, fits only a sta
 peer sent the payload.
 
 The application sizes that stack, and the runtime decides which knob does it. A multi-thread
-runtime reads on its workers, which tokio's `Builder::thread_stack_size` sizes. A current-thread
-runtime, `#[tokio::test]`'s among them, runs every task on the thread that calls `block_on`, which
-`std::thread::Builder::stack_size` sizes where the application starts it. `RUST_MIN_STACK`, in the
-process's environment, sizes every thread std starts at its default size: a test's thread, and
-tokio's workers when `thread_stack_size` is unset. A main thread's stack is the platform's: on
-Windows the linker's, 1 MiB by default under MSVC, and on Linux the stack limit, `ulimit -s`. The
-support matrix's row on a typed `proto` read nested up to 100 deep gives the stack a level,
-measured.
+runtime reads on its workers, which tokio's `Builder::thread_stack_size` sizes. The runtime that
+`beadc init` writes gives its workers 16 MiB that way, as the Rust server and client of
+`examples/hello` and the interop server do. A current-thread runtime, `#[tokio::test]`'s among them,
+runs every task on the thread that calls `block_on`, which `std::thread::Builder::stack_size` sizes
+where the application starts it. `RUST_MIN_STACK`, in the process's environment, sizes every thread
+std starts at its default size: a test's thread, and tokio's workers when `thread_stack_size` is
+unset. A main thread's stack is the platform's: on Windows the linker's, 1 MiB by default under
+MSVC, and on Linux the stack limit, `ulimit -s`. The support matrix's row on a typed `proto` read
+nested up to 100 deep gives the stack a level, measured.
 
 The core spawns, yields and resolves a name through one private module, `platform`, and reads time
 through its clock alone (decision 0011): clippy's `disallowed-methods` and `disallowed-types`, in
@@ -438,7 +439,7 @@ named by the TypeScript side's sentence in snake case, play the Rust client agai
 C# and Rust servers, over WebSocket, over HTTP and, where `BEAD_MQTT_URL` names a broker, over
 MQTT 5, once `BEAD_INTEROP_RUST=1` asks, and are ignored otherwise, saying so; the
 other sides' interop tests start the binary `BEAD_INTEROP_RUST_SERVER` names
-([the root README](../../README.md#interop-both-ways)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
+([the root README](../../README.md#interop-every-way)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
 crate's list of its public items anew, its diff the change's to review.
 
 ## Fuzzing and the bench

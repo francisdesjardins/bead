@@ -196,7 +196,7 @@ internal static class ConversationPlayer
                     {
                         return admission(given.Built()).Admits(request);
                     },
-                    Failure.OfProtocol(ProtocolCode.SessionRequired))
+                    Failure.OfProtocol(ProtocolCode.SessionRequired, AdmissionRefusals.CallInNoSession))
                 {
                     Name = name,
                 },
@@ -370,7 +370,7 @@ internal static class ConversationPlayer
     }
 
     // a failure's detail, as it was sent
-    private static string DetailOf(ReadOnlyMemory<byte> bytes)
+    internal static string DetailOf(ReadOnlyMemory<byte> bytes)
     {
         return EnvelopeCodec.ReadEnvelope(
             bytes.Span,

@@ -23,11 +23,14 @@ export const WORDS = Object.freeze([
   { pattern: /\bm\d{1,3}\b/g, reason: "a plan item's number, as m16" },
   { pattern: /\bplan items?\b/gi, reason: "a plan's item" },
   { pattern: /\bthe plan\b/gi, reason: "the clone's plan, which git does not keep" },
+  { pattern: /\bplan (?:lines?|box(?:es)?)\b/gi, reason: "a plan's line or box" },
   { pattern: /\bstop condition\b/gi, reason: "a plan's stop condition" },
   { pattern: /\bplan\.md\b/g, reason: "the clone's plan file" },
   { pattern: /\.claude\/local\b/g, reason: 'what a clone keeps for itself' },
   { pattern: /_scratch\b/g, reason: 'a scratch folder outside the repository' },
   { pattern: /\bhandoff\//g, reason: "an agent's hand-off folder" },
+  { pattern: /\bverify\//g, reason: "a round's folder of proofs, outside the repository" },
+  { pattern: /\bverified\.md\b/g, reason: "a round's verdicts, outside the repository" },
   { pattern: /\bCodex\b/g, reason: "an agent's queue" },
 ]);
 

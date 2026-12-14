@@ -189,10 +189,10 @@ public sealed partial class ProtoCodecsTests
         Assert.False(ProtoRecords.Checked(BytesOf("08 01"), message));
     }
 
-    // bytes as the conformance files write them, in hexadecimal, a space between two
+    // bytes as the conformance files write them, in hexadecimal, spaces and bars aside
     private static byte[] BytesOf(string hexadecimal)
     {
-        return Convert.FromHexString(hexadecimal.Replace(" ", "", StringComparison.Ordinal));
+        return Convert.FromHexString(hexadecimal.Replace(" ", "", StringComparison.Ordinal).Replace("|", "", StringComparison.Ordinal));
     }
 
     // bytes as BytesOf reads them

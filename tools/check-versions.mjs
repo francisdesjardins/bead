@@ -6,6 +6,10 @@
 //   node tools/check-versions.mjs                   judged as the branch checked out
 //   node tools/check-versions.mjs --ref <ref>       judged as that ref: a branch, or refs/tags/…
 //   node tools/check-versions.mjs --base <branch>   a pull request's base: one into main is a release
+//   node tools/check-versions.mjs --python <path>   the Python, with jsonschema, that runs
+//                                                   spec/check.py --refused-by for the floor of the
+//                                                   last release's schemas; without it, that floor is
+//                                                   skipped, and a line says so
 //
 // On every ref: the TypeScript package's `version`, the builder's where the tree has one, the C#
 // side's `<Version>` and every project range of its lock files and of an example's, and the Rust
@@ -14,13 +18,17 @@
 // conformance file repeats its document's version; and each `## [x.y.z]` section of the CHANGELOG
 // is the one its `vx.y.z` shipped. On a release branch, a pull request into main and main,
 // besides: the product and each document whose files changed move one step past their last
-// release, at least the minor where a file, a key or a property was added, and a document whose
-// files did not keeps its version; each document's tag stands at the first `v*` that gives its
-// version; and the CHANGELOG dates and links the release. Exit 1 on a problem, one a line, then a summary; exit 2 on a usage error.
+// release, at least the minor where a conformance file, a top-level key of one or a property of its
+// schemas was added, or where a conformance file holds what its last release's schemas refuse, and
+// a document whose files did not keeps its version; each document's tag stands at the first `v*`
+// that gives its version; and the CHANGELOG dates and links the release. Exit 1 on a problem, one a
+// line, then a summary; exit 2 on a usage error.
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 // ── Versions ──────────────────────────────────────────────────────────────────
@@ -366,7 +374,7 @@ export const modeOf = ({ ref, base }) => {
 // ── Judge ─────────────────────────────────────────────────────────────────────
 
 // a few paths, then how many more
-const listOf = (paths) => {
+export const listOf = (paths) => {
   const shown = paths.slice(0, 3).join(', ');
   return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
 };
@@ -374,6 +382,14 @@ const listOf = (paths) => {
 // an addition, in words
 const additionOf = ({ path, what }) => {
   return what === 'file' ? `the file ${path}` : `${path}'s ${what}`;
+};
+
+// a conformance file the last release's schemas refuse, in words: its first place, then how many
+// more
+export const refusalOf = ({ path, places, since }) => {
+  const rest = places.length - 1;
+  const more = rest === 0 ? '' : ` and ${rest} more ${rest === 1 ? 'place' : 'places'}`;
+  return `${path} holds what ${since}'s schemas refuse, at ${places[0]}${more}`;
 };
 
 // the problems of a tree, from facts gathered beforehand; no git and no file is read here
@@ -517,7 +533,8 @@ const judgeFrozen = (changelog, { mode, product, tags }) => {
 };
 
 // V2 to V4: the product and each document one step past its last release, at least the minor
-// where something was added, and a document whose files did not change, kept
+// where something was added or the last release's schemas refuse a file, and a document whose files
+// did not change, kept
 const judgeMoves = (versions, { last, documents }) => {
   const problems = [];
   if (last !== null && !successorsOf(last.version).includes(versions.package)) {
@@ -545,6 +562,10 @@ const judgeMoves = (versions, { last, documents }) => {
     if (![patch, minor, major].includes(stated)) {
       problems.push(
         `${document.path}: ${stated}, where its changes since ${name} (${listOf(facts.changed)}) owe one of ${patch}, ${minor}, ${major}`
+      );
+    } else if (stated === patch && facts.added[0]?.what === 'refusal') {
+      problems.push(
+        `${document.path}: ${stated}, a patch, where ${refusalOf(facts.added[0])}, owes at least its minor, ${minor} (decision 0008)`
       );
     } else if (stated === patch && facts.added.length > 0) {
       problems.push(
@@ -764,10 +785,13 @@ const treeOf = (root, commit) => {
   };
 };
 
-// what changed under spec/ since a commit, in the tree judged, and what was added: each path whose
+// what changed under spec/ since a release, in the tree judged, and what was added: each path whose
 // text differs once its versions are masked, and each conformance file, top-level key of one and
-// property of a schema added; each with the documents it belongs to
-const differencesOf = (root, { since, tree }) => {
+// property of a schema added; then each changed conformance file the release also holds that its
+// schemas refuse, as `refusedBy` judges it; each with the documents it belongs to. `floor` says what
+// came of that judgment: the paths judged, and whether it was skipped or failed
+const differencesOf = (root, { release, tree, refusedBy }) => {
+  const since = release.commit;
   const then = treeOf(root, since);
   const listed = tree.diff(since);
   const read = (path) => {
@@ -803,9 +827,106 @@ const differencesOf = (root, { since, tree }) => {
       }
     }
   }
+  // * the floor of the last release's schemas: a file they refuse holds what the release could not
+  // carry, whatever moved in the schemas since; refusals come after the additions, in path order
+  const judged = changed.filter((path) => {
+    return CONFORMANCE.test(path) && then.read(path) !== null && tree.read(path) !== null;
+  });
+  const floor = { since: release.name, paths: judged, skipped: false, failure: null };
+  if (judged.length > 0) {
+    const schemas = new Map(
+      then.paths
+        .filter((path) => SCHEMA.test(path))
+        .map((path) => {
+          return [path, then.read(path)];
+        })
+    );
+    const files = new Map(
+      judged.map((path) => {
+        return [path, tree.read(path)];
+      })
+    );
+    let refusals = null;
+    try {
+      refusals = refusedBy === undefined ? null : refusedBy({ schemas, files });
+    } catch (error) {
+      floor.failure = `the floor of ${release.name}'s schemas: ${error.message}`;
+    }
+    if (refusals === null && floor.failure === null) {
+      floor.skipped = true;
+    }
+    const sorted = [...(refusals ?? [])].sort((a, b) => {
+      return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+    });
+    for (const { path, places } of sorted) {
+      added.push({ path, what: 'refusal', places, since: release.name });
+    }
+  }
   return {
     changed: changed.map((path) => ({ path, documents: documentOf(path, read) })),
     added: added.map((addition) => ({ ...addition, documents: documentOf(addition.path, read) })),
+    floor,
+  };
+};
+
+// ── The floor of the last release's schemas ───────────────────────────────────
+
+// spec/check.py beside this tool: a fixture repository is judged by the repository's own check
+const CHECK = fileURLToPath(new URL('../spec/check.py', import.meta.url));
+
+// a judge of the files a release's schemas refuse, by spec/check.py --refused-by run on `python`:
+// the schemas and the files written to a temporary folder, removed after; it throws when the Python
+// cannot import jsonschema, probed once on the first call, and when the check cannot judge
+export const refusalsBy = (python) => {
+  let probed = null;
+  return ({ schemas, files }) => {
+    probed ??= spawnSync(python, ['-c', 'import jsonschema'], { stdio: 'ignore' });
+    if (probed.error !== undefined || probed.status !== 0) {
+      throw new Error(
+        `${python}: no Python with jsonschema to judge by the last release's schemas: give the virtual environment of spec/requirements.txt`
+      );
+    }
+    const folder = mkdtempSync(join(tmpdir(), 'bead-refused-by-'));
+    try {
+      mkdirSync(join(folder, 'schemas'));
+      mkdirSync(join(folder, 'files'));
+      for (const [path, text] of schemas) {
+        writeFileSync(join(folder, 'schemas', basename(path)), text);
+      }
+      // each file as check.py is given it, back to its path in the repository
+      const given = new Map();
+      for (const [path, text] of files) {
+        const at = join(folder, 'files', basename(path));
+        writeFileSync(at, text);
+        given.set(at, path);
+      }
+      const result = spawnSync(
+        python,
+        [CHECK, '--refused-by', join(folder, 'schemas'), ...given.keys()],
+        {
+          cwd: folder,
+          encoding: 'utf8',
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+          maxBuffer: BUFFER,
+        }
+      );
+      if (result.error !== undefined || result.status !== 0) {
+        const said = (result.stderr ?? '').trim();
+        throw new Error(
+          `${python} spec/check.py --refused-by: ${result.error?.message ?? `exit ${result.status}`}${said === '' ? '' : `\n${said}`}`
+        );
+      }
+      return lines(result.stdout).map((line) => {
+        const { file, places } = JSON.parse(line);
+        if (!given.has(file)) {
+          throw new Error(`spec/check.py --refused-by named ${file}, which it was not given`);
+        }
+        return { path: given.get(file), places };
+      });
+    } finally {
+      // Windows holds a folder a process just let go a moment longer: its removal is retried
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+    }
   };
 };
 
@@ -825,7 +946,13 @@ const tagOf = (document) => {
 //                 commit
 //   documents     on a strict mode, each document's last release, and what of it changed and was
 //                 added since
-export const gatherReleases = (root, { mode, commit }) => {
+//   skipped       on a strict mode, each last release whose schemas judged no file, `refusedBy`
+//                 absent or able to judge nothing here: its name, and the paths left unjudged
+//   failures      on a strict mode, each last release whose judgment failed, as a problem
+// `refusedBy({ schemas, files })` judges the changed conformance files by the last release's
+// schemas, each a Map of a path to its text: it gives each refused file's path and places, or null
+// when it cannot judge here, and throws when its judgment fails
+export const gatherReleases = (root, { mode, commit, refusedBy }) => {
   const head = commit ?? 'HEAD';
   const names = lines(
     git(root, [
@@ -888,7 +1015,7 @@ export const gatherReleases = (root, { mode, commit }) => {
     });
   });
   if (mode === MODES.develop) {
-    return { tags, documentTags, documents: null };
+    return { tags, documentTags, documents: null, skipped: [], failures: [] };
   }
   const tree = treeOf(root, commit);
   const differences = new Map();
@@ -903,7 +1030,7 @@ export const gatherReleases = (root, { mode, commit }) => {
       continue;
     }
     if (!differences.has(release.commit)) {
-      differences.set(release.commit, differencesOf(root, { since: release.commit, tree }));
+      differences.set(release.commit, differencesOf(root, { release, tree, refusedBy }));
     }
     const { changed, added } = differences.get(release.commit);
     const owned = (item) => {
@@ -915,7 +1042,14 @@ export const gatherReleases = (root, { mode, commit }) => {
       added: added.filter(owned),
     };
   }
-  return { tags, documentTags, documents };
+  const floors = [...differences.values()].map(({ floor }) => floor);
+  return {
+    tags,
+    documentTags,
+    documents,
+    skipped: floors.filter((floor) => floor.skipped).map(({ since, paths }) => ({ since, paths })),
+    failures: floors.filter((floor) => floor.failure !== null).map(({ failure }) => failure),
+  };
 };
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -981,8 +1115,9 @@ const judgeGuideVersions = (tree, product) => {
 };
 
 // the problems of a tree judged as a ref: the working tree, or the tree of `commit` when given,
-// which then stands for HEAD
-export const checkVersions = (root, { ref, base, commit } = {}) => {
+// which then stands for HEAD; `refusedBy` judges the floor of the last release's schemas, as
+// gatherReleases takes it, and `skipped` names each floor left unjudged
+export const checkVersions = (root, { ref, base, commit, refusedBy } = {}) => {
   const mode = modeOf({
     ref: ref || git(root, ['rev-parse', '--abbrev-ref', commit ?? 'HEAD']).trim(),
     base: base || undefined,
@@ -990,14 +1125,16 @@ export const checkVersions = (root, { ref, base, commit } = {}) => {
   const tree = treeOf(root, commit);
   const versions = readVersions(tree.read, tree.paths);
   const changelog = readChangelog(tree.read(CHANGELOG) ?? '');
-  const releases = gatherReleases(root, { mode, commit });
+  const releases = gatherReleases(root, { mode, commit, refusedBy });
   return {
     mode,
     versions,
     problems: [
       ...judge(versions, { mode, releases, changelog }),
+      ...releases.failures,
       ...(mode === MODES.release ? judgeGuideVersions(tree, versions.package) : []),
     ],
+    skipped: releases.skipped,
   };
 };
 
@@ -1005,17 +1142,29 @@ if (import.meta.main) {
   let options;
   try {
     ({ values: options } = parseArgs({
-      options: { ref: { type: 'string' }, base: { type: 'string' } },
+      options: { ref: { type: 'string' }, base: { type: 'string' }, python: { type: 'string' } },
     }));
   } catch (error) {
     console.error(`versions: ${error.message}`);
-    console.error('usage: node tools/check-versions.mjs [--ref <ref>] [--base <branch>]');
+    console.error(
+      'usage: node tools/check-versions.mjs [--ref <ref>] [--base <branch>] [--python <path>]'
+    );
     process.exit(2);
   }
   const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
-  const { mode, versions, problems } = checkVersions(root, options);
+  const { python, ...rest } = options;
+  const { mode, versions, problems, skipped } = checkVersions(root, {
+    ...rest,
+    refusedBy: python === undefined ? undefined : refusalsBy(python),
+  });
   for (const problem of problems) {
     console.error(`versions: ${problem}`);
+  }
+  // a floor skipped is no problem: CI's commits job, which gives --python, holds it
+  for (const { since, paths } of skipped) {
+    console.log(
+      `versions: skipped: the floor of ${since}'s schemas over ${listOf(paths)} (no --python); CI's commits job holds it`
+    );
   }
   const documents = DOCUMENTS.filter((document) => versions.documents[document.id].present)
     .map((document) => `${document.id} ${versions.documents[document.id].stated}`)

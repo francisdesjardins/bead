@@ -50,7 +50,7 @@ public sealed record ParticipantDebugEvent
     /// <summary>The prefix's layout.</summary>
     public byte? Layout { get; init; }
 
-    /// <summary>The kind's name, or advisory and its byte.</summary>
+    /// <summary>The kind's name, hexadecimal byte, or <c>advisory</c> and its byte.</summary>
     public string? Kind { get; init; }
 
     /// <summary>The prefix's flags.</summary>

@@ -115,7 +115,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.20.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.21.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -730,8 +730,8 @@ window of two chunks at least, so a sender never waits for a credit it is owed; 
 budget; a number of calls of 1 at least; a timeout section 1.4 allows, never without end, so a
 transfer's call id comes free. A side that takes or presents a `JWT` — given its keys, or one to
 present by default — sets `chunkBytes` and `maximumEnvelopeBytes` to 1,024 bytes at least besides,
-which a header of 1,020 bytes (section 4.3) and the byte of payload an opening carries (section
-12.3) need: its limits hold together only so.
+past the 1,021 that a header of 1,020 bytes (section 4.3) and the byte of payload an opening carries
+(section 12.3) need. Under 1,024 bytes, its limits do not hold together.
 
 12.3. The opening is the request or the result itself, with the TRANSFER block: the payload's total
 on 8 bytes, and its first bytes, one at least, as many as fill the envelope to `chunkBytes`, sent
@@ -771,7 +771,8 @@ waits on another's.
 12.5. A CHUNK carries its offset on 8 bytes, and MORE on all but the last. A sender MUST send full
 chunks only — `chunkBytes` less the chunk's own 16 bytes of header, exactly — and the last,
 which reaches the total and is full at most; it waits for credit when a full one does not fit
-under it.
+under it. It MUST start each chunk where the payload's bytes in its opening end, or a whole number
+of full chunks past that.
 
 12.6. A side receiving a chunk of a transfer places it in any order, checked in this order:
 
@@ -780,8 +781,9 @@ under it.
    `chunkBytes`: otherwise `CHUNK_INVALID`;
 2. its bytes within the credit: otherwise `CREDIT_EXCEEDED`;
 3. its bytes received already, whole: dropped in silence;
-4. its bytes clear of every byte received, so each byte is held once, in whole chunks: otherwise
-   `CHUNK_INVALID`;
+4. its bytes clear of every byte received, so each byte is held once, in whole chunks; then its
+   offset where section 12.5 has its sender start a chunk, so every byte left can still come:
+   otherwise `CHUNK_INVALID`;
 5. the runs of bytes apart it leaves, `maximumChunkRuns` at most: otherwise `CHUNK_INVALID`.
 
 Once every byte came, the payload goes on whole: a request's to its resolver, a result's to its
@@ -931,9 +933,9 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
 2. A client connects a host it judges on the loopback to the loopback itself, through no proxy, its
    own or its platform's. It connects `localhost` and a name that ends in `.localhost` to
    `127.0.0.1` and `::1`, and asks no resolver.
-   [draft-ietf-dnsop-let-localhost-be-localhost-02](https://datatracker.ietf.org/doc/html/draft-ietf-dnsop-let-localhost-be-localhost-02#section-3)
-   asks this of application software that makes a security decision on such a name (section 3,
-   item 2). That draft has expired; its rules are the ones by which Secure Contexts conditions its
+   [draft-ietf-dnsop-let-localhost-be-localhost-02 §3](https://datatracker.ietf.org/doc/html/draft-ietf-dnsop-let-localhost-be-localhost-02#section-3)
+   asks this of application software that makes a security decision on such a name (item 2). That
+   draft has expired; its rules are the ones by which Secure Contexts conditions its
    trust in such a name. [RFC 6761 §6.3](https://www.rfc-editor.org/rfc/rfc6761#section-6.3) lets
    application software treat the name so (item 2). A client races the two addresses as
    [RFC 8305 §5](https://www.rfc-editor.org/rfc/rfc8305#section-5) races its attempts: `127.0.0.1`
@@ -948,8 +950,8 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    its own name or address.
 
    A client connects so over every dialer it owns. Over a dialer it does not own, it judges a
-   `localhost` name by the name alone, as the draft's section 5.1 allows where the environment keeps
-   such a name on the loopback. Such a dialer is one its application gives it, a page's, which its
+   `localhost` name by the name alone, as the draft's §5.1 allows only where the environment is
+   known to keep such a name on the loopback. Such a dialer is one its application gives it, a page's, which its
    user agent connects, or its platform's own, which a side takes where it has not built one of its
    own ([`docs/support.md`](../docs/support.md), "Differences"). There, a resolver that sends a name
    under `.localhost` on to its DNS server, as glibc's and musl's do, a proxy, or a user agent that
@@ -1308,7 +1310,8 @@ transport did not take goes nowhere again, and is reported (section 9.4).
 
 14.6. A failure through a relay counts the relays it crossed, one more per relay, 255 at most
 (section 7.5); its side is not known. The relay's own failures cross no relay, and name no address
-behind it: why leg B failed is the relay's to report, with leg A's connection.
+behind it. A refusal of section 14.3's steps 4 and 5 names in its detail its destination and why
+nothing was tried; why leg B failed once tried is the relay's to report, with leg A's connection.
 
 14.7. A requester behind a relay that presents none or `OPAQUE`, and that the relay's
 `beforeRoute` admits, shares its leg B: one session at the destination, one space of call ids, its
@@ -1867,7 +1870,7 @@ socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake no
 `headersTimeout` is closed without a word. A head's own time counts from its first byte at the
 latest; a platform that counts it from the start of the time above is a row of
 [`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
-socket, later than 2 seconds past its time. The close of such a socket closes no Bead connection.
+socket, before its time or later than 2 seconds past it. The close of such a socket closes no Bead connection.
 
 A body is held, on the server's clock, to come at `minimumBodyBytesPerSecond` once `bodyGracePeriod`
 passed since its head: one that has brought _R_ bytes and none more by its head's reading plus

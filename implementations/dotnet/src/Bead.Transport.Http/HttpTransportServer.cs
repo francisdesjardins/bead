@@ -197,8 +197,9 @@ public sealed record HttpTransportServerOptions
     /// How long a TLS handshake or a request's head may take to come whole, and a socket or an
     /// HTTP/2 session may go with no head and no answer under way: 30 seconds by default (spec
     /// 15.12). A head is Kestrel's <c>RequestHeadersTimeout</c>, which holds it and answers 408,
-    /// unmarked, on its heartbeat, up to 2 seconds past it and later as the heartbeat runs late; an
-    /// idle socket Kestrel's <c>KeepAliveTimeout</c>, which closes it without a word on the same
+    /// unmarked, on its heartbeat, up to 2 seconds past it and later as the heartbeat runs late, or
+    /// before it on a kept connection once a heartbeat is held over a second; an idle socket
+    /// Kestrel's <c>KeepAliveTimeout</c>, which closes it without a word on the same
     /// heartbeat; a handshake Kestrel's <c>HandshakeTimeout</c>; an HTTP/2 session a timer of the
     /// transport's own, counted from its handshake's end and again in full from its last answer's
     /// end, a PING moving nothing, which ends it by a GOAWAY. From 1 to

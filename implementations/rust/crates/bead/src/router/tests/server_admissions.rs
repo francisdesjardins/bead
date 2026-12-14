@@ -71,7 +71,10 @@ fn admits_a_call_with_a_session_its_calls_whatever_its_header_presents_and_refus
     let admission = require_session();
     assert_eq!(admitted(&admission), [[true, false]; 5]);
     refusal(&admission, ProtocolCode::SESSION_REQUIRED);
-    assert_eq!(admission.refusal().expect("a refusal").detail(), "");
+    assert_eq!(
+        admission.refusal().expect("a refusal").detail(),
+        "the call runs in no session"
+    );
 }
 
 #[test]
@@ -114,7 +117,10 @@ fn admits_a_call_in_a_session_or_presenting_a_jwt_or_an_elsewhere_by_its_scheme_
         ]
     );
     refusal(&admission, ProtocolCode::SESSION_REQUIRED);
-    assert_eq!(admission.refusal().expect("a refusal").detail(), "");
+    assert_eq!(
+        admission.refusal().expect("a refusal").detail(),
+        "the call runs in no session"
+    );
 }
 
 #[test]

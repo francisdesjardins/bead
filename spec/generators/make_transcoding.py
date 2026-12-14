@@ -18,7 +18,7 @@ import json
 import math
 import re
 import struct
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from fractions import Fraction
 
 from google.protobuf import any_pb2, descriptor_pb2, descriptor_pool, duration_pb2, empty_pb2  # noqa: F401
@@ -30,6 +30,7 @@ from bounds import DEFAULTS
 from conformance import CODES, PIPELINED, hexadecimal, pipelined, unit_order, write_json, write_text
 from details import canonical, es, number_text
 from proto_wire import EGROUP, LEN, SGROUP, f32, length_delimited, scalar_bytes, tag
+from refusals import CALL_IN_NO_SESSION
 from spec_version import transcoding_version
 
 B = chr(92)
@@ -716,8 +717,17 @@ NOT_AN_INTEGER = Fraction(1, 2)
 
 def exact_of(text):
     """A JSON number's value read exactly from its digits, or one that is no integer where its
-    magnitude could hold none of any type's range, so that no exponent builds a number of its own."""
-    number = Decimal(text)
+    magnitude could hold none of any type's range, so that no exponent builds a number of its own; one
+    whose exponent is past Decimal's range, read by its significand and its exponent's sign."""
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        significand, _, exponent = text.lstrip('-').lower().partition('e')
+
+        if set(significand) <= {'0', '.'}:
+            return Fraction(0)
+
+        return NOT_AN_INTEGER if exponent.startswith('-') else Fraction(2 ** 80)
 
     if number == 0:
         return Fraction(0)
@@ -2630,6 +2640,12 @@ READINGS = [
     reading('an int32 that is no integer', SCALAR + ['5.3', '5.3.1'], '{"anInt32":0.5}'),
     reading('an int32 as a string with a space', SCALAR + ['5.3', '5.3.1'], '{"anInt32":" 5"}'),
     reading('an int32 past its range', SCALAR + ['5.3', '5.3.1'], '{"anInt32":2147483648}'),
+    reading('an int32 as a string of an exponent of 2^32', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e4294967296"}'),
+    reading('a fixed32 as a string of an exponent past 2^40', SCALAR + ['5.3', '5.3.1'], '{"aFixed32":"1e372036854775807"}'),
+    reading('an int32 as a string of an exponent past 2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e9999999999999999999"}'),
+    reading('an int32 of 0 as a string of an exponent past 2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"0e9999999999999999999"}'),
+    reading('an int32 as a string of an exponent under -2^63', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"1e-9999999999999999999"}',
+            parts="it reads a 32-bit integer's string through a double, one under the smallest double as 0"),
     reading('an int32 of -0', SCALAR + ['5.3', '5.3.1'], '{"anInt32":-0}'),
     reading('a uint32 of -1', SCALAR + ['5.3', '5.3.1'], '{"aUint32":-1}'),
     reading('an int32 in hexadecimal', SCALAR + ['5.3', '5.3.1'], '{"anInt32":"0x10"}'),
@@ -3812,7 +3828,7 @@ EXCHANGES = [
              [json_post('/api/Transcoding/fail', '{"detail":"no"}'),
               call_failed({'code': 1, 'scope': 'application', 'arose': 'server', 'detail': 'no'})]),
     exchange("a procedure that needs a session, no credential: 401 and its challenge", ['2.5', '7.6.8'],
-             [json_post('/api/Transcoding/whoAmI', '{}'), call_failed({'code': 32, 'arose': 'server'})]),
+             [json_post('/api/Transcoding/whoAmI', '{}'), call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION})]),
     exchange("ELSEWHERE presents the authorization field whole", ['2.4', '2.4.1'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization:   Bearer good  ']),
               answered(result('WhoAmIResponse', {'session': 'ada'}))]),
@@ -3827,21 +3843,21 @@ EXCHANGES = [
     exchange("under bearer-jwt, another auth-scheme, or none, presents no credential: a procedure that needs a "
              "session answers 401, its challenge alone, and one that needs none runs", ['2.4', '2.4.2', '2.5', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Basic YTpi'], on='a'),
-              call_failed({'code': 32, 'arose': 'server'}, on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
               json_post('/api/Transcoding/echo', '{}', ['authorization: Basic YTpi'], on='b'),
               answered('{}', on='b'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Basic\tYTpi'], on='c'),
-              call_failed({'code': 32, 'arose': 'server'}, on='c'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='c'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearerabc'], on='d'),
-              call_failed({'code': 32, 'arose': 'server'}, on='d'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='d'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: =abc'], on='e'),
-              call_failed({'code': 32, 'arose': 'server'}, on='e')],
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='e')],
              options={'authorization': 'bearer-jwt'}),
     exchange("under bearer-jwt, Bearer alone presents no credential", ['2.4', '2.4.2', '2.5', '7.6.8'],
              [json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer'], on='a'),
-              call_failed({'code': 32, 'arose': 'server'}, on='a'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='a'),
               json_post('/api/Transcoding/whoAmI', '{}', ['authorization: Bearer   '], on='b'),
-              call_failed({'code': 32, 'arose': 'server'}, on='b'),
+              call_failed({'code': 32, 'arose': 'server', 'detail': CALL_IN_NO_SESSION}, on='b'),
               json_post('/api/Transcoding/echo', '{}', ['authorization: Bearer'], on='c'),
               answered('{}', on='c')],
              options={'authorization': 'bearer-jwt'}),

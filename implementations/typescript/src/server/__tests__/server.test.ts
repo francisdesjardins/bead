@@ -500,7 +500,10 @@ test.describe('createServer', () => {
     open(first);
 
     expect(server.requireSession({})).toBe(false);
-    expect(server.requireSession.refusal).toBe(server.router.failures.sessionRequired);
+    expect(server.requireSession.refusal).toEqual({
+      ...server.router.failures.sessionRequired,
+      detail: 'the call runs in no session',
+    });
 
     server.sessions.set({ ...server.sessions.create(first), ...forever });
 

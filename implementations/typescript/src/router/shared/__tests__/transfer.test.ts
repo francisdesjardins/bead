@@ -444,6 +444,44 @@ test.describe('createIncomingTransfer', () => {
     expect(incoming.payload()).toEqual(whole);
   });
 
+  test('refuses a chunk off its transfer’s chunks, a full one or the last, once clear of every byte received', () => {
+    const whole = patternOf(19);
+    const incoming = incomingOf(whole.subarray(0, 4), {
+      payloadBytesPerChunk: 4,
+      total: 19,
+      windowBytes: 40,
+    });
+    const place = (offset: number, length: number) => {
+      return incoming.place(whole.slice(offset, offset + length), {
+        isLast: offset + length === 19,
+        offset,
+      });
+    };
+
+    expect(incoming.creditToGrant()).toBe(19);
+    // one byte off its places, a full chunk with more and the last
+    for (const offset of [5, 17]) {
+      expect(place(offset, offset === 17 ? 2 : 4)).toMatchObject({
+        code: ProtocolCode.CHUNK_INVALID,
+        detail: `a chunk from ${String(offset)} is off its transfer's chunks, which start at 4 and every 4 bytes after`,
+      });
+    }
+    // over bytes received in part, then received whole: the checks before it answer first
+    expect(place(3, 4)).toMatchObject({
+      code: ProtocolCode.CHUNK_INVALID,
+      detail: 'bytes from 3 overlap bytes received in part',
+    });
+    expect(place(0, 4)).toBe(ChunkOutcome.DUPLICATE);
+    // on its places, it completes
+    expect([place(4, 4), place(8, 4), place(12, 4), place(16, 3)]).toEqual([
+      ChunkOutcome.PLACED,
+      ChunkOutcome.PLACED,
+      ChunkOutcome.PLACED,
+      ChunkOutcome.COMPLETE,
+    ]);
+    expect(incoming.payload()).toEqual(whole);
+  });
+
   // spec 12.6.5
   test('refuses more runs of bytes apart than its bound, one byte at a time', () => {
     const incoming = incomingOf(patternOf(1), { maximumChunkRuns: 3, total: 20, windowBytes: 40 });

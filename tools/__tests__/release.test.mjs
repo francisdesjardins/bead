@@ -530,13 +530,17 @@ const standIn = (root, { absent = [] } = {}) => {
   return { ran, run };
 };
 
-// prepare, with a stand-in for its commands and its lines recorded
+// prepare, with a stand-in for its commands and its lines recorded, and a judge of the last
+// release's schemas that refuses nothing, unless the case gives its own: none spawns a real py
 const prepared = (root, options = {}) => {
   const { ran, run } = standIn(root, options);
   const logged = [];
   const plan = prepare(root, {
     date: '2026-10-07',
     python: 'py',
+    refusedBy: () => {
+      return [];
+    },
     run,
     log: (line) => {
       logged.push(line);
@@ -1154,6 +1158,57 @@ console.log(localDay(new Date('2026-10-08T01:30:00Z')));`;
       "owed by hand: the last run of .github/workflows/fuzz.yml, its findings read, each a case of its side's tests, as `gh run list --workflow fuzz.yml --limit 1` lists it",
     ]);
     assert.deepEqual(owing(releasing()), []);
+  });
+
+  // a release whose spec/vectors.json gains an entry, and a judge for whom v0.1.0's schemas refuse it
+  const refusing = () => {
+    const root = releasing();
+    write(root, { 'spec/vectors.json': json({ specVersion: '0.1.0', headers: ['x'] }) });
+    const refusedBy = () => {
+      return [{ path: 'spec/vectors.json', places: ['/headers/0'] }];
+    };
+    return { root, refusedBy };
+  };
+
+  test("prepare refuses a patch where its judge finds what the last release's schemas refuse", () => {
+    const { root, refusedBy } = refusing();
+    assert.throws(
+      () => prepared(root, { moves: { spec: 'patch' }, refusedBy }),
+      (error) => {
+        assert.equal(
+          error.message,
+          "spec/spec.md: 0.1.1, a patch, where spec/vectors.json holds what v0.1.0's schemas refuse, at /headers/0: --spec minor at least (decision 0008)"
+        );
+        return true;
+      }
+    );
+    assert.doesNotThrow(() => prepared(root, { moves: { spec: 'minor' }, refusedBy }));
+  });
+
+  test('prepare without jsonschema names the floor it skipped, with the job that holds it', () => {
+    const { root } = refusing();
+    const { ran, logged } = prepared(root, {
+      moves: { spec: 'minor' },
+      refusedBy: undefined,
+      absent: ['import jsonschema'],
+    });
+    assert.deepEqual(ran.slice(0, 2), ['py -c import jsonschema', 'py --version']);
+    assert.equal(ran.filter((line) => line === 'py -c import jsonschema').length, 2);
+    assert.equal(
+      logged[0],
+      "skipped: the floor of v0.1.0's schemas over spec/vectors.json (no jsonschema for py); CI's commits job holds it"
+    );
+    assert.equal(logged.filter((line) => line.startsWith('skipped: the floor')).length, 1);
+  });
+
+  test('a dry run judges the floor before it prints the plan', () => {
+    const { root, refusedBy } = refusing();
+    const recorded = standIn(root);
+    assert.throws(
+      () => prepare(root, { moves: { spec: 'patch' }, dryRun: true, refusedBy, run: recorded.run }),
+      /a patch, where spec\/vectors\.json holds what v0\.1\.0's schemas refuse, at \/headers\/0: --spec minor at least/
+    );
+    assert.deepEqual(recorded.ran, []);
   });
 
   test('--dry-run prints the plan and writes nothing', () => {

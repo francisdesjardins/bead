@@ -1430,7 +1430,13 @@ async fn publishes_the_same_parcels_whether_it_is_traced_or_nobody_listens() {
 #[tokio::test]
 async fn traces_malformed_held_parcels_copies_and_gaps_of_a_kind_to_come_and_a_layout_to_come_before_their_connection_ends()
  {
-    for scenario in ["malformed", "next-kind", "gap-kind", "next-layout"] {
+    for scenario in [
+        "malformed",
+        "kind-zero",
+        "next-kind",
+        "gap-kind",
+        "next-layout",
+    ] {
         let pair = TracePair::of().await;
 
         locked(&pair.events).clear();
@@ -1468,6 +1474,9 @@ async fn traces_malformed_held_parcels_copies_and_gaps_of_a_kind_to_come_and_a_l
 
         if scenario == "malformed" {
             *payload.get_mut(3).expect("the kept byte") = 1;
+        }
+        if scenario == "kind-zero" {
+            *payload.get_mut(1).expect("the kind") = 0;
         }
         pair.send(payload.into()).await;
         let expected = match scenario {
@@ -1507,6 +1516,13 @@ async fn traces_malformed_held_parcels_copies_and_gaps_of_a_kind_to_come_and_a_l
             "one report"
         );
         assert!(!pair.client.is_open(), "its connection ends");
+        if let Some(kind) = match scenario {
+            "kind-zero" => Some("0x00"),
+            "next-kind" => Some("0x0A"),
+            _ => None,
+        } {
+            assert_eq!(rx.kind.as_deref(), Some(kind), "{scenario}'s kind");
+        }
         pair.stop().await;
     }
 }
@@ -1640,7 +1656,7 @@ fn keeps_only_each_parcel_kind_s_body_fields_and_the_prefix_when_no_body_reads()
 
     let sample = Parcel {
         flags: Some(7),
-        opener: 0x0102_0304_0506_0708,
+        opener: 0x0a0b_0c0d_0e0f_1011,
         acceptor: 0x0807_0605_0403_0201,
         sequence: 3,
         id: Some("ada".to_owned()),
@@ -1654,7 +1670,7 @@ fn keeps_only_each_parcel_kind_s_body_fields_and_the_prefix_when_no_body_reads()
         ..Parcel::of(kinds::OPEN)
     };
 
-    for kind in [1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0a, 0x80] {
+    for kind in [0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x0a, 0x7f, 0x80, 0xff] {
         let event = ParticipantDebugEvent::parcel(&Parcel {
             kind,
             ..sample.clone()
@@ -1663,7 +1679,7 @@ fn keeps_only_each_parcel_kind_s_body_fields_and_the_prefix_when_no_body_reads()
             event: "parcel",
             layout: Some(0xb1),
             flags: Some(7),
-            opener: Some("0102030405060708".to_owned()),
+            opener: Some("0a0b0c0d0e0f1011".to_owned()),
             sequence: Some(3),
             kind: Some(
                 match kind {
@@ -1676,8 +1692,12 @@ fn keeps_only_each_parcel_kind_s_body_fields_and_the_prefix_when_no_body_reads()
                     7 => "CLOSE",
                     8 => "RESET",
                     9 => "GONE",
+                    0x00 => "0x00",
+                    0x0a => "0x0A",
+                    0x7f => "0x7F",
                     0x80 => "advisory 128",
-                    _ => "0x0A",
+                    0xff => "advisory 255",
+                    _ => "a kind the sample does not hold",
                 }
                 .to_owned(),
             ),

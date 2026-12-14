@@ -20,7 +20,7 @@ use crate::managers::service::{
     ResolverCallback, ServiceManagerClient, Validate,
 };
 use crate::payloads::PayloadCodec;
-use crate::router::admissions::{BeforeRequest, require_session};
+use crate::router::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
 use crate::router::core::AdmissionRequest;
 use crate::server::Server;
 
@@ -1225,10 +1225,10 @@ impl ServiceClient {
         let before_request = (init.admission == AdmissionRule::Session).then(|| {
             BeforeRequest::new(
                 |request: &AdmissionRequest| request.session.is_some(),
-                Some(Failure::protocol(
-                    ProtocolCode::SESSION_REQUIRED,
-                    RouterSide::Client,
-                )),
+                Some(
+                    Failure::protocol(ProtocolCode::SESSION_REQUIRED, RouterSide::Client)
+                        .saying(CALL_IN_NO_SESSION),
+                ),
             )
         });
         let registered = self

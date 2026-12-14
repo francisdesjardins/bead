@@ -21,7 +21,7 @@ use crate::generated::messages::hello::v1::{
 use crate::generated::services::hello::v1::{
     HelloClient, HelloClientOptions, HelloFailures, HelloWindows,
 };
-use crate::run::line_of;
+use crate::run::{WORKER_STACK_BYTES, line_of};
 
 // the address its server listens on
 const HOST: &str = "127.0.0.1";
@@ -201,6 +201,7 @@ async fn counted_down(hello: &HelloClient) -> Result<String, String> {
 /// its server answers it, or a line unsaid.
 pub(crate) fn call(port: u16) -> Result<(), String> {
     Builder::new_multi_thread()
+        .thread_stack_size(WORKER_STACK_BYTES)
         .enable_all()
         .build()
         .map_err(|error| format!("no runtime: {}", line_of(&error)))?

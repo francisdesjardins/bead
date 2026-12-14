@@ -33,6 +33,9 @@ use crate::router::types::{
 use crate::session_token::SessionToken;
 use crate::transport::{Listened, ListenerId, ServerTransport};
 
+// the failure of a subscription its connection's session ends
+const CONNECTION_SESSION_ENDED: &str = "its connection's session ended";
+
 #[cfg(test)]
 mod tests;
 
@@ -202,9 +205,12 @@ fn react(state: &mut ServerState, event: &SessionEvent) {
                 .is_some_and(|facade| facade.connections.contains_key(handle));
 
             if is_open {
-                let failure = state.core.failure(ProtocolCode::SESSION_REQUIRED);
+                let failure = state
+                    .core
+                    .failure(ProtocolCode::SESSION_REQUIRED)
+                    .saying(CONNECTION_SESSION_ENDED);
 
-                end_session(state, (handle, None, Some(failure)));
+                end_session(state, (handle, None, failure));
                 wait(state, handle);
             }
         }

@@ -51,9 +51,10 @@ internal static class TranscodingFile
         });
     }
 
+    // bytes as the conformance files write them, in hexadecimal, spaces and bars aside
     public static byte[] Hex(string text)
     {
-        return text.Length == 0 ? [] : Convert.FromHexString(text.Replace(" ", "", StringComparison.Ordinal));
+        return text.Length == 0 ? [] : Convert.FromHexString(text.Replace(" ", "", StringComparison.Ordinal).Replace("|", "", StringComparison.Ordinal));
     }
 
     public static string Text(ReadOnlyMemory<byte> bytes)
