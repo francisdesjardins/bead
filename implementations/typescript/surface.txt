@@ -3948,6 +3948,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     linked(options?: {isStart?: boolean | undefined; signal?: AbortSignal | undefined}): Promise<void>
     open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
     refuse(open: IParcel, status: number): void
+    release(name: string): void
     report(error: Error): void
     reset(connection: IBrokerConnection): void
     reserve(names: readonly string[]): void

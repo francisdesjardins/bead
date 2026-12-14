@@ -2097,6 +2097,41 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(((await link.next('disconnect')) as { reasonCode?: number }).reasonCode ?? 0).toBe(0);
   });
 
+  test('sends an UNSUBSCRIBE asked while its filter’s SUBACK has not come at once, before what is asked after it, and lets the filter go on its UNSUBACK (spec 15.21, 15.27)', async () => {
+    const adapter = adapterOf(script);
+    const link = await linkUp({ adapter, script });
+    const from = link.packets.length;
+    const subscribing = adapter.subscribe(NAME, { group: 'interop' });
+    const subscribe = await link.next('subscribe');
+
+    // * its UNSUBSCRIBE goes at once, never behind that SUBACK, and before what is asked after it
+    const leaving = adapter.unsubscribe(NAME);
+    const publishing = adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] });
+    const unsubscribe = await link.next('unsubscribe');
+    const publish = await link.next('publish');
+
+    expect(
+      link.packets.slice(from).map(({ cmd }) => {
+        return cmd;
+      }),
+      'read before any answer'
+    ).toEqual(['subscribe', 'unsubscribe', 'publish']);
+    link.send({ cmd: 'suback', granted: [1], messageId: subscribe.messageId ?? 0, properties: {} });
+    await subscribing;
+    link.send({
+      cmd: 'unsuback',
+      granted: [0],
+      messageId: unsubscribe.messageId ?? 0,
+      properties: {},
+    });
+    await leaving;
+    link.send({ cmd: 'puback', messageId: publish.messageId ?? 0, reasonCode: 0 });
+    expect(await publishing).toBe(BROKER_PUBLISHED.TAKEN);
+
+    // * its filter let go: its stop asks no UNSUBSCRIBE of it
+    expect(await unsubackedOf(link, adapter.stop())).toEqual([]);
+  });
+
   test('keeps a subscription asked again while its UNSUBSCRIBE awaits its UNSUBACK, which its stop then lets go (spec 15.27)', async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script });
