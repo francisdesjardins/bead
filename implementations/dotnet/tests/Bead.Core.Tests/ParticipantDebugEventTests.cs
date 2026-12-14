@@ -1118,12 +1118,16 @@ public sealed class ParticipantDebugEventTests
     public async Task Tells_a_name_its_server_s_transport_lets_go_at_MaximumConnections_while_its_participant_stays_linked_then_tells_it_held_again_below_it()
     {
         // * the pair's client connects as the pair is built, so its name is let go then: its events
-        // are read whole, from the first, and one idle reaches each read
+        // are read whole, from the first
         await using var pair = await TracePair.InGroupOf(1);
         static List<(string?, bool?, string?)> NamesOf(TracePair pair)
         {
             return [.. pair.ServerEvents.Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); })];
         }
+
+        // ! the let-go is told in a turn posted once its broker answered, which may be off the
+        // scheduler and after an idle: waited for, never read at the pair's idle
+        await WaitUntil(() => { return NamesOf(pair).Count >= 2; });
 
         // * held, then let go at its bound, its participant linked
         Assert.Equal([("interop", (bool?)true, (string?)"interop"), ("interop", (bool?)false, (string?)"interop")], NamesOf(pair));
