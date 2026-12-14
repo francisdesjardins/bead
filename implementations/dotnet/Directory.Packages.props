@@ -7,7 +7,7 @@
          profile at this version, and an upgrade that writes another encoding fails it -->
     <PackageVersion Include="AMQPNetLite.Core" Version="2.5.5" />
     <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
-    <PackageVersion Include="Grpc.Tools" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />
@@ -17,6 +17,6 @@
     <!-- MQTT 5's client beneath Bead.Transport.Mqtt, its automation turned off by its adapter (0041) -->
     <PackageVersion Include="MQTTnet" Version="5.2.0.1603" />
     <PackageVersion Include="SharpFuzz" Version="2.3.0" />
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 </Project>

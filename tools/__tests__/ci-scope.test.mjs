@@ -309,6 +309,7 @@ const CASES = [
   ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
+  ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],
   ['tools/init-rows.json', ['commits', 'init']],
@@ -331,6 +332,14 @@ const CASES = [
   ['spec/vectors.json', AREAS],
   ['site/__tests__/deploy.test.mjs', ['commits']],
   ['site/src/content.fr.html', ['commits', 'typescript', 'site']],
+  ['implementations/typescript/tools/fuzz/package.json', ['typescript']],
+  ['implementations/typescript/tools/fuzz/yarn.lock', ['commits']],
+  ['implementations/typescript/tools/fuzz/.yarnrc.yml', ['commits']],
+  ['implementations/typescript/tools/fuzz/envelope.ts', ['typescript']],
+  ['builder/tools/fuzz/package.json', ['builder']],
+  ['builder/tools/fuzz/yarn.lock', ['commits']],
+  ['builder/tools/fuzz/.yarnrc.yml', ['commits']],
+  ['builder/tools/fuzz/blueprint.ts', ['builder']],
   ['builder/test/golden/typescript/keyword-wiring/bead_wiring.ts', ['builder', 'typescript']],
   ['builder/test/golden/csharp/InteropBead.cs', ['builder', 'dotnet']],
   ['builder/test/golden/rust/lib.rs', ['builder', 'rust']],
@@ -563,6 +572,82 @@ describe('the rules', () => {
       'typescript',
       'commits',
     ]);
+  });
+
+  test('the fuzz locks run commits alone, their manifests keep their own checks, and a runtime stays in scope', () => {
+    const paths = [
+      'implementations/typescript/tools/fuzz/package.json',
+      'implementations/typescript/tools/fuzz/yarn.lock',
+      'builder/tools/fuzz/package.json',
+      'builder/tools/fuzz/yarn.lock',
+    ];
+    assert.deepEqual(areasOf([paths[1], paths[3]]), ['commits']);
+    assert.deepEqual(areasOf(paths), ['playwright', 'typescript', 'builder', 'commits']);
+    const runtime = 'implementations/typescript/src/router/router.ts';
+    assert.deepEqual(areasOf([...paths, runtime]), areasOf([runtime]));
+  });
+
+  test('--explain reads a file list and prints each path, its areas and its reason', () => {
+    const paths = [
+      'implementations/typescript/tools/fuzz/package.json',
+      'implementations/typescript/tools/fuzz/yarn.lock',
+      'builder/tools/fuzz/package.json',
+      'builder/tools/fuzz/yarn.lock',
+    ];
+    const output = execFileSync(process.execPath, ['tools/ci-scope.mjs', '--explain', ...paths], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    assert.deepEqual(output.trimEnd().split(/\r?\n/u), [
+      `${paths[0]}\ttypescript\tthe TypeScript fuzz targets and their package scope, which the TypeScript job checks`,
+      `${paths[1]}\tcommits\tthe JavaScript fuzz installs belong to fuzz.yml; commits scans their lockfiles`,
+      `${paths[2]}\tbuilder\tthe builder's fuzz target and its package scope, which the builder job checks`,
+      `${paths[3]}\tcommits\tthe JavaScript fuzz installs belong to fuzz.yml; commits scans their lockfiles`,
+    ]);
+  });
+
+  test('--explain names an unruled path as reaching every area', () => {
+    const output = execFileSync(
+      process.execPath,
+      ['tools/ci-scope.mjs', '--explain', 'a-new-folder/file.txt'],
+      { cwd: ROOT, encoding: 'utf8' }
+    );
+    assert.equal(
+      output.trimEnd(),
+      `a-new-folder/file.txt\t${AREAS.join(' ')}\tno rule: every area`
+    );
+  });
+
+  test('a fuzz target keeps the job that type-checks it, without the runtime jobs', () => {
+    assert.deepEqual(areasOf(['implementations/typescript/tools/fuzz/envelope.ts']), [
+      'playwright',
+      'typescript',
+      'commits',
+    ]);
+    assert.deepEqual(areasOf(['builder/tools/fuzz/blueprint.ts']), ['builder', 'commits']);
+    assert.deepEqual(
+      areasOf([
+        'implementations/typescript/tools/fuzz/package.json',
+        'implementations/typescript/tools/fuzz/envelope.ts',
+        'builder/tools/fuzz/yarn.lock',
+        'builder/tools/fuzz/blueprint.ts',
+      ]),
+      ['playwright', 'typescript', 'builder', 'commits']
+    );
+  });
+
+  test('--explain requires paths and accepts no other mode', () => {
+    for (const args of [[], ['--all', 'builder/tools/fuzz/yarn.lock']]) {
+      assert.throws(
+        () => {
+          execFileSync(process.execPath, ['tools/ci-scope.mjs', '--explain', ...args], {
+            cwd: ROOT,
+            stdio: 'pipe',
+          });
+        },
+        { status: 1 }
+      );
+    }
   });
 
   test("the mascot's merge runs neither the Rust side, the builder, the examples nor the conformance jobs", () => {

@@ -1836,7 +1836,7 @@ footer {
   <main id="main" tabindex="-1">
 <div class="opening">
   <header class="hero">
-    <p class="eyebrow">bead 0.18.2 · spec 0.20.0 · layouts 0xA1 and 0xB1</p>
+    <p class="eyebrow">bead 0.18.3 · spec 0.21.0 · layouts 0xA1 and 0xB1</p>
     <h1>Bead</h1>
     <p class="lede">
       One typed contract for teams that call each other in TypeScript, C# and Rust, from a browser,
@@ -1909,7 +1909,7 @@ footer {
   </ul>
   <p class="space">
     Once <code>beadc</code> has <a href="#implantations-beadc">generated</a> a service’s server and
-    client, what is left to write is the resolvers and the calls, here abridged from
+    client, what is left to write is the resolvers, the admissions and the calls, here abridged from
     <a href="https://github.com/francisdesjardins/bead/tree/main/examples/hello"><code>examples/hello</code></a>:
   </p>
   <pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-comment">// the server: its admission hooks, by the names the .proto gives them, and a resolver that asks</span>
@@ -2010,8 +2010,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     procedures, and what is its own: who may call them, its keys and its deployment.
   </p>
   <p>
-    A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the
-    resolvers and the calls. To start, <code>beadc init</code> writes a service that compiles,
+    A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the resolvers, the admissions and the calls. To start, <code>beadc init</code> writes a service that compiles,
     starts and answers. The contract it writes has one procedure, <code>Echo</code>, which answers
     with its request’s text. A resolver not written yet fails its call until the team writes it.
     <code>beadc</code> writes
@@ -2035,10 +2034,11 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     <code>beadc</code>, the generator, compiles a <code>.proto</code> with buf and draws a
     blueprint from it. The blueprint is a JSON file that describes the API without depending on
     any language.
-    <code>beadc check</code> judges it by its rules, each refusal at its line and column. Each
-    language’s target then writes its code from it, and <code>beadc breaking</code> holds it to
-    <a href="#versions">an earlier release</a>. <code>beadc</code> runs in a Docker image, published
-    on GitHub’s container registry at each release, attested and signed. One
+    <code>beadc check</code> judges it by its rules, and places each refusal at its line and column
+    in the <code>.proto</code>. Each language’s target then writes its code from the blueprint, and
+    <code>beadc breaking</code> holds it to <a href="#versions">an earlier release</a>.
+    <code>beadc</code> runs in a Docker image. Each release publishes it on GitHub’s container
+    registry, attested and signed. One
     contract gives several packages, each with its own selection of procedures.
     <a href="/playground/#packages">The demo’s Packages tab</a> cuts a blueprint into packages
     with <code>beadc</code>’s own code.
@@ -2069,7 +2069,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     A companion of the specification, <code>spec/transcoding.md</code>, describes it under its own
-    version, 0.10.0. The gateway listens on its own port,
+    version, 0.11.0. The gateway listens on its own port,
     <code>localhost</code> by default, or mounts into the application’s web server.
   </p>
   <p>
@@ -2142,7 +2142,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     failure arose: what the caller can mend gives a 4xx, and what it cannot, in the server, in the
     gateway or between them, a 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application’s failure</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange’s connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call’s timeout, 5 s by default</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Status</th><th scope="col">What raised it</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application’s failure</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, its challenge in www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, its violations in errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>a JWT past 1004 bytes, under bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>an answer the gateway could not take; DESTINATION_LOST, or the exchange’s connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, or the call’s timeout, 5 s by default</td></tr></tbody></table></div>
   <p class="space">
     A <code>PAYLOAD_INVALID</code> gives a 422 whose <code>errors</code> place each violation:
     <code>pointer</code> into the body, or <code>parameter</code> for a variable of the path or of
@@ -2337,7 +2337,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   </p>
   <h3 id="implantations-conformite">What each implementation plays</h3>
   <p>
-    In CI, the three sides call each other over WebSocket, HTTP and MQTT 5, and through their
+    In CI, the three sides call each other over WebSocket, HTTP/1.1 and MQTT 5, and through their
     gateways, and the TypeScript and C# sides over AMQP 1.0 too.
   </p>
   <details class="more">
@@ -2394,9 +2394,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more" id="methode-horloge">
     <summary>Time passed in</summary>
     <p>
-      Each side takes a call’s timeout, and everything else the specification times, from a clock it
-      is given. A heartbeat runs on the platform’s clock, and so do the bounds of a platform’s own socket,
-      parser and close. <code>spec/clocks.json</code> holds what every side’s test clock does. The
+      Each side takes a call’s timeout, and most of what the specification times, from a clock it is
+      given. A heartbeat runs on the platform’s clock instead, as do the bounds on a close and those
+      the specification holds a platform’s socket and parser to. <code>spec/clocks.json</code> holds what every side’s test clock does. The
       TypeScript side’s clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
     </p>
@@ -2454,7 +2454,8 @@ disallowed-types = [
   <h2 id="debogage-h">Debugging and observing</h2>
   <p class="gist">
     Each side tells what goes by: each step of a call, each envelope, each broker parcel, at no cost
-    while no one listens. Its metrics take OpenTelemetry’s RPC vocabulary, in Prometheus’s format. A
+    while no one listens. Its metrics draw on
+    OpenTelemetry’s conventions for RPC and on gRPC’s A66, in Prometheus’s format. A
     panel in Chrome’s DevTools shows a page’s calls, even to a server in a Web Worker.
   </p>
   <p>
@@ -2477,7 +2478,7 @@ disallowed-types = [
   </p>
   <p>
     Debugging stays beside the wire. It has its own document, <code>spec/debugging.md</code>, and
-    its own version, 0.12.0. The three sides build all of it. The spec lets a
+    its own version, 0.13.0. The three sides build all of it. The spec lets a
     constrained side leave it out of its build by its switches and still conform to the wire. A
     constrained C side that does so is ahead.
   </p>
@@ -2628,9 +2629,11 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <h3 id="debogage-durees">Metrics</h3>
   <p>
     A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router
-    counts at its gates, by service and by procedure, in OpenTelemetry’s RPC vocabulary: the calls
-    that start and those that end, by outcome, on the client’s side and on the server’s. Durations
-    go into gRPC A66’s buckets, from 0 to 100 s. <code>exposition()</code> writes the registry in
+    counts at its gates, by service and by procedure: the calls that start and those that end, by
+    outcome, on the client’s side and on the server’s. Its durations follow OpenTelemetry’s
+    conventions for RPC, under names that begin with <code>bead_</code>, and go into gRPC A66’s
+    buckets, from 0 to 100 s. Its counts of the calls that start follow A66 too, and those of the
+    calls that end take go-grpc-middleware’s shape. <code>exposition()</code> writes the registry in
     Prometheus’s text format. The application serves it at <code>/metrics</code>: Bead opens no
     port.
   </p>
@@ -2802,7 +2805,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
   <ul class="rules">
     <li>
       <strong>Encryption</strong
-      ><span>It is TLS: <code>wss</code>, <code>https</code>, or a proxy in front of the server.</span>
+      ><span>It is TLS: <code>wss</code> or <code>https</code> to a server, <code>mqtts</code> or
+        <code>amqps</code> to a broker, or a proxy in front of the server.</span>
     </li>
     <li>
       <strong>Authorization</strong
@@ -2898,8 +2902,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>The <code>accessRefused</code> event</summary>
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
-      stage, the code, the reason in a word, the scheme, what was called, the connection and the
-      address. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      stage, the code, the reason in a word, the scheme, what was called, the connection, and the
+      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP’s ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -2920,7 +2924,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it, on the model of HTTP/2 and Kestrel. Each bound can be set.
+      what a peer holds of it. The calls at once follow HTTP/2’s limit on streams, and the slowest
+      pace a client may read at follows Kestrel’s. Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -3026,7 +3031,7 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
         <tr>
           <th scope="row">The length</th>
           <td>The envelope carries none of its own: its transport delimits it</td>
-          <td>No ceiling set by a length field; a large payload goes as a transfer, up to 2<sup>53</sup> − 1 bytes</td>
+          <td>No ceiling set by a length field; a large payload goes as a transfer, within the limits both ends set, 16 MiB by default. A transfer’s total holds up to 2<sup>53</sup> − 1 bytes on the wire.</td>
         </tr>
         <tr>
           <th scope="row">The fields</th>
@@ -3304,8 +3309,8 @@ message CountDownRequest {
   </p>
   <div class="example">
     <h3 id="exemple-invalide">A PAYLOAD_INVALID FAILURE</h3>
-    <p>The detail carries one line a violation, then a line that closes.</p>
-    <div class="bytes" role="img" aria-label="A PAYLOAD_INVALID FAILURE: A1 12 00 02, 00 00 00 09, then the failure 00 34 00 00 and its detail, one violation a line"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">layout</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">00</span><span class="lbl">no block</span></span><span class="seg seg-prefix"><span class="hex">02</span><span class="lbl">2 words: 8 bytes</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 09</span><span class="lbl">callId 9</span></span><span class="seg seg-record"><span class="hex">00 34</span><span class="lbl">code 52</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relays</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span><span class="seg seg-payload"><span class="hex">7B 22 62 6F …</span><span class="lbl">detail: {"bo…, one violation a line</span></span><span class="seg seg-payload"><span class="hex">0A 7B 22 6D …</span><span class="lbl">then {"more":0}</span></span></div>
+    <p>The detail carries one line per violation, then a line that closes.</p>
+    <div class="bytes" role="img" aria-label="A PAYLOAD_INVALID FAILURE: A1 12 00 02, 00 00 00 09, then the failure 00 34 00 00 and its detail, one violation per line"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">layout</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">00</span><span class="lbl">no block</span></span><span class="seg seg-prefix"><span class="hex">02</span><span class="lbl">2 words: 8 bytes</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 09</span><span class="lbl">callId 9</span></span><span class="seg seg-record"><span class="hex">00 34</span><span class="lbl">code 52</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relays</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span><span class="seg seg-payload"><span class="hex">7B 22 62 6F …</span><span class="lbl">detail: {"bo…, one violation per line</span></span><span class="seg seg-payload"><span class="hex">0A 7B 22 6D …</span><span class="lbl">then {"more":0}</span></span></div>
   </div>
   <pre class="snippet" tabindex="0"><code class="language-json">{<span class="tok-string">"bounds"</span>:{<span class="tok-string">"lte"</span>:<span class="tok-number">10</span>},<span class="tok-string">"fieldPath"</span>:<span class="tok-string">"from"</span>,<span class="tok-string">"message"</span>:<span class="tok-string">"must be less than or equal to 10"</span>,<span class="tok-string">"ruleId"</span>:<span class="tok-string">"int32.lte"</span>}
 {<span class="tok-string">"more"</span>:<span class="tok-number">0</span>}</code></pre>
@@ -3324,11 +3329,11 @@ message CountDownRequest {
   <details class="more">
     <summary>What <code>beadc</code> compiles, and how a pattern is judged</summary>
     <p>
-      <code>beadc</code> compiles <code>required</code> and <code>ignore</code>; a constant, on any
-      scalar or an enum; a number’s bounds and a float’s finiteness; a list of values, for a number,
-      a string or an enum; the lengths, prefix, suffix and contents of a string or of bytes, and a
-      string’s pattern; an enum’s defined values; a list’s and a map’s rules; and
-      <code>oneof</code>. It refuses any other rule with <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL
+      <code>beadc</code> compiles <code>required</code>, <code>ignore</code> and <code>oneof</code>.
+      It compiles a constant on any scalar or an enum, and a list of values for a number, a string or
+      an enum. It also compiles a number’s bounds and a float’s finiteness, the lengths, prefix,
+      suffix and contents of a string or of bytes, a string’s pattern, an enum’s defined values, and
+      a list’s and a map’s rules. It refuses any other rule with <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL
       and a pattern of bytes among them. It ignores none: a rule written and not played would let
       through what a protovalidate server refuses. Bead judges requests alone, so rules on a message
       no request reaches draw a warning, <code>VALIDATE_RULES_UNPLAYED</code>.
@@ -3337,7 +3342,7 @@ message CountDownRequest {
     <p>
       A pattern follows RE2’s syntax and is judged in linear time, with no backtracking (CWE-1333).
       <code>beadc</code> builds its automaton ahead, from its own Unicode tables, and each validator
-      reads one cell a character. A pattern whose table would pass 16,384 cells is refused, with
+      reads one cell per character. A pattern whose table would pass 16,384 cells is refused, with
       <code>VALIDATE_PATTERN_LARGE</code>. Violations follow an order Bead fixes, field by field. The order, the
       paths and the detail’s format are in §18.
     </p>
@@ -3502,7 +3507,7 @@ message CountDownRequest {
     <div class="example">
       <h3 id="exemple-fin-session">A FAILURE that announces the end</h3>
       <p>NONE has no bytes: the block takes 4.</p>
-      <div class="bytes" role="img" aria-label="A FAILURE that announces the session’s end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">layout</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">08</span><span class="lbl">CREDENTIAL</span></span><span class="seg seg-prefix"><span class="hex">03</span><span class="lbl">3 words: 12 bytes</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 05</span><span class="lbl">callId 5: the subscription</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">scheme: NONE</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">length: 0</span></span><span class="seg seg-record"><span class="hex">00 20</span><span class="lbl">code 32</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relays</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span></div>
+      <div class="bytes" role="img" aria-label="A FAILURE that announces the session’s end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00 and its detail"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">layout</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">08</span><span class="lbl">CREDENTIAL</span></span><span class="seg seg-prefix"><span class="hex">03</span><span class="lbl">3 words: 12 bytes</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 05</span><span class="lbl">callId 5: the subscription</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">scheme: NONE</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">length: 0</span></span><span class="seg seg-record"><span class="hex">00 20</span><span class="lbl">code 32</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relays</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span><span class="seg seg-payload"><span class="hex">69 74 73 20 …</span><span class="lbl">detail: “its connection's session ended”, 30 bytes</span></span></div>
     </div>
   </details>
 
@@ -3578,7 +3583,9 @@ message CountDownRequest {
     it names, never by the address that name resolves to. It connects a <code>localhost</code> name to
     the loopback itself, asking no resolver, and reaches a host on the loopback through no proxy. In a
     page, the browser makes that connection. In Node without undici, the TypeScript side’s WebSocket
-    and HTTP clients leave it to the platform. A call that presents a bearer credential over a
+    and HTTP clients leave that connection to Node. Node then asks the platform’s resolver for a
+    <code>localhost</code> name and, under <code>NODE_USE_ENV_PROXY</code>, sends every host to the
+    environment’s proxy, while the client still judges the host by its name. A call that presents a bearer credential over a
     transport that leaves the machine in the clear fails before it goes, with
     <code>DESTINATION_UNREACHABLE</code>, and its credential stays. A server behind a TLS proxy declares
     itself secure with the <code>secure</code> option.
@@ -3796,8 +3803,9 @@ message CountDownRequest {
       destination in its own session, which the destination verifies. A requester that presents
       none or OPAQUE shares leg B’s session there only if the application lets it. Its rights are
       then checked at the relay alone, and only by a <code>beforeRoute</code> of the application’s
-      own, which sees the procedure and the destination. <code>shareLegBSession</code> checks none. By default, the relay does not verify a JWT it forwards, so a forged
-      token learns which destinations exist before the destination refuses it. With the
+      own, which sees the procedure and the destination. <code>shareLegBSession</code> checks none. By default, the relay does not verify a JWT it forwards.
+      A requester with a forged token thus learns which destinations exist before the destination
+      refuses the token. With the
       <code>verifies</code> option, the relay verifies the token itself, from its first step.
     </p>
     <p>
@@ -3893,8 +3901,8 @@ message CountDownRequest {
   <p>
     In memory, each envelope is copied as it leaves, then delivered whole, once, in order, at a later
     turn. The transport carries a credential beside a request, as <code>Authorization</code> does
-    over HTTP. The transport never leaves the process, so both its ends are secure. Each side plays its
-    conformance conversations through a pair of this transport.
+    over HTTP. The transport never leaves the process, so both its ends are secure. Each side plays
+    through a pair of this transport every conformance conversation that such a pair can carry.
   </p>
   <p>
     The joined transport gives one router, one admission, one handling of sessions, and each
@@ -4178,7 +4186,7 @@ offerHello(server);
   <main id="main" tabindex="-1">
 <div class="opening">
   <header class="hero">
-    <p class="eyebrow">bead 0.18.2 · spécification 0.20.0 · dispositions 0xA1 et 0xB1</p>
+    <p class="eyebrow">bead 0.18.3 · spécification 0.21.0 · dispositions 0xA1 et 0xB1</p>
     <h1>Bead</h1>
     <p class="lede">
       Un contrat typé pour les équipes qui s’appellent en TypeScript, en C# et en Rust, depuis un
@@ -4254,7 +4262,7 @@ offerHello(server);
   </ul>
   <p class="space">
     Une fois que <code>beadc</code> a <a href="#implantations-beadc">généré</a> le serveur et le
-    client d’un service, il reste à écrire les résolveurs et les appels, ici abrégés de
+    client d’un service, il reste à écrire les résolveurs, les admissions et les appels, ici abrégés de
     <a href="https://github.com/francisdesjardins/bead/tree/main/examples/hello"><code>examples/hello</code></a> :
   </p>
   <pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-comment">// le serveur : ses admissions, par les noms que le .proto leur donne, et un résolveur</span>
@@ -4300,7 +4308,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     </li>
     <li><a href="#transports">Quel transport pour quelle partie de notre système ?</a></li>
     <li>
-      <a href="#implantations">Chaque côté se comporte-t-il pareil, jusqu’aux échecs et aux délais ?</a>
+      <a href="#implantations">Chaque côté se comporte-t-il de la même façon, jusqu’aux échecs et aux délais ?</a>
     </li>
     <li><a href="#debogage">Quand un appel échoue, comment voir ce qui est passé ?</a></li>
     <li>
@@ -4364,7 +4372,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
-    les résolveurs et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
+    les résolveurs, les admissions et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
     compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
     qui répond par le texte de sa requête. Un résolveur pas encore écrit fait échouer son appel
     tant que l’équipe ne l’a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
@@ -4386,10 +4394,11 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   <p>
     <code>beadc</code>, le générateur, compile un <code>.proto</code> avec buf et en tire un
     blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
-    <code>beadc check</code> le juge par ses règles, chaque refus à sa ligne et sa colonne. La
-    cible de chaque langage en écrit ensuite le code, et <code>beadc breaking</code> le tient à
-    <a href="#versions">une version sortie précédente</a>. <code>beadc</code> tourne dans une image
-    Docker, publiée sur le registre de conteneurs de GitHub à chaque version, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
+    <code>beadc check</code> le juge par ses règles, et place chaque refus à sa ligne et sa colonne
+    dans le <code>.proto</code>. La cible de chaque langage écrit ensuite son code à partir du
+    blueprint, et <code>beadc breaking</code> le tient à <a href="#versions">une version sortie
+    précédente</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
+    registre de conteneurs de GitHub, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
     <a href="/playground/#packages">L’onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
   </p>
@@ -4419,7 +4428,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
   </p>
   <p>
     Un compagnon de la spécification, <code>spec/transcoding.md</code>, la décrit sous sa propre
-    version, 0.10.0. La passerelle écoute sur son propre port,
+    version, 0.11.0. La passerelle écoute sur son propre port,
     <code>localhost</code> par défaut, ou se monte dans le serveur web de l’application.
   </p>
   <p>
@@ -4495,7 +4504,7 @@ greeter.on(<span class="tok-string">'askName'</span>, (_request, response) =&gt;
     né : ce que l’appelant peut réparer donne un 4xx, et ce qu’il ne peut pas réparer, dans le
     serveur, dans la passerelle ou entre les deux, un 5xx.
   </p>
-  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l’a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d’un corps, d’une chaîne de requête ou d’une variable, ou d’une requête json, text ou raw ; un échec de l’application</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n’a pas pu prendre ; DESTINATION_LOST, ou la connexion de l’échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d’une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l’appel, 5 s par défaut</td></tr></tbody></table></div>
+  <div class="table-wrap" tabindex="0"><table class="errors"><thead><tr><th scope="col">Statut</th><th scope="col">Ce qui l’a levé</th></tr></thead><tbody><tr><td class="code-num">400</td><td>PAYLOAD_UNDECODABLE d’un corps, d’une chaîne de requête ou d’une variable, ou d’une requête json, text ou raw ; un échec de l’application</td></tr><tr><td class="code-num">401</td><td>SESSION_REQUIRED, son défi dans www-authenticate</td></tr><tr><td class="code-num">403</td><td>ACCESS_DENIED</td></tr><tr><td class="code-num">413</td><td>ENVELOPE_TOO_LARGE, PAYLOAD_TOO_LARGE</td></tr><tr><td class="code-num">422</td><td>PAYLOAD_INVALID, ses violations dans errors</td></tr><tr><td class="code-num">429</td><td>CAPACITY_EXCEEDED, retry-after: 1</td></tr><tr><td class="code-num">431</td><td>un JWT de plus de 1004 octets, sous bearer-jwt</td></tr><tr><td class="code-num">500</td><td>PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu</td></tr><tr><td class="code-num">501</td><td>SERVICE_UNKNOWN, PROCEDURE_UNKNOWN</td></tr><tr><td class="code-num">502</td><td>une réponse que la passerelle n’a pas pu prendre ; DESTINATION_LOST, ou la connexion de l’échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d’une requête proto</td></tr><tr><td class="code-num">503</td><td>DESTINATION_UNREACHABLE, retry-after: 1</td></tr><tr><td class="code-num">504</td><td>TRANSFER_STALLED, ou le délai de l’appel, 5 s par défaut</td></tr></tbody></table></div>
   <p class="space">
     Un <code>PAYLOAD_INVALID</code> donne un 422 dont <code>errors</code> place chaque violation :
     <code>pointer</code> dans le corps, ou <code>parameter</code> pour une variable du chemin ou de
@@ -4696,7 +4705,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   </p>
   <h3 id="implantations-conformite">Ce que chaque implantation joue</h3>
   <p>
-    Dans la CI, les trois côtés s’appellent les uns les autres sur WebSocket, HTTP et MQTT 5, et
+    Dans la CI, les trois côtés s’appellent les uns les autres sur WebSocket, HTTP/1.1 et MQTT 5, et
     par leurs passerelles, et les côtés TypeScript et C# aussi sur AMQP 1.0.
   </p>
   <details class="more">
@@ -4757,9 +4766,10 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   <details class="more" id="methode-horloge">
     <summary>Le temps donné</summary>
     <p>
-      Chaque côté prend le délai d’un appel, et tout ce que la spécification chronomètre, d’une
-      horloge qu’on lui donne. Un battement de cœur tourne sur l’horloge de la plateforme, comme ce qui borne le
-      socket, l’analyseur et la fermeture d’une plateforme. <code>spec/clocks.json</code> tient ce que
+      Chaque côté prend le délai d’un appel, et presque tout ce que la spécification chronomètre,
+      d’une horloge qu’on lui donne. Un battement de cœur tourne plutôt sur l’horloge de la
+      plateforme, comme les bornes d’une fermeture et celles que la spécification impose au socket et
+      à l’analyseur d’une plateforme. <code>spec/clocks.json</code> tient ce que
       fait l’horloge de test de chaque côté. L’horloge du côté TypeScript est la part des globales
       qu’il appelle, si bien qu’un test lui donne une horloge qu’il avance à la main, et qu’un délai
       expire quand le test le dit :
@@ -4826,8 +4836,8 @@ disallowed-types = [
   <h2 id="debogage-h">Déboguer et observer</h2>
   <p class="gist">
     Chaque côté raconte ce qui passe : chaque étape d’un appel, chaque enveloppe, chaque parcelle
-    d’un courtier, sans rien coûter tant que personne n’écoute. Ses métriques prennent le vocabulaire
-    RPC d’OpenTelemetry, au format de Prometheus. Un panneau dans les DevTools de Chrome montre les
+    d’un courtier, sans rien coûter tant que personne n’écoute. Ses métriques puisent dans
+    les conventions RPC d’OpenTelemetry et dans l’A66 de gRPC, au format de Prometheus. Un panneau dans les DevTools de Chrome montre les
     appels d’une page, même vers un serveur dans un Web Worker.
   </p>
   <p>
@@ -4854,7 +4864,7 @@ disallowed-types = [
   </p>
   <p>
     Le débogage reste à côté du fil. Il a son propre document, <code>spec/debugging.md</code>, et
-    sa propre version, 0.12.0. Les trois côtés le compilent en entier. La
+    sa propre version, 0.13.0. Les trois côtés le compilent en entier. La
     spécification permet à un côté contraint de le laisser hors de sa compilation par ses
     interrupteurs et de rester conforme au fil. Un côté C contraint qui le fait est à venir.
   </p>
@@ -5005,9 +5015,11 @@ router.on(<span class="tok-string">'debug'</span>, filterEnvelopeDebug(({ direct
   <h3 id="debogage-durees">Les métriques</h3>
   <p>
     Un registre de métriques, <code>createMetricsRegistry()</code>, se donne à un routeur. Le
-    routeur compte à ses portes, par service et par procédure, dans le vocabulaire RPC
-    d’OpenTelemetry : les appels qui commencent et ceux qui finissent, par issue, côté client et
-    côté serveur. Les durées vont dans les seaux de l’A66 de gRPC, de 0 à 100 s.
+    routeur compte à ses portes, par service et par procédure : les appels qui commencent et ceux
+    qui finissent, par issue, côté client et côté serveur. Ses durées suivent les conventions RPC
+    d’OpenTelemetry, sous des noms qui commencent par <code>bead_</code>, et vont dans les seaux de
+    l’A66 de gRPC, de 0 à 100 s. Ses comptes des appels qui commencent suivent aussi l’A66, et ceux
+    des appels qui finissent prennent la forme de go-grpc-middleware.
     <code>exposition()</code> écrit le registre au format texte de Prometheus. L’application le
     sert à <code>/metrics</code> : Bead n’ouvre aucun port.
   </p>
@@ -5180,8 +5192,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
   <ul class="rules">
     <li>
       <strong>Le chiffrement</strong
-      ><span>C’est TLS : <code>wss</code>, <code>https</code>, ou un mandataire devant le
-        serveur.</span>
+      ><span>C’est TLS : <code>wss</code> ou <code>https</code> vers un serveur, <code>mqtts</code> ou
+        <code>amqps</code> vers un courtier, ou un mandataire devant le serveur.</span>
     </li>
     <li>
       <strong>L’autorisation</strong
@@ -5281,8 +5293,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>L’évènement <code>accessRefused</code></summary>
     <p>
       Chaque serveur dit aussi chaque appel que son routeur refuse au justificatif ou à l’admission :
-      l’étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion et
-      l’adresse. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
+      l’étape, le code, la raison en un mot, le schéma, ce qui a été appelé, la connexion, et
+      l’adresse et le port de la requête. Quand un JWT est refusé pour <code>exp</code> ou <code>kid</code>, cette raison dit
       à l’exploitant si une horloge a dérivé ou si une clé a tourné (§13.12). L’évènement ne porte
       jamais le justificatif ni ses claims : l’ASVS 5.0 de l’OWASP veut qu’un échec
       d’authentification ou d’autorisation soit journalisé sans ses secrets.
@@ -5303,8 +5315,9 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     <summary>Ce qu’un pair tient d’un serveur</summary>
     <p>
       Un pair qui retient un serveur lui coûte de la mémoire, des sockets et du temps. Chaque côté
-      borne donc ce qu’un pair tient de lui, sur le modèle de HTTP/2 et de Kestrel. Chaque borne se
-      règle.
+      borne donc ce qu’un pair tient de lui. Les appels à la fois suivent la limite de HTTP/2 sur ses
+      flux, et le rythme le plus lent auquel un client peut lire suit celui de Kestrel. Chaque borne
+      se règle.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -5410,7 +5423,7 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
         <tr>
           <th scope="row">La longueur</th>
           <td>L’enveloppe n’en porte aucune : son transport la délimite</td>
-          <td>Aucun plafond fixé par un champ de longueur ; une grosse charge part en transfert, jusqu’à 2<sup>53</sup> − 1 octets</td>
+          <td>Aucun plafond fixé par un champ de longueur ; une grosse charge part en transfert, dans les limites que règlent les deux bouts, 16 Mio par défaut. Le total d’un transfert tient jusqu’à 2<sup>53</sup> − 1 octets sur le fil.</td>
         </tr>
         <tr>
           <th scope="row">Les champs</th>
@@ -5566,8 +5579,7 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
   <p>
     Par défaut, au plus 64 appels d’un pair attendent leur réponse à la fois sur une connexion :
     <code>maximumAnsweringCalls</code>. HTTP/2 borne aussi les flux qu’un pair ouvre, et en
-    annonce la borne dans une trame SETTINGS. Rien n’annonce celle de Bead : les deux bouts la
-    règlent pareil. Le demandeur s’y tient. Le
+    annonce la borne dans une trame SETTINGS. Rien n’annonce celle de Bead : les deux bouts la règlent de la même façon. Le demandeur s’y tient. Le
     récepteur refuse une requête de plus avec <code>CAPACITY_EXCEEDED</code> dès que son en-tête
     se lit, avant d’en regarder la route, le justificatif ou la charge (§9.2). Un résolveur qui
     tourne encore après la réponse ou l’annulation de son appel compte jusqu’à ce qu’il se règle.
@@ -5596,7 +5608,8 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
     Le bit <code>0x01</code> des drapeaux dit que le code appartient à la procédure. Le code 19
     d’un service ne passe donc jamais pour <code>PROCEDURE_UNKNOWN</code>. Le détail tient 1 024
     octets au plus par défaut, <code>maximumDetailBytes</code>. Un échec qui répond à une erreur
-    propre au côté, comme un résolveur qui lève, ne porte aucun détail. L’erreur reste chez ce
+    propre au côté, comme un résolveur qui lève une
+    exception, ne porte aucun détail. L’erreur reste chez ce
     côté, qui la signale à son application.
   </p>
   <div class="bytes" role="img" aria-label="Une FAILURE : A1 12 00 02, 00 00 00 05, puis l’échec 00 15 00 01 et son détail"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">disposition</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">00</span><span class="lbl">aucun bloc</span></span><span class="seg seg-prefix"><span class="hex">02</span><span class="lbl">2 mots : 8 octets</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 05</span><span class="lbl">callId 5</span></span><span class="seg seg-record"><span class="hex">00 15</span><span class="lbl">code 21</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relais</span></span><span class="seg seg-record"><span class="hex">01</span><span class="lbl">APPLICATION</span></span><span class="seg seg-payload"><span class="hex">65 6D 70 74 79</span><span class="lbl">détail : « empty »</span></span></div>
@@ -5711,11 +5724,12 @@ message CountDownRequest {
   <details class="more">
     <summary>Ce que <code>beadc</code> compile, et comment un motif se juge</summary>
     <p>
-      <code>beadc</code> compile <code>required</code> et <code>ignore</code> ; une constante, sur
-      tout scalaire ou une énumération ; les bornes d’un nombre et la finitude d’un flottant ; une
-      liste de valeurs, pour un nombre, une chaîne ou une énumération ; les longueurs, le préfixe, le
-      suffixe et le contenu d’une chaîne ou d’octets, et le motif d’une chaîne ; les valeurs
-      définies d’une énumération ; les règles d’une liste et d’une map ; et le <code>oneof</code>.
+      <code>beadc</code> compile <code>required</code>, <code>ignore</code> et le
+      <code>oneof</code>. Il compile une constante sur tout scalaire ou une énumération, et une liste
+      de valeurs pour un nombre, une chaîne ou une énumération. Il compile aussi les bornes d’un
+      nombre et la finitude d’un flottant, les longueurs, le préfixe, le suffixe et le contenu d’une
+      chaîne ou d’octets, le motif d’une chaîne, les valeurs définies d’une énumération, et les règles
+      d’une liste et d’une map.
       Il refuse toute autre règle avec <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL et le motif
       d’octets parmi elles. Il n’en ignore aucune : une règle écrite et non jouée laisserait passer
       ce qu’un serveur protovalidate refuse. Bead ne juge que les requêtes : les règles d’un message
@@ -5896,7 +5910,7 @@ message CountDownRequest {
     <div class="example">
       <h3 id="exemple-fin-session">Une FAILURE qui annonce la fin</h3>
       <p>NONE n’a aucun octet : le bloc tient en 4.</p>
-      <div class="bytes" role="img" aria-label="Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l’échec 00 20 00 00"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">disposition</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">08</span><span class="lbl">CREDENTIAL</span></span><span class="seg seg-prefix"><span class="hex">03</span><span class="lbl">3 mots : 12 octets</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 05</span><span class="lbl">callId 5 : l’abonnement</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">schéma : NONE</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">longueur : 0</span></span><span class="seg seg-record"><span class="hex">00 20</span><span class="lbl">code 32</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relais</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span></div>
+      <div class="bytes" role="img" aria-label="Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l’échec 00 20 00 00 et son détail"><span class="seg seg-prefix"><span class="hex">A1</span><span class="lbl">disposition</span></span><span class="seg seg-prefix"><span class="hex">12</span><span class="lbl">FAILURE</span></span><span class="seg seg-prefix"><span class="hex">08</span><span class="lbl">CREDENTIAL</span></span><span class="seg seg-prefix"><span class="hex">03</span><span class="lbl">3 mots : 12 octets</span></span><span class="seg seg-prefix"><span class="hex">00 00 00 05</span><span class="lbl">callId 5 : l’abonnement</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">schéma : NONE</span></span><span class="seg seg-block"><span class="hex">00 00</span><span class="lbl">longueur : 0</span></span><span class="seg seg-record"><span class="hex">00 20</span><span class="lbl">code 32</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">0 relais</span></span><span class="seg seg-record"><span class="hex">00</span><span class="lbl">PROTOCOL</span></span><span class="seg seg-payload"><span class="hex">69 74 73 20 …</span><span class="lbl">détail : « its connection's session ended », 30 octets</span></span></div>
     </div>
   </details>
 
@@ -5974,8 +5988,10 @@ message CountDownRequest {
     l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom se résout. Il connecte un nom
     <code>localhost</code> à la boucle locale elle-même, sans rien demander à un résolveur, et joint un
     hôte de la boucle locale sans passer par un mandataire. Dans une page, c’est le navigateur qui
-    établit cette connexion. Dans Node sans undici, les clients WebSocket et HTTP du côté TypeScript la
-    laissent à la plateforme. Un appel qui présente un justificatif porteur
+    établit cette connexion. Dans Node sans undici, les clients WebSocket et HTTP du côté TypeScript
+    laissent cette connexion à Node. Node demande alors un nom <code>localhost</code> au résolveur
+    de la plateforme et, sous <code>NODE_USE_ENV_PROXY</code>, envoie chaque hôte au mandataire de
+    l’environnement, alors que le client juge toujours l’hôte à son nom. Un appel qui présente un justificatif porteur
     sur un transport qui quitte la machine en clair échoue avant de partir, avec
     <code>DESTINATION_UNREACHABLE</code>, et son justificatif reste. Un serveur derrière un mandataire
     TLS se déclare sûr par l’option <code>secure</code>.
@@ -6042,7 +6058,8 @@ message CountDownRequest {
   <details class="more" id="limites">
     <summary>Les limites, et ce qu’un transport doit à Bead</summary>
     <p>
-      Rien n’annonce les limites : les deux bouts d’une connexion les règlent pareil, sauf celles
+      Rien n’annonce les limites : les deux bouts d’une connexion les règlent de la même
+      façon, sauf celles
       de la dernière ligne, que chaque côté règle pour lui-même (§12.2, §15.12).
     </p>
     <div class="table-wrap" tabindex="0">
@@ -6203,8 +6220,8 @@ message CountDownRequest {
       droits ne sont alors vérifiés qu’au relais, et seulement par un <code>beforeRoute</code> propre
       à l’application, qui voit la procédure et la destination. <code>shareLegBSession</code> n’en
       vérifie aucun. Par défaut, le relais ne vérifie pas un JWT
-      qu’il fait suivre, et un jeton forgé apprend ainsi quelles destinations existent avant que la
-      destination le refuse. Avec l’option <code>verifies</code>, le relais vérifie le jeton
+      qu’il fait suivre. Un demandeur muni d’un jeton forgé apprend ainsi quelles destinations existent
+      avant que la destination refuse ce jeton. Avec l’option <code>verifies</code>, le relais vérifie le jeton
       lui-même, dès sa première étape.
     </p>
     <p>
@@ -6307,8 +6324,9 @@ message CountDownRequest {
     En mémoire, chaque enveloppe est copiée au départ, puis remise entière, une fois, dans l’ordre,
     à un tour suivant. Le transport porte un justificatif à côté d’une requête, comme
     <code>Authorization</code> sur HTTP. Le transport ne quitte jamais le processus, et ses deux bouts sont
-    donc sûrs. Chaque côté joue ses conversations de conformance à travers une paire de ce
-    transport.
+    donc sûrs. Chaque côté joue à
+    travers une paire de ce transport chaque conversation de conformance qu’une telle paire peut
+    porter.
   </p>
   <p>
     Le transport joint donne un seul routeur, une admission, une gestion des sessions, et chaque
@@ -6455,7 +6473,7 @@ offerHello(server);
     <li>
       <strong>Plus de tests partagés</strong
       ><span>La partie client des transports dans la conformance, sur HTTP et WebSocket, un relais
-        entre langages dans l’interop, et un même corpus lu pareil par les analyseurs de chaque
+        entre langages dans l’interop, et un même corpus lu à l’identique par les analyseurs de chaque
         côté.</span>
     </li>
     <li>
