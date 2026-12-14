@@ -65,7 +65,9 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             link.Resume();
             await adapter.Stop().WaitAsync(Patience, Cancelled);
-            await Task.WhenAll(failures).WaitAsync(Patience, Cancelled);
+            // the 64 MiB the peer drains once resumed is no claim of the test: a CI runner's drain
+            // has passed a claim's patience
+            await Task.WhenAll(failures).WaitAsync(TimeSpan.FromSeconds(30), Cancelled);
         }
     }
 
