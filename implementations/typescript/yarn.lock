@@ -30,66 +30,66 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-darwin-arm64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-darwin-arm64@npm:1.75.0"
+"@bufbuild/buf-darwin-arm64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-darwin-arm64@npm:1.76.0"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-darwin-x64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-darwin-x64@npm:1.75.0"
+"@bufbuild/buf-darwin-x64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-darwin-x64@npm:1.76.0"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-linux-aarch64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-linux-aarch64@npm:1.75.0"
+"@bufbuild/buf-linux-aarch64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-linux-aarch64@npm:1.76.0"
   conditions: os=linux & cpu=arm64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-linux-armv7@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-linux-armv7@npm:1.75.0"
+"@bufbuild/buf-linux-armv7@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-linux-armv7@npm:1.76.0"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-linux-x64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-linux-x64@npm:1.75.0"
+"@bufbuild/buf-linux-x64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-linux-x64@npm:1.76.0"
   conditions: os=linux & cpu=x64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-win32-arm64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-win32-arm64@npm:1.75.0"
+"@bufbuild/buf-win32-arm64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-win32-arm64@npm:1.76.0"
   conditions: os=win32 & cpu=arm64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf-win32-x64@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf-win32-x64@npm:1.75.0"
+"@bufbuild/buf-win32-x64@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf-win32-x64@npm:1.76.0"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
 
-"@bufbuild/buf@npm:1.75.0":
-  version: 1.75.0
-  resolution: "@bufbuild/buf@npm:1.75.0"
+"@bufbuild/buf@npm:1.76.0":
+  version: 1.76.0
+  resolution: "@bufbuild/buf@npm:1.76.0"
   dependencies:
-    "@bufbuild/buf-darwin-arm64": "npm:1.75.0"
-    "@bufbuild/buf-darwin-x64": "npm:1.75.0"
-    "@bufbuild/buf-linux-aarch64": "npm:1.75.0"
-    "@bufbuild/buf-linux-armv7": "npm:1.75.0"
-    "@bufbuild/buf-linux-x64": "npm:1.75.0"
-    "@bufbuild/buf-win32-arm64": "npm:1.75.0"
-    "@bufbuild/buf-win32-x64": "npm:1.75.0"
+    "@bufbuild/buf-darwin-arm64": "npm:1.76.0"
+    "@bufbuild/buf-darwin-x64": "npm:1.76.0"
+    "@bufbuild/buf-linux-aarch64": "npm:1.76.0"
+    "@bufbuild/buf-linux-armv7": "npm:1.76.0"
+    "@bufbuild/buf-linux-x64": "npm:1.76.0"
+    "@bufbuild/buf-win32-arm64": "npm:1.76.0"
+    "@bufbuild/buf-win32-x64": "npm:1.76.0"
   dependenciesMeta:
     "@bufbuild/buf-darwin-arm64":
       optional: true
@@ -109,7 +109,7 @@ __metadata:
     buf: bin/buf
     protoc-gen-buf-breaking: bin/protoc-gen-buf-breaking
     protoc-gen-buf-lint: bin/protoc-gen-buf-lint
-  checksum: 10c0/0ee0c8674d885b7092d1d68dc1e4224e94ce4e299d67dd9227a4e2d949302a4da579169aa6c8834a7705d3f6d6b93f1099b01c28e4352ed4705aa684c2fb59b3
+  checksum: 10c0/a83c9865459efad54be674f50530c173579d04caa2384338921aacf44e9df1d9c5b2b7df3a3a4e1ba5d9f006f348c2f74ac39383269a1b8c1673ddc051c3b2b7
   languageName: node
   linkType: hard
 
@@ -335,7 +335,7 @@ __metadata:
   resolution: "@francisdesjardins/bead@workspace:."
   dependencies:
     "@axe-core/playwright": "npm:4.14.1"
-    "@bufbuild/buf": "npm:1.75.0"
+    "@bufbuild/buf": "npm:1.76.0"
     "@bufbuild/protobuf": "npm:2.17.0"
     "@bufbuild/protoc-gen-es": "npm:2.17.0"
     "@playwright/test": "npm:1.65.1"
@@ -352,7 +352,7 @@ __metadata:
     rhea: "npm:3.0.5"
     typescript-7: "npm:typescript@7.0.2"
     undici: "npm:8.12.4"
-    ws: "npm:^8.23.1"
+    ws: "npm:^8.23.2"
     yaml: "npm:2.9.1"
   peerDependencies:
     "@bufbuild/protobuf": ^2.17.0
@@ -2128,7 +2128,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:^8.18.3, ws@npm:^8.23.1":
+"ws@npm:^8.18.3":
   version: 8.23.1
   resolution: "ws@npm:8.23.1"
   peerDependencies:
@@ -2140,6 +2140,21 @@ __metadata:
     utf-8-validate:
       optional: true
   checksum: 10c0/32af99bf5f81d55a76446de997d4335e4a2597f2d70ed6e1955fad2df397f48ed076ccc26595980890b71da68e72bfa87f7a99f7a8d2e8f65f2a998ea32b8c68
+  languageName: node
+  linkType: hard
+
+"ws@npm:^8.23.2":
+  version: 8.23.2
+  resolution: "ws@npm:8.23.2"
+  peerDependencies:
+    bufferutil: ^4.0.1
+    utf-8-validate: ">=5.0.2"
+  peerDependenciesMeta:
+    bufferutil:
+      optional: true
+    utf-8-validate:
+      optional: true
+  checksum: 10c0/ed6dbe8af82a68ee3cd4229ad39cd2f292543e179d0625cdb937bcc7aa9ac1978c03379c62656ed1e70c9034ad87daa839b2e2bc835bf3249ec16800addf084e
   languageName: node
   linkType: hard
 
