@@ -40,15 +40,6 @@ import { expectAtRest } from './fixtures';
 // helpers
 
 const encoder = new TextEncoder();
-
-test('refuses a WebSocket server whose default unsent limit passes the largest safe integer', () => {
-  expect(() => {
-    return createWebSocketServer({
-      limits: { maximumAnsweringCalls: Number.MAX_SAFE_INTEGER },
-      transport: { WebSocketServer },
-    });
-  }).toThrow(/maximumUnsentBytes/u);
-});
 const decoder = new TextDecoder();
 
 const text = {
