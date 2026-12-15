@@ -222,6 +222,28 @@ impl Request<'_> {
         }
     }
 
+    /// Whether HTTP answers its `Expect` 417 (spec 15.12): over HTTP/1.1 and HTTP/2, any value but
+    /// `100-continue` alone in any case, its lines joined and trimmed of their whitespace; never
+    /// over HTTP/1.0, whose `Expect` is ignored, nor where it carries none or one of whitespace and
+    /// commas alone, which holds no member (RFC 9110 §5.6.1.2).
+    pub(crate) fn is_expectation_failed(&self) -> bool {
+        if self.is_http1 && !self.is_http11 {
+            return false;
+        }
+
+        let Some(joined) = self.joined_of("expect") else {
+            return false;
+        };
+        let holds_member = joined
+            .bytes()
+            .any(|byte| !matches!(byte, b' ' | b'\t' | b','));
+
+        holds_member
+            && !joined
+                .trim_matches([' ', '\t'])
+                .eq_ignore_ascii_case("100-continue")
+    }
+
     /// Its fields, each name then its value, as `has_visible_fields` reads them; none when a value
     /// holds an octet that is not visible ASCII, SP or HTAB.
     pub(crate) fn raw_fields(&self) -> Option<Vec<&str>> {

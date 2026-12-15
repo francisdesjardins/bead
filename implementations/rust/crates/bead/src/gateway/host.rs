@@ -792,6 +792,22 @@ fn carries_content(fields: &Fields<'_>) -> bool {
         || fields.headers.contains_key("transfer-encoding")
 }
 
+// whether HTTP answers a request's `Expect` 417, the last of its own refusals, before the host
+// (10.1, step 1); over HTTP/1, a body it will not read closes its socket in stages, as `reply` does
+fn is_expectation_failed(fields: &Fields<'_>, flow: Option<&Arc<Flow>>) -> bool {
+    let is_failed = fields.is_expectation_failed();
+
+    if is_failed
+        && fields.is_http1
+        && carries_content(fields)
+        && let Some(flow) = flow
+    {
+        flow.linger();
+    }
+
+    is_failed
+}
+
 // whether an `if-none-match` holds `etag`, weakly compared, or `*` (RFC 9110 §13.1.2)
 fn matches_tag(fields: &Fields<'_>, etag: &str) -> bool {
     fields
@@ -877,6 +893,8 @@ enum Answer {
     Head { head: Head, body: HttpGatewayBody },
     // what HTTP refuses of its own: 400 unmarked, or over HTTP/2 a reset
     Malformed,
+    // what HTTP answers of its own to an `Expect` it does not meet: 417 unmarked, over HTTP/2 too
+    ExpectationFailed,
     // nothing written
     Cut,
 }
@@ -1325,6 +1343,11 @@ impl Inner {
         let (Some(authority), Some(named)) = (authority, named) else {
             return Box::pin(async { Answer::Malformed });
         };
+
+        if is_expectation_failed(&fields, flow.as_ref()) {
+            return Box::pin(async { Answer::ExpectationFailed });
+        }
+
         let authority = authority.authority.map(str::to_owned);
         let (outlet, committed) = self.outlet_of(flow.as_ref());
         let ended = CancellationToken::new();
@@ -2275,6 +2298,14 @@ impl Inner {
 
                     Ok(response)
                 }
+                Answer::ExpectationFailed => {
+                    let mut response = Response::new(AnswerBody::whole(None));
+
+                    *response.status_mut() = ::http::StatusCode::EXPECTATION_FAILED;
+                    fields_into(&mut response, &malformed_fields());
+
+                    Ok(response)
+                }
                 Answer::Cut => Err(Cut),
             }
         })
@@ -2866,7 +2897,7 @@ fn fields_into<T>(response: &mut Response<T>, fields: &[Field]) {
     }
 }
 
-// what HTTP refuses of its own, as HTTP answers it: 400, unmarked, its socket closed
+// what HTTP refuses of its own, as HTTP answers it, 400 or 417: unmarked, its socket closed
 fn malformed_fields() -> [Field; 2] {
     [
         Field::of("connection", "close".to_owned()),
@@ -3019,6 +3050,13 @@ impl HttpGateway {
                 Answer::Malformed => (
                     Head {
                         status: 400,
+                        fields: malformed_fields().into(),
+                    },
+                    HttpGatewayBody::ended(),
+                ),
+                Answer::ExpectationFailed => (
+                    Head {
+                        status: 417,
                         fields: malformed_fields().into(),
                     },
                     HttpGatewayBody::ended(),
