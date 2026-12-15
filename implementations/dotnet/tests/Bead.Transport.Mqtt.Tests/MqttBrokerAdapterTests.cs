@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Channels;
 using Bead.Tests;
+using MQTTnet.Adapter;
 using MQTTnet.Diagnostics.PacketInspection;
 using MQTTnet.Formatter;
 using MQTTnet.Formatter.V5;
@@ -294,64 +295,324 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Reads_a_URL_clientId_query_as_its_side_does_on_a_loopback_link()
+    public async Task Keeps_its_participant_id_as_its_Client_Identifier_whatever_its_URL_query_names()
     {
-        await using var adapter = AdapterOf((options) =>
+        foreach (var host in new[] { "localhost", "127.0.0.1" })
         {
-            return options with { Uri = new Uri($"{_script.Uri}?clientId=query-id") };
-        });
-        var link = await LinkUp((adapter, _script));
-
-        Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
-    }
-
-    [Fact]
-    public void Refuses_simultaneous_invalid_MQTT_options_in_its_sides_order()
-    {
-        var options = new MqttBrokerAdapterOptions { Id = "", KeepAlive = TimeSpan.Zero, MaximumPacketSize = 0, Uri = new Uri("https://broker.invalid/path") };
-
-        foreach (var invalid in new[] { options, options with { KeepAlive = TimeSpan.FromSeconds(1) }, options with { Id = Id, KeepAlive = TimeSpan.FromSeconds(1) } })
-        {
-            var error = Assert.Throws<ArgumentException>(() =>
+            foreach (var query in new[] { "clientId=query-id", "clientId=", "clientId=a&clientId=b" })
             {
-                return new MqttBrokerAdapter(invalid);
-            });
+                await using (var adapter = AdapterOf((options) =>
+                {
+                    return options with { Uri = new Uri($"{_script.Uri.OriginalString.Replace("127.0.0.1", host, StringComparison.Ordinal)}?{query}") };
+                }))
+                {
+                    var link = await LinkUp((adapter, _script));
 
-            Assert.StartsWith("an MQTT broker is reached by mqtt, mqtts, ws or wss, not https", error.Message, StringComparison.Ordinal);
+                    Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
+                }
+
+                using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                await using var web = WebSocketAdapterOf(listener, (options) =>
+                {
+                    return options with { Uri = new Uri($"{options.Uri.OriginalString.Replace("127.0.0.1", host, StringComparison.Ordinal)}?{query}&token=x") };
+                });
+                var starting = web.Start();
+                using var upgraded = await UpgradedOf(listener);
+                var connect = await ConnectReadOf(upgraded.Broker);
+
+                Assert.Equal((Id, Id), (connect.ClientId, connect.Username));
+                Assert.StartsWith($"GET /mqtt?{query}&token=x HTTP/1.1\r\n", upgraded.Head, StringComparison.Ordinal);
+                await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+                await starting.WaitAsync(Patience, Cancelled);
+                await web.Stop();
+            }
         }
     }
 
     [Fact]
-    public void Names_a_refused_MQTT_scheme_as_its_side_does()
+    public async Task Starts_over_a_WebSocket_to_the_IPv6_loopback_its_request_keeping_its_path_and_query()
     {
-        var error = Assert.Throws<ArgumentException>(() =>
+        if (!Addresses.HasIPv6Loopback())
         {
-            return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("https://broker.invalid/path") });
-        });
+            Assert.Skip("no IPv6 loopback");
+        }
 
-        Assert.Equal("an MQTT broker is reached by mqtt, mqtts, ws or wss, not https (Parameter 'options')", error.Message);
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.IPv6Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri($"ws://[::1]:{port}/mqtt?token=x") });
+        var starting = adapter.Start();
+        using var upgraded = await UpgradedOf(listener);
+        var connect = await ConnectReadOf(upgraded.Broker);
+
+        Assert.Equal((Id, Id), (connect.ClientId, connect.Username));
+        Assert.StartsWith("GET /mqtt?token=x HTTP/1.1\r\n", upgraded.Head, StringComparison.Ordinal);
+        Assert.Contains($"Host: [::1]:{port}\r\n", upgraded.Head, StringComparison.OrdinalIgnoreCase);
+        await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+        await starting.WaitAsync(Patience, Cancelled);
+        await adapter.Stop();
     }
 
     [Fact]
-    public async Task Writes_the_CONNECT_zero_properties_as_its_side_does()
+    public async Task Sends_a_WebSocket_request_target_as_its_side_does()
     {
-        await using var adapter = AdapterOf((options) =>
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var adapter = WebSocketAdapterOf(listener, (options) =>
         {
-            return options with { MaximumPacketSize = 2_048 };
+            return options with { Uri = new Uri(options.Uri.OriginalString.Replace("/mqtt", "/a%2fb/%41[c]?token=a|b'c[d]{e}", StringComparison.Ordinal)) };
         });
-        var link = await LinkUp((adapter, _script), (null, new BrokerPublication { Topic = ["bead", "d", Id], Payload = new byte[] { 7 } }));
-        var body = link.ConnectBody;
+        var starting = adapter.Start();
+        using var upgraded = await UpgradedOf(listener);
 
-        // * the eight property bytes are Maximum Packet Size and Receive Maximum alone; MQTTnet's
-        // decoder gives an absent zero property the same value as an explicit zero
-        Assert.Equal((2_048u, (ushort)65_535), (link.Connect.MaximumPacketSize, link.Connect.ReceiveMaximum));
-        Assert.Equal(8, body[10]);
-        var clientAt = 11 + body[10];
-        var clientLength = (body[clientAt] << 8) | body[clientAt + 1];
-        var willAt = clientAt + 2 + clientLength;
+        Assert.StartsWith("GET /a%2fb/A[c]?token=a%7Cb'c[d]%7Be%7D HTTP/1.1\r\n", upgraded.Head, StringComparison.Ordinal);
+        await ConnectReadOf(upgraded.Broker);
+        await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+        await starting.WaitAsync(Patience, Cancelled);
+        await adapter.Stop();
+    }
 
-        Assert.True(link.Connect.WillFlag);
-        Assert.Equal(0, body[willAt]);
+    [Fact]
+    public async Task Sets_aside_the_spaces_and_tabs_at_either_end_of_an_MQTT_5_URL()
+    {
+        foreach (var url in new[] { $" {_script.Uri}", $"\t{_script.Uri}", $"{_script.Uri} ", $"{_script.Uri}\t" })
+        {
+            var uri = new Uri(url);
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri });
+            var link = await LinkUp((adapter, _script));
+
+            Assert.Equal("127.0.0.1", uri.Host);
+            Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
+        }
+
+        // * the platform row: Uri reads its caller's text before the adapter does
+        var error = Assert.Throws<UriFormatException>(() =>
+        {
+            return new Uri("\u0001mqtt://127.0.0.1");
+        });
+
+        Assert.DoesNotContain("127.0.0.1", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Leaves_out_the_CONNECT_properties_whose_value_is_0()
+    {
+        foreach (var name in Vectors.NamesOf("mqttConnect"))
+        {
+            var vector = Vectors.Of("mqttConnect", name.Data);
+            var id = vector.GetProperty("id").GetString()!;
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            {
+                Id = id,
+                Uri = _script.Uri,
+                KeepAlive = TimeSpan.FromSeconds(vector.GetProperty("keepAlive").GetInt32()),
+                MaximumPacketSize = vector.GetProperty("maximumPacketSize").GetInt64(),
+            });
+            var will = vector.TryGetProperty("will", out var given)
+                ? new BrokerPublication { Topic = given.GetProperty("topic").GetString()!.Split('/'), Payload = Vectors.FromHexadecimal(given.GetProperty("payload").GetString()!) }
+                : null;
+            var link = await LinkUp((adapter, _script), (null, will));
+            var body = link.ConnectBody;
+            var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            Assert.Equal(vector.GetProperty("fixedHeader").GetString(), Convert.ToHexStringLower(link.ConnectFixedHeader));
+            Assert.Equal(body.Length, link.ConnectFixedHeader[1]);
+            Assert.Equal(vector.GetProperty("connectFlags").GetString(), Convert.ToHexStringLower(body.AsSpan(7, 1)));
+            var end = 11 + body[10];
+            var at = 11;
+
+            while (at < end)
+            {
+                var identifier = Convert.ToHexStringLower(body.AsSpan(at, 1));
+                var length = identifier == "21" ? 2 : identifier == "27" ? 4 : 0;
+
+                Assert.True(length > 0, $"property {identifier}");
+                Assert.True(properties.TryAdd(identifier, Convert.ToHexStringLower(body.AsSpan(at + 1, length))));
+                at += 1 + length;
+            }
+
+            Assert.Equal(end, at);
+            var expected = vector.GetProperty("properties").EnumerateObject().ToDictionary((property) =>
+            {
+                return property.Name;
+            }, (property) =>
+            {
+                return property.Value.GetString()!;
+            }, StringComparer.Ordinal);
+
+            Assert.Equal(expected.OrderBy((entry) => { return entry.Key; }), properties.OrderBy((entry) => { return entry.Key; }));
+            var afterId = end + 2 + (body[end] << 8) + body[end + 1];
+
+            Assert.Equal(id, Encoding.UTF8.GetString(body, end + 2, afterId - end - 2));
+            if (will is null)
+            {
+                Assert.False(vector.TryGetProperty("willProperties", out _));
+                Assert.Equal(id.Length, (body[afterId] << 8) + body[afterId + 1]);
+                Assert.Equal(id, Encoding.UTF8.GetString(body[(afterId + 2)..]));
+            }
+            else
+            {
+                Assert.Equal(0, body[afterId]);
+                Assert.Equal(vector.GetProperty("willProperties").GetString(), Convert.ToHexStringLower(body.AsSpan(afterId + 1, body[afterId])));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_an_MQTT_5_id_that_is_no_token()
+    {
+        foreach (var id in new[] { "", "a\0b", new string('a', 65), new string('a', 65_536), "a.b", "é", "a b" })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = id, Uri = new Uri("mqtt://127.0.0.1"), Password = Password });
+            });
+
+            Assert.Equal("an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters (Parameter 'options')", error.Message);
+        }
+
+        foreach (var id in new[] { "ada", new string('a', 64), "A-_0" })
+        {
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = id, Uri = new Uri("mqtt://127.0.0.1"), Password = Password });
+
+            Assert.Equal(id, adapter.Id);
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_an_MQTT_5_URL_in_words_that_name_nothing_of_it()
+    {
+        const string Words = "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
+        string[] urls =
+        [
+            "http://sentinel.example/p?token=sentinel#sentinel", "unknown://sentinel.example/",
+            "sentinel.example:1883", "localhost:1883", "ada:pw＠sentinel.example",
+            "mqtt:127.0.0.1", "mqtt:/127.0.0.1", "mqtt://",
+            "mqtt://sentinel.example:0", "mqtt://sentinel.example:+1883", "mqtt://sentinel.example:65536",
+            "mqtt://[::1]junk?token=sentinel", "mqtt://sentinel.123/", @"mqtt://sentinel.example\x",
+            "ws:sentinel.example/mqtt?token=sentinel", "ws:/sentinel.example/mqtt?token=sentinel", "ws:///sentinel.example/mqtt",
+            @"ws:\sentinel.example\mqtt", @"ws://sentinel.example\mqtt", @"ws://sentinel.example/mqtt?token=a\sentinel", "ws://sentinel.example:0/mqtt",
+        ];
+
+        foreach (var url in urls)
+        {
+            if (!Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out var uri))
+            {
+                // * the platform row: a caller's Uri can refuse before an adapter exists
+                var refused = Assert.Throws<UriFormatException>(() =>
+                {
+                    return new Uri(url, UriKind.RelativeOrAbsolute);
+                });
+
+                Assert.DoesNotContain("sentinel", refused.Message, StringComparison.Ordinal);
+                Assert.Null(refused.InnerException);
+                TestContext.Current.TestOutputHelper?.WriteLine($"Uri refuses: {url}");
+                continue;
+            }
+
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+            });
+
+            Assert.Equal(Words + " (Parameter 'options')", error.Message);
+            Assert.Null(error.InnerException);
+            Assert.DoesNotContain("sentinel", error.Message, StringComparison.Ordinal);
+        }
+
+        foreach (var url in new[] { "mqtt://sentinel.example/?token=sentinel", "ws://sentinel.example/#sentinel" })
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri(url), Tls = CertifiedOf(false) });
+            });
+
+            Assert.Equal("an adapter's tls is carried over mqtts or wss (Parameter 'options')", error.Message);
+            Assert.Null(error.InnerException);
+        }
+        await using var fixedScript = MqttScript.Start(port: 1883);
+
+        foreach (var url in new[] { "mqtt://127.0.0.1:01883", "mqtt://127.0.0.1:" })
+        {
+            var uri = new Uri(url);
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+
+            Assert.True(adapter.IsSecure);
+            Assert.True(uri.Port is 1883 or -1);
+            var link = await LinkUp((adapter, fixedScript));
+
+            Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
+        }
+    }
+
+    [Fact]
+    public async Task Refuses_simultaneous_invalid_MQTT_options_in_one_order()
+    {
+        var asked = 0;
+        ValueTask<string> Provider(CancellationToken _)
+        {
+            asked++;
+
+            return ValueTask.FromResult(Password);
+        }
+
+        var options = new MqttBrokerAdapterOptions { Id = "", Uri = new Uri("ftp://user@sentinel.example:0/?token=sentinel"), KeepAlive = TimeSpan.Zero, MaximumPacketSize = 0, ConnectTimeout = TimeSpan.Zero, Tls = new TlsOptions { Certificate = CertifiedOf(false).Certificate }, Password = "", PasswordProvider = Provider };
+        (Func<MqttBrokerAdapterOptions, MqttBrokerAdapterOptions> Change, string Words, bool Exact)[] rows =
+        [
+            ((given) => { return given; }, "KeepAlive", false),
+            ((given) => { return given with { KeepAlive = TimeSpan.FromSeconds(1) }; }, "ConnectTimeout", false),
+            ((given) => { return given with { ConnectTimeout = TimeSpan.FromSeconds(1) }; }, "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters", true),
+            ((given) => { return given with { Id = Id }; }, "MaximumPacketSize", false),
+            ((given) => { return given with { MaximumPacketSize = 2_048 }; }, BrokerUrls.UserInformationRefusal, true),
+            ((given) => { return given with { Uri = new Uri("mqtt://sentinel.123:0") }; }, "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", true),
+            ((given) => { return given with { Uri = new Uri("mqtt://127.0.0.1") }; }, "an adapter's tls is carried over mqtts or wss", true),
+            ((given) => { return given with { Uri = new Uri("mqtts://127.0.0.1") }; }, "a TLS client certificate is given with its key, and a key with its certificate", true),
+            ((given) => { return given with { Tls = CertifiedOf(false) }; }, "a link takes a password or a password provider, not both", true),
+            ((given) => { return given with { PasswordProvider = null }; }, "a link authenticates by its client certificate or by a password, not both", true),
+            ((given) => { return given with { Tls = null, Password = "" }; }, "a password is a non-empty string holding no NUL", true),
+            ((given) => { return given with { Password = Password, Uri = new Uri("mqtt://broker.example") }; }, "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere", true),
+        ];
+
+        foreach (var (change, expected, exact) in rows)
+        {
+            options = change(options);
+            var error = Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                return new MqttBrokerAdapter(options);
+            });
+
+            if (exact)
+            {
+                Assert.IsType<ArgumentException>(error);
+                Assert.Equal(expected + " (Parameter 'options')", error.Message);
+            }
+            else
+            {
+                Assert.IsType<ArgumentOutOfRangeException>(error);
+                Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+            }
+        }
+
+        await using var adapter = new MqttBrokerAdapter(options with { SecuredElsewhere = true });
+
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void Prints_its_URL_without_its_user_information_query_or_fragment()
+    {
+        var options = new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri("mqtt://broker.example:1883/mqtt?token=sentinel#sentinel") };
+        var written = options.ToString();
+
+        Assert.Contains("broker.example", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
+        written = (options with { Uri = new Uri("mqtt://ada:sentinel@broker.example/") }).ToString();
+        Assert.Contains("(holds user information)", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
+        written = (options with { Uri = new Uri("relative/path?token=sentinel#sentinel", UriKind.Relative) }).ToString();
+        Assert.Contains("relative/path", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("sentinel", written, StringComparison.Ordinal);
     }
 
     private sealed class DispatchContinuations : SynchronizationContext
@@ -774,9 +1035,20 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     // the adapter's CONNECT read off its WebSocket, which comes first
-    private static async Task ConnectReadOf(System.Net.WebSockets.WebSocket broker)
+    private static async Task<MqttConnectPacket> ConnectReadOf(System.Net.WebSockets.WebSocket broker)
     {
-        await broker.ReceiveAsync(new byte[4_096], Cancelled).WaitAsync(Patience, Cancelled);
+        var bytes = new byte[4_096];
+        var received = await broker.ReceiveAsync(bytes, Cancelled).WaitAsync(Patience, Cancelled);
+        var at = 1;
+
+        while ((bytes[at++] & 0x80) != 0)
+        {
+            // the Remaining Length's variable byte integer
+        }
+
+        Assert.True(received.EndOfMessage);
+
+        return Assert.IsType<MqttConnectPacket>(new MqttV5PacketDecoder().Decode(new ReceivedMqttPacket(bytes[0], new ArraySegment<byte>(bytes, at, received.Count - at), received.Count)));
     }
 
     // definition
@@ -1233,7 +1505,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // and its TLS are one record (spec 15.39)
         foreach (var tls in new[] { CertifiedOf(false), new TlsOptions { Authorities = SelfSigned.Value.Pem } })
         {
-            Assert.StartsWith($"a TLS client certificate is carried over mqtts or wss, not {_script.Uri.OriginalString}", Assert.Throws<ArgumentException>(() =>
+            Assert.StartsWith("an adapter's tls is carried over mqtts or wss", Assert.Throws<ArgumentException>(() =>
             {
                 return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Tls = tls, Uri = _script.Uri });
             }).Message, StringComparison.Ordinal);
@@ -1493,7 +1765,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = new Uri(uri) });
             });
 
-            Assert.Equal("foo.123 is no host a URL can name", refused.Message);
+            Assert.Equal("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host (Parameter 'options')", refused.Message);
         }
 
         // ! .NET's Uri, which the options take, refuses a percent-escaped host as it parses it
@@ -4189,7 +4461,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         // ! in one order on every side: its password's other refusals, then its host's, then its leg's
         Assert.Equal("a link takes a password or a password provider, not both", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, PasswordProvider = provider, Uri = new Uri("mqtt://broker.example") }));
         Assert.Equal("a password is a non-empty string holding no NUL", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = "", Uri = new Uri("mqtt://broker.example") }));
-        Assert.Equal("foo.123 is no host a URL can name", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("mqtt://foo.123:1883") }));
+        Assert.Equal("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", RefusalOf(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = new Uri("mqtt://foo.123:1883") }));
 
         // * refused as it is built, before any task exists: no provider was asked, and none can be
         Assert.Equal(0, asked);

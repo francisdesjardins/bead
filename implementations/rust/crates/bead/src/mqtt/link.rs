@@ -74,6 +74,11 @@ impl Address {
 /// The address `url` names: `mqtt://`, `mqtts://`, `ws://` or `wss://`, a host, and a port where
 /// not its scheme's; none for any other, or one that names a user.
 pub(crate) fn address_of(url: &str) -> Option<Address> {
+    let removed: String = url
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+    let url = removed.trim_matches(|character: char| character <= '\u{20}');
     let (scheme, rest) = url.split_once("://")?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {
         "mqtt" => Scheme::Mqtt,

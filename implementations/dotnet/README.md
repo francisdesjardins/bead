@@ -264,7 +264,7 @@ same way over `mqtt` or `ws` to a host off the loopback, judged as a client's UR
 unless `SecuredElsewhere` says that something the adapter cannot see secures its leg: TLS terminated
 before its broker, or a tunnel or a network that keeps what crosses it confidential. That word adds
 no TLS, and `IsSecure` stays as the URL says. A URL that holds user information, `mqtt://user@host`
-say, is refused first, before its scheme is judged, in words that name nothing of it: the id is the
+say, is refused before its scheme is judged, in words that name nothing of it: the id is the
 user, and the password its own. Its provider is asked with a token its
 start's own token, its stop and its `ConnectTimeout` cancel, and that is cancelled once its start
 ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start, a
@@ -293,13 +293,21 @@ an `ArgumentException` (RFC 3986 §3.2.2).
 `MqttTransportsTests` the cases over MQTT 5 against the broker a run gives, each participant through
 a relay of its own that a case's `lose` cuts.
 
+An MQTT 5 adapter's id is a token of base64url's alphabet, 1 to 64 characters (spec 15.16), and its
+Client Identifier whatever its URL's query names. It judges `KeepAlive`, `ConnectTimeout`, its id
+and `MaximumPacketSize`, then its URL, `Tls`, authentication and password in the clear, in that
+order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no `\`, and names a
+non-empty authority and a port of ASCII digits from 1 to 65,535, where one is given. An IPv6 literal
+is followed by its port or nothing. No construction refusal names anything of the URL or carries
+a parser's inner exception. Its options print no user information, query or fragment of the URL.
+
 `Bead.Transport.Amqp`'s `AmqpBrokerAdapter` links a participant to a RabbitMQ 4 over AMQP 1.0, on
 AMQPNetLite (spec 15.32 to 15.38, decision 0043): `amqp://` or `amqps://`; one network connection
 opened anew at each start, its container-id the participant's id, authenticated by SASL PLAIN under
 its id, its `Password` as given or what its `PasswordProvider` hands at each link's start, or by
 EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`), never ANONYMOUS: the adapter is refused as it is
 built given neither, and its password is given, asked and refused as an MQTT 5 link's is, over
-`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused first when
+`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused before its scheme when
 it holds user information; its start
 waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
 sessions; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
@@ -319,6 +327,11 @@ nothing, and no message goes already written, its encoders' bytes held to the pr
 `amqpMessages`. Its handles' type is `AMQP`. `AmqpBrokerAdapterTests` and `AmqpManagementTests` play
 its every frame against a scripted AMQP 1.0 peer, `AmqpScript`, and against the broker a run gives
 what only it shows; `AmqpTransportsTests` the cases over AMQP 1.0.
+
+An AMQP 1.0 adapter's id and URL take the same rules, its IPv6 guard among them. It judges
+`IdleTimeout`, `ConnectTimeout`, `LinkCredit` and `MaximumMessageSize` before its id, then its URL,
+`Tls`, authentication and password in the clear (spec 15.33). A `ws` or `wss` scheme is refused in
+words that name why before the URL's form is judged.
 
 ### HTTP/JSON transcoding, a gateway
 

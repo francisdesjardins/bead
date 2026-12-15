@@ -21,6 +21,7 @@
     "parcelRefusals",
     "mqttPublishBounds",
     "mqttAcknowledgementCodes",
+    "mqttConnect",
     "amqpMessages",
     "amqpPublishBounds"
   ],
@@ -407,6 +408,82 @@
             "minItems": 1,
             "uniqueItems": true,
             "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+          }
+        }
+      }
+    },
+    "mqttConnect": {
+      "description": "An MQTT 5 CONNECT with and without a will: its fixed header, flags and properties present, in any order (section 15.26).",
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "clauses",
+          "id",
+          "keepAlive",
+          "maximumPacketSize",
+          "fixedHeader",
+          "connectFlags",
+          "properties"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/name"
+          },
+          "clauses": {
+            "$ref": "common.schema.json#/$defs/clauses"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keepAlive": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "maximumPacketSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 268435460
+          },
+          "will": {
+            "type": "object",
+            "required": ["topic", "payload"],
+            "additionalProperties": false,
+            "properties": {
+              "topic": {
+                "type": "string"
+              },
+              "payload": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{2})*$"
+              }
+            }
+          },
+          "fixedHeader": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{2})*$"
+          },
+          "connectFlags": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{2}$"
+          },
+          "properties": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^[0-9a-f]{2}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{2})*$"
+            }
+          },
+          "willProperties": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{2})*$"
           }
         }
       }

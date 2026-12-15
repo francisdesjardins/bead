@@ -13,8 +13,16 @@ import { mock } from 'node:test';
 import { MqttClient } from 'mqtt';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
-import { generate, type IPublishPacket, type ISubscribePacket, type Packet } from 'mqtt-packet';
+import {
+  parser,
+  generate,
+  type IPublishPacket,
+  type ISubscribePacket,
+  type Packet,
+} from 'mqtt-packet';
 import { type WebSocket as WsSocket, WebSocketServer as WsServer } from 'ws';
+import { fromHexadecimal, VECTORS } from '../../../router/shared/__tests__/vectors';
+import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { ParcelKind, readParcel, writeParcel } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED } from '../constants';
@@ -258,23 +266,33 @@ const withClients = async (run: (clients: MqttClient[]) => Promise<void>): Promi
  * A broker over a WebSocket of subprotocol mqtt, which answers each CONNECT by `answer`, a binary
  * CONNACK of 0x00 unless told; its server, its URL, and its close.
  */
-const wsBrokerOf = async (answer?: (socket: WsSocket) => void) => {
+const wsBrokerOf = async (answer?: (socket: WsSocket) => void, options?: { host?: string }) => {
+  let capture: (value: { connect: Packet; host: string; target: string }) => void = () => {};
+  const captured = new Promise<{ connect: Packet; host: string; target: string }>((resolve) => {
+    capture = resolve;
+  });
   const broker = new WsServer({
     handleProtocols: () => {
       return 'mqtt';
     },
-    host: '127.0.0.1',
+    host: options?.host ?? '127.0.0.1',
     port: 0,
   });
 
   await once(broker, 'listening');
-  broker.on('connection', (socket) => {
-    socket.once('message', () => {
+  broker.on('connection', (socket, request) => {
+    const reader = parser({ protocolVersion: 5 });
+
+    reader.once('packet', (connect: Packet) => {
+      capture({ connect, host: request.headers.host ?? '', target: request.url ?? '' });
       if (answer === undefined) {
         socket.send(Uint8Array.from(CONNACK_BYTES));
       } else {
         answer(socket);
       }
+    });
+    socket.on('message', (bytes: Buffer) => {
+      reader.parse(bytes);
     });
   });
 
@@ -287,7 +305,8 @@ const wsBrokerOf = async (answer?: (socket: WsSocket) => void) => {
       });
     },
     broker,
-    url: `ws://127.0.0.1:${String((broker.address() as AddressInfo).port)}/mqtt`,
+    captured,
+    url: `ws://${options?.host === '::1' ? '[::1]' : '127.0.0.1'}:${String((broker.address() as AddressInfo).port)}/mqtt`,
   };
 };
 
@@ -850,57 +869,319 @@ test.describe('createMqttBrokerAdapter', () => {
     await script[Symbol.asyncDispose]();
   });
 
-  test('reads a URL clientId query as its side does on a loopback link', async () => {
-    const adapter = adapterOf(script, { url: `${script.url}?clientId=query-id` });
+  test('keeps its participant id as its Client Identifier whatever its URL query names', async () => {
+    for (const host of ['localhost', '127.0.0.1']) {
+      for (const query of ['clientId=query-id', 'clientId=', 'clientId=a&clientId=b']) {
+        const adapter = adapterOf(script, {
+          url: `${script.url.replace('127.0.0.1', host)}?${query}`,
+        });
+
+        try {
+          const { connect } = await linkUp({ adapter, script });
+
+          expect(connect).toMatchObject({ clientId: ID, username: ID });
+        } finally {
+          await adapter.stop();
+        }
+
+        await using broker = await wsBrokerOf();
+        const web = createMqttBrokerAdapter({ id: ID, url: `${broker.url}?${query}&token=x` });
+
+        try {
+          await web.start();
+          const captured = await broker.captured;
+
+          expect(captured.connect).toMatchObject({ clientId: ID, username: ID });
+          expect(captured.target).toBe(`/mqtt?${query}&token=x`);
+        } finally {
+          await web.stop();
+        }
+      }
+    }
+  });
+
+  test('starts over a WebSocket to the IPv6 loopback, its request keeping its path and query', async () => {
+    test.skip(!(await hasIPv6Loopback()), 'no IPv6 loopback');
+    await using broker = await wsBrokerOf(undefined, { host: '::1' });
+    const adapter = createMqttBrokerAdapter({ id: ID, url: `${broker.url}?token=x` });
 
     try {
-      const { connect } = await linkUp({ adapter, script });
+      await adapter.start();
+      const captured = await broker.captured;
 
-      expect(connect).toMatchObject({ clientId: 'query-id', username: ID });
+      expect(captured.target).toBe('/mqtt?token=x');
+      expect(captured.host).toBe(new URL(broker.url).host);
+      expect(captured.connect).toMatchObject({ clientId: ID, username: ID });
     } finally {
       await adapter.stop();
     }
   });
 
-  test('refuses simultaneous invalid MQTT options in its side’s order', () => {
-    const options = {
+  test('sends a WebSocket request target as its side does', async () => {
+    await using broker = await wsBrokerOf();
+    const adapter = createMqttBrokerAdapter({
+      id: ID,
+      url: broker.url.replace('/mqtt', "/a%2fb/%41[c]?token=a|b'c[d]{e}"),
+    });
+
+    try {
+      await adapter.start();
+      expect((await broker.captured).target).toBe(
+        '/a%2fb/%41%5Bc%5D?token=a%7Cb%27c%5Bd%5D%7Be%7D'
+      );
+    } finally {
+      await adapter.stop();
+    }
+  });
+
+  test('sets aside the spaces and tabs at either end of an MQTT 5 URL', async () => {
+    for (const url of [` ${script.url}`, `\t${script.url}`, `${script.url} `, `${script.url}\t`]) {
+      const adapter = createMqttBrokerAdapter({ id: ID, url });
+
+      try {
+        expect((await linkUp({ adapter, script })).connect).toMatchObject({
+          clientId: ID,
+          username: ID,
+        });
+      } finally {
+        await adapter.stop();
+      }
+    }
+  });
+
+  test('leaves out the CONNECT properties whose value is 0', async () => {
+    for (const vector of VECTORS.mqttConnect) {
+      const adapter = createMqttBrokerAdapter({
+        id: vector.id,
+        keepAlive: vector.keepAlive * 1_000,
+        maximumPacketSize: vector.maximumPacketSize,
+        url: script.url,
+      });
+
+      try {
+        const link = await linkUp(
+          { adapter, script },
+          vector.will === undefined
+            ? {}
+            : {
+                will: {
+                  topic: vector.will.topic.split('/'),
+                  payload: fromHexadecimal(vector.will.payload),
+                },
+              }
+        );
+        const bytes = Buffer.from(link.connectBytes);
+        const properties: Record<string, string> = {};
+
+        expect(bytes.subarray(0, 2).toString('hex')).toBe(vector.fixedHeader);
+        expect(bytes.length).toBe(2 + (bytes[1] ?? 0));
+        expect(bytes.subarray(9, 10).toString('hex')).toBe(vector.connectFlags);
+        const end = 13 + (bytes[12] ?? 0);
+        let at = 13;
+
+        while (at < end) {
+          const identifier = bytes.subarray(at, at + 1).toString('hex');
+          const length = identifier === '21' ? 2 : identifier === '27' ? 4 : 0;
+
+          expect(length, `property ${identifier}`).toBeGreaterThan(0);
+          expect(properties[identifier]).toBeUndefined();
+          properties[identifier] = bytes.subarray(at + 1, at + 1 + length).toString('hex');
+          at += 1 + length;
+        }
+
+        expect(at).toBe(end);
+        expect(properties).toEqual(vector.properties);
+        const afterId = end + 2 + bytes.readUInt16BE(end);
+
+        expect(bytes.subarray(end + 2, afterId).toString('utf8')).toBe(vector.id);
+        if (vector.will === undefined) {
+          expect(vector.willProperties).toBeUndefined();
+          expect(bytes.subarray(afterId + 2).toString('utf8')).toBe(vector.id);
+          expect(bytes.readUInt16BE(afterId)).toBe(vector.id.length);
+        } else {
+          expect(bytes[afterId]).toBe(0);
+          expect(
+            bytes.subarray(afterId + 1, afterId + 1 + (bytes[afterId] ?? 0)).toString('hex')
+          ).toBe(vector.willProperties);
+        }
+      } finally {
+        await adapter.stop();
+      }
+    }
+  });
+
+  test('refuses mqtt and mqtts in a page, which opens no TCP connection', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+
+    Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+    try {
+      for (const url of ['mqtt://broker.example', 'mqtts://broker.example']) {
+        for (const tls of [undefined, CERTIFIED]) {
+          expect(builtRefusalOf({ id: ID, tls, url })).toBe(
+            'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss'
+          );
+        }
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'process', descriptor as PropertyDescriptor);
+    }
+  });
+
+  test('refuses an MQTT 5 id that is no token', async () => {
+    for (const id of ['', 'a\0b', 'a'.repeat(65), 'a'.repeat(65_536), 'a.b', 'é', 'a b']) {
+      expect(builtRefusalOf({ id, url: 'mqtt://127.0.0.1', password: PASSWORD })).toBe(
+        "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters"
+      );
+    }
+    for (const id of ['ada', 'a'.repeat(64), 'A-_0']) {
+      const adapter = createMqttBrokerAdapter({ id, url: 'mqtt://127.0.0.1', password: PASSWORD });
+
+      expect(adapter.id).toBe(id);
+      await adapter.stop();
+    }
+  });
+
+  test('refuses an MQTT 5 URL in words that name nothing of it', async () => {
+    const words = 'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host';
+    const urls = [
+      'http://sentinel.example/p?token=sentinel#sentinel',
+      'unknown://sentinel.example/',
+      'sentinel.example:1883',
+      'localhost:1883',
+      'ada:pw＠sentinel.example',
+      'mqtt:127.0.0.1',
+      'mqtt:/127.0.0.1',
+      'mqtt://',
+      'mqtt://sentinel.example:0',
+      'mqtt://sentinel.example:+1883',
+      'mqtt://sentinel.example:65536',
+      'mqtt://[::1]junk?token=sentinel',
+      'mqtt://sentinel.123/',
+      'mqtt://sentinel.example\\x',
+    ];
+    urls.push(
+      'ws:sentinel.example/mqtt?token=sentinel',
+      'ws:/sentinel.example/mqtt?token=sentinel',
+      'ws:///sentinel.example/mqtt',
+      'ws:\\sentinel.example\\mqtt',
+      'ws://sentinel.example\\mqtt',
+      'ws://sentinel.example/mqtt?token=a\\sentinel',
+      'ws://sentinel.example:0/mqtt'
+    );
+    for (const url of urls) {
+      const error = refusalOf(() => {
+        return createMqttBrokerAdapter({ id: ID, url, password: PASSWORD });
+      });
+
+      expect(error).toBeInstanceOf(ProgrammerError);
+      expect(error).toMatchObject({ message: words });
+      expect((error as Error).cause).toBeUndefined();
+      expect(String(error)).not.toMatch(/sentinel|s3ntinel/u);
+    }
+    for (const url of [
+      'mqtt://sentinel.example/?token=sentinel',
+      'ws://sentinel.example/?token=sentinel',
+    ]) {
+      expect(builtRefusalOf({ id: ID, url, tls: CERTIFIED })).toBe(
+        "an adapter's tls is carried over mqtts or wss"
+      );
+    }
+    await using fixed = await createMqttScript({ port: 1883 });
+
+    for (const url of ['mqtt://127.0.0.1:01883', 'mqtt://127.0.0.1:']) {
+      const adapter = createMqttBrokerAdapter({ id: ID, url });
+
+      try {
+        expect((await linkUp({ adapter, script: fixed })).connect).toMatchObject({
+          clientId: ID,
+          username: ID,
+        });
+      } finally {
+        await adapter.stop();
+      }
+    }
+  });
+
+  test('refuses simultaneous invalid MQTT options in one order', async () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    let options: IMqttBrokerAdapterOptions = {
       id: '',
+      url: 'ftp://user@sentinel.example:0/?token=sentinel',
       keepAlive: 0,
       maximumPacketSize: 0,
-      url: 'https://broker.invalid/path',
+      connectTimeout: 0,
+      tls: { certificate: TLS_FIXTURE.cert },
+      password: '',
+      passwordProvider: provider,
     };
+    const rows: { change: Partial<IMqttBrokerAdapterOptions>; words: string; exact?: boolean }[] = [
+      { change: {}, words: 'keepAlive' },
+      { change: { keepAlive: 1_000 }, words: 'connectTimeout' },
+      {
+        change: { connectTimeout: 1_000 },
+        words:
+          "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters",
+        exact: true,
+      },
+      { change: { id: ID }, words: 'maximumPacketSize' },
+      { change: { maximumPacketSize: 2_048 }, words: USER_INFORMATION, exact: true },
+      {
+        change: { url: 'mqtt://sentinel.123:0' },
+        words: 'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host',
+        exact: true,
+      },
+      {
+        change: { url: 'mqtt://127.0.0.1' },
+        words: "an adapter's tls is carried over mqtts or wss",
+        exact: true,
+      },
+      {
+        change: { url: 'mqtts://127.0.0.1' },
+        words: 'a TLS client certificate is given with its key, and a key with its certificate',
+        exact: true,
+      },
+      {
+        change: { tls: CERTIFIED },
+        words: 'a link takes a password or a password provider, not both',
+        exact: true,
+      },
+      {
+        change: { passwordProvider: undefined },
+        words: 'a link authenticates by its client certificate or by a password, not both',
+        exact: true,
+      },
+      {
+        change: { tls: undefined, password: '' },
+        words: 'a password is a non-empty string holding no NUL',
+        exact: true,
+      },
+      {
+        change: { password: PASSWORD, url: 'mqtt://broker.example' },
+        words: IN_THE_CLEAR,
+        exact: true,
+      },
+    ];
 
-    expect(builtRefusalOf(options)).toContain('keepAlive');
-    expect(builtRefusalOf({ ...options, keepAlive: 1_000 })).toBe(
-      'an MQTT 5 adapter\'s id is its Client Identifier, not ""'
-    );
-    expect(builtRefusalOf({ ...options, id: ID, keepAlive: 1_000 })).toContain('maximumPacketSize');
-  });
+    for (const row of rows) {
+      options = { ...options, ...row.change };
+      const refusal = builtRefusalOf(options);
 
-  test('names a refused MQTT scheme as its side does', () => {
-    expect(builtRefusalOf({ id: ID, url: 'https://broker.invalid/path' })).toBe(
-      "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not https://broker.invalid/path"
-    );
-  });
-
-  test('writes the CONNECT zero properties as its side does', async () => {
-    const adapter = adapterOf(script, { maximumPacketSize: 2_048 });
-
-    try {
-      const { connect } = await linkUp(
-        { adapter, script },
-        {
-          will: { topic: ['bead', 'd', ID], payload: new Uint8Array([7]) },
-        }
-      );
-
-      expect(connect).toMatchObject({
-        properties: { sessionExpiryInterval: 0, topicAliasMaximum: 0 },
-        will: { properties: { willDelayInterval: 0 } },
-      });
-    } finally {
-      await adapter.stop();
+      if (row.exact === true) {
+        expect(refusal).toBe(row.words);
+      } else {
+        expect(refusal).toContain(row.words);
+      }
     }
+
+    const adapter = createMqttBrokerAdapter({ ...options, securedElsewhere: true });
+
+    expect(asked).toBe(0);
+    await adapter.stop();
   });
 
   test('connects a link that keeps no session, its id its Client Identifier, its password under its id or none under a certificate, Topic Alias Maximum 0, its Maximum Packet Size and its Keep Alive (spec 15.26)', async () => {
@@ -923,7 +1204,6 @@ test.describe('createMqttBrokerAdapter', () => {
       properties: {
         maximumPacketSize: 2_048,
         receiveMaximum: 65_535,
-        topicAliasMaximum: 0,
       },
       protocolVersion: 5,
       username: ID,
@@ -979,7 +1259,7 @@ test.describe('createMqttBrokerAdapter', () => {
     // a certificate in the clear is refused as it is built
     expect(() => {
       return createMqttBrokerAdapter({ id: ID, tls: CERTIFIED, url: script.url });
-    }).toThrow('a TLS client certificate is carried over mqtts or wss');
+    }).toThrow("an adapter's tls is carried over mqtts or wss");
   });
 
   test('fails its start on a refusing CONNACK, naming its code and its MQTT 5 name', async () => {
@@ -1320,11 +1600,11 @@ test.describe('createMqttBrokerAdapter', () => {
     );
 
     expect((link.connect as { will?: unknown }).will).toMatchObject({
-      properties: { willDelayInterval: 0 },
       qos: 1,
       retain: false,
       topic: `bead/d/${ID}`,
     });
+    expect((link.connect as { will?: unknown }).will).not.toHaveProperty('properties');
     expect(new Uint8Array((link.connect as { will: { payload: Buffer } }).will.payload)).toEqual(
       gone
     );
@@ -4163,7 +4443,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(ordered).toEqual([
       'a link takes a password or a password provider, not both',
       'a password is a non-empty string holding no NUL',
-      'foo.123 is no host a URL can name',
+      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host',
     ]);
 
     for (const message of [...refused, ...ordered]) {
@@ -4936,7 +5216,11 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
       for (const scheme of ['mqtt', 'mqtts']) {
         expect(() => {
           return createMqttBrokerAdapter({ id: ID, url: `${scheme}://${host}:1883` });
-        }).toThrow(new ProgrammerError(`${host} is no host a URL can name`));
+        }).toThrow(
+          new ProgrammerError(
+            'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
+          )
+        );
       }
     }
 

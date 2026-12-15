@@ -481,3 +481,11 @@ fn fails_an_upgrade_s_answer_past_the_bounds_of_a_head() {
         "a head past its fields"
     );
 }
+
+#[test]
+fn sends_a_websocket_request_target_as_its_side_does() {
+    let address = address_of("ws://127.0.0.1:1883/a%2fb/%41[c]?token=a|b'c[d]{e}").unwrap();
+    let request = request_of(&address, KEY).unwrap();
+
+    assert!(request.starts_with("GET /a%2fb/%41[c]?token=a|b'c[d]{e} HTTP/1.1\r\n"));
+}

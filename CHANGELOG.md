@@ -27,6 +27,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway reset its stream `PROTOCOL_ERROR`. They took it under `hosts: ['*']` and refused it 403
   `host-refused` otherwise. The C# side's Kestrel already answered it so. `spec/transports.json`
   and `spec/transcoding.json` hold the HTTP/1 answers.
+- **Breaking:** a broker adapter's id is a token, as a participant's is (spec 15.16): an
+  adapter is refused as it is built given one that is not, on every side. Its URL takes one form
+  on every side: a scheme followed by `://`, no `\`, an authority, and a port of digits from 1 to
+  65,535. The TypeScript side took `ws:host` and a port of 0, the C# side a port of 0, and the Rust
+  side a signed port. Its other refusals as built come in one order on every side: its bounds and
+  its id, its URL, its `tls`, its authentication, then its password in the clear. The C# AMQP 1.0
+  adapter refuses an IPv6 literal followed by anything but its port, as the MQTT 5 adapter does.
+  The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
+  carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
+  `]` in its path and query, as RFC 3986 asks.
 - A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
   alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
   link tells and reports nothing, whenever it comes, and the next link waits for none. Two stops ask
@@ -36,6 +46,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
   AMQP, a subscription its unsubscription met fails (spec 15.34). The spec and its debugging
   companion each owe a minor.
+
+### Fixed
+
+- An MQTT 5 link's Client Identifier is its participant's id whatever its URL's query
+  names: the TypeScript side took a `clientId` from it. Every side's CONNECT leaves out its
+  Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
+  TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
+  space or a tab at either end, as the URL Standard does.
+
+### Security
+
+- A broker adapter's refusals as built name nothing of its URL on every side. Every
+  side printed some of it in some refusal: the TypeScript and Rust sides the whole URL in each URL
+  refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
+  others, a token in its query among it. The C# and Rust options print their URL without its user
+  information, query or fragment.
 
 ## [0.18.3] - 2026-12-14
 

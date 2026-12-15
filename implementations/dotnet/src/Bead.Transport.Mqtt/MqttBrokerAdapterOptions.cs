@@ -95,8 +95,8 @@ public sealed record MqttBrokerAdapterOptions
     // every member as the compiler writes it, but its password and its provider, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
     {
-        // ! a password reaches no log, no exception's message and no debugger (spec 15.1)
-        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
+        // ! a password and a URL's user information, query and fragment reach no log or debugger (spec 15.1)
+        builder.Append(CultureInfo.InvariantCulture, $"Uri = {BrokerUrls.PrintableOf(Uri)}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
 
         return true;
     }

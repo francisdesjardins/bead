@@ -2597,7 +2597,7 @@ type is `BROKER`, and it never leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttConnect`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -2624,17 +2624,17 @@ whose CONNACK says Shared Subscription Available 0, or that answers a shared sub
 alone (section 15.18). Its connections' handles' type is `MQTT` (section 15.1).
 
 15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5;
-Clean Start 1 and a Session Expiry Interval of 0, written or left out as its default, so that its
+Clean Start 1 and a Session Expiry Interval of 0, left out as its default, so that its
 broker keeps no session past it and each link is a new incarnation (section 15.21); its
-participant's id as its Client Identifier; the deployment's authentication, a User Name, the id,
+participant's id as its Client Identifier, whatever its URL's query names; the deployment's authentication, a User Name, the id,
 with its password as its Password, or without one where its adapter is given neither a password nor
 a TLS client certificate, or none where its client certificate authenticates it; a Receive Maximum
-of 65,535; a Topic Alias Maximum of 0, written or left out as its default, so that its broker sends
+of 65,535; a Topic Alias Maximum of 0, left out as its default, so that its broker sends
 no alias; its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole seconds
 rounded up, as its Keep Alive. Where its adapter leaves a will, the will is its participant's GONE
-to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, written or left out as its
-default, so that its broker publishes it as it sees the link close without a clean end, a takeover
-by another link of its Client Identifier among them. A link is up once its CONNACK's Reason Code is
+to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, left out as its default, so that its broker publishes it as it sees the link close without a clean end, a takeover
+by another link of its Client Identifier among them. What its CONNECT carries for one fixture is
+the group `mqttConnect` of `spec/vectors.json`. A link is up once its CONNACK's Reason Code is
 0x00, its Session Present 0 and its Maximum QoS not 0, as that CONNACK is read, its packets judged
 in the order they came
 ([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A CONNACK of
@@ -2704,6 +2704,21 @@ Code 0x8E is its link taken over (section 15.21); any other end of its network c
 link lost. Nothing of a link reaches another: no library reconnects it, subscribes again for it,
 holds what it publishes while it is down, or keeps its aliases, and what is asked of a link that is
 down is refused at once.
+
+Its adapter is refused as it is built given an id that is no token (section 15.16). It judges its
+options as it is built in this order, refused by the first that fails: its `keepAlive`, its
+`connectTimeout`, its id and its `maximumPacketSize`; its URL; its `tls`, against its scheme and
+then itself (section 15.39); its password and its provider, as above; then its password in the
+clear. Its URL is judged by its text first: the user information above, then its form. Once its
+tabs and line breaks are removed and its leading and trailing C0 controls and spaces set aside,
+as the URL Standard's basic URL parser does, its text opens with a scheme followed by `://`
+([RFC 3986 §3](https://www.rfc-editor.org/rfc/rfc3986#section-3)), holds no `\`, and has a
+non-empty authority; after an IP literal comes its port or nothing
+([RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)); its port, where it
+names one, is ASCII digits naming 1 to 65,535
+([RFC 3986 §3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)). Then its scheme, and
+its host read once as section 13.4 reads a client's. No refusal of its URL names anything of it,
+nor carries a reading of it as its cause.
 
 15.27. A participant subscribes each topic in a SUBSCRIBE of its own, at QoS 1, No Local 0, Retain
 As Published 0 and Retain Handling 2, with no Subscription Identifier. A subscription is held once
@@ -2856,7 +2871,12 @@ the `connectTimeout` that bounds its start. PLAIN carries its password in the cl
 beneath it keeps it confidential ([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)):
 its adapter is refused as it is built given a password or a provider over `amqp` to a host off the
 loopback, unless its application says that its leg is secured elsewhere, as section 15.26 says. Its
-URL holds no user information, as section 15.26 says. On it a participant holds a session for its
+URL holds no user information, as section 15.26 says. Its adapter judges its options as an MQTT 5
+adapter does (section 15.26), its URL's form among them, its `idleTimeout`, `connectTimeout`,
+`linkCredit` and `maximumMessageSize` before its id. It refuses a URL whose text's scheme is `ws` or
+`wss` in words of their own once its user information is judged, since no open-source RabbitMQ 4
+carries AMQP 1.0 over a WebSocket. Among its authentication's refusals, an adapter given neither a
+password nor a client certificate is refused after one given either beside a certificate. On it a participant holds a session for its
 inbox's receiver, one for each name it serves, holding that name's receiver, one sending to inboxes
 and one sending to names, each sending one to the anonymous terminus
 ([Anonymous Terminus v1.0](https://docs.oasis-open.org/amqp/anonterm/v1.0/anonterm-v1.0.html)); a

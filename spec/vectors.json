@@ -6476,6 +6476,43 @@
       ]
     }
   ],
+  "mqttConnect": [
+    {
+      "name": "a CONNECT with its will: the properties whose value is 0 left out",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "will": {
+        "topic": "bead/d/ada",
+        "payload": "07"
+      },
+      "fixedHeader": "102d",
+      "connectFlags": "8e",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      },
+      "willProperties": ""
+    },
+    {
+      "name": "a CONNECT without a will: no will property length",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "fixedHeader": "101d",
+      "connectFlags": "82",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      }
+    }
+  ],
   "amqpMessages": [
     {
       "name": "a peer's inbox, an empty payload, without a life: 42 bytes",
