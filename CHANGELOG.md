@@ -59,6 +59,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   companion each owe a minor.
 - The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
   with trailing space and tab as one chunked body, as the C# and Rust sides do.
+- The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
+  that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
+  them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
+  before it is evaluated.
 
 ### Fixed
 
