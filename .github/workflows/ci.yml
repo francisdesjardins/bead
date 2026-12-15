@@ -161,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['26', '24.24']
+        node: ['26', '24.9']
         # ! one entry a shard: TYPESCRIPT_SHARDS is its length
         shard: [1, 2]
     defaults:
@@ -974,7 +974,7 @@ jobs:
         node: ['26']
         include:
           - os: ubuntu-26.04
-            node: '24.24'
+            node: '24.9'
           # the image, on each architecture natively: the first include marks the Linux Node 26
           # leg, which GitHub merges, adding no leg
           - os: ubuntu-26.04
@@ -1161,7 +1161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['26', '24.24']
+        node: ['26', '24.9']
         include:
           - node: '26'
             rust: true
@@ -1281,7 +1281,7 @@ jobs:
   # a NuGet folder of the run's own, and the Rust crates by the release's tag on a local repository
   # of the commit. On Linux and Node 26, the rows themselves first, a 2-way covering set, then every
   # row landed, the rows over a broker among them; on Windows rows 1 to 3, where the harness ends a
-  # server's process and no broker runs; on Node 24.24, the floor engines.node declares, row 1. The
+  # server's process and no broker runs; on Node 24.9, the floor engines.node declares, row 1. The
   # C# SDK without its NuGet cache, so no package of the release's version stands in for the
   # commit's.
   init:
@@ -1306,7 +1306,7 @@ jobs:
             rows: '1 2 3'
             sides: true
           - os: ubuntu-26.04
-            node: '24.24'
+            node: '24.9'
             rows: '1'
     defaults:
       run:
@@ -1728,7 +1728,8 @@ jobs:
   # site/layout.mjs: the top bar on one line at every width, in both languages and both themes, no
   # page wider than a phone, a finger's targets, the code's size, the menu and the theme. The image
   # of the site's own `playwright-core` holds the Chromium it drives, so a pull request that moves
-  # one folder's Playwright alone still finds its browser.
+  # one folder's Playwright alone still finds its browser. Then the page's check and its deploy's
+  # tests on Node 24.9, the floor `engines.node` declares.
   site:
     name: Site
     needs: [scope, playwright]
@@ -1749,6 +1750,15 @@ jobs:
       - run: $YARN install --immutable
       - name: The page's layout
         run: node layout.mjs
+      # the page's check and its deploy's tests again on the floor engines.node declares, as the
+      # TypeScript job runs the side on it (decision 0005)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.9'
+      - name: The page's check, on Node 24.9
+        run: node check.mjs
+      - name: The page's deploy tests, on Node 24.9
+        run: node --test "__tests__/*.test.mjs"
 
   # ── CI ok ────────────────────────────────────────────────────────────────────
   # The one check that stands for every job: green when the scope passed, every job in it passed and

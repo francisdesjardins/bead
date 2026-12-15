@@ -330,7 +330,7 @@ const CASES = [
     ],
   ],
   ['spec/vectors.json', AREAS],
-  ['site/__tests__/deploy.test.mjs', ['commits']],
+  ['site/__tests__/deploy.test.mjs', ['commits', 'site']],
   ['site/src/content.fr.html', ['commits', 'typescript', 'site']],
   ['implementations/typescript/tools/fuzz/package.json', ['typescript']],
   ['implementations/typescript/tools/fuzz/yarn.lock', ['commits']],
