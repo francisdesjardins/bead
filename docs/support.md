@@ -597,7 +597,8 @@ that a test of each side does:
   side's adapters;
 - a client transport's dispose, final: a reconnection under way cancelled, a connect or a
   reconnect after it refused, its state kept, a later dispose settling with the first, and its
-  client closed once it settles, whatever its state before it (spec 15.15;
+  client closed once it settles, whatever its state before it, a disconnect it finds still waiting
+  on its server told closed once before it settles (spec 15.15;
   [0059](decisions/0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)),
   which no step of the transports' cases makes:
   `transport/client/__tests__/transport-client.test.ts`,
@@ -616,6 +617,7 @@ that a test of each side does:
   `a dispose disconnects an open client, and leaves one never opened closed`,
   `a dispose that fails rejects, its client closed all the same`,
   `a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled`,
+  `a dispose during a close settles it, its close told once, a second close refused meanwhile, and a connect after it refused`,
   `refuses a send by its ready state before the open and as a disconnection after it, in each state it holds`),
   each twin named by the same sentence;
 - a transport's listener that throws, every other listener still called and the throw reported

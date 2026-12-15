@@ -26,8 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `DisconnectException` for a `ReadyStateException` on the C# side, and a
   `CallError::Disconnected` for a `CallError::ReadyState` on the Rust side. Disposed as it
   reconnects or disconnects, it reads `closed` at once where it read `reconnecting` or `closing`.
-  The refusal and its count stay. A client's facade shows the state through its transport (spec
-  15.15, debugging 9.7).
+  The refusal and its count stay. A dispose that finds a disconnect still waiting on its server
+  tells that disconnect's close once, as the disconnect asked, before the dispose settles, and a
+  router's waiting calls fail as a disconnection: the WebSocket client transports told no close
+  there, and the HTTP ones told it after the dispose. A client's facade shows the state through its
+  transport (spec 15.15, debugging 9.7).
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
