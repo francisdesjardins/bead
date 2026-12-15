@@ -336,6 +336,7 @@ public sealed class MemoryTransportClient : IClientTransport
     /// cancelled first, as its token does, ending Closed with an
     /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
     /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// It ends Closed once it settles, whatever its state before it, one never connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -438,21 +439,31 @@ public sealed class MemoryTransportClient : IClientTransport
     // what it holds let go of
     private async Task Disposing()
     {
-        if (_readyState == ReadyState.Open)
+        try
         {
-            try
+            if (_readyState == ReadyState.Open)
             {
-                await CloseConnection();
+                try
+                {
+                    await CloseConnection();
 
-                return;
+                    return;
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is let go of below
+                }
             }
-            catch (ReadyStateException)
+
+            Drop();
+        }
+        finally
+        {
+            lock (_gate)
             {
-                // closed or replaced meanwhile: what is left is let go of below
+                _readyState = ReadyState.Closed;
             }
         }
-
-        Drop();
     }
 
     // a state as a message words it: "open", "closing"…

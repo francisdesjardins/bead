@@ -77,6 +77,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, the WebSocket client transport's quick disconnect tells its close
   within its call, so a dispose made right after it no longer settles before that close (spec
   15.15).
+- On the C# side, a client transport's dispose lets go of what it holds even when cancelling its
+  reconnection throws. The dispose still fails with that throw (spec 15.15).
+- On the C# side, a client transport's dispose no longer cancels the `DELETE` of a disconnect
+  still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
+  the HTTP client transport's quick disconnect tells its close before a dispose made right after
+  it settles (spec 15.15).
 
 ### Security
 
