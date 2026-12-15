@@ -41,7 +41,7 @@ import { expectAtRest } from './fixtures';
 
 const host = '127.0.0.1';
 
-test('refuses an HTTP transport with a router envelope limit of 2^30 by its range', async () => {
+test('refuses an HTTP transport with a router envelope limit of 2^30 by its range', () => {
   // before its chunk and window are set from it (spec 15.11)
   expect(() => {
     return createHTTPServer({
