@@ -2293,7 +2293,8 @@ hold what the connect awaits; work its application's code does before it returns
 A client's dispose closes its open connection cleanly, as its disconnect does, then lets go of what
 it holds. It is final: a connect or a reconnection made after it is its application's misuse,
 refused before anything of the client moves, and a dispose after it settles with it, as a
-participant's does (section 15.21).
+participant's does (section 15.21). Once its dispose settles, failed or not, a client is closed,
+whatever its state before it, one never connected among them.
 
 ### Broker
 

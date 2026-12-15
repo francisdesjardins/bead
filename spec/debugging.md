@@ -477,10 +477,12 @@ subscription and is refused in its own answer, its queue past its bounds before 
 with, and counts alike, `closed`: the two are one race with a close. A client's connection is not
 open once its transport's state is a close's — closing, closed or reconnecting — however it came to
 be so: a close, a connection lost, or a connect that started and failed, refused by its server or
-ended as `spec.md` 15.15 ends one, which leaves its client closed. Before its open, its transport
-uninitialized or connecting, a client has no close to race: its transport refuses the call by its
-ready state, and it counts `error`, as the WebSocket API's `send()` throws an `InvalidStateError`
-in CONNECTING alone and leaves a connection closing or closed, a failed one among them, to its close
+ended as `spec.md` 15.15 ends one, which leaves its client closed. A dispose of its transport
+leaves the transport closed too, whatever its state before it, one never connected among them
+(`spec.md` 15.15). Before its open, its transport uninitialized or connecting, a client has no
+close to race: its transport refuses the call by its ready state, and it counts `error`, as the
+WebSocket API's `send()` throws an `InvalidStateError` in CONNECTING alone and leaves a connection
+closing or closed, a failed one among them, to its close
 ([WHATWG WebSockets §3.1](https://websockets.spec.whatwg.org/#dom-websocket-send),
 [§4](https://websockets.spec.whatwg.org/#feedback-from-the-protocol)). A connect refused before it
 moves leaves the state as it was. A call made on a connection that closes fails and counts so too,

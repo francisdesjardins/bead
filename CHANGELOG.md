@@ -17,6 +17,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a client transport's dispose leaves it closed once the dispose settles, failed
+  or not, on every side and every client transport, the Web Worker's among them. Disposed before
+  any connect, it no longer stays `uninitialized`. Disposed as it connects, it no longer reads
+  `connecting` until that connect ends. In both cases a send, or a call through its router, then
+  fails as a disconnection and counts `closed` where it failed by its ready state and counted
+  `error`: a `DisconnectError` for a `ReadyStateError` on the TypeScript side, a
+  `DisconnectException` for a `ReadyStateException` on the C# side, and a
+  `CallError::Disconnected` for a `CallError::ReadyState` on the Rust side. Disposed as it
+  reconnects or disconnects, it reads `closed` at once where it read `reconnecting` or `closing`.
+  The refusal and its count stay. A client's facade shows the state through its transport (spec
+  15.15, debugging 9.7).
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
