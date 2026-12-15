@@ -193,7 +193,7 @@ pub(super) async fn peer_of(
 /// the subscription to its inbox held until a test grants it; when `holds_names` is, each
 /// subscription to a server's name made at once, its broker's word held until a test grants or
 /// refuses it; when `holds_unsubscribes` is, each unsubscription of a server's name held, unmade, until a test
-/// settles it, made then or failed as it says; when `holds_stops` is, each stop held until a test
+/// settles it, made then or failed as it says, and made on no link once its link started anew; when `holds_stops` is, each stop held until a test
 /// releases it; the CLOSE of the opener `drops_close` names, when it names one, answered no
 /// subscriber and never handed on, as its broker would leave one it did not take; the CLOSE of the
 /// opener `holds_close` names, when it names one, held, never handed on, until a test settles it,
@@ -245,6 +245,8 @@ pub(super) struct Calling {
     pub(super) names: Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), BrokerError>>>>,
     pub(super) unsubscribing: Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), BrokerError>>>>,
     pub(super) listening: AtomicUsize,
+    // the starts of its link asked of it: a held answer reads it to tell its own link from a later
+    pub(super) links: Arc<AtomicUsize>,
 }
 
 /// What a test's adapter calls as a PING goes, once, before it holds, refuses or hands it on.
@@ -289,6 +291,7 @@ impl Calling {
             names: Mutex::default(),
             unsubscribing: Mutex::default(),
             listening: AtomicUsize::new(0),
+            links: Arc::default(),
         }
     }
 
@@ -486,6 +489,8 @@ impl BrokerAdapter for Calling {
             calls.iter().filter(|call| *call == "start").count()
         };
 
+        self.links.store(started, Ordering::SeqCst);
+
         if self.starts.is_some_and(|starts| started > starts) {
             return Box::pin(async { Err(BrokerError::failed("refused at once")) });
         }
@@ -554,15 +559,20 @@ impl BrokerAdapter for Calling {
             let subscribing = self.inner.subscribe(topic, options);
             let inner = self.inner.clone();
             let topic = topic.to_vec();
+            let links = Arc::clone(&self.links);
+            let link = links.load(Ordering::SeqCst);
 
             locked(&self.names).push(grant);
 
             // * made as it is asked: its broker's word held until the test grants it, or refuses
-            // it, the subscription let go again
+            // it, the subscription let go again on its own link alone
             return Box::pin(async move {
                 if let Ok(Err(refusal)) = granted.await {
                     subscribing.await.ok();
-                    inner.unsubscribe(&topic).await.ok();
+
+                    if links.load(Ordering::SeqCst) == link {
+                        inner.unsubscribe(&topic).await.ok();
+                    }
 
                     return Err(refusal);
                 }
@@ -584,6 +594,8 @@ impl BrokerAdapter for Calling {
             let (settle, settled) = tokio::sync::oneshot::channel();
             let inner = self.inner.clone();
             let topic = topic.to_vec();
+            let links = Arc::clone(&self.links);
+            let link = links.load(Ordering::SeqCst);
 
             locked(&self.unsubscribing).push(settle);
 
@@ -592,6 +604,13 @@ impl BrokerAdapter for Calling {
                 settled
                     .await
                     .unwrap_or_else(|_dropped| Err(BrokerError::failed("let go")))?;
+
+                // ! answered once its link started anew, it is made on none: a lost link's
+                // session ended with it (spec 15.21)
+                if links.load(Ordering::SeqCst) != link {
+                    return Ok(());
+                }
+
                 inner.unsubscribe(&topic).await
             });
         }

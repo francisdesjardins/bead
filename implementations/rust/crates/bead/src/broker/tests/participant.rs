@@ -5322,3 +5322,303 @@ async fn asks_again_at_its_group_s_next_fill_the_let_go_of_a_name_its_broker_ref
     third.dispose().await;
     let_go_and_dispose(&participant, &calling).await;
 }
+
+// ── What a link was asked, settled as its participant hears it end (spec 15.21) ───────────────
+
+// grants the subscription to a server's name its participant asked last, its broker's word: its
+// next link's, what a lost link asked held still
+fn grant_last_name(calling: &Calling) -> bool {
+    let grant = locked(&calling.names).pop();
+
+    grant.is_some_and(|grant| grant.send(Ok(())).is_ok())
+}
+
+// spec 15.21
+#[tokio::test]
+async fn settles_its_server_s_transport_s_stop_once_its_participant_hears_the_link_that_asked_its_let_go_lost_and_starts_it_again_before_that_answer_comes()
+ {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_unsubscribes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let (participant, server, _told) = served(&calling, None).await;
+    let reported = reporting(&participant);
+    let steps = stepping(&participant);
+    let stopping = crate::testing::spawn(server.stop());
+
+    until(|| calling.unsubscribing() == 1, "its let-go held").await;
+    calling.inner.lose();
+    until(
+        || locked(&steps).ends_with(&["down".to_owned(), "up".to_owned()]),
+        "its link lost and up again",
+    )
+    .await;
+
+    // * settled by the loss, its let-go's answer still held
+    until(|| stopping.is_finished(), "its stop settled").await;
+    stopping.await.expect("joined").expect("stopped");
+
+    let starting = crate::testing::spawn(server.start());
+
+    until(|| starting.is_finished(), "its start settled").await;
+    starting.await.expect("joined").expect("started");
+    assert_eq!(participant.names(), interop(), "held on its next link");
+    assert_eq!(
+        gauge_of(&server, "names"),
+        Some(1),
+        "counted on its next link"
+    );
+
+    // ! the lost link's word: it holds, tells and reports nothing
+    assert!(calling.settle_unsubscribe(Ok(())), "its lost link's let-go");
+    idle(&participant).await;
+    assert!(locked(&reported).is_empty(), "nothing reported");
+    assert_eq!(*locked(&steps), ["down", "up", "held"], "told");
+    assert_eq!(participant.names(), interop(), "held still");
+    assert_eq!(gauge_of(&server, "names"), Some(1), "counted still");
+
+    // * served on its next link: its broker still routes the name to it
+    let (client_participant, _client, _client_told) = client_to(&broker, "client").await;
+
+    client_participant.dispose().await;
+    let_go_and_dispose(&participant, &calling).await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn settles_started_its_server_s_transport_s_start_once_its_participant_hears_the_link_that_asked_its_subscription_lost_and_stops_it_before_that_answer_comes()
+ {
+    // * a late grant: its start settled started by the loss, its name held on the next link
+    {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds_names: true,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let (participant, server, _told) = served(&calling, None).await;
+
+        server.stop().await.expect("stopped");
+
+        let reported = reporting(&participant);
+        let steps = stepping(&participant);
+        let starting = crate::testing::spawn(server.start());
+
+        until(|| calling.naming() == 1, "its subscription held").await;
+        calling.inner.lose();
+        until(
+            || calling.naming() == 2,
+            "its next link's subscription held",
+        )
+        .await;
+        assert!(grant_last_name(&calling), "granted on its next link");
+        until(
+            || locked(&steps).ends_with(&["up".to_owned()]),
+            "its link up again",
+        )
+        .await;
+        until(|| starting.is_finished(), "a late grant: its start settled").await;
+        starting.await.expect("joined").expect("started");
+        assert_eq!(participant.names(), interop(), "a late grant: held");
+        assert_eq!(gauge_of(&server, "names"), Some(1), "a late grant: counted");
+
+        let stopping = crate::testing::spawn(server.stop());
+
+        until(|| stopping.is_finished(), "a late grant: its stop settled").await;
+        stopping.await.expect("joined").expect("stopped");
+
+        // ! the lost link's word: it holds, tells and reports nothing
+        assert!(calling.grant_name(), "its lost link's grant");
+        idle(&participant).await;
+        assert!(
+            locked(&reported).is_empty(),
+            "a late grant: nothing reported"
+        );
+        assert_eq!(
+            *locked(&steps),
+            ["down", "held", "up", "let-go"],
+            "a late grant: told"
+        );
+        assert!(participant.names().is_empty(), "a late grant: let go");
+        assert_eq!(
+            gauge_of(&server, "names"),
+            Some(0),
+            "a late grant: none counted"
+        );
+        participant.dispose().await;
+    }
+
+    // * the loss's own failure, as an adapter gives it once it told its link down
+    {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds_names: true,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let (participant, server, _told) = served(&calling, None).await;
+
+        server.stop().await.expect("stopped");
+
+        let reported = reporting(&participant);
+        let steps = stepping(&participant);
+        let starting = crate::testing::spawn(server.start());
+
+        until(|| calling.naming() == 1, "its subscription held").await;
+        calling.inner.lose();
+        until(
+            || locked(&steps).contains(&"down".to_owned()),
+            "its link lost",
+        )
+        .await;
+        assert!(
+            calling.refuse_name(BrokerError::failed("the link of server is not up")),
+            "failed with its loss"
+        );
+        until(|| starting.is_finished(), "its loss: its start settled").await;
+        starting.await.expect("joined").expect("started");
+        until(
+            || calling.naming() == 1,
+            "its next link's subscription held",
+        )
+        .await;
+        assert!(calling.grant_name(), "granted on its next link");
+        until(
+            || locked(&steps).ends_with(&["up".to_owned()]),
+            "its link up again",
+        )
+        .await;
+        idle(&participant).await;
+        assert!(locked(&reported).is_empty(), "its loss: nothing reported");
+        assert_eq!(*locked(&steps), ["down", "held", "up"], "its loss: told");
+        assert_eq!(
+            participant.names(),
+            interop(),
+            "its loss: held on its next link"
+        );
+        participant.dispose().await;
+    }
+
+    // * linking: its relink's subscription held, and its link lost again before up
+    {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds_names: true,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let (participant, server, _told) = served(&calling, None).await;
+        let reported = reporting(&participant);
+        let steps = stepping(&participant);
+
+        calling.inner.lose();
+        until(|| calling.naming() == 1, "its relink's subscription held").await;
+        calling.inner.lose();
+        until(
+            || calling.naming() == 2,
+            "its next relink's subscription held",
+        )
+        .await;
+        assert!(grant_last_name(&calling), "granted on its last link");
+        until(
+            || locked(&steps).ends_with(&["up".to_owned()]),
+            "linking: up while the lost link's answer is held",
+        )
+        .await;
+        assert_eq!(
+            calling.naming(),
+            1,
+            "linking: the lost link's answer held still"
+        );
+
+        let stopping = crate::testing::spawn(server.stop());
+
+        until(|| stopping.is_finished(), "linking: its stop settled").await;
+        stopping.await.expect("joined").expect("stopped");
+
+        // ! the lost link's word: it holds, tells and reports nothing
+        assert!(calling.grant_name(), "its lost link's grant");
+        idle(&participant).await;
+        assert!(locked(&reported).is_empty(), "linking: nothing reported");
+        assert_eq!(
+            *locked(&steps),
+            ["down", "held", "up", "let-go"],
+            "linking: told"
+        );
+        assert!(participant.names().is_empty(), "linking: let go");
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn settles_its_stop_once_it_hears_its_link_lost_as_it_awaits_its_broker_s_word_on_a_name() {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_unsubscribes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let (participant, _server, _told) = served(&calling, None).await;
+    let reported = reporting(&participant);
+    let steps = stepping(&participant);
+    let stopping = crate::testing::spawn(participant.stop());
+
+    until(|| calling.unsubscribing() == 1, "its let-go held").await;
+    calling.inner.lose();
+
+    // * settled by the loss, its let-go's answer still held
+    until(|| stopping.is_finished(), "its stop settled").await;
+    stopping.await.expect("joined");
+    assert_eq!(*locked(&steps), ["stopped"], "stopped");
+
+    // ! the lost link's word: it holds, tells and reports nothing
+    assert!(calling.settle_unsubscribe(Ok(())), "its lost link's let-go");
+    idle(&participant).await;
+    assert!(locked(&reported).is_empty(), "nothing reported");
+    assert_eq!(*locked(&steps), ["stopped"], "told");
+    assert!(participant.names().is_empty(), "none held");
+    participant.dispose().await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn settles_started_a_server_s_start_whose_subscription_its_stop_met_once_that_stop_ended_its_link_though_its_adapter_never_answered()
+ {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let (participant, server, _told) = served(&calling, None).await;
+
+    server.stop().await.expect("stopped");
+
+    let reported = reporting(&participant);
+    let steps = stepping(&participant);
+    let starting = crate::testing::spawn(server.start());
+
+    until(|| calling.naming() == 1, "its subscription held").await;
+
+    // * its let-go answers: its stop ends its link, its subscription's answer still held
+    let stopping = crate::testing::spawn(participant.stop());
+
+    until(|| stopping.is_finished(), "its stop settled").await;
+    stopping.await.expect("joined");
+    until(
+        || starting.is_finished(),
+        "its start settled once its stop ended its link",
+    )
+    .await;
+    starting.await.expect("joined").expect("started");
+    assert!(locked(&reported).is_empty(), "nothing reported");
+    assert_eq!(*locked(&steps), ["stopped"], "stopped");
+
+    // ! the ended link's word: it holds, tells and reports nothing
+    assert!(calling.grant_name(), "its ended link's grant");
+    idle(&participant).await;
+    assert!(
+        locked(&reported).is_empty(),
+        "nothing reported once answered"
+    );
+    assert_eq!(*locked(&steps), ["stopped"], "told");
+    assert!(participant.names().is_empty(), "none held");
+    participant.dispose().await;
+}
