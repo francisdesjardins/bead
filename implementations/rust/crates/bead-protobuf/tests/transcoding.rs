@@ -954,7 +954,7 @@ struct Sent {
 }
 
 /// A step of an exchange: a request sent, requests written behind it, a response read, a socket
-/// closed, or a wait on counts.
+/// closed, a wait on counts, or one of so many milliseconds on the real clock.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExchangeStep {
@@ -964,6 +964,7 @@ struct ExchangeStep {
     expect: Option<Expected>,
     close: Option<String>,
     until: Option<BTreeMap<String, u64>>,
+    wait: Option<u64>,
 }
 
 /// Requests sent to a gateway in front of the `Transcoding` service, each socket its own, and what
@@ -1631,6 +1632,8 @@ async fn steps_of(fixture: &TranscodingFixture, entry: &Exchange) -> Result<(), 
             }
         } else if let Some(until) = &step.until {
             until_counted(fixture, until).await?;
+        } else if let Some(wait) = step.wait {
+            rest(Duration::from_millis(wait)).await;
         }
     }
 

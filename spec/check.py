@@ -852,6 +852,14 @@ for group in ('conversations', 'transports', 'exits'):
             elif {'send', 'behind', 'expect', 'advance', 'publish', 'connect', 'transportSend'} & set(step):
                 armed = None
 
+# a wait runs on the real clock, so only an entry marked realTime holds one
+for group, entries in (('transports', named['transports']), ('transcoding: exchanges', named['transcoding/exchanges'])):
+    for entry in entries:
+        for number, step in enumerate(entry['steps'], 1):
+            if 'wait' in step and not entry.get('realTime'):
+                problems.append(f'{group}: {entry["name"]!r}, step {number}, waits on the real clock, in an entry '
+                                'not marked realTime')
+
 # each expect of a status reads the next response on its exchange's socket, so none reads past the
 # requests written on it; a behind writes on the socket of an exchange a send opened before it,
 # BEHIND_BOUND octets at most, each value put in counted as PUT_IN, within what a host's socket takes;
