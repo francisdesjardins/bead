@@ -244,8 +244,8 @@ once, whatever its order
 who read the acceptor's half can send one. A parcel of a pair its receiver does not hold is dropped
 in silence, as a cancel for no call is (10.2), but an ACCEPT, which is reset. A server's transport
 that stops unsubscribes its names, refuses 503 an OPEN that comes, and closes each connection with
-1001, its unsubscriptions handed first, in its turn, and settles once its broker let each go; its
-participant's link is kept.
+1001, its unsubscriptions handed first, never behind a subscription's answer, and settles once its
+broker's word on each name came; its participant's link is kept.
 
 ## Consequences
 

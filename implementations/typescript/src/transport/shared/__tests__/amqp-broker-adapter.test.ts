@@ -2140,7 +2140,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs.length, adapter.isLinked]).toEqual([3, false]);
   });
 
-  test('waits, subscribing a name under way, for its ATTACH to name its source, and lets a name whose subscription an unsubscription met go once it attached, given no credit and never held (spec 15.34)', async () => {
+  test('waits, subscribing a name under way, for its ATTACH to name its source, and fails a subscription an unsubscription met once it attached, given no credit and never held (spec 15.34)', async () => {
     const adapter = adapterOf(script);
     const { downs, messages } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -2172,13 +2172,14 @@ test.describe('createAmqpBrokerAdapter', () => {
     ]);
     await adapter.unsubscribe(NAME);
 
-    // * an unsubscription meets one under way: it is let go once attached, given no credit, so that
-    // its broker sends it nothing before its DETACH, and never held
+    // * an unsubscription meets one under way: that subscription fails once attached, and the name is
+    // let go then, given no credit, so that its broker sends it nothing before its DETACH, and never
+    // held
     script.policy.detach = ({ address }) => {
       return address === NAME_QUEUE ? 'hold' : 'answer';
     };
 
-    const subscribed = adapter.subscribe(NAME);
+    const subscribed = settledOf(adapter.subscribe(NAME));
 
     await link.until(() => {
       return link.sessions.length === begun + 2 && link.heldAttaches === 1;
@@ -2204,7 +2205,8 @@ test.describe('createAmqpBrokerAdapter', () => {
       0,
     ]);
     link.releaseDetaches();
-    await Promise.all([subscribed, unsubscribing]);
+    await unsubscribing;
+    expect(String(await subscribed)).toContain('let go as it attached');
     expect([held.at(-1), messages]).toEqual(['let go', []]);
     script.policy.detach = () => {
       return 'answer';
@@ -2217,7 +2219,7 @@ test.describe('createAmqpBrokerAdapter', () => {
 
     // ! a BEGIN can arrive before its ATTACH: release only once the script holds that ATTACH
     const before = link.sessions.length;
-    const letGoFirst = adapter.subscribe(NAME);
+    const letGoFirst = settledOf(adapter.subscribe(NAME));
 
     await link.until(() => {
       return link.sessions.length === before + 1 && link.heldAttaches === 1;
@@ -2227,7 +2229,8 @@ test.describe('createAmqpBrokerAdapter', () => {
     const anew = adapter.subscribe(NAME);
 
     link.releaseAttaches();
-    await Promise.all([letGoFirst, leaving]);
+    expect(String(await letGoFirst)).toContain('let go as it attached');
+    await leaving;
     await link.until(() => {
       return link.sessions.length === before + 2 && link.heldAttaches === 1;
     });

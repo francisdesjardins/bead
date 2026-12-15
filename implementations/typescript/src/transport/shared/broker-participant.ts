@@ -370,6 +370,12 @@ export interface IBrokerParticipantPort {
   ): Promise<BrokerPublished>;
   /** Refuses an OPEN with `status`, to the inbox it names. */
   refuse(open: IParcel, status: number): void;
+  /**
+   * Asks again the let-go of `name` once an OPEN reached it while its server does not want it and its
+   * broker holds it still, a let-go of it having failed: joins one under way, and reports no failure
+   * again (spec 15.21).
+   */
+  release(name: string): void;
   report(error: Error): void;
   /**
    * A RESET of `connection`'s pair to its peer's inbox, once it was forgotten: held to no
@@ -381,7 +387,8 @@ export interface IBrokerParticipantPort {
   serve(name: string, serving: IBrokerServing): void;
   /**
    * Subscribes `name`, in its group when given, while wanted, and lets it go once not: settles once
-   * its broker holds it, or let it go, failing on a subscription its broker refused.
+   * its broker holds it, or let it go, failing on a subscription its broker refused. A subscription
+   * a let-go met settles as one that did not hold, never failing (spec 15.21).
    */
   want(
     name: string,
@@ -389,22 +396,45 @@ export interface IBrokerParticipantPort {
   ): Promise<void>;
 }
 
-// a name its servers' transports want: its group, whether its broker holds it, from its SUBACK to
-// its UNSUBACK, whether it was asked to, from its SUBSCRIBE to its answer, and its asks in order
+// a name's subscription under way: the link it was asked on, and the let-go that met it, if any
+interface INameSubscribing {
+  /** Its broker granted it while the let-go that met it was under way. */
+  isGranted: boolean;
+  readonly link: number;
+  /** The let-go that met it: once failed, a grant holds the name, unless its participant stops. */
+  met: { hasFailed: boolean; isStop: boolean } | undefined;
+}
+
+// a name's let-go under way: the link it was asked on, what it met, and its end, which a second
+// let-go of the name awaits
+interface INameLeaving {
+  /** Its failure is not reported: an OPEN asked it again of a name a let-go left held. */
+  isQuiet: boolean;
+  /** Its participant's stop asked it or joined it. */
+  isStop: boolean;
+  left: Promise<void>;
+  readonly link: number;
+  readonly met: INameSubscribing | undefined;
+}
+
+// * a name its servers' transports want, read and written in its participant's turn alone: whether
+// wanted, whether held, by its broker's word from its SUBACK to its UNSUBACK and as its pull lists
+// it, whether held only because a let-go of it failed, and its operations under way (spec 15.21)
 interface INameEntry {
   group: string | undefined;
-  isAsked: boolean;
   isHeld: boolean;
+  /** Held only because a let-go of it failed: a residual, asked again once wanted. */
+  isResidual: boolean;
   isWanted: boolean;
-  pending: number;
-  settling: Promise<void>;
+  leaving: INameLeaving | undefined;
+  subscribing: INameSubscribing | undefined;
+  /** A subscription asked while an operation of the name is under way, waiting unhanded. */
+  waiting: PromiseWithResolvers<void> | undefined;
 }
 
 // one stop of a participant: marked as it is called, its adapter's start's signal then its clients'
 // aborted; its successor drawn as it settles
 interface IStopRecord {
-  /** Its adapter told its link down as it stopped: what fails of the link then is that loss. */
-  isDownAsItStops: boolean;
   isMarked: boolean;
   /** Its clients' connects and reconnections, and its own reconnection, end by it. */
   readonly ending: AbortController;
@@ -451,7 +481,6 @@ const isSame = (one: Uint8Array, other: Uint8Array): boolean => {
 const stopRecordOf = (): IStopRecord => {
   return {
     ending: new AbortController(),
-    isDownAsItStops: false,
     isMarked: false,
     stopping: new AbortController(),
   };
@@ -604,6 +633,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   let downsAsItLinks = 0;
   // each link and each down its own, so that what a former link asked does nothing on the next
   let epoch = 0;
+  // ! the link its names' operations are asked on: moved by each loss heard, a stop's among them,
+  // and by each link's start, never by a stop itself, so that a stop tells the let-go it joined
+  let nameLink = 0;
   // * the record of its stop to come, renewed as that stop settles: each operation reads the one
   // current at its call, so that what a stop ended is told as its, though a start follows at once
   let current = stopRecordOf();
@@ -717,54 +749,205 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
   // ── names and departures ──
 
-  // * a name held by its broker's word: from its SUBACK to its UNSUBACK, on the link that asked it
-  const settleName = async (name: string, entry: INameEntry): Promise<void> => {
-    const asked = epoch;
+  const tellName = (
+    name: string,
+    { group, isHeld }: { group: string | undefined; isHeld: boolean }
+  ): void => {
+    if (isDebugging()) {
+      debug({ event: 'names', name, isHeld, group });
+    }
+  };
 
-    if (!isLinked) {
+  // * held only because a let-go of it failed: told held once, after that failure's report
+  const holdResidual = (name: string, entry: INameEntry): void => {
+    entry.isResidual = true;
+
+    if (!entry.isHeld) {
+      entry.isHeld = true;
+      tellName(name, { group: entry.group, isHeld: true });
+    }
+  };
+
+  // * a subscription that waits asked once nothing of its name is under way, if its name is wanted
+  // and not held but as a residual; settled otherwise, held or not, never failing (spec 15.21)
+  const drain = (name: string, entry: INameEntry): void => {
+    const { waiting } = entry;
+
+    if (waiting === undefined || entry.subscribing !== undefined || entry.leaving !== undefined) {
       return;
     }
 
-    if (entry.isWanted && !entry.isHeld) {
-      // * asked from its SUBSCRIBE on, so that a stop before its SUBACK lets it go
-      entry.isAsked = true;
+    entry.waiting = undefined;
 
-      try {
-        await adapter.subscribe(
-          topicOf('s', name),
-          entry.group === undefined ? {} : { group: entry.group }
-        );
-      } finally {
-        entry.isAsked = false;
+    if (isLinked && entry.isWanted && (!entry.isHeld || entry.isResidual)) {
+      subscribe(name, entry).then(waiting.resolve, waiting.reject);
+    } else {
+      waiting.resolve();
+    }
+  };
+
+  // * a name held by its broker's word: from its SUBACK, on the link that asked it, unless a let-go
+  // met it; asked as it is called, so that a stop before its SUBACK lets it go
+  const subscribe = async (name: string, entry: INameEntry): Promise<void> => {
+    const subscribing: INameSubscribing = { isGranted: false, link: nameLink, met: undefined };
+    let refusal: Error | undefined;
+
+    entry.subscribing = subscribing;
+
+    try {
+      await adapter.subscribe(
+        topicOf('s', name),
+        entry.group === undefined ? {} : { group: entry.group }
+      );
+    } catch (reason) {
+      refusal = toError(reason);
+    }
+
+    if (entry.subscribing === subscribing) {
+      entry.subscribing = undefined;
+    }
+
+    // ! a lost link's word, whenever it comes: nothing of it, and nothing of it holds back the next
+    // (spec 15.21)
+    if (subscribing.link !== nameLink) {
+      return;
+    }
+
+    const { met } = subscribing;
+
+    // * one a let-go met holds nothing, its refusal unreported, unless that let-go failed as its
+    // server's transport stopped or filled: the name then held, told after that failure's report
+    if (met !== undefined) {
+      if (refusal === undefined) {
+        subscribing.isGranted = true;
+
+        if (met.hasFailed && !met.isStop) {
+          holdResidual(name, entry);
+        }
       }
 
-      entry.isHeld = asked === epoch;
-      if (entry.isHeld && isDebugging()) {
-        debug({ event: 'names', name, isHeld: true, group: entry.group });
-      }
+      drain(name, entry);
 
       return;
     }
 
-    if (!entry.isWanted && entry.isHeld) {
-      try {
-        await adapter.unsubscribe(topicOf('s', name));
-      } catch (reason) {
-        // * one its broker refused to let go is reported and held still; a link that went down let
-        // it go of its own, and a stop since lets it go itself (spec 15.21)
-        if (asked === epoch) {
-          report(toError(reason));
+    if (refusal !== undefined) {
+      drain(name, entry);
+
+      throw refusal;
+    }
+
+    // * asked again of a name held as a residual: its grant tells nothing
+    entry.isResidual = false;
+    if (!entry.isHeld) {
+      entry.isHeld = true;
+      tellName(name, { group: entry.group, isHeld: true });
+    }
+
+    drain(name, entry);
+  };
+
+  // * one let-go a name: one under way joined, a subscription that waits cancelled, and one under
+  // way met, its unsubscription handed at once, never behind its answer (spec 15.21)
+  const letGo = (
+    name: string,
+    entry: INameEntry,
+    { isQuiet = false, isStop = false }: { isQuiet?: boolean; isStop?: boolean }
+  ): Promise<void> => {
+    const { leaving, subscribing, waiting } = entry;
+
+    if (waiting !== undefined) {
+      entry.waiting = undefined;
+      waiting.resolve();
+    }
+
+    if (leaving !== undefined) {
+      if (isStop) {
+        leaving.isQuiet = false;
+        leaving.isStop = true;
+
+        if (leaving.met?.met !== undefined) {
+          leaving.met.met.isStop = true;
+        }
+      }
+
+      return leaving.left;
+    }
+
+    // * one a let-go met already, whose let-go answered, is met again: what it holds is that let-go's
+    // to say, and a participant's stop that met it marks it for good, so that its grant holds nothing
+    const meets = subscribing !== undefined;
+
+    if ((!meets && !entry.isHeld) || (!isLinked && !isStop)) {
+      return Promise.resolve();
+    }
+
+    if (meets) {
+      subscribing.met = { hasFailed: false, isStop: isStop || subscribing.met?.isStop === true };
+    }
+
+    let asking: Promise<void>;
+
+    // ! asked as it is called: an adapter that throws fails it as one that refuses
+    try {
+      asking = adapter.unsubscribe(topicOf('s', name));
+    } catch (reason) {
+      asking = Promise.reject(toError(reason));
+    }
+
+    const own: INameLeaving = {
+      isQuiet,
+      isStop,
+      left: Promise.resolve(),
+      link: nameLink,
+      met: meets ? subscribing : undefined,
+    };
+
+    own.left = asking.then(
+      () => {
+        if (entry.leaving === own) {
+          entry.leaving = undefined;
         }
 
-        return;
-      }
+        if (own.link === nameLink && entry.isHeld) {
+          entry.isHeld = false;
+          entry.isResidual = false;
+          tellName(name, { group: entry.group, isHeld: false });
+        }
 
-      // ! nothing asks it again before this settles: each ask after the one before it
-      entry.isHeld = false;
-      if (asked === epoch && isDebugging()) {
-        debug({ event: 'names', name, isHeld: false, group: entry.group });
+        drain(name, entry);
+      },
+      (reason: unknown) => {
+        if (entry.leaving === own) {
+          entry.leaving = undefined;
+        }
+
+        if (own.link === nameLink) {
+          const error = toError(reason);
+
+          if (!own.isQuiet && error.message !== `the link of ${id} is not up`) {
+            report(error);
+          }
+
+          if (entry.isHeld) {
+            entry.isResidual = true;
+          }
+
+          if (own.met?.met !== undefined) {
+            own.met.met.hasFailed = true;
+
+            if (own.met.isGranted && !own.met.met.isStop) {
+              holdResidual(name, entry);
+            }
+          }
+        }
+
+        drain(name, entry);
       }
-    }
+    );
+    entry.leaving = own;
+
+    return own.left;
   };
 
   const want = (
@@ -773,30 +956,45 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   ): Promise<void> => {
     const entry = names.get(name) ?? {
       group,
-      isAsked: false,
       isHeld: false,
+      isResidual: false,
       isWanted,
-      pending: 0,
-      settling: Promise.resolve(),
+      leaving: undefined,
+      subscribing: undefined,
+      waiting: undefined,
     };
-
     names.set(name, entry);
     entry.isWanted = isWanted;
 
-    const ask = (): Promise<void> => {
-      return settleName(name, entry).finally(() => {
-        entry.pending -= 1;
-      });
-    };
-    // ! each ask after the one before it: a name let go as its SUBSCRIBE goes is let go once it
-    // came; one with none before it asked at once, so that a server's stop hands its UNSUBSCRIBE
-    // before its CLOSEs (spec 15.21)
-    const settled = entry.pending === 0 ? ask() : entry.settling.then(ask);
+    if (!isWanted) {
+      return letGo(name, entry, {});
+    }
 
-    entry.pending += 1;
-    entry.settling = settled.catch(noop);
+    // ! one asked while an operation of its name is under way waits for it, unhanded (spec 15.21)
+    if (entry.subscribing !== undefined || entry.leaving !== undefined) {
+      entry.waiting ??= Promise.withResolvers<void>();
 
-    return settled;
+      return entry.waiting.promise;
+    }
+
+    if (!isLinked || (entry.isHeld && !entry.isResidual)) {
+      return Promise.resolve();
+    }
+
+    return subscribe(name, entry);
+  };
+
+  // * what its names' operations of a link left ended as its participant sees them: nothing of
+  // that link holds back the next, and a subscription that waited settles (spec 15.21)
+  const forgetOperations = (): void => {
+    for (const entry of names.values()) {
+      const { waiting } = entry;
+
+      entry.leaving = undefined;
+      entry.subscribing = undefined;
+      entry.waiting = undefined;
+      waiting?.resolve();
+    }
   };
 
   // * a peer's departure subscribed while a connection with it is held, where a will can be left
@@ -1668,6 +1866,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     // * a stop called from here stops this link, and none before it is shared any more
     stopped = undefined;
     isLinking = true;
+    // * a link begins with its adapter's start: what its names' operations ask from here is its own
+    nameLink += 1;
+    forgetOperations();
 
     try {
       // * its stop's signal to its start alone: a SUBSCRIBE given up by a signal retires its link
@@ -1875,12 +2076,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   };
 
   const down = (event?: IBrokerDown): void => {
-    if (!isLinked) {
-      // * down as it stops: noted, so that what fails of its link then is read as that loss
-      if (current.isMarked) {
-        current.isDownAsItStops = true;
-      }
+    // * a loss heard, whether or not a stop is under way: what its names' operations asked of that
+    // link is that link's, read as that loss (spec 15.21)
+    nameLink += 1;
 
+    if (!isLinked) {
       // * down as it connects: the attempt under way fails; taken over, none follows it
       if (isLinking) {
         downsAsItLinks += 1;
@@ -1919,9 +2119,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     failAwaiting(why);
 
     // * what its link held or was asked ends with it
+    forgetOperations();
+
     for (const entry of names.values()) {
-      entry.isAsked = false;
       entry.isHeld = false;
+      entry.isResidual = false;
     }
 
     departures.clear();
@@ -1963,44 +2165,6 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     linking.catch(noop);
   };
 
-  // * a name let go as it stops, through its adapter, never `want`, which asks nothing of a link
-  // down: told once let go; refused or past its adapter's bound, reported and held, unless its
-  // link was lost meanwhile or none is up (spec 15.21)
-  const letGoAsItStops = (
-    name: string,
-    { entry, record }: { entry: INameEntry; record: IStopRecord }
-  ): Promise<void> => {
-    let leaving: Promise<void>;
-
-    // ! asked as it is called: an adapter that throws fails it as one that refuses
-    try {
-      leaving = adapter.unsubscribe(topicOf('s', name));
-    } catch (reason) {
-      leaving = Promise.reject(toError(reason));
-    }
-
-    return leaving.then(
-      () => {
-        // * its link lost meanwhile let it go of its own, told nothing
-        if (record.isDownAsItStops) {
-          return;
-        }
-
-        entry.isHeld = false;
-        if (isDebugging()) {
-          debug({ event: 'names', name, isHeld: false, group: entry.group });
-        }
-      },
-      (reason: unknown) => {
-        const error = toError(reason);
-
-        if (!record.isDownAsItStops && error.message !== `the link of ${id} is not up`) {
-          report(error);
-        }
-      }
-    );
-  };
-
   // * its link ended in place with what is under way, its adapter stopped once its start under way
   // settled and its broker let each name go, which sends each CLOSE first; shared until its next
   // link starts (spec 15.21)
@@ -2018,16 +2182,12 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       relinking = undefined;
 
       // * in its turn, before its CLOSEs and before it reads its link down: each name its broker
-      // holds or was asked to hold let go, kept wanted for its next link, so that its broker hands
-      // it no OPEN once it read them (spec 15.18, 15.21)
+      // holds or was asked to hold let go, one under way joined, each kept wanted for its next link
+      // (spec 15.18, 15.21)
       const letting = isLinked
-        ? [...names]
-            .filter(([, entry]) => {
-              return entry.isHeld || entry.isAsked;
-            })
-            .map(([name, entry]) => {
-              return letGoAsItStops(name, { entry, record });
-            })
+        ? [...names].map(([name, entry]) => {
+            return letGo(name, entry, { isStop: true });
+          })
         : [];
 
       // * each CLOSE handed to its adapter before its stop: each pair its broker does not take is
@@ -2070,9 +2230,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         }
 
         // * a name its broker did not let go, refused or past its bound, held until here
+        forgetOperations();
+
         for (const entry of names.values()) {
-          entry.isAsked = false;
           entry.isHeld = false;
+          entry.isResidual = false;
         }
 
         departures.clear();
@@ -2171,6 +2333,15 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         });
     },
     refuse,
+    // * a residual its server does not want, which an OPEN reached: asked one at a time, its
+    // failure reported once already (spec 15.21)
+    release: (name) => {
+      const entry = names.get(name);
+
+      if (entry !== undefined && entry.isResidual && !entry.isWanted && isLinked) {
+        void letGo(name, entry, { isQuiet: true });
+      }
+    },
     report,
     reset: ({ acceptor, opener, peer }) => {
       resetEach([{ acceptor, opener, peer: peer.id }]);

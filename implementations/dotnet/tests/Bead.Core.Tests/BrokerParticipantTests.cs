@@ -3441,6 +3441,643 @@ public sealed class BrokerParticipantTests
         await pair.Participant.DisposeAsync();
     }
 
+    private const string NameSubscribed = "subscribe bead/s/interop";
+    private const string NameLetGo = "unsubscribe bead/s/interop";
+    private const string LetGoRefused = "its broker refused to let bead/s/interop go: 0x80";
+
+    // how many times its adapter was asked `call`
+    private static int CallsOf(CallingAdapter calling, string call)
+    {
+        return calling.Calls.Count((each) =>
+        {
+            return each == call;
+        });
+    }
+
+    // what its trace tells as it comes: each name held or let go, each report, each CLOSE it hands
+    // on, and each state of its link (debugging 13.5)
+    private static ConcurrentQueue<string> StepsOf(BrokerParticipant participant)
+    {
+        var steps = new ConcurrentQueue<string>();
+
+        participant.Debug += (debugEvent) =>
+        {
+            if (debugEvent.Event == "names")
+            {
+                steps.Enqueue(debugEvent.IsHeld == true ? "held" : "let-go");
+            }
+            else if (debugEvent.Event is "link" or "report")
+            {
+                steps.Enqueue(debugEvent.State ?? debugEvent.Event);
+            }
+            else if (debugEvent is { Direction: "tx", Kind: "CLOSE" })
+            {
+                steps.Enqueue("close");
+            }
+        };
+
+        return steps;
+    }
+
+    // what its server's transport reports, each its words
+    private static ConcurrentQueue<string> ServerHearing(BrokerTransportServer server)
+    {
+        var reported = new ConcurrentQueue<string>();
+
+        server.Error += (reason, _) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+
+        return reported;
+    }
+
+    // a held let-go of its name settled, its participant's turns on it run
+    private static async Task LetGoSettled((LettingPair Pair, Exception? Failure) settled)
+    {
+        Assert.True(settled.Pair.Calling.SettleUnsubscribe(settled.Failure));
+        await BrokerPair.Delivered(settled.Pair.Calling.LetGoAnswers.Last(), settled.Pair.Scheduler);
+    }
+
+    // its participant disposed once nothing it asks is held any longer
+    private static async Task Released(LettingPair pair)
+    {
+        pair.Calling.Unhold();
+        await pair.Participant.DisposeAsync();
+    }
+
+    // a group of its name alone, of `maximumConnections` where given
+    private static BrokerTransportServerOptions InGroup(int maximumConnections = 10_000)
+    {
+        return new BrokerTransportServerOptions { Names = ["interop"], IsInGroup = true, MaximumConnections = maximumConnections };
+    }
+
+    [Fact]
+    public async Task Reports_no_name_its_broker_refuses_to_let_go_as_its_server_s_transport_stops_once_its_link_was_lost_spec_15_21()
+    {
+        Exception[] failures =
+        [
+            new IOException(LetGoRefused),
+            new TimeoutException("the subscription of server to bead/s/interop had no UNSUBACK within 300 ms, its connectTimeout"),
+        ];
+
+        foreach (var isLost in new[] { true, false })
+        {
+            foreach (var failure in failures)
+            {
+                await using var pair = await LettingPair.Of((inner) =>
+                {
+                    return new CallingAdapter(inner) { HoldsUnsubscribes = true };
+                });
+                var reported = Hearing(pair.Participant);
+                var serverReported = ServerHearing(pair.Server);
+                var steps = StepsOf(pair.Participant);
+                var stopping = pair.Server.Stop();
+
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return pair.Calling.Unsubscribing == 1;
+                    },
+                    "its name let go of");
+
+                // * its link lost and linked again before its broker refused, or past its bound
+                if (isLost)
+                {
+                    pair.Inner.Lose();
+                    await BrokerPair.Until(
+                        () =>
+                        {
+                            return steps.Contains("up");
+                        },
+                        "its link up again");
+                }
+
+                await LetGoSettled((pair, failure));
+                await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+
+                if (isLost)
+                {
+                    Assert.Empty(reported);
+                    Assert.Empty(serverReported);
+                    Assert.Equal(["close", "down", "up"], steps);
+                    Assert.True(pair.Participant.IsLinked);
+                }
+                else
+                {
+                    Assert.Equal([failure.Message], WordsOf(reported));
+                    Assert.Equal([failure.Message], serverReported);
+                    Assert.Equal(["close", "report"], steps);
+                }
+
+                await Released(pair);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Reports_once_a_name_its_broker_refuses_to_let_go_as_its_server_s_transport_stops_keeps_it_held_as_its_connections_end_and_lets_it_go_at_its_participant_s_stop_spec_15_21()
+    {
+        foreach (var (isConnected, isInGroup) in new[] { (false, false), (true, false), (true, true) })
+        {
+            await using var pair = await LettingPair.Of(
+                (inner) =>
+                {
+                    return new CallingAdapter(inner) { HoldsUnsubscribes = true };
+                },
+                isInGroup ? InGroup() : null);
+            var reported = Hearing(pair.Participant);
+            var steps = StepsOf(pair.Participant);
+            var ended = new ConcurrentQueue<string>();
+
+            pair.Server.Close += (_, connectionHandle) =>
+            {
+                ended.Enqueue(connectionHandle);
+            };
+
+            if (!isConnected)
+            {
+                await pair.Client.CloseConnection();
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return ended.Count == 1;
+                    },
+                    "its connection ended");
+            }
+
+            var stopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of");
+            await LetGoSettled((pair, new IOException(LetGoRefused)));
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+
+            // * reported once, held still, and held as its connection ends
+            await BrokerPair.Until(
+                () =>
+                {
+                    return ended.Count == 1;
+                },
+                "its connection ended");
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            Assert.Equal(["interop"], pair.Participant.Names);
+            Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+
+            // * in a group: an OPEN its broker hands the name refused 503, its let-go asked once
+            // more, refused too and reported no more
+            if (isInGroup)
+            {
+                await using var late = pair.Clients.Client();
+                var refusing = Record.ExceptionAsync(() =>
+                {
+                    return late.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                });
+
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return pair.Calling.Unsubscribing == 1;
+                    },
+                    "its name let go of again");
+                Assert.NotNull(await refusing);
+                await LetGoSettled((pair, new IOException(LetGoRefused)));
+                Assert.Equal([503], pair.Refusals.Select((refusal) =>
+                {
+                    return refusal.Status;
+                }));
+            }
+
+            Assert.Equal(isInGroup ? 2 : 1, CallsOf(pair.Calling, NameLetGo));
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            Assert.Equal(["interop"], pair.Participant.Names);
+            Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+            Assert.DoesNotContain("held", steps);
+            Assert.DoesNotContain("let-go", steps);
+
+            // * its participant's stop asks once more, granted: told let go once, then its stopped
+            // clears it
+            pair.Calling.HoldsUnsubscribes = false;
+
+            var mark = steps.Count;
+
+            await pair.Participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(isInGroup ? 3 : 2, CallsOf(pair.Calling, NameLetGo));
+            Assert.Equal(["let-go", "stopped"], steps.Skip(mark));
+            Assert.Empty(pair.Participant.Names);
+            Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+            await Released(pair);
+        }
+    }
+
+    [Fact]
+    public async Task Serves_at_its_next_start_a_name_its_stop_could_not_let_go_asking_its_broker_for_it_again_and_lets_it_go_at_the_stop_after_spec_15_21()
+    {
+        foreach (var isGranted in new[] { true, false })
+        {
+            await using var pair = await LettingPair.Of((inner) =>
+            {
+                return new CallingAdapter(inner) { HoldsUnsubscribes = true };
+            });
+            var reported = Hearing(pair.Participant);
+            var steps = StepsOf(pair.Participant);
+            var stopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of");
+            await LetGoSettled((pair, new IOException(LetGoRefused)));
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            Assert.Equal(["interop"], pair.Participant.Names);
+
+            // * its next start asks its broker for it again
+            var asked = CallsOf(pair.Calling, NameSubscribed);
+            var mark = steps.Count;
+
+            pair.Calling.HoldsNames = true;
+
+            var starting = pair.Server.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its name asked of its broker again");
+
+            if (!isGranted)
+            {
+                // * refused: its start fails, as a refused subscription fails it, and the name is held still
+                Assert.True(pair.Calling.RefuseName(new IOException("its broker refused bead/s/interop: 0x80")));
+                await Assert.ThrowsAsync<IOException>(() =>
+                {
+                    return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+                Assert.Equal(asked + 1, CallsOf(pair.Calling, NameSubscribed));
+                Assert.Equal(["interop"], pair.Participant.Names);
+                Assert.Empty(steps.Skip(mark));
+                await Released(pair);
+
+                continue;
+            }
+
+            // * granted: nothing told, its name held already, and served
+            Assert.True(pair.Calling.GrantName());
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(asked + 1, CallsOf(pair.Calling, NameSubscribed));
+            Assert.Empty(steps.Skip(mark));
+            Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+
+            await using var again = pair.Clients.Client();
+
+            await again.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Opened.Count == 2;
+                },
+                "an OPEN to it accepted");
+
+            // * the stop after lets it go, told once after its CLOSEs
+            var restopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of again");
+            await LetGoSettled((pair, null));
+            await restopping.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(["close", "let-go"], steps.Skip(mark));
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            Assert.Empty(pair.Participant.Names);
+            Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+            await Released(pair);
+        }
+    }
+
+    [Fact]
+    public async Task Waits_at_its_start_for_a_name_s_subscription_its_stop_met_then_asks_that_name_again_spec_15_21()
+    {
+        foreach (var isGranted in new[] { true, false })
+        {
+            // * a group of one connection, its name let go at that bound, then its connection ended:
+            // its rejoin's subscription asked, its answer held
+            await using var pair = await LettingPair.Of(
+                (inner) =>
+                {
+                    return new CallingAdapter(inner);
+                },
+                InGroup(1));
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Participant.Names.Count == 0;
+                },
+                "its name let go at its bound");
+
+            var reported = Hearing(pair.Participant);
+            var names = NamesOf(pair.Participant);
+            var asked = CallsOf(pair.Calling, NameSubscribed);
+
+            pair.Calling.HoldsNames = true;
+            pair.Calling.HoldsUnsubscribes = true;
+            await pair.Client.CloseConnection();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its rejoin asked of its broker");
+
+            // * its stop meets it: its let-go refused first, and its stop settled
+            var stopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of");
+            await LetGoSettled((pair, new IOException(LetGoRefused)));
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+
+            // * its start asks nothing before that SUBACK is answered
+            var starting = pair.Server.Start();
+
+            await BrokerPair.Delivered(Task.CompletedTask, pair.Scheduler);
+            Assert.Equal(asked + 1, CallsOf(pair.Calling, NameSubscribed));
+            Assert.False(starting.IsCompleted);
+
+            if (isGranted)
+            {
+                // * granted: held as a let-go it could not make leaves it, told once
+                Assert.True(pair.Calling.GrantName());
+                await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+                Assert.Equal([("interop", true)], names);
+            }
+            else
+            {
+                Assert.True(pair.Calling.RefuseName(new IOException("its broker refused bead/s/interop: 0x80")));
+                await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+                Assert.Empty(names);
+            }
+
+            // * then its start asks it again, held once its broker grants it
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its name asked of its broker again");
+            Assert.True(pair.Calling.GrantName());
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            Assert.Equal(asked + 2, CallsOf(pair.Calling, NameSubscribed));
+            Assert.Equal([("interop", true)], names);
+            Assert.Equal(["interop"], pair.Participant.Names);
+            Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            await Released(pair);
+        }
+    }
+
+    [Fact]
+    public async Task Reports_once_a_name_its_broker_refuses_to_let_go_as_its_server_s_transport_stops_while_its_participant_links_anew_spec_15_21()
+    {
+        foreach (var isGranted in new[] { true, false })
+        {
+            await using var pair = await LettingPair.Of((inner) =>
+            {
+                return new CallingAdapter(inner);
+            });
+            var reported = Hearing(pair.Participant);
+            var steps = StepsOf(pair.Participant);
+
+            // * its link lost: its relink's subscription of its name asked, its answer held
+            pair.Calling.HoldsNames = true;
+            pair.Calling.HoldsUnsubscribes = true;
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its relink's subscription asked");
+
+            // * its server's stop: its let-go meets that subscription, asked on the new link, and is
+            // refused before its SUBACK
+            var stopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of");
+            await LetGoSettled((pair, new IOException(LetGoRefused)));
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+
+            if (isGranted)
+            {
+                Assert.True(pair.Calling.GrantName());
+            }
+            else
+            {
+                Assert.True(pair.Calling.RefuseName(new IOException("its broker refused bead/s/interop: 0x80")));
+            }
+
+            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return steps.Contains("up");
+                },
+                "its link up again");
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            Assert.True(pair.Participant.IsLinked);
+
+            if (isGranted)
+            {
+                // * held once its SUBACK came, told after the report
+                Assert.Equal(["down", "report", "held", "up"], steps);
+                Assert.Equal(["interop"], pair.Participant.Names);
+                Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+            }
+            else
+            {
+                Assert.Equal(["down", "report", "up"], steps);
+                Assert.Empty(pair.Participant.Names);
+                Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+            }
+
+            await Released(pair);
+        }
+    }
+
+    [Fact]
+    public async Task Asks_again_the_let_go_of_a_name_its_stopped_server_s_transport_refuses_an_OPEN_to_and_tells_it_once_let_go_spec_15_21()
+    {
+        foreach (var isGranted in new[] { true, false })
+        {
+            // * a group of one member, its name held, its stop's let-go refused
+            await using var pair = await LettingPair.Of(
+                (inner) =>
+                {
+                    return new CallingAdapter(inner) { HoldsUnsubscribes = true };
+                },
+                InGroup());
+            var reported = Hearing(pair.Participant);
+            var names = NamesOf(pair.Participant);
+            var stopping = pair.Server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of");
+            await LetGoSettled((pair, new IOException(LetGoRefused)));
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+
+            // * a client's OPEN refused 503 asks that let-go again, its answer held
+            await using var first = pair.Clients.Client();
+
+            Assert.NotNull(await Record.ExceptionAsync(() =>
+            {
+                return first.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+            }));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Unsubscribing == 1;
+                },
+                "its name let go of again");
+
+            // * another OPEN while that ask is under way: refused 503, and nothing asked
+            await using var second = pair.Clients.Client();
+
+            Assert.NotNull(await Record.ExceptionAsync(() =>
+            {
+                return second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+            }));
+            await BrokerPair.Delivered(Task.CompletedTask, pair.Scheduler);
+            Assert.Equal(2, CallsOf(pair.Calling, NameLetGo));
+            Assert.Equal([503, 503], pair.Refusals.Select((refusal) =>
+            {
+                return refusal.Status;
+            }));
+
+            if (isGranted)
+            {
+                await LetGoSettled((pair, null));
+                Assert.Equal([("interop", false)], names);
+                Assert.Empty(pair.Participant.Names);
+                Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+            }
+            else
+            {
+                await LetGoSettled((pair, new IOException(LetGoRefused)));
+                Assert.Empty(names);
+                Assert.Equal(["interop"], pair.Participant.Names);
+                Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
+            }
+
+            Assert.Equal(2, CallsOf(pair.Calling, NameLetGo));
+            Assert.Equal([LetGoRefused], WordsOf(reported));
+            await Released(pair);
+        }
+    }
+
+    [Fact]
+    public async Task Asks_again_at_its_group_s_next_fill_the_let_go_of_a_name_its_broker_refused_to_let_go_at_maximumConnections_spec_15_18()
+    {
+        // * a group of one connection, filled as it is made: its let-go refused, reported, the name
+        // held
+        await using var pair = await LettingPair.Of(
+            (inner) =>
+            {
+                return new CallingAdapter(inner) { HoldsUnsubscribes = true };
+            },
+            InGroup(1));
+        var reported = Hearing(pair.Participant);
+        var names = NamesOf(pair.Participant);
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Unsubscribing == 1;
+            },
+            "its name left at its bound");
+
+        var subscribed = CallsOf(pair.Calling, NameSubscribed);
+
+        await LetGoSettled((pair, new IOException(LetGoRefused)));
+        Assert.Equal([LetGoRefused], WordsOf(reported));
+        Assert.Equal(["interop"], pair.Participant.Names);
+
+        // * full: a second client's OPEN refused 503 asks that let-go again, refused, reported no more
+        await using var second = pair.Clients.Client();
+
+        Assert.NotNull(await Record.ExceptionAsync(() =>
+        {
+            return second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        }));
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Unsubscribing == 1;
+            },
+            "its name let go of again");
+        await LetGoSettled((pair, new IOException(LetGoRefused)));
+        Assert.Equal([LetGoRefused], WordsOf(reported));
+
+        // * its first client gone: its subscription asked again, its grant telling nothing
+        await pair.Client.CloseConnection();
+        await BrokerPair.Until(
+            () =>
+            {
+                return CallsOf(pair.Calling, NameSubscribed) == subscribed + 1;
+            },
+            "its name asked of its broker again");
+        await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Empty(names);
+
+        // * a third client fills it again: its let-go asked, granted, and told once
+        await using var third = pair.Clients.Client();
+
+        await third.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Unsubscribing == 1;
+            },
+            "its name left at its bound again");
+        await LetGoSettled((pair, null));
+        Assert.Equal(3, CallsOf(pair.Calling, NameLetGo));
+        Assert.Equal(subscribed + 1, CallsOf(pair.Calling, NameSubscribed));
+        Assert.Equal([LetGoRefused], WordsOf(reported));
+        Assert.Equal([("interop", false)], names);
+        Assert.Empty(pair.Participant.Names);
+        Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
+        await Released(pair);
+    }
+
     // what it asked of its adapter since `before` but its peers' departures, which each connection's
     // end lets go
     private static string[] CallsSince((CallingAdapter Calling, int Before) since)
@@ -3468,17 +4105,18 @@ public sealed class BrokerParticipantTests
     }
 
     // a participant `server` over an adapter of the test's, on one scheduler with its broker,
-    // serving interop, started; a client of `client`'s connected to it; and what each told. Its
-    // dispose disposes the client's side: the server's participant is the test's to dispose
+    // linked again at once once lost, serving interop alone unless told, started; a client of
+    // `client`'s connected to it; and what each told. Its dispose disposes the client's side: the
+    // server's participant is the test's to dispose
     private sealed class LettingPair : IAsyncDisposable
     {
-        private LettingPair(Func<MemoryBrokerAdapter, CallingAdapter> calling)
+        private LettingPair(Func<MemoryBrokerAdapter, CallingAdapter> calling, BrokerTransportServerOptions? serving)
         {
             Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
             Inner = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
             Calling = calling(Inner);
-            Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = Scheduler });
-            Server = Participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = Scheduler, Reconnect = new TransportClientReconnectOptions { Delay = Immediately } });
+            Server = Participant.Server(serving ?? new BrokerTransportServerOptions { Names = ["interop"] });
             Clients = new BrokerParticipant(Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }), new BrokerParticipantOptions { Scheduler = Scheduler });
             Client = Clients.Client();
             Server.Connection += Opened.Enqueue;
@@ -3517,9 +4155,9 @@ public sealed class BrokerParticipantTests
 
         public ConcurrentQueue<(bool IsClean, bool IsQuick)> Closes { get; } = new();
 
-        public static async Task<LettingPair> Of(Func<MemoryBrokerAdapter, CallingAdapter> calling)
+        public static async Task<LettingPair> Of(Func<MemoryBrokerAdapter, CallingAdapter> calling, BrokerTransportServerOptions? serving = null)
         {
-            var pair = new LettingPair(calling);
+            var pair = new LettingPair(calling, serving);
 
             await pair.Server.Start();
             await pair.Client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
