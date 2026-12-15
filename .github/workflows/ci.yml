@@ -36,6 +36,14 @@ env:
   # ! the shards the TypeScript side's tests run in: the `typescript` job's matrix lists one entry a
   # shard, and typescript-coverage waits for the coverage of each
   TYPESCRIPT_SHARDS: 2
+  # Rust's builds without incremental state and with line tables for debuginfo: each checkout
+  # rebuilds the workspace, so incremental state only fills target/ and its cache. A cold build of
+  # the workspace's tests takes 186 s and 2.8 GB of target/ so, 257 s and 13 GB with the defaults.
+  # ! the caches holding a target/ name this profile by `lines` in their keys: a change here
+  # renames them, or a run restores targets of another profile for nothing
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # ── Scope ────────────────────────────────────────────────────────────────────
@@ -454,8 +462,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-build-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-build-ubuntu-26.04-
+          key: rust-build-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-build-ubuntu-26.04-lines-
       # cargo-deny's prebuilt release, checked by its SHA-256 against the action's manifest
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
@@ -521,8 +529,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-windows-2025-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-windows-2025-
+          key: rust-windows-2025-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-windows-2025-lines-
       - run: cargo test --workspace --all-features --locked
 
   # The Rust side's lints, by its workspace's `[lints]` table: clippy over every member and target
@@ -553,8 +561,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-lints-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-lints-ubuntu-26.04-
+          key: rust-lints-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-lints-ubuntu-26.04-lines-
       - run: cargo clippy --workspace --all-targets --all-features --locked
       # each member on its default features too, where what a feature alone builds is left out
       - run: cargo clippy --workspace --all-targets --locked
@@ -599,8 +607,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-coverage-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-coverage-ubuntu-26.04-
+          key: rust-coverage-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-coverage-ubuntu-26.04-lines-
       # cargo-llvm-cov's prebuilt release, checked by its SHA-256 against the action's manifest
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
@@ -844,8 +852,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: mqtt-rust-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: mqtt-rust-ubuntu-26.04-
+          key: mqtt-rust-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: mqtt-rust-ubuntu-26.04-lines-
       # its cases over MQTT 5 and its vectors, then its adapter's twins, the fixture's among them
       - run: cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports --test vectors
         working-directory: implementations/rust
@@ -1244,8 +1252,8 @@ jobs:
           path: |
             ~/.cargo/registry
             examples/hello/rust/target
-          key: examples-rust-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
-          restore-keys: examples-rust-
+          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
+          restore-keys: examples-rust-lines-
       - if: matrix.rust
         run: cargo fmt --check
         working-directory: examples/hello/rust
@@ -1454,8 +1462,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protobuf-conformance/target
-          key: protobuf-conformance-rust-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protobuf-conformance-rust-
+          key: protobuf-conformance-rust-lines-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protobuf-conformance-rust-lines-
       - name: The suite through the Rust side's codec
         run: node tools/protobuf-conformance.mjs rust
       # the Rust testee lies outside the side's workspace, so its format is held here
@@ -1538,8 +1546,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protovalidate-differential/target
-          key: protovalidate-differential-rust-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protovalidate-differential-rust-
+          key: protovalidate-differential-rust-lines-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protovalidate-differential-rust-lines-
       # assigned first: a failed fetch fails the step
       - name: protoc-gen-buffa, by its pin's sha256
         working-directory: builder
