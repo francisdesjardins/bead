@@ -9,6 +9,60 @@ use crate::router::types::ConnectionHandle;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{ServerTransport, TransportClientReconnectDelay};
 
+#[tokio::test]
+async fn writes_path_data_through_an_http_connect() {
+    for (pathname, expected) in [
+        ("/a\"{}^b", "/a\"{}^b"),
+        ("/aéb", "/aéb"),
+        ("/a|b", "/a|b"),
+        ("/a?b=1", "/a?b=1"),
+        ("/a#b", "/a"),
+        ("/a\\b", "/a\\b"),
+        ("/a/../b", "/a/../b"),
+        ("/a/%2e%2e/b", "/a/%2e%2e/b"),
+        ("/%41/%7e/%zz", "/%41/%7e/%zz"),
+        ("/a%00b", "/a%00b"),
+        ("///rpc", "/rpc"),
+    ] {
+        let fake = fake().await;
+        let client = client_of(&not_listening());
+        let connecting = client.connect(&HttpTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(fake.port)
+        });
+        let call = fake.call_of(0).await;
+        assert_eq!(call.target, expected, "{pathname:?}");
+        call.answer(&drawn(false));
+        settled(connecting).await.unwrap();
+        client.inner.drop_all();
+    }
+    let mut refused = vec![
+        "/a b".to_owned(),
+        "/a b ".to_owned(),
+        "/a<>`b".to_owned(),
+        "/a\u{7f}b".to_owned(),
+    ];
+    for code in 0_u8..32 {
+        refused.push(format!("/a{}b", char::from(code)));
+        refused.push(format!("/ab{}", char::from(code)));
+    }
+    for pathname in refused {
+        let fake = fake().await;
+        let client = client_of(&not_listening());
+        assert!(
+            settled(client.connect(&HttpTransportClientConnectOptions {
+                pathname: Some(pathname.clone()),
+                ..to(fake.port)
+            }))
+            .await
+            .is_err(),
+            "{pathname:?}"
+        );
+        assert!(fake.calls().is_empty(), "{pathname:?}");
+        client.inner.drop_all();
+    }
+}
+
 // whether this machine has the IPv6 loopback
 async fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok()

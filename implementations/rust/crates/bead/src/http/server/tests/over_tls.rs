@@ -22,6 +22,29 @@ fn under_tls(options: &HttpTransportServerOptions) -> HttpTransportServerOptions
     }
 }
 
+#[tokio::test]
+async fn judges_an_http_2_authority_whose_host_name_is_empty_before_its_port() {
+    for host in ["*", "localhost"] {
+        let started = started_secure(&HttpTransportServerOptions {
+            hosts: Some(vec![host.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let mut session = TlsWire::open(started.port).await;
+        assert_eq!(
+            session
+                .ask(&[(":authority", ":8080"), ("content-type", BEAD_MEDIA_TYPE)])
+                .await,
+            if host == "*" {
+                TlsAnswer::of(201, None)
+            } else {
+                TlsAnswer::of(403, Some("host-refused"))
+            }
+        );
+        started.stop().await;
+    }
+}
+
 // a server under TLS, started on the loopback
 async fn started_secure(options: &HttpTransportServerOptions) -> Started {
     started(&under_tls(options)).await

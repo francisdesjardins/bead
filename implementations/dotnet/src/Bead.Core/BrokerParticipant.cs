@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 
 namespace Bead;
@@ -70,6 +71,22 @@ public sealed record BrokerParticipantOptions
     internal TimeProvider? Platform { get; init; }
 }
 
+/// <summary>Why a participant lets a name go (spec 15.18, 15.21).</summary>
+internal enum NameLetGoCause
+{
+    /// <summary>Its server's transport stops: the name wanted no more.</summary>
+    Stop,
+
+    /// <summary>Its server's transport holds <c>maximumConnections</c>: the name wanted no more until it holds fewer.</summary>
+    Full,
+
+    /// <summary>The participant stops: the name kept wanted for its next link.</summary>
+    ParticipantStop,
+
+    /// <summary>An OPEN refused 503 for a name held still, which a let-go of it failed to let go: its failure reported no more.</summary>
+    Again,
+}
+
 /// <summary>
 /// One link of a side to a broker (spec 15.16, 15.21), over its adapter: its inbox, the topic every
 /// parcel of its connections reaches, subscribed as its link starts, before anything of it goes;
@@ -137,7 +154,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
     private readonly Action<BrokerDown> _hearDown;
     private long _ordinal;
     private UInt128 _incarnation;
+    // ! the names its broker holds, by their group, as it was told: what its pull and each server's
+    // gauge read, from any thread, under its gate; written in its turn alone
     private readonly Dictionary<string, string?> _heldNames = new(StringComparer.Ordinal);
+    // what it knows of each name its server's transports serve, read and written in its turn alone
+    private readonly Dictionary<string, NameRecord> _records = new(StringComparer.Ordinal);
+    // * the link its names' operations are judged by: moved as a link starts, as one is lost, and
+    // as its stop ends one once each let-go it awaits settled (spec 15.21)
     private long _linkEpoch;
 
     /// <summary>
@@ -374,15 +397,6 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
-    /// <summary>In its turn: whether its link went down as it connects, so that what failed then is its loss, not a refusal.</summary>
-    internal bool IsDownAsItLinks
-    {
-        get
-        {
-            return _isDownAsItLinks;
-        }
-    }
-
     /// <summary>
     /// Whether its stop is under way, from its call to its settle, or it is disposed: an OPEN that
     /// comes then is refused 503 <c>busy</c> (spec 15.18, 15.21).
@@ -398,32 +412,15 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Whether its link went down as it stops, so that what failed then is its loss, not a refusal:
-    /// its link reads down from its stop's call (spec 15.21).
-    /// </summary>
-    internal bool IsDownAsItStops
+    // whether its link went down as it stops, so that what its stop lets go of then is told
+    // nothing, its link having let it go of its own, and held until its stop settles (spec 15.21)
+    private bool IsDownAsItStops
     {
         get
         {
             lock (_gate)
             {
                 return _isDownAsItStops;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Whether its link was lost as its stop runs (spec 15.21): a name its broker let go since is
-    /// told nothing, its link having let it go of its own, and held until its stop settles.
-    /// </summary>
-    internal bool IsLostAsItStops
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return (_isStopping || _isDisposed) && _isDownAsItStops;
             }
         }
     }
@@ -846,19 +843,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 connection.Drop();
             }
 
-            List<BrokerTransportServer> servers;
-
-            lock (_gate)
-            {
-                _heldNames.Clear();
-                servers = [.. _servers];
-            }
-
             // * its server transports kept, their names wanted and held no more
-            foreach (var server in servers)
-            {
-                server.Unlinked();
-            }
+            NamesLost(true);
 
             if (!_isTakenOver)
             {
@@ -1171,62 +1157,388 @@ public sealed class BrokerParticipant : IAsyncDisposable
     }
 
     /// <summary>
-    /// Subscribes a name served, alone or in its group; settles once its broker holds it, true where
-    /// it is held, false where its link ended or its stop began meanwhile, that stop letting it go.
+    /// In its turn: subscribes a name served, alone or in its group, the name wanted from then on
+    /// (spec 15.21). Asked while a subscription or a let-go of the name is under way on its link, it
+    /// waits, unhanded, until those answered, then asks only if the name is wanted still and not
+    /// held, or held only as a residual. Settles true once its broker holds the name, false where its
+    /// link was lost meanwhile, a let-go met it or cancelled it, or the name is wanted no more, never
+    /// a failure then; its broker's refusal otherwise fails it.
     /// </summary>
-    internal async Task<bool> Subscribe((string Name, bool IsInGroup) name)
+    internal Task<bool> Subscribe((string Name, bool IsInGroup) name)
     {
-        var epoch = _linkEpoch;
-        var record = Captured();
-        await _adapter.Subscribe(NameOf(name.Name), new BrokerSubscription { Group = name.IsInGroup ? name.Name : null });
-        if (epoch != _linkEpoch || record.IsMarked)
+        if (!_records.TryGetValue(name.Name, out var record))
         {
-            return false;
-        }
-        lock (_gate)
-        {
-            _heldNames[name.Name] = name.IsInGroup ? name.Name : null;
-        }
-        if (IsDebugging)
-        {
-            Trace(new ParticipantDebugEvent { Event = "names", Name = name.Name, IsHeld = true, Group = name.IsInGroup ? name.Name : null });
+            record = new NameRecord();
+            _records[name.Name] = record;
         }
 
-        return true;
+        record.Group = name.IsInGroup ? name.Name : null;
+        record.IsWanted = true;
+
+        // ! behind what is under way on its link, never beside it (spec 15.21)
+        if (IsUnderWay(record))
+        {
+            record.Waiting ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            return record.Waiting.Task;
+        }
+
+        if (IsHeld(name.Name) && !record.IsResidual)
+        {
+            return Task.FromResult(true);
+        }
+
+        return Subscribing((name.Name, record));
     }
 
     /// <summary>
-    /// Lets a name go, its unsubscription made as it is called; held no more once its broker let it
-    /// go, its <c>names</c> event told behind the turn that let it go, and held still where its broker
-    /// refused or its link was lost as it stopped (debugging 13.5).
+    /// In its turn: lets a name go, its unsubscription made as it is called (spec 15.21). One under
+    /// way on its link is joined, its broker asked once; a subscription waiting behind it is
+    /// cancelled; one under way is met, the name never held by it. Only a name held, or one whose
+    /// subscription is under way, is asked of its broker. Settles once its broker's word on it was
+    /// taken, never a failure: a refusal is reported once, unless the link that asked it was lost,
+    /// or <paramref name="letGo"/>'s cause asks it again of a name held still.
     /// </summary>
-    internal async Task Unsubscribe(string name)
+    internal Task Unsubscribe((string Name, NameLetGoCause Cause) letGo)
     {
-        var group = _heldNames.GetValueOrDefault(name);
-        var epoch = _linkEpoch;
-        await _adapter.Unsubscribe(NameOf(name));
+        var (name, cause) = letGo;
+
+        if (!_records.TryGetValue(name, out var record))
+        {
+            return Task.CompletedTask;
+        }
+
+        var isUnwanting = cause is NameLetGoCause.Stop or NameLetGoCause.Full;
+
+        if (isUnwanting)
+        {
+            record.IsWanted = false;
+        }
+
+        // * a subscription waiting unhanded is cancelled: it did not hold
+        if (record.Waiting is { } waiting)
+        {
+            record.Waiting = null;
+            waiting.TrySetResult(false);
+        }
+
+        // * one let-go a name on a link: the second awaits the first's answer, a quiet one asked again
+        // reported once a let-go that reports joins it
+        if (record.LetGo is { } under && IsOnLink(under.Link))
+        {
+            under.IsReported |= cause != NameLetGoCause.Again;
+
+            if (cause == NameLetGoCause.ParticipantStop && under.Met is { } joined)
+            {
+                joined.IsHoldable = false;
+            }
+
+            return under.Done;
+        }
+
+        var met = record.Subscription is { } subscription && IsOnLink(subscription.Link) ? subscription : null;
+
+        // * a name never held, nor asked, has nothing to let go, and tells nothing
+        if (met is null && !IsHeld(name))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (met is not null)
+        {
+            met.IsMet = true;
+            met.IsLetGoFailed = false;
+            met.IsHoldable = isUnwanting;
+        }
+
+        var asked = new NameLetGo { Link = _linkEpoch, Met = met, IsReported = cause != NameLetGoCause.Again };
+
+        record.LetGo = asked;
+        asked.Done = LettingGo((name, record), asked);
+
+        return asked.Done;
+    }
+
+    /// <summary>
+    /// In its turn: an OPEN refused 503 for <paramref name="name"/>: a name held still though its
+    /// server does not want it, a let-go of it having failed, asks that let-go again, unless one is
+    /// under way; a failure of it reported no more (spec 15.18, 15.21).
+    /// </summary>
+    internal void AskLetGoAgain(string name)
+    {
+        if (_records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name))
+        {
+            _ = Unsubscribe((name, NameLetGoCause.Again));
+        }
+    }
+
+    /// <summary>The names of <paramref name="names"/> its broker holds: what a server's transport counts.</summary>
+    internal int HeldOf(IReadOnlyList<string> names)
+    {
+        lock (_gate)
+        {
+            return names.Count(_heldNames.ContainsKey);
+        }
+    }
+
+    // in its turn: whether the link `link` names is the one it holds, never heard lost
+    private bool IsOnLink(long link)
+    {
+        return link == _linkEpoch && !_isDownAsItLinks && !IsDownAsItStops;
+    }
+
+    // in its turn: whether a subscription or a let-go of the name is under way on its link
+    private bool IsUnderWay(NameRecord record)
+    {
+        return (record.Subscription is { } subscription && IsOnLink(subscription.Link)) || (record.LetGo is { } letGo && IsOnLink(letGo.Link));
+    }
+
+    // in its turn: whether its broker holds the name, as it was told
+    private bool IsHeld(string name)
+    {
+        return _heldNames.ContainsKey(name);
+    }
+
+    // in its turn: a name's subscription asked of its broker, its answer judged by the link it was
+    // asked on (spec 15.21)
+    private async Task<bool> Subscribing((string Name, NameRecord Record) subscribing)
+    {
+        var (name, record) = subscribing;
+        var stop = Captured();
+        var asked = new NameSubscription { Link = _linkEpoch };
+        Exception? failure = null;
+
+        record.Subscription = asked;
+
+        try
+        {
+            await _adapter.Subscribe(NameOf(name), new BrokerSubscription { Group = record.Group });
+        }
+        catch (Exception reason)
+        {
+            failure = reason;
+        }
+
+        if (record.Subscription == asked)
+        {
+            record.Subscription = null;
+        }
+
+        // ! an answer of a link lost, or of one its stop began to end, holds nothing and tells
+        // nothing, whenever it comes
+        var isOnLink = IsOnLink(asked.Link) && !stop.IsMarked;
+        var isHeld = false;
+
+        if (isOnLink && failure is null)
+        {
+            if (!asked.IsMet)
+            {
+                record.IsResidual = false;
+                isHeld = true;
+                Hold((name, record));
+            }
+            else if (asked.IsLetGoFailed && asked.IsHoldable && !IsStopping)
+            {
+                // * a let-go that met it failed first: held, told once, after its report
+                record.IsResidual = true;
+                Hold((name, record));
+            }
+            else
+            {
+                asked.IsGranted = true;
+            }
+        }
+
+        Waited((name, record));
+
+        // * a refusal on its link fails it, unless a let-go met it
+        if (isOnLink && !asked.IsMet && failure is not null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+
+        return isHeld;
+    }
+
+    // in its turn: a name's let-go asked of its broker, its answer judged by the link it was asked on,
+    // in a turn behind the one that asked it
+    private async Task LettingGo((string Name, NameRecord Record) letting, NameLetGo asked)
+    {
+        Exception? failure = null;
+
+        try
+        {
+            await _adapter.Unsubscribe(NameOf(letting.Name));
+        }
+        catch (Exception reason)
+        {
+            failure = reason;
+        }
 
         // ! on its scheduler by name, behind the turn that let it go, wherever this resumed: a stop's
         // CLOSEs, handed in that turn, come first (debugging 13.5)
         await _scheduler.RunBehind(() =>
         {
-            // * its link lost as it stopped let it go of its own: told nothing, and held until that
-            // stop settles
-            if (epoch != _linkEpoch || IsLostAsItStops)
-            {
-                return Task.CompletedTask;
-            }
-            lock (_gate)
-            {
-                _heldNames.Remove(name);
-            }
-            if (IsDebugging)
-            {
-                Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
-            }
+            LetGoAnswered(letting, (asked, failure));
 
             return Task.CompletedTask;
         });
+    }
+
+    // in its turn: a let-go's answer. Granted, a name held is told let go; refused, reported once and
+    // held still, a residual, a subscription it met held once its broker grants it, where its server's
+    // stop or its bound asked it; none of it where its link was lost meanwhile (spec 15.21)
+    private void LetGoAnswered((string Name, NameRecord Record) letting, (NameLetGo Asked, Exception? Failure) answer)
+    {
+        var (name, record) = letting;
+        var (asked, failure) = answer;
+
+        if (record.LetGo == asked)
+        {
+            record.LetGo = null;
+        }
+
+        if (IsOnLink(asked.Link))
+        {
+            if (failure is null)
+            {
+                Release((name, record));
+            }
+            else
+            {
+                // * an adapter's refusal of a misuse is no word of its broker's
+                if (asked.IsReported && failure is not InvalidOperationException)
+                {
+                    Report(failure);
+                }
+
+                if (asked.Met is not { } met)
+                {
+                    record.IsResidual = IsHeld(name);
+                }
+                else if (met.IsHoldable && !IsStopping)
+                {
+                    if (met.IsGranted)
+                    {
+                        record.IsResidual = true;
+                        Hold((name, record));
+                    }
+                    else
+                    {
+                        met.IsLetGoFailed = true;
+                    }
+                }
+            }
+        }
+
+        Waited((name, record));
+    }
+
+    // in its turn: a subscription waiting behind what was under way on its link, asked once nothing
+    // is, where the name is wanted still and not held, or held only as a residual; settled at once
+    // otherwise, held or not
+    private void Waited((string Name, NameRecord Record) waited)
+    {
+        var (name, record) = waited;
+
+        if (record.Waiting is not { } waiting || IsUnderWay(record))
+        {
+            return;
+        }
+
+        record.Waiting = null;
+
+        if (record.IsWanted && (!IsHeld(name) || record.IsResidual))
+        {
+            _ = Forwarded((Subscribing(waited), waiting));
+
+            return;
+        }
+
+        waiting.TrySetResult(IsHeld(name));
+    }
+
+    // what a subscription settles with, handed to those that waited for it
+    private static async Task Forwarded((Task<bool> Subscribing, TaskCompletionSource<bool> Waiting) forwarded)
+    {
+        try
+        {
+            forwarded.Waiting.TrySetResult(await forwarded.Subscribing);
+        }
+        catch (Exception reason)
+        {
+            forwarded.Waiting.TrySetException(reason);
+        }
+    }
+
+    // in its turn: a name held, told once, as its broker said
+    private void Hold((string Name, NameRecord Record) held)
+    {
+        var (name, record) = held;
+
+        lock (_gate)
+        {
+            if (!_heldNames.TryAdd(name, record.Group))
+            {
+                return;
+            }
+        }
+
+        if (IsDebugging)
+        {
+            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = true, Group = record.Group });
+        }
+    }
+
+    // in its turn: a name let go, told once, where it was told held
+    private void Release((string Name, NameRecord Record) released)
+    {
+        var (name, record) = released;
+        string? group;
+
+        record.IsResidual = false;
+
+        lock (_gate)
+        {
+            if (!_heldNames.Remove(name, out group))
+            {
+                return;
+            }
+        }
+
+        if (IsDebugging)
+        {
+            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = false, Group = group });
+        }
+    }
+
+    // in its turn: its link lost or ended, as it saw it: each subscription waiting ends, unheld, and
+    // where `isEnded`, what it held and asked on that link is let go of with it, telling nothing
+    private void NamesLost(bool isEnded)
+    {
+        foreach (var record in _records.Values)
+        {
+            if (record.Waiting is { } waiting)
+            {
+                record.Waiting = null;
+                waiting.TrySetResult(false);
+            }
+
+            if (isEnded)
+            {
+                record.IsResidual = false;
+                record.Subscription = null;
+                record.LetGo = null;
+            }
+        }
+
+        if (isEnded)
+        {
+            lock (_gate)
+            {
+                _heldNames.Clear();
+            }
+        }
     }
 
     /// <summary>
@@ -1253,6 +1565,56 @@ public sealed class BrokerParticipant : IAsyncDisposable
         {
             server.Report(reason, isParticipantReport: true);
         }
+    }
+
+    // what it knows of one name its server's transports serve (spec 15.21)
+    private sealed class NameRecord
+    {
+        // its group, where its server serves it in one
+        public string? Group { get; set; }
+
+        // whether its server wants it: started, and not full at maximumConnections
+        public bool IsWanted { get; set; }
+
+        // whether it is held only as a let-go of it that failed left it
+        public bool IsResidual { get; set; }
+
+        // its subscription under way, its subscription waiting behind what is under way, and its
+        // let-go under way
+        public NameSubscription? Subscription { get; set; }
+
+        public TaskCompletionSource<bool>? Waiting { get; set; }
+
+        public NameLetGo? LetGo { get; set; }
+    }
+
+    // a name's subscription asked of its broker: the link it was asked on, whether a let-go met it,
+    // whether that let-go's failure would hold it, whether that let-go failed, and whether its
+    // broker granted it first
+    private sealed class NameSubscription
+    {
+        public long Link { get; init; }
+
+        public bool IsMet { get; set; }
+
+        public bool IsHoldable { get; set; }
+
+        public bool IsLetGoFailed { get; set; }
+
+        public bool IsGranted { get; set; }
+    }
+
+    // a name's let-go asked of its broker: the link it was asked on, the subscription it met, whether
+    // its failure is reported, and what each caller awaits
+    private sealed class NameLetGo
+    {
+        public long Link { get; init; }
+
+        public NameSubscription? Met { get; init; }
+
+        public bool IsReported { get; set; }
+
+        public Task Done { get; set; } = Task.CompletedTask;
     }
 
     // what its link taken over is reported by, and fails its connects with
@@ -1378,22 +1740,20 @@ public sealed class BrokerParticipant : IAsyncDisposable
     private void LinkDown(BrokerDown down)
     {
         BrokerStopRecord record;
+        var isLinked = false;
 
         lock (_gate)
         {
+            // ! the stop current as it went down, which its reconnection captures
+            record = _current;
+
             // * a stop under way, or its dispose, ends the link itself: its loss noted, so that what
             // it lets go of and fails then is told apart from a refusal (spec 15.21)
             if (_isStopping || _isDisposed)
             {
                 _isDownAsItStops = true;
-
-                return;
             }
-
-            // ! the stop current as it went down, which its reconnection captures
-            record = _current;
-
-            if (!_live.Task.IsCompleted)
+            else if (!_live.Task.IsCompleted)
             {
                 // * down as it connects: the attempt under way fails; taken over, none follows it
                 _isDownAsItLinks = true;
@@ -1402,11 +1762,21 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 {
                     Fence();
                 }
-
-                return;
             }
+            else
+            {
+                isLinked = true;
+                _live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
 
-            _live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // ! a loss heard ends, as it sees them, its names' operations under way on that link: none
+        // of it holds back the next link's
+        if (!isLinked)
+        {
+            NamesLost(false);
+
+            return;
         }
 
         var ended = IsDebugging ? _connections.Values.Select((connection) => { return connection.Ordinal; }).ToArray() : null;
@@ -1431,23 +1801,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         _connects.Clear();
         _departures.Clear();
-
-        List<BrokerTransportServer> servers;
-
-        lock (_gate)
-        {
-            servers = [.. _servers];
-        }
-
-        foreach (var server in servers)
-        {
-            server.Unlinked();
-        }
-
-        lock (_gate)
-        {
-            _heldNames.Clear();
-        }
+        NamesLost(true);
         _linkEpoch += 1;
         Transition(down.IsTakenOver ? "taken-over" : "down", ended);
 

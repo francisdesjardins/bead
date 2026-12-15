@@ -9,6 +9,59 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
+  holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
+  winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
+  as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
+  that fixes the locks.
+
+### Changed
+
+- beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
+  `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
+  A finding on an option stands at its `option` keyword, where protoc places it.
+- **Breaking:** a broker adapter's id is a token, as a participant's is (spec 15.16): an
+  adapter is refused as it is built given one that is not, on every side. Its URL takes one form
+  on every side: a scheme followed by `://`, no `\`, an authority, and a port of digits from 1 to
+  65,535. The TypeScript side took `ws:host` and a port of 0, the C# side a port of 0, and the Rust
+  side a signed port. Its other refusals as built come in one order on every side: its bounds and
+  its id, its URL, its `tls`, its authentication, then its password in the clear. The C# AMQP 1.0
+  adapter refuses an IPv6 literal followed by anything but its port, as the MQTT 5 adapter does.
+  The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
+  carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
+  `]` in its path and query, as RFC 3986 asks.
+- A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
+  alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
+  link tells and reports nothing, whenever it comes, and the next link waits for none. Two stops ask
+  a name's let-go once and tell it once. A name let go before its broker held it is never told. A
+  name whose let-go fails stays held: an OPEN its stopped or full server refuses asks that let-go
+  again, the server's next start asks its subscription again, and a later stop or the link's end
+  lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
+  AMQP, a subscription its unsubscription met fails (spec 15.34). The spec and its debugging
+  companion each owe a minor.
+- The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
+  with trailing space and tab as one chunked body, as the C# and Rust sides do.
+
+### Fixed
+
+- An MQTT 5 link's Client Identifier is its participant's id whatever its URL's query
+  names: the TypeScript side took a `clientId` from it. Every side's CONNECT leaves out its
+  Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
+  TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
+  space or a tab at either end, as the URL Standard does.
+
+### Security
+
+- A broker adapter's refusals as built name nothing of its URL on every side. Every
+  side printed some of it in some refusal: the TypeScript and Rust sides the whole URL in each URL
+  refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
+  others, a token in its query among it. The C# and Rust options print their URL without its user
+  information, query or fragment.
+
+## [0.18.3] - 2026-12-14
+
+### Added
+
 - Every failure `spec/conversations.json`, `spec/transports.json` and `spec/metrics.json`
   expect gives its detail, which every side writes (spec 7.6). The schema requires that detail. A
   relay is seen carrying a destination's detail unchanged.
@@ -22,8 +75,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
-  with trailing space and tab as one chunked body, as the C# and Rust sides do.
+- `tools/ci-scope.mjs` gives the fuzz harnesses rules of their own: a change to a harness of beadc
+  or of the TypeScript side runs that side's job, and their Yarn files the commits job alone.
+  `--explain <path>…` names each path's jobs and its rule's reason, and `--paths` each changed
+  path and the jobs it reaches.
+- The spec moves to 0.21.0 (`spec-v0.21.0`), the debugging companion, `spec/debugging.md`, to
+  0.13.0 (`debugging-v0.13.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.11.0
+  (`transcoding-v0.11.0`).
+
 - The gateway exchanges of a procedure that needs a session expect its failure's detail.
 
 - `requireSession` and `shareLegBSession`, and a client's admission of a command that
@@ -52,6 +111,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   be whole: a request's transfer ended `TRANSFER_STALLED` after `transferInactivityTimeout`, the
   call that awaited a result timed out after as long, or either ended `CHUNK_INVALID` at the chunk
   aimed at the gap. Two conversations play it, a request's and a result's.
+- The documents are brought to 0.18.3: the records, the matrix and the READMEs state what 0.18.3
+  carries as what holds, and the index states as ahead what this release's rounds leave.
+- The guides for teams take 0.18.3's image, tarball and packages, and quote what its beadc prints,
+  spec 0.21.0 among it. Their scenario is built and run again against them.
 
 ### Fixed
 
@@ -101,6 +164,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every notification family parted by role.
 - The TypeScript and Rust participants trace a parcel whose kind byte is 0x00 with `kind` `0x00`,
   as the C# side does. They wrote `parcel`, which reads as no kind's name.
+- The support matrix states that a `Transfer-Encoding: chunked` with trailing space and tab is
+  taken by the TypeScript side from llhttp 9.5.0 (Node 24.24.0 and 26.15.0), as by the C# and Rust
+  sides, and refused below it. Its test follows the platform's llhttp.
 
 ### Security
 
@@ -4271,7 +4337,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.2...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.3...develop
+[0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisdesjardins/bead/compare/v0.17.0...v0.18.0

@@ -24,6 +24,72 @@ mod opened;
 mod reconnection;
 mod tls;
 
+#[tokio::test]
+async fn writes_path_data_through_a_websocket_connect() {
+    for (pathname, expected) in [
+        ("/a\"{}^b", "/a\"{}^b"),
+        ("/aéb", "/aéb"),
+        ("/a|b", "/a|b"),
+        ("/a?b=1", "/a?b=1"),
+        ("/a#b", "/a"),
+        ("/a\\b", "/a\\b"),
+        ("/a/../b", "/a/../b"),
+        ("/a/%2e%2e/b", "/a/%2e%2e/b"),
+        ("/%41/%7e/%zz", "/%41/%7e/%zz"),
+        ("/a%00b", "/a%00b"),
+        ("///rpc", "///rpc"),
+    ] {
+        let server = hearing(None).await;
+        let client = client();
+        settled(client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(server.port)
+        }))
+        .await
+        .unwrap();
+        assert_eq!(
+            server
+                .heard
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .uri()
+                .path_and_query()
+                .unwrap()
+                .as_str(),
+            expected,
+            "{pathname:?}"
+        );
+        client.inner.drop_all();
+    }
+    let mut refused = vec![
+        "/a b".to_owned(),
+        "/a b ".to_owned(),
+        "/a<>`b".to_owned(),
+        "/a\u{7f}b".to_owned(),
+    ];
+    for code in 0_u8..32 {
+        refused.push(format!("/a{}b", char::from(code)));
+        refused.push(format!("/ab{}", char::from(code)));
+    }
+    for pathname in refused {
+        let server = hearing(None).await;
+        let client = client();
+        assert!(
+            settled(client.connect(&WebSocketTransportClientConnectOptions {
+                pathname: Some(pathname.clone()),
+                ..to(server.port)
+            }))
+            .await
+            .is_err(),
+            "{pathname:?}"
+        );
+        assert!(server.heard.lock().unwrap().is_empty(), "{pathname:?}");
+        client.inner.drop_all();
+    }
+}
+
 const PATIENCE: Duration = Duration::from_secs(10);
 
 // a bearer credential, as RFC 6750 §2.1 writes one

@@ -277,4 +277,21 @@ test.describe('a page over MQTT 5, its own', () => {
       served.close();
     }
   });
+  test('refuses mqtt and mqtts in a page, naming why', async ({ page }) => {
+    const served = await servePage();
+
+    try {
+      await loaded(page, served.port);
+      const refusals = await page.evaluate(() => {
+        return (globalThis as unknown as { refuseTcp: () => string[] }).refuseTcp();
+      });
+
+      expect(refusals).toEqual([
+        'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss',
+        'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss',
+      ]);
+    } finally {
+      served.close();
+    }
+  });
 });

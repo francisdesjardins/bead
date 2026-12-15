@@ -2,7 +2,7 @@
   {
     "rule": "HTTP_BINDING_NATIVE",
     "line": 23,
-    "column": 12
+    "column": 5
   },
   {
     "rule": "HTTP_BINDING_NATIVE",

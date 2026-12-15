@@ -48,6 +48,67 @@ const ID: &str = "ada";
 const PASSWORD: &str = "secret";
 const PATIENCE: Duration = Duration::from_secs(5);
 
+#[tokio::test]
+async fn finishes_a_publication_at_most_once_asked_in_the_turn_of_its_stop() {
+    let script = script().await;
+    let mut options = options_of(&script);
+    options.delivery = Some(BrokerDelivery::AtMostOnce);
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let pending: Vec<_> = (1..=4_u8)
+        .map(|index| adapter.publish(publication(inbox(), &[index])))
+        .collect();
+    let stopping = adapter.stop();
+    stopping.await;
+
+    for publishing in pending {
+        assert_eq!(publishing.await.unwrap(), BrokerPublished::Taken);
+    }
+    assert_eq!(
+        link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
+        Scripted::Disconnect { reason: 0 }
+    );
+    assert_eq!(payloads_of(&sent_of(&link)), vec![1, 2, 3, 4]);
+    assert_eq!(
+        link.kinds(),
+        vec![
+            Kind::Connect,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Disconnect
+        ]
+    );
+    assert!(
+        sent_of(&link)
+            .iter()
+            .all(|packet| packet.publish().unwrap().qos == 0)
+    );
+    assert!(!adapter.is_linked());
+    assert_eq!(heard.downs(), vec![]);
+}
+
+#[tokio::test]
+async fn handles_a_broker_disconnect_while_its_network_connection_stays_open() {
+    for reason in [0x00, 0x8e, 0x95] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        link.send(disconnect(reason));
+        until(|| !heard.downs().is_empty()).await;
+
+        assert!(!adapter.is_linked());
+        assert_eq!(heard.downs(), vec![down(reason == 0x8e)]);
+        assert!(heard.messages().is_empty());
+        adapter.stop().await;
+    }
+}
+
 fn topic(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|token| (*token).to_owned()).collect()
 }
@@ -238,63 +299,380 @@ fn payloads_of(packets: &[Scripted]) -> Vec<u8> {
 // ── Its link ─────────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn reads_a_url_client_id_query_as_its_side_does_on_a_loopback_link() {
+async fn keeps_its_participant_id_as_its_client_identifier_whatever_its_url_query_names() {
     let script = script().await;
-    let mut options = options_of(&script);
 
-    options.url = format!("{}?clientId=query-id", script.url());
+    for host in ["localhost", "127.0.0.1"] {
+        for query in ["clientId=query-id", "clientId=", "clientId=a&clientId=b"] {
+            let mut options = options_of(&script);
 
-    let adapter = adapter_of(&options);
-    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+            options.url = format!("{}?{query}", script.url().replace("127.0.0.1", host));
+            let adapter = adapter_of(&options);
+            let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
-    assert_eq!(link.connect().client_identifier, ID);
-    assert_eq!(link.connect().user_name.as_deref(), Some(ID));
-    adapter.stop().await;
+            assert_eq!(link.connect().client_identifier, ID);
+            assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+            adapter.stop().await;
+            websocket::identity_over(host, &format!("{query}&token=x")).await;
+        }
+    }
 }
 
 #[tokio::test]
-async fn refuses_simultaneous_invalid_mqtt_options_in_its_sides_order() {
-    let mut options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", "");
+async fn starts_over_a_websocket_to_the_ipv6_loopback_its_request_keeping_its_path_and_query() {
+    if TcpListener::bind("[::1]:0").await.is_err() {
+        eprintln!("no IPv6 loopback");
+        return;
+    }
+
+    websocket::identity_over("[::1]", "token=x").await;
+}
+
+#[tokio::test]
+async fn sets_aside_the_spaces_and_tabs_at_either_end_of_an_mqtt_5_url() {
+    let script = script().await;
+
+    for url in [
+        format!(" {}", script.url()),
+        format!("\t{}", script.url()),
+        format!("{} ", script.url()),
+        format!("{}\t", script.url()),
+    ] {
+        assert_eq!(
+            crate::mqtt::link::address_of(&url).unwrap().host,
+            "127.0.0.1"
+        );
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new(url, ID));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        assert_eq!(link.connect().client_identifier, ID);
+        assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+        adapter.stop().await;
+    }
+}
+
+// The raw CONNECT, before a decoder supplies defaults for absent properties.
+async fn connect_bytes_on(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut header = [0; 2];
+
+    crate::testing::patience(PATIENCE, socket.read_exact(&mut header))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(header[0], 0x10);
+    assert!(header[1] < 128);
+    let mut body = vec![0; usize::from(header[1])];
+
+    crate::testing::patience(PATIENCE, socket.read_exact(&mut body))
+        .await
+        .unwrap()
+        .unwrap();
+
+    [header.as_slice(), body.as_slice()].concat()
+}
+
+fn assert_connect_identity(bytes: &[u8]) {
+    let at = 13 + usize::from(bytes[12]);
+    let client = &bytes[at..];
+    let length = usize::from(u16::from_be_bytes([client[0], client[1]]));
+
+    assert_eq!(&client[2..][..length], ID.as_bytes());
+    let user = &client[2..][length..];
+    let length = usize::from(u16::from_be_bytes([user[0], user[1]]));
+
+    assert_eq!(&user[2..][..length], ID.as_bytes());
+}
+
+#[tokio::test]
+async fn leaves_out_the_connect_properties_whose_value_is_0() {
+    use std::collections::BTreeMap;
+
+    use crate::testing::{hexadecimal, vectors};
+
+    let cases: Vec<serde_json::Value> = vectors::of("mqttConnect").unwrap();
+
+    for vector in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let id = vector["id"].as_str().unwrap();
+        let mut options = MqttBrokerAdapterOptions::new(format!("mqtt://127.0.0.1:{port}"), id);
+
+        options.keep_alive = Some(Duration::from_secs(vector["keepAlive"].as_u64().unwrap()));
+        options.maximum_packet_size =
+            Some(u32::try_from(vector["maximumPacketSize"].as_u64().unwrap()).unwrap());
+        let adapter = adapter_of(&options);
+        let will = vector.get("will").map(|will| {
+            publication(
+                will["topic"]
+                    .as_str()
+                    .unwrap()
+                    .split('/')
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                &hexadecimal::bytes_of(will["payload"].as_str().unwrap()).unwrap(),
+            )
+        });
+        let starting = adapter.start(BrokerStart {
+            will,
+            ..BrokerStart::default()
+        });
+        let (mut socket, _) = crate::testing::patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let bytes = connect_bytes_on(&mut socket).await;
+
+        socket
+            .write_all(&connack(&Connack::default()))
+            .await
+            .unwrap();
+        starting.await.unwrap();
+        assert_eq!(
+            &bytes[..2],
+            hexadecimal::bytes_of(vector["fixedHeader"].as_str().unwrap()).unwrap()
+        );
+        assert_eq!(bytes.len(), 2 + usize::from(bytes[1]));
+        assert_eq!(
+            &bytes[9..10],
+            hexadecimal::bytes_of(vector["connectFlags"].as_str().unwrap()).unwrap()
+        );
+        let mut properties = BTreeMap::new();
+        let end = 13 + usize::from(bytes[12]);
+        let mut at = 13;
+
+        while at < end {
+            let identifier = bytes[at];
+            let length = match identifier {
+                0x21 => 2,
+                0x27 => 4,
+                other => panic!("unexpected CONNECT property {other:02x}"),
+            };
+
+            assert!(
+                properties
+                    .insert(identifier, bytes[at + 1..at + 1 + length].to_vec())
+                    .is_none()
+            );
+            at += 1 + length;
+        }
+
+        assert_eq!(at, end);
+        let expected: BTreeMap<u8, Vec<u8>> = vector["properties"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(key, value)| {
+                (
+                    u8::from_str_radix(key, 16).unwrap(),
+                    hexadecimal::bytes_of(value.as_str().unwrap()).unwrap(),
+                )
+            })
+            .collect();
+
+        assert_eq!(properties, expected);
+        let after_id = end + 2 + usize::from(u16::from_be_bytes([bytes[end], bytes[end + 1]]));
+
+        assert_eq!(&bytes[end + 2..after_id], id.as_bytes());
+        if vector.get("will").is_none() {
+            assert!(vector.get("willProperties").is_none());
+            assert_eq!(
+                usize::from(u16::from_be_bytes([bytes[after_id], bytes[after_id + 1]])),
+                id.len()
+            );
+            assert_eq!(&bytes[after_id + 2..], id.as_bytes());
+        } else {
+            assert_eq!(bytes[after_id], 0);
+            assert_eq!(
+                &bytes[after_id + 1..after_id + 1 + usize::from(bytes[after_id])],
+                hexadecimal::bytes_of(vector["willProperties"].as_str().unwrap()).unwrap()
+            );
+        }
+        adapter.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_an_mqtt_5_id_that_is_no_token() {
+    for id in [
+        String::new(),
+        "a\0b".to_owned(),
+        String::from_utf8(vec![b'a'; 65]).unwrap(),
+        String::from_utf8(vec![b'a'; 65_536]).unwrap(),
+        "a.b".to_owned(),
+        "é".to_owned(),
+        "a b".to_owned(),
+    ] {
+        assert_eq!(
+            refusal_of(&MqttBrokerAdapterOptions::new("mqtt://127.0.0.1", id)).unwrap(),
+            "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters"
+        );
+    }
+    for id in [
+        "ada".to_owned(),
+        String::from_utf8(vec![b'a'; 64]).unwrap(),
+        "A-_0".to_owned(),
+    ] {
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new("mqtt://127.0.0.1", &id));
+
+        assert_eq!(adapter.id(), id);
+        adapter.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_an_mqtt_5_url_in_words_that_name_nothing_of_it() {
+    const WORDS: &str =
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
+
+    for url in [
+        "http://sentinel.example/p?token=sentinel#sentinel",
+        "unknown://sentinel.example/",
+        "sentinel.example:1883",
+        "localhost:1883",
+        "ada:pw＠sentinel.example",
+        "mqtt:127.0.0.1",
+        "mqtt:/127.0.0.1",
+        "mqtt://",
+        "ws:sentinel.example/mqtt?token=sentinel",
+        "ws:/sentinel.example/mqtt?token=sentinel",
+        "ws:///sentinel.example/mqtt",
+        r"ws:\\sentinel.example\mqtt",
+        r"ws://sentinel.example\mqtt",
+        r"ws://sentinel.example/mqtt?token=a\sentinel",
+        "mqtt://sentinel.example:0",
+        "ws://sentinel.example:0/mqtt",
+        "mqtt://sentinel.example:+1883",
+        "mqtt://sentinel.example:65536",
+        "mqtt://[::1]junk?token=sentinel",
+        "mqtt://sentinel.123/",
+    ] {
+        let error = MqttBrokerAdapter::new(&MqttBrokerAdapterOptions::new(url, ID)).unwrap_err();
+
+        assert_eq!(error.message(), WORDS, "{url}");
+        assert!(!error.message().contains("sentinel"));
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    for url in [
+        "mqtt://sentinel.example/?token=sentinel",
+        "ws://sentinel.example/?token=sentinel",
+    ] {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        options.tls = Some(tls::pki_client().unwrap());
+        assert_eq!(
+            refusal_of(&options).unwrap(),
+            "an adapter's tls is carried over mqtts or wss"
+        );
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:1883").await.unwrap();
+
+    for url in ["mqtt://127.0.0.1:01883", "mqtt://127.0.0.1:"] {
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new(url, ID));
+        let starting = adapter.start(BrokerStart::default());
+        let (mut socket, _) = crate::testing::patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_connect_identity(&connect_bytes_on(&mut socket).await);
+        socket
+            .write_all(&connack(&Connack::default()))
+            .await
+            .unwrap();
+        starting.await.unwrap();
+        adapter.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_simultaneous_invalid_mqtt_options_in_one_order() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let mut options =
+        MqttBrokerAdapterOptions::new("ftp://user@sentinel.example:0/?token=sentinel", "");
 
     options.keep_alive = Some(Duration::ZERO);
+    options.connect_timeout = Some(Duration::ZERO);
     options.maximum_packet_size = Some(0);
-    assert!(refusal_of(&options).unwrap().contains("keepAlive"));
+    let mut tls = tls::pki_client().unwrap();
+
+    tls.key = None;
+    options.tls = Some(tls);
+    options.password = Some(String::new());
+    options.password_provider = Some(provider_of(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(PASSWORD.to_owned()) })
+    }));
+    let mut rows = vec![(options.clone(), "keepAlive", false)];
+
     options.keep_alive = Some(Duration::from_secs(1));
-    assert_eq!(
-        refusal_of(&options).unwrap(),
-        "an MQTT 5 adapter's id is its Client Identifier, not \"\""
-    );
+    rows.push((options.clone(), "connectTimeout", false));
+    options.connect_timeout = Some(Duration::from_secs(1));
+    rows.push((options.clone(), "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters", true));
     options.id = ID.to_owned();
-    assert!(refusal_of(&options).unwrap().contains("maximumPacketSize"));
-}
+    rows.push((options.clone(), "maximumPacketSize", false));
+    options.maximum_packet_size = Some(2_048);
+    rows.push((
+        options.clone(),
+        "a broker's URL holds no user information: its id is its user, and its password its own",
+        true,
+    ));
+    options.url = "mqtt://sentinel.123:0".to_owned();
+    rows.push((
+        options.clone(),
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host",
+        true,
+    ));
+    options.url = "mqtt://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "an adapter's tls is carried over mqtts or wss",
+        true,
+    ));
+    options.url = "mqtts://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "a TLS client certificate is given with its key, and a key with its certificate",
+        true,
+    ));
+    options.tls = Some(tls::pki_client().unwrap());
+    rows.push((
+        options.clone(),
+        "a link takes a password or a password provider, not both",
+        true,
+    ));
+    options.password_provider = None;
+    rows.push((
+        options.clone(),
+        "a link authenticates by its client certificate or by a password, not both",
+        true,
+    ));
+    options.tls = None;
+    rows.push((
+        options.clone(),
+        "a password is a non-empty string holding no NUL",
+        true,
+    ));
+    options.password = Some(PASSWORD.to_owned());
+    options.url = "mqtt://broker.example".to_owned();
+    rows.push((options.clone(), "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere", true));
 
-#[tokio::test]
-async fn names_a_refused_mqtt_scheme_as_its_side_does() {
-    let options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", ID);
+    for (options, expected, exact) in rows {
+        let error = refusal_of(&options).unwrap();
 
-    assert_eq!(
-        refusal_of(&options).unwrap(),
-        "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not https://broker.invalid/path"
-    );
-}
+        if exact {
+            assert_eq!(error, expected);
+        } else {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
-#[tokio::test]
-async fn writes_the_connect_zero_properties_as_its_side_does() {
-    let script = script().await;
-    let adapter = adapter_of(&options_of(&script));
-    let link = link_up(
-        (&adapter, &script),
-        (
-            &Connack::default(),
-            Some(publication(topic(&["bead", "d", ID]), &[7])),
-        ),
-    )
-    .await;
-    let connect = link.connect();
+    options.secured_elsewhere = Some(true);
+    let adapter = adapter_of(&options);
 
-    assert_eq!(connect.session_expiry_interval, None);
-    assert_eq!(connect.topic_alias_maximum, Some(0));
-    assert_eq!(connect.will.as_ref().unwrap().delay, Some(0));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
     adapter.stop().await;
 }
 
@@ -328,11 +706,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
         "its Maximum Packet Size"
     );
     assert_eq!(connect.receive_maximum, Some(65_535), "its Receive Maximum");
-    assert_eq!(
-        connect.topic_alias_maximum,
-        Some(0),
-        "its Topic Alias Maximum"
-    );
+    assert_eq!(connect.topic_alias_maximum, None, "its Topic Alias Maximum");
     assert_eq!(connect.protocol_level, 5, "MQTT 5");
     assert_eq!(connect.user_name.as_deref(), Some(ID), "its User Name");
     assert_eq!(
@@ -423,7 +797,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
     assert!(
         refused
             .message()
-            .contains("a TLS client certificate is carried over mqtts or wss"),
+            .contains("an adapter's tls is carried over mqtts or wss"),
         "{refused}"
     );
 }
@@ -958,7 +1332,10 @@ async fn leaves_a_will_of_its_gone_qos_1_retain_0_and_a_will_delay_interval_of_0
     .await;
     let will = link.connect().will.clone().unwrap();
 
-    assert_eq!(will.delay, Some(0), "a Will Delay Interval of 0");
+    assert_eq!(
+        will.delay, None,
+        "a Will Delay Interval of 0 by its absence"
+    );
     assert_eq!(will.qos, 1, "QoS 1");
     assert!(!will.retain, "RETAIN 0");
     assert_eq!(will.topic, "bead/d/ada", "its departure");
@@ -2538,6 +2915,53 @@ async fn lets_go_at_its_stop_of_a_filter_whose_subscribe_went_with_no_suback_yet
         link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
         Scripted::Disconnect { reason: 0 },
         "its DISCONNECT"
+    );
+}
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn sends_an_unsubscribe_asked_while_its_filter_s_suback_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_unsuback()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let subscribing = spawn(adapter.subscribe(&name(), group("interop")));
+    let subscribe = link.next(None, PATIENCE).await.unwrap();
+
+    // * its UNSUBSCRIBE goes at once, never behind that SUBACK, and what is asked after it behind it
+    let leaving = spawn(adapter.unsubscribe(&name()));
+    let publishing = spawn(adapter.publish(publication(topic(&["bead", "i", "bob"]), &[1])));
+    let unsubscribe = link.next(None, PATIENCE).await.unwrap();
+    let published = link.next(None, PATIENCE).await.unwrap();
+
+    assert_eq!(
+        [subscribe.kind(), unsubscribe.kind(), published.kind()],
+        [Kind::Subscribe, Kind::Unsubscribe, Kind::Publish],
+        "its SUBSCRIBE, its UNSUBSCRIBE, then its PUBLISH, before any answer"
+    );
+    assert_eq!(
+        unsubscribe.filters(),
+        vec!["$share/interop/bead/s/interop".to_owned()],
+        "the filter its SUBSCRIBE named"
+    );
+    assert!(
+        !subscribing.is_finished() && !leaving.is_finished(),
+        "neither answered yet"
+    );
+
+    // * its SUBACK resolves the subscription, its UNSUBACK the unsubscription
+    link.send(suback(subscribe.identifier(), 1));
+    subscribing.await.unwrap().unwrap();
+    link.send(unsuback(unsubscribe.identifier(), 0));
+    leaving.await.unwrap().unwrap();
+    link.send(puback(published.identifier(), 0));
+    publishing.await.unwrap().unwrap();
+
+    // * let go: its stop has no filter of it left to let go
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        Vec::<String>::new(),
+        "the filter let go on its UNSUBACK"
     );
 }
 

@@ -309,6 +309,7 @@ const CASES = [
   ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
+  ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],
   ['tools/init-rows.json', ['commits', 'init']],

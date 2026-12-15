@@ -5,7 +5,7 @@
 
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
-use http::header::{SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_PROTOCOL};
+use http::header::{HOST, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_PROTOCOL};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tungstenite::handshake::derive_accept_key;
@@ -22,6 +22,8 @@ use crate::testing::patience;
 struct Offer {
     subprotocol: Option<String>,
     extensions: Option<String>,
+    host: Option<String>,
+    target: String,
 }
 
 /// An upgrade answered with `subprotocol`, none where it is none, its request's offer noted.
@@ -48,6 +50,8 @@ impl Callback for Answered {
             .send(Offer {
                 subprotocol: field(SEC_WEBSOCKET_PROTOCOL),
                 extensions: field(SEC_WEBSOCKET_EXTENSIONS),
+                host: field(HOST),
+                target: request.uri().path_and_query().unwrap().to_string(),
             })
             .ok();
 
@@ -102,6 +106,42 @@ async fn accepted(
     )
     .await
     .unwrap()
+}
+
+// The identity twin's WebSocket path, its upgrade and raw CONNECT captured by the scripted peer.
+pub(super) async fn identity_over(host: &str, query: &str) {
+    let listener = TcpListener::bind(if host == "[::1]" {
+        "[::1]:0"
+    } else {
+        "127.0.0.1:0"
+    })
+    .await
+    .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let options = MqttBrokerAdapterOptions::new(format!("ws://{host}:{port}/mqtt?{query}"), ID);
+    let adapter = adapter_of(&options);
+    let (offered, mut offers) = mpsc::unbounded_channel();
+    let peer = spawn(async move {
+        let mut peer = accepted(&listener, offered).await;
+        let connect = binary_of(&mut peer).await;
+
+        assert_connect_identity(&connect);
+        peer.send(Message::Binary(Bytes::from(connack(&Connack::default()))))
+            .await
+            .unwrap();
+        while let Some(Ok(_)) = peer.next().await {}
+    });
+
+    adapter.start(BrokerStart::default()).await.unwrap();
+    let offer = patience(PATIENCE, offers.recv()).await.unwrap().unwrap();
+
+    assert_eq!(offer.target, format!("/mqtt?{query}"));
+    assert_eq!(
+        offer.host.as_deref(),
+        Some(format!("{host}:{port}").as_str())
+    );
+    adapter.stop().await;
+    patience(PATIENCE, peer).await.unwrap().unwrap();
 }
 
 /// The upgrade's request `socket` reads, whole, and the `Sec-WebSocket-Accept` its key asks.

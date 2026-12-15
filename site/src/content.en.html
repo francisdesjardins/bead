@@ -73,7 +73,7 @@
   </ul>
   <p class="space">
     Once <code>beadc</code> has <a href="#implantations-beadc">generated</a> a service’s server and
-    client, what is left to write is the resolvers and the calls, here abridged from
+    client, what is left to write is the resolvers, the admissions and the calls, here abridged from
     <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>:
   </p>
   {{code of="hello"}}
@@ -145,8 +145,7 @@
     procedures, and what is its own: who may call them, its keys and its deployment.
   </p>
   <p>
-    A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the
-    resolvers and the calls. To start, <code>beadc init</code> writes a service that compiles,
+    A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the resolvers, the admissions and the calls. To start, <code>beadc init</code> writes a service that compiles,
     starts and answers. The contract it writes has one procedure, <code>Echo</code>, which answers
     with its request’s text. A resolver not written yet fails its call until the team writes it.
     <code>beadc</code> writes
@@ -170,10 +169,11 @@
     <code>beadc</code>, the generator, compiles a <code>.proto</code> with buf and draws a
     blueprint from it. The blueprint is a JSON file that describes the API without depending on
     any language.
-    <code>beadc check</code> judges it by its rules, each refusal at its line and column. Each
-    language’s target then writes its code from it, and <code>beadc breaking</code> holds it to
-    <a href="#versions">an earlier release</a>. <code>beadc</code> runs in a Docker image, published
-    on GitHub’s container registry at each release, attested and signed. One
+    <code>beadc check</code> judges it by its rules, and places each refusal at its line and column
+    in the <code>.proto</code>. Each language’s target then writes its code from the blueprint, and
+    <code>beadc breaking</code> holds it to <a href="#versions">an earlier release</a>.
+    <code>beadc</code> runs in a Docker image. Each release publishes it on GitHub’s container
+    registry, attested and signed. One
     contract gives several packages, each with its own selection of procedures.
     <a href="/playground/#packages">The demo’s Packages tab</a> cuts a blueprint into packages
     with <code>beadc</code>’s own code.
@@ -432,7 +432,7 @@
   </p>
   <h3 id="implantations-conformite">What each implementation plays</h3>
   <p>
-    In CI, the three sides call each other over WebSocket, HTTP and MQTT 5, and through their
+    In CI, the three sides call each other over WebSocket, HTTP/1.1 and MQTT 5, and through their
     gateways, and the TypeScript and C# sides over AMQP 1.0 too.
   </p>
   <details class="more">
@@ -489,9 +489,9 @@
   <details class="more" id="methode-horloge">
     <summary>Time passed in</summary>
     <p>
-      Each side takes a call’s timeout, and everything else the specification times, from a clock it
-      is given. A heartbeat runs on the platform’s clock, and so do the bounds of a platform’s own socket,
-      parser and close. <code>spec/clocks.json</code> holds what every side’s test clock does. The
+      Each side takes a call’s timeout, and most of what the specification times, from a clock it is
+      given. A heartbeat runs on the platform’s clock instead, as do the bounds on a close and those
+      the specification holds a platform’s socket and parser to. <code>spec/clocks.json</code> holds what every side’s test clock does. The
       TypeScript side’s clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
     </p>
@@ -525,7 +525,8 @@
   <h2 id="debogage-h">Debugging and observing</h2>
   <p class="gist">
     Each side tells what goes by: each step of a call, each envelope, each broker parcel, at no cost
-    while no one listens. Its metrics take OpenTelemetry’s RPC vocabulary, in Prometheus’s format. A
+    while no one listens. Its metrics draw on
+    OpenTelemetry’s conventions for RPC and on gRPC’s A66, in Prometheus’s format. A
     panel in Chrome’s DevTools shows a page’s calls, even to a server in a Web Worker.
   </p>
   <p>
@@ -629,9 +630,11 @@
   <h3 id="debogage-durees">Metrics</h3>
   <p>
     A metrics registry, <code>createMetricsRegistry()</code>, is given to a router. The router
-    counts at its gates, by service and by procedure, in OpenTelemetry’s RPC vocabulary: the calls
-    that start and those that end, by outcome, on the client’s side and on the server’s. Durations
-    go into gRPC A66’s buckets, from 0 to 100 s. <code>exposition()</code> writes the registry in
+    counts at its gates, by service and by procedure: the calls that start and those that end, by
+    outcome, on the client’s side and on the server’s. Its durations follow OpenTelemetry’s
+    conventions for RPC, under names that begin with <code>bead_</code>, and go into gRPC A66’s
+    buckets, from 0 to 100 s. Its counts of the calls that start follow A66 too, and those of the
+    calls that end take go-grpc-middleware’s shape. <code>exposition()</code> writes the registry in
     Prometheus’s text format. The application serves it at <code>/metrics</code>: Bead opens no
     port.
   </p>
@@ -776,7 +779,8 @@
   <ul class="rules">
     <li>
       <strong>Encryption</strong
-      ><span>It is TLS: <code>wss</code>, <code>https</code>, or a proxy in front of the server.</span>
+      ><span>It is TLS: <code>wss</code> or <code>https</code> to a server, <code>mqtts</code> or
+        <code>amqps</code> to a broker, or a proxy in front of the server.</span>
     </li>
     <li>
       <strong>Authorization</strong
@@ -864,8 +868,8 @@
     <summary>The <code>accessRefused</code> event</summary>
     <p>
       Each server also tells each call its router refuses at the credential or at the admission: the
-      stage, the code, the reason in a word, the scheme, what was called, the connection and the
-      address. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
+      stage, the code, the reason in a word, the scheme, what was called, the connection, and the
+      address and port of the request. Where a JWT is refused for <code>exp</code> or <code>kid</code>, that reason tells the
       operator whether a clock drifted or a key rotated (§13.12). The event never carries the
       credential or its claims: OWASP’s ASVS 5.0 has an authentication or authorization failure
       logged without its secrets.
@@ -876,7 +880,8 @@
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it, on the model of HTTP/2 and Kestrel. Each bound can be set.
+      what a peer holds of it. The calls at once follow HTTP/2’s limit on streams, and the slowest
+      pace a client may read at follows Kestrel’s. Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -982,7 +987,7 @@
         <tr>
           <th scope="row">The length</th>
           <td>The envelope carries none of its own: its transport delimits it</td>
-          <td>No ceiling set by a length field; a large payload goes as a transfer, up to 2<sup>53</sup> − 1 bytes</td>
+          <td>No ceiling set by a length field; a large payload goes as a transfer, within the limits both ends set, 16 MiB by default. A transfer’s total holds up to 2<sup>53</sup> − 1 bytes on the wire.</td>
         </tr>
         <tr>
           <th scope="row">The fields</th>
@@ -1236,7 +1241,7 @@
   </p>
   <div class="example">
     <h3 id="exemple-invalide">A PAYLOAD_INVALID FAILURE</h3>
-    <p>The detail carries one line a violation, then a line that closes.</p>
+    <p>The detail carries one line per violation, then a line that closes.</p>
     {{bytes of="invalid"}}
   </div>
   {{code of="rules-detail" language="json"}}
@@ -1255,11 +1260,11 @@
   <details class="more">
     <summary>What <code>beadc</code> compiles, and how a pattern is judged</summary>
     <p>
-      <code>beadc</code> compiles <code>required</code> and <code>ignore</code>; a constant, on any
-      scalar or an enum; a number’s bounds and a float’s finiteness; a list of values, for a number,
-      a string or an enum; the lengths, prefix, suffix and contents of a string or of bytes, and a
-      string’s pattern; an enum’s defined values; a list’s and a map’s rules; and
-      <code>oneof</code>. It refuses any other rule with <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL
+      <code>beadc</code> compiles <code>required</code>, <code>ignore</code> and <code>oneof</code>.
+      It compiles a constant on any scalar or an enum, and a list of values for a number, a string or
+      an enum. It also compiles a number’s bounds and a float’s finiteness, the lengths, prefix,
+      suffix and contents of a string or of bytes, a string’s pattern, an enum’s defined values, and
+      a list’s and a map’s rules. It refuses any other rule with <code>VALIDATE_RULE_UNSUPPORTED</code>, CEL
       and a pattern of bytes among them. It ignores none: a rule written and not played would let
       through what a protovalidate server refuses. Bead judges requests alone, so rules on a message
       no request reaches draw a warning, <code>VALIDATE_RULES_UNPLAYED</code>.
@@ -1268,7 +1273,7 @@
     <p>
       A pattern follows RE2’s syntax and is judged in linear time, with no backtracking (CWE-1333).
       <code>beadc</code> builds its automaton ahead, from its own Unicode tables, and each validator
-      reads one cell a character. A pattern whose table would pass 16,384 cells is refused, with
+      reads one cell per character. A pattern whose table would pass 16,384 cells is refused, with
       <code>VALIDATE_PATTERN_LARGE</code>. Violations follow an order Bead fixes, field by field. The order, the
       paths and the detail’s format are in §18.
     </p>
@@ -1509,7 +1514,9 @@
     it names, never by the address that name resolves to. It connects a <code>localhost</code> name to
     the loopback itself, asking no resolver, and reaches a host on the loopback through no proxy. In a
     page, the browser makes that connection. In Node without undici, the TypeScript side’s WebSocket
-    and HTTP clients leave it to the platform. A call that presents a bearer credential over a
+    and HTTP clients leave that connection to Node. Node then asks the platform’s resolver for a
+    <code>localhost</code> name and, under <code>NODE_USE_ENV_PROXY</code>, sends every host to the
+    environment’s proxy, while the client still judges the host by its name. A call that presents a bearer credential over a
     transport that leaves the machine in the clear fails before it goes, with
     <code>DESTINATION_UNREACHABLE</code>, and its credential stays. A server behind a TLS proxy declares
     itself secure with the <code>secure</code> option.
@@ -1727,8 +1734,9 @@
       destination in its own session, which the destination verifies. A requester that presents
       none or OPAQUE shares leg B’s session there only if the application lets it. Its rights are
       then checked at the relay alone, and only by a <code>beforeRoute</code> of the application’s
-      own, which sees the procedure and the destination. <code>shareLegBSession</code> checks none. By default, the relay does not verify a JWT it forwards, so a forged
-      token learns which destinations exist before the destination refuses it. With the
+      own, which sees the procedure and the destination. <code>shareLegBSession</code> checks none. By default, the relay does not verify a JWT it forwards.
+      A requester with a forged token thus learns which destinations exist before the destination
+      refuses the token. With the
       <code>verifies</code> option, the relay verifies the token itself, from its first step.
     </p>
     <p>
@@ -1824,8 +1832,8 @@
   <p>
     In memory, each envelope is copied as it leaves, then delivered whole, once, in order, at a later
     turn. The transport carries a credential beside a request, as <code>Authorization</code> does
-    over HTTP. The transport never leaves the process, so both its ends are secure. Each side plays its
-    conformance conversations through a pair of this transport.
+    over HTTP. The transport never leaves the process, so both its ends are secure. Each side plays
+    through a pair of this transport every conformance conversation that such a pair can carry.
   </p>
   <p>
     The joined transport gives one router, one admission, one handling of sessions, and each

@@ -10,9 +10,9 @@
       },
       "Grpc.Tools": {
         "type": "Direct",
-        "requested": "[2.85.0, )",
-        "resolved": "2.85.0",
-        "contentHash": "JpACpJuD56v9MBlgJEakwBLbbDifYwE3fpktbsKMPOI3yvs/VFFQVGnmWatu6mgZSNo7gzFe+TDmda9SOKg+NQ=="
+        "requested": "[2.86.0, )",
+        "resolved": "2.86.0",
+        "contentHash": "JkqBry18MoDq1aycMNT6VVDl4QXZHvmqqVM2OCxrBIuEiglrPmnJekcL6NWTlpfllzXjxzzFBNvpyqH2PrWzyQ=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -46,22 +46,22 @@
       "bead.protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.2, )",
+          "Bead.Core": "[0.18.3, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "bead.transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.2, )",
-          "Bead.Protobuf": "[0.18.2, )",
+          "Bead.Core": "[0.18.3, )",
+          "Bead.Protobuf": "[0.18.3, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "bead.transport.websockets": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.2, )"
+          "Bead.Core": "[0.18.3, )"
         }
       }
     }

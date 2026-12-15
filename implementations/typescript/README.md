@@ -978,7 +978,9 @@ timeout governs, end to end, by its cancel.
 | nothing: leg A ended first                                                   | nothing                                        |
 
 The relay's own failures name no address behind it: why leg B failed goes to the router's `error`
-event, with leg A's connection.
+event, with leg A's connection. A refusal before leg B is tried, at spec 14.3's steps 4 and 5,
+names in its detail its destination and why nothing was tried,
+`destination 12 is unreachable: its connection closed` say.
 
 A failure through a relay counts the relays it crossed, and its side is not known. A requester
 behind a relay that presents none or `OPAQUE`, and that its `beforeRoute` admits, shares its leg B:
@@ -1471,8 +1473,8 @@ twice `heartbeat`; nothing else has a life.
 `mqtt-broker-adapter`'s `createMqttBrokerAdapter` binds a participant to a broker of MQTT 5.0 (spec
 15.25 to 15.31, decision 0041), over [MQTT.js](https://github.com/mqttjs/MQTT.js), which the
 package takes as an optional peer, `mqtt@^5.16.1`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
-WebSocket of subprotocol `mqtt` (`ws://`, `wss://`), in Node and in a page, whose bundler takes
-MQTT.js's browser build.
+WebSocket of subprotocol `mqtt` (`ws://`, `wss://`) in Node, and over a WebSocket alone in a page,
+whose bundler takes MQTT.js's browser build.
 
 ```ts
 const adapter = createMqttBrokerAdapter({
@@ -1558,6 +1560,16 @@ test:mqtt` runs the cases, the adapter's link over a WebSocket and the interop o
 it. Where `BEAD_MQTT_URL` names no broker, each is skipped, saying so; `BEAD_MQTT_REQUIRED=1` fails
 it instead. The adapter's own tests play a scripted MQTT 5 peer, and need none.
 
+An MQTT 5 adapter's id is a token of base64url's alphabet, 1 to 64 characters (spec 15.16),
+and its Client Identifier whatever its URL's query names. It judges its `keepAlive`,
+`connectTimeout`, id and `maximumPacketSize`, then its URL, `tls`, authentication and password in
+the clear, in that order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no
+`\`, and names an authority and a port of ASCII digits from 1 to 65,535, where one is given.
+An IPv6 literal is followed by its port or nothing. No construction refusal names anything of
+the URL or carries a parser's cause. A page refuses `mqtt` and `mqtts`: it opens no TCP connection.
+The CONNECT leaves out Session Expiry Interval, Topic Alias Maximum and Will Delay Interval,
+each 0 by its absence.
+
 #### AMQP 1.0 on RabbitMQ 4
 
 `amqp-broker-adapter`'s `createAmqpBrokerAdapter` binds a participant to a RabbitMQ 4 over AMQP 1.0
@@ -1577,6 +1589,12 @@ const transport = participant.transportServer({ group: true, names: ['interop'] 
 
 await transport.start();
 ```
+
+An AMQP 1.0 adapter's id is a token as an MQTT 5 adapter's is. It judges `idleTimeout`,
+`connectTimeout`, `linkCredit` and `maximumMessageSize` before its id, then its URL, `tls`,
+authentication and password in the clear. Its URL takes the same form, its IPv6 guard among it,
+and no construction refusal names anything of it. A `ws` or `wss` scheme is refused in words
+that name why, before the URL's form is judged (spec 15.33).
 
 Each link is one fresh network connection, its OPEN's container-id the participant's id, its
 `hostname` `vhost:` and its `virtualHost` where one is given, its idle-time-out its `idleTimeout`,

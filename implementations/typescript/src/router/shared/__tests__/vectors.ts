@@ -189,6 +189,17 @@ export interface IVectors {
   headers: (INamed & { header: EnvelopeHeader })[];
   jwtVerdicts: IJwtVerdictVector[];
   mqttAcknowledgementCodes: IMqttAcknowledgementCodesVector[];
+  mqttConnect: {
+    name: string;
+    id: string;
+    keepAlive: number;
+    maximumPacketSize: number;
+    will?: { topic: string; payload: string };
+    fixedHeader: string;
+    connectFlags: string;
+    properties: Record<string, string>;
+    willProperties?: string;
+  }[];
   mqttPublishBounds: IMqttPublishBoundVector[];
   parcelRefusals: IParcelRefusalVector[];
   parcels: IParcelVector[];

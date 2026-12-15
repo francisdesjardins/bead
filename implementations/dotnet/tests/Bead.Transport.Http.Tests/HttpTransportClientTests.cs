@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Authentication;
@@ -19,6 +20,52 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportClientTests
 {
+    [Fact]
+    public async Task Uses_HTTP_1_1_against_a_TLS_server_that_offers_HTTP_2_too()
+    {
+        using var certificate = Pki.Serving("server");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        async Task<(SslApplicationProtocol Protocol, List<string> Requests)> Serve()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(Cancelled);
+            using var secure = new SslStream(peer.GetStream());
+            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
+            }, Cancelled);
+            using var reader = new StreamReader(secure, Encoding.ASCII, leaveOpen: true);
+            var requests = new List<string>();
+            for (var index = 0; index < 2; index += 1)
+            {
+                requests.Add(await reader.ReadLineAsync(Cancelled) ?? "");
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                {
+                }
+                var answer = index == 0
+                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\n\r\n"
+                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+                await secure.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+            }
+            return (secure.NegotiatedApplicationProtocol, requests);
+        }
+        var serving = Serve();
+        await using var client = new HttpTransportClient(NotListening with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } });
+        await client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            Secured = true,
+            CancellationToken = Cancelled,
+        }).WaitAsync(Patience, Cancelled);
+        await client.CloseConnection().WaitAsync(Patience, Cancelled);
+        var observed = await serving.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(default, observed.Protocol);
+        Assert.Equal(["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"], observed.Requests);
+    }
+
     // constants
 
     private const string Host = "127.0.0.1";
@@ -3666,6 +3713,68 @@ public sealed partial class HttpTransportClientTests
         finally
         {
             listener.Stop();
+        }
+    }
+
+    [Fact]
+    public async Task Writes_path_data_through_an_HTTP_connect()
+    {
+        var cases = new List<(string Pathname, string Target)>
+        {
+            ("/a b", "/a%20b"), ("/a ", "/a"),
+            ("/a<>`b", "/a%3C%3E%60b"), ("/a\u007fb", "/a%7Fb"),
+            ("/a\"{}^b", "/a%22%7B%7D%5Eb"), ("/aéb", "/a%C3%A9b"),
+            ("/a|b", "/a%7Cb"), ("/a?b=1", "/a?b=1"), ("/a#b", "/a"),
+            ("/a\\b", "/a/b"), ("/a/../b", "/b"), ("/a/%2e%2e/b", "/b"),
+            ("/%41/%7e/%zz", "/A/~/%25zz"), ("///rpc", "///rpc"),
+        };
+
+        for (var code = 0; code < 32; code += 1)
+        {
+            var escaped = $"%{code:X2}";
+            cases.Add(($"/a{(char)code}b", $"/a{escaped}b"));
+            cases.Add(($"/a{(char)code}", code is 9 or 10 or 13 ? "/a" : $"/a{escaped}"));
+        }
+
+        foreach (var (pathname, expected) in cases)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var serving = Task.Run(async () =>
+            {
+                var targets = new List<string>();
+                for (var index = 0; index < 2; index += 1)
+                {
+                    using var socket = await listener.AcceptTcpClientAsync(Cancelled);
+                    using var stream = socket.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                    var line = await reader.ReadLineAsync(Cancelled) ?? "";
+                    targets.Add(line);
+                    while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                    {
+                    }
+
+                    var answer = index == 0
+                        ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+                }
+
+                return targets;
+            }, Cancelled);
+
+            try
+            {
+                await using var client = new HttpTransportClient(NotListening);
+                await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, client.ReadyState);
+                await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
+                Assert.Equal(new[] { $"POST {expected} HTTP/1.1", $"DELETE {expected} HTTP/1.1" }, await serving.WaitAsync(Patience, Cancelled));
+            }
+            finally
+            {
+                listener.Stop();
+            }
         }
     }
 

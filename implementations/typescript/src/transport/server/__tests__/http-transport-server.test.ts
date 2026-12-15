@@ -123,6 +123,52 @@ interface IRead {
   text: string;
 }
 
+test('judges an HTTP authority whose host name is empty before its port', async () => {
+  for (const hosts of [['*'], ['localhost']]) {
+    await using started = await startTransport({ hosts });
+    for (const target of ['/bead', 'http://:8080/bead']) {
+      const response = await rawAnswerOf(
+        portOf(started.url),
+        `POST ${target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      expect(response.answer).toEqual(hosts[0] === '*' ? [201, null] : [403, HTTP_REFUSALS.HOST]);
+    }
+  }
+});
+
+test('compares a configured pathname with the raw request path', async () => {
+  for (const [pathname, target, status] of [
+    ['/bead path', '/bead%20path', 404],
+    ['/bead%20path', '/bead%20path', 201],
+    ['/a\tb', '/a%09b', 404],
+    ['/a\nb', '/a%0Ab', 404],
+    ['/a\rb', '/a%0Db', 404],
+    ['/a\x01b', '/a%01b', 404],
+    ['/a\x7fb', '/a%7Fb', 404],
+    ['/a<>`b', '/a%3C%3E%60b', 404],
+    ['/a"{}^b', '/a%22%7B%7D%5Eb', 404],
+    ['/aéb', '/a%C3%A9b', 404],
+    ['/a|b', '/a|b', 201],
+    ['/a\\b', '/a\\b', 201],
+    ['/a/../b', '/a/../b', 201],
+    ['/a/%2e%2e/b', '/a/%2e%2e/b', 201],
+    ['/%41/%7e/%zz', '/%41/%7e/%zz', 201],
+    ['/a', '/a?b=1', 201],
+    ['/a?b=1', '/a?b=1', 404],
+    ['/a#b', '/a#b', 400],
+    ['/a\0b', '/a%00b', 400],
+    ['/a%00b', '/a%00b', 400],
+  ] as const) {
+    await using server = createHTTPTransportServer({ createServer, pathname });
+    const { port } = await server.start({ address: host, findOpenPort: true });
+    const response = await rawAnswerOf(
+      port,
+      `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n`
+    );
+    expect(response.answer[0], JSON.stringify({ pathname, target })).toBe(status);
+  }
+});
+
 // helpers
 
 /** HTTP/2's error code of a malformed request (RFC 9113 §7). */
@@ -2220,6 +2266,15 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       [415, HTTP_REFUSALS.TYPE],
       [415, HTTP_REFUSALS.TYPE],
     ]);
+  });
+
+  test('judges an HTTP/2 authority whose host name is empty before its port', async () => {
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
+      expect(await answerOverHTTP2(started.session, { ':authority': ':8080' })).toEqual(
+        hosts[0] === '*' ? [201, undefined] : [403, HTTP_REFUSALS.HOST]
+      );
+    }
   });
 
   test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {

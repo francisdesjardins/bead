@@ -20,7 +20,7 @@
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.20.0",
+  "specVersion": "0.21.0",
   "headers": [
     {
       "name": "a request",
@@ -6474,6 +6474,43 @@
         143,
         145
       ]
+    }
+  ],
+  "mqttConnect": [
+    {
+      "name": "a CONNECT with its will: the properties whose value is 0 left out",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "will": {
+        "topic": "bead/d/ada",
+        "payload": "07"
+      },
+      "fixedHeader": "102d",
+      "connectFlags": "8e",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      },
+      "willProperties": ""
+    },
+    {
+      "name": "a CONNECT without a will: no will property length",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "fixedHeader": "101d",
+      "connectFlags": "82",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      }
     }
   ],
   "amqpMessages": [

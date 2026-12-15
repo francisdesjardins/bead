@@ -93,11 +93,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// An adapter of <see cref="MqttBrokerAdapterOptions.Id"/> to the broker at
     /// <see cref="MqttBrokerAdapterOptions.Uri"/>, not yet started. A scheme but <c>mqtt</c>,
     /// <c>mqtts</c>, <c>ws</c> or <c>wss</c>, an IPv6 address followed by anything but its port, an
-    /// empty id, or a password refused (a password and its provider both, either beside a client
+    /// id that is no token, or a password refused (a password and its provider both, either beside a client
     /// certificate, or one that is empty or holds a NUL), is an
     /// <see cref="ArgumentException"/>; a bound or a duration out of its range an
     /// <see cref="ArgumentOutOfRangeException"/> naming it. A URL that holds user information is
-    /// refused first, before its scheme is judged, in words that name nothing of it; a password or
+    /// refused before its scheme is judged, in words that name nothing of it; a password or
     /// its provider over <c>mqtt</c> or <c>ws</c> to a host off the loopback last, unless
     /// <see cref="MqttBrokerAdapterOptions.SecuredElsewhere"/> says its leg is secured elsewhere
     /// (spec 15.26).
@@ -108,62 +108,58 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         ArgumentNullException.ThrowIfNull(options.Uri, nameof(options));
         ArgumentNullException.ThrowIfNull(options.Id, nameof(options));
 
-        // ! its URL's text read before anything reads its scheme, which a relative URI has none of,
-        // and refused in words that name nothing of it: its id is its user (spec 15.26)
+        var keepAlive = Clocks.AssertHeldWithin((nameof(MqttBrokerAdapterOptions.KeepAlive), nameof(MqttBrokerAdapterOptions.KeepAlive)), (options.KeepAlive, LongestKeepAlive));
+        var connectTimeout = Clocks.AssertHeldFinite((nameof(MqttBrokerAdapterOptions.ConnectTimeout), nameof(MqttBrokerAdapterOptions.ConnectTimeout)), options.ConnectTimeout);
+
+        if (!BrokerParcels.IsToken(options.Id))
+        {
+            throw new ArgumentException("an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters", nameof(options));
+        }
+
+        AssertPacketSize((nameof(MqttBrokerAdapterOptions.MaximumPacketSize), options.MaximumPacketSize));
+
+        // * the URL's text, scheme and host are judged before TLS and authentication
         if (BrokerUrls.HoldsUserInformation(options.Uri.OriginalString))
         {
             throw new ArgumentException(BrokerUrls.UserInformationRefusal, nameof(options));
         }
 
-        if (options.Uri.Scheme is not ("mqtt" or "mqtts" or "ws" or "wss"))
+        if (!BrokerUrls.IsWellFormed(options.Uri.OriginalString) || !options.Uri.IsAbsoluteUri || options.Uri.Scheme is not ("mqtt" or "mqtts" or "ws" or "wss"))
         {
-            throw new ArgumentException($"an MQTT broker is reached by mqtt, mqtts, ws or wss, not {options.Uri.Scheme}", nameof(options));
+            throw new ArgumentException("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", nameof(options));
         }
 
-        if (!IsAuthorityWhole(options.Uri))
+        string host;
+
+        try
         {
-            throw new ArgumentException($"an MQTT broker's IPv6 address is followed by its port or by nothing, not {options.Uri.OriginalString}", nameof(options));
+            host = TransportSecurity.DialedHost(options.Uri.Host);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", nameof(options));
         }
 
-        // * its URL and its TLS are one record: a TLS given over a URL that is not TLS is refused
-        // (spec 15.39)
         if (Tls.IsGiven(options.Tls) && options.Uri.Scheme is not ("mqtts" or "wss"))
         {
-            throw new ArgumentException($"a TLS client certificate is carried over mqtts or wss, not {options.Uri.OriginalString}", nameof(options));
+            throw new ArgumentException("an adapter's tls is carried over mqtts or wss", nameof(options));
         }
 
         var tls = Tls.Assert(options.Tls, nameof(options));
 
-        if (options.Id.Length == 0)
-        {
-            throw new ArgumentException("an MQTT adapter's id, its Client Identifier, is not empty", nameof(options));
-        }
-
-        AssertPacketSize((nameof(MqttBrokerAdapterOptions.MaximumPacketSize), options.MaximumPacketSize));
-
-        // * what its link authenticates by, held in one order on every side; with neither a password
-        // nor a provider, its User Name alone, or its certificate; its authorities beside any
         if (BrokerPasswords.RefusalOf((options.Password, options.PasswordProvider is not null), tls?.Certificate is not null) is { } refusal)
         {
             throw new ArgumentException(refusal, nameof(options));
         }
-
-        // * its host read once, as the URL Standard reads a special scheme's (spec 13.4): judged,
-        // dialed and named as read, one that parser fails on refused as it is built
-        var host = TransportSecurity.DialedHost(options.Uri.Host);
 
         _options = options with
         {
             Uri = new UriBuilder(options.Uri) { Host = host }.Uri,
             Tls = tls,
             // ! never without end: a broker never counts a link of Keep Alive 0 lost, and its will never goes
-            KeepAlive = Clocks.AssertHeldWithin((nameof(MqttBrokerAdapterOptions.KeepAlive), nameof(MqttBrokerAdapterOptions.KeepAlive)), (options.KeepAlive, LongestKeepAlive)),
-            ConnectTimeout = Clocks.AssertHeldFinite((nameof(MqttBrokerAdapterOptions.ConnectTimeout), nameof(MqttBrokerAdapterOptions.ConnectTimeout)), options.ConnectTimeout),
+            KeepAlive = keepAlive,
+            ConnectTimeout = connectTimeout,
         };
-#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
-        _platform = _options.Platform ?? TimeProvider.System;
-#pragma warning restore RS0030
-        _streams = new RacingStreamProvider(_platform);
         _isSecure = TransportSecurity.IsSecure((options.Uri.Scheme is "mqtts" or "wss", host));
 
         // * its password crosses off the machine under TLS, or over a leg its application says is
@@ -173,6 +169,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException(clear, nameof(options));
         }
 
+#pragma warning disable RS0030 // the platform's clock, read where the stack starts and held there
+        _platform = _options.Platform ?? TimeProvider.System;
+#pragma warning restore RS0030
+        _streams = new RacingStreamProvider(_platform);
         _tls = tls is null ? null : Tls.CredentialsOf(tls);
 
         // * a handler of its own: no cookie, no redirect followed, a host on the loopback connected to
@@ -957,40 +957,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     }
 
     // * whether what follows an IP literal in its authority, as it was written, is its port or
-    // nothing (RFC 3986 §3.2.2, §3.2.3): System.Uri drops anything else, and its port with it
-    private static bool IsAuthorityWhole(Uri uri)
-    {
-        var written = uri.OriginalString;
-        var scheme = written.IndexOf("://", StringComparison.Ordinal);
-
-        if (scheme < 0)
-        {
-            return true;
-        }
-
-        var authority = written[(scheme + 3)..];
-        var end = authority.IndexOfAny(['/', '?', '#']);
-
-        if (end >= 0)
-        {
-            authority = authority[..end];
-        }
-
-        // its host and port, after any user it names
-        authority = authority[(authority.LastIndexOf('@') + 1)..];
-
-        var bracket = authority.IndexOf(']', StringComparison.Ordinal);
-
-        if (!authority.StartsWith('[') || bracket < 0)
-        {
-            return true;
-        }
-
-        var after = authority[(bracket + 1)..];
-
-        return after.Length == 0 || (after[0] == ':' && after[1..].All(char.IsAsciiDigit));
-    }
-
     // a Maximum Packet Size, a Four Byte Integer no larger than the largest packet MQTT 5 writes
     private static void AssertPacketSize((string Name, long Value) bound)
     {

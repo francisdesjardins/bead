@@ -18,6 +18,20 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed class HttpServerTests
 {
+    [Fact]
+    public void Judges_an_HTTP_transport_with_a_router_envelope_limit_of_2_30()
+    {
+        var refusal = Assert.Throws<ArgumentException>(() =>
+        {
+            return new HttpServer<string>(new HttpServerOptions
+            {
+                Server = new ServerOptions { Limits = new RouterLimits { MaximumEnvelopeBytes = 1 << 30 } },
+            });
+        });
+
+        Assert.Equal("WindowBytes is a whole number above 0, not -2147483648", refusal.Message);
+    }
+
     // constants
 
     [Fact]

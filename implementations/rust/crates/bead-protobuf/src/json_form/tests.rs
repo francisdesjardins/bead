@@ -35,6 +35,26 @@ const EDGES: &str = "bead.transcoding.v1.Edges";
 const INT32_VALUE_URL: &str = "type.googleapis.com/google.protobuf.Int32Value";
 const INT64_VALUE_URL: &str = "type.googleapis.com/google.protobuf.Int64Value";
 
+#[test]
+fn reports_a_gateway_body_with_two_json_faults_by_the_first_fault_its_reader_meets() {
+    for (body, reason) in [
+        ("[1e400,]", "a number past a double"),
+        ("[1e400x]", "a number past a double"),
+        ("[1e400 x]", "a number past a double"),
+        (r#"{"a":1,"a",}"#, "a member named twice"),
+        (r#"{"a":1,"a"x}"#, "a member named twice"),
+        (r#"{"\ud800",}"#, "a surrogate alone"),
+        (r#"{"\ud800"x}"#, "a surrogate alone"),
+        (r#""\ud800\x""#, "a surrogate alone"),
+    ] {
+        assert_eq!(
+            read_text(body.as_bytes()).unwrap_err().reason,
+            reason,
+            "{body}"
+        );
+    }
+}
+
 fn index_of(name: &str) -> MessageIndex {
     POOL.message_index(name)
         .unwrap_or_else(|| panic!("the pool holds {name}"))

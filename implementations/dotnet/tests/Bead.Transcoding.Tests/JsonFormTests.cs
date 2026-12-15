@@ -16,6 +16,27 @@ namespace Bead.Transcoding.Tests;
 public sealed class JsonFormTests
 {
     [Fact]
+    public void Reports_a_gateway_body_with_two_JSON_faults_by_the_first_fault_its_reader_meets()
+    {
+        (string Body, string Reason)[] cases =
+        [
+            ("[1e400,]", "a number past a double"),
+            ("[1e400x]", "not JSON"),
+            ("[1e400 x]", "a number past a double"),
+            ("{\"a\":1,\"a\",}", "not JSON"),
+            ("{\"a\":1,\"a\"x}", "not JSON"),
+            ("{\"\\ud800\",}", "not JSON"),
+            ("{\"\\ud800\"x}", "not JSON"),
+            ("\"\\ud800\\x\"", "not JSON"),
+        ];
+
+        foreach (var (body, reason) in cases)
+        {
+            Refused<Empty>(body, reason);
+        }
+    }
+
+    [Fact]
     public void Refuses_empty_and_trailing_JSON_texts_through_the_public_message_reader()
     {
         foreach (var text in new[] { "", " \t\r\n", "{} {}", "{} true", "[] 0", "null false", "{}x" })
