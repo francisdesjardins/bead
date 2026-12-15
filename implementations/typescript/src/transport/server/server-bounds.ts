@@ -4,6 +4,7 @@
 
 import type { IClock, TimeoutId } from '../shared/clock';
 import { GenericError, ProgrammerError } from '../shared/errors';
+import { laterTask } from '../shared/later-task';
 
 // interfaces
 
@@ -48,6 +49,16 @@ export interface ISessionLike {
   destroy(): unknown;
   on(event: 'stream', listener: (stream: IBoundStreamLike) => void): unknown;
   once(event: 'close', listener: () => void): unknown;
+}
+
+// the part of an HTTP/2 stream `resetOn` reads and closes: Node's `Http2Stream`, its `state` and
+// `close(code)` documented
+interface IResettableStreamLike {
+  readonly closed?: boolean | undefined;
+  readonly destroyed?: boolean | undefined;
+  readonly state?: { readonly localClose?: number; readonly remoteClose?: number } | undefined;
+  close(code?: number): void;
+  once(event: 'close' | 'finish', listener: () => void): unknown;
 }
 
 /** The part of a socket a TLS server hands its `connection` and `secureConnection`. */
@@ -157,6 +168,15 @@ const PARSER_REFUSALS: Readonly<Record<string, string>> = Object.freeze({
   HPE_CHUNK_EXTENSIONS_OVERFLOW: '413 Payload Too Large',
   HPE_HEADER_OVERFLOW: '431 Request Header Fields Too Large',
 });
+
+// HTTP/2's error code of a stream closed with nothing wrong (RFC 9113 §7)
+const NO_ERROR = 0x0;
+
+// the turns of the event loop `resetOn` checks a stream in before it checks on a timer
+const RESET_TURNS = 16;
+
+// how often `resetOn` checks a stream once those turns passed, in milliseconds
+const RESET_CHECK_MILLISECONDS = 50;
 
 // helpers
 
@@ -400,6 +420,85 @@ export const lingerOn = (
       clock.clearTimeout(timer);
     });
   });
+};
+
+/**
+ * Resets `NO_ERROR` the HTTP/2 stream of an answer written before its request's body ended, once
+ * the answer's last frame went, so that its client sends no more of the body and its session is
+ * kept (RFC 9113 §8.1), as Kestrel's and h2's streams do. A stream whose request had ended is left
+ * as it is; so is a response over HTTP/1, which has no stream. Installed as a request is taken,
+ * before any answer can be written, it judges at the stream's own `finish` by what its client did,
+ * never at the compatibility response's, which Node emits from the stream's `close`. It checks for
+ * {@link LINGER_MILLISECONDS} at most, on `clock`, its stack's platform clock.
+ */
+export const resetOn = (
+  response: { readonly stream?: unknown },
+  { clock }: { clock: IClock }
+): void => {
+  const stream = response.stream as IResettableStreamLike | undefined;
+
+  if (stream === undefined || typeof stream.once !== 'function') {
+    return undefined;
+  }
+
+  let isGone = false;
+
+  stream.once('close', () => {
+    isGone = true;
+  });
+  // ! the stream's `finish` comes before nghttp2 wrote the last DATA frame: a close one turn later
+  // sends the reset ahead of END_STREAM and loses the answer, so it waits for `localClose`. Node
+  // resets by itself only a stream its server never read (`kMaybeDestroy`)
+  stream.once('finish', () => {
+    if (stream.state?.remoteClose === 1) {
+      return undefined;
+    }
+
+    const from = clock.performance.now();
+    let turns = 0;
+
+    const check = (): void => {
+      if (isGone || stream.closed === true || stream.destroyed === true) {
+        return undefined;
+      }
+
+      const state = stream.state;
+
+      if (state?.remoteClose === 1) {
+        return undefined;
+      }
+
+      if (state?.localClose === 1) {
+        return (stream.close(NO_ERROR), undefined);
+      }
+
+      // * past its bound, left as it is: a close before END_STREAM went would lose the answer
+      if (clock.performance.now() - from >= LINGER_MILLISECONDS) {
+        return undefined;
+      }
+
+      turns += 1;
+
+      if (turns <= RESET_TURNS) {
+        laterTask(check);
+
+        return undefined;
+      }
+
+      const timer = clock.setTimeout(check, RESET_CHECK_MILLISECONDS);
+
+      // a browser's timer has no `unref`
+      (timer as { unref?: () => unknown }).unref?.();
+
+      return undefined;
+    };
+
+    laterTask(check);
+
+    return undefined;
+  });
+
+  return undefined;
 };
 
 // definition

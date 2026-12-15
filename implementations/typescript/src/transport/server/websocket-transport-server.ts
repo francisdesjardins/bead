@@ -53,6 +53,7 @@ import {
   assertOrigins,
   credentialOf,
 } from './hosts-and-origins';
+import { ignoreExpectations } from './http-server-fields';
 import {
   assertCount,
   BODY_GRACE_PERIOD,
@@ -1086,6 +1087,9 @@ export const createWebSocketTransportServer = (
                 return !isServing;
               });
               const http = createServer({ shouldUpgradeCallback }, onRequest);
+
+              // * Expect ignored, no 100 and no 417: every answer here comes from its head (spec 15.2)
+              ignoreExpectations(http);
 
               // its head within `headersTimeout`, judged each second, its 408 Node's own, and a
               // socket idle before its upgrade no longer; no time for the whole request, which an

@@ -1170,14 +1170,21 @@ test.describe('the fields a request carries', () => {
       { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
-    // any other value, 417 as Node writes it when nothing listens: over HTTP/1, by its head; over
-    // HTTP/2, by its status
+    // any other value handed on as any request, owed no 100: its 417 is its transport's or its
+    // gateway's to write, and one with no body keeps its socket
     expect([
       metOn('checkExpectation', { fields: [['Expect', '200-ok']] }),
+      metOn('checkContinue', {
+        fields: [
+          ['Expect', '100-continue, foo'],
+          ['Content-Length', '8'],
+        ],
+      }),
       metOn('checkExpectation', { fields: [['Expect', '100-continue, foo']], stream: open }),
     ]).toEqual([
-      { isHanded: false, isOwed: true, status: 200, written: ['head 417', 'end'] },
-      { isHanded: false, isOwed: true, status: 417, written: ['end'] },
+      { isHanded: true, isOwed: false, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
     // an application's own listener answers the event: the request is not handed on, nor owed

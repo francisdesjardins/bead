@@ -266,6 +266,22 @@ const declaresBody = (request: IHTTPRequestLike): boolean => {
   return stream.endAfterHeaders !== true && (length === undefined || Number(length) > 0);
 };
 
+// whether a request's `Expect` holds a member: a character other than OWS and commas in its lines
+// joined, an empty element being none (RFC 9110 §5.6.1.2)
+const holdsMember = (request: IHTTPRequestLike): boolean => {
+  return /[^\t ,]/u.test(joinedOf(request, 'expect') ?? '');
+};
+
+/**
+ * Whether a request `routeExpectations` handed on is answered 417 (spec 15.12): its `Expect` holds
+ * a member and is not `100-continue` alone. A request it did not hand on is never: an HTTP/1.0
+ * one, which Node never routes, one an application's own listener took, or one on a server nothing
+ * routes.
+ */
+export const isExpectationFailed = (request: IHTTPRequestLike): boolean => {
+  return routedRequests.has(request) && holdsMember(request) && !isLoneContinue(request);
+};
+
 /**
  * Sends the 100 a request is owed as its body's first byte is awaited, every gate before it passed,
  * and once at most (spec 15.12, RFC 9110 §10.1.1). A request owes none that `routeExpectations` did
@@ -280,10 +296,10 @@ export const continueBody = ({ response }: IExchangeIn): void => {
 
 /**
  * Takes a server's `checkContinue` and `checkExpectation` (spec 15.12), once per server, so that
- * no 100 goes before the transport judged the request's head. A request whose `Expect` is
- * `100-continue` alone, or over HTTP/1.1 a list that holds it, is handed on as any request, marked
- * as owed a 100 where it declares a body; any other is answered 417, by the calls Node makes when
- * nothing listens. An event that another listener of the application's own hears is left to it.
+ * no 100 goes before the transport or the gateway judged the request's head, and hands every
+ * request on as any request: `isExpectationFailed` says which they answer 417. A request whose
+ * `Expect` is `100-continue` alone and that declares a body is marked as owed a 100. An event that
+ * another listener of the application's own hears is left to it.
  */
 export const routeExpectations = (instance: IHTTPServerLike): void => {
   // * its `on` overloads name none of the events taken here, which Node's servers emit all the same
@@ -302,9 +318,11 @@ export const routeExpectations = (instance: IHTTPServerLike): void => {
   };
 
   const take = (request: IHTTPRequestLike, response: IExpectedResponseLike): void => {
-    if (declaresBody(request)) {
+    routedRequests.add(request);
+
+    if (isLoneContinue(request) && declaresBody(request)) {
       expectingContinue.add(response);
-    } else if (request.httpVersionMajor === 1) {
+    } else if (request.httpVersionMajor === 1 && !declaresBody(request)) {
       // ! Node's own and undocumented: set before `checkContinue`, it closes the socket of a final
       // status no 100 went before. A request that declares no body keeps its socket (RFC 9112
       // §9.5); the case's `kept` and `empty` steps fail if Node renames it
@@ -320,28 +338,62 @@ export const routeExpectations = (instance: IHTTPServerLike): void => {
     }
   });
   on.call(server, 'checkExpectation', (request, response) => {
-    if (!isAlone('checkExpectation')) {
-      return undefined;
+    if (isAlone('checkExpectation')) {
+      take(request, response);
     }
-
-    if (isLoneContinue(request)) {
-      return (take(request, response), undefined);
-    }
-
-    // * the bytes Node writes when nothing listens: over HTTP/1, its server writes the head; over
-    // HTTP/2, its layer sets the status
-    if (request.httpVersionMajor === 1) {
-      response.writeHead(417);
-    } else {
-      response.statusCode = 417;
-    }
-
-    response.end();
-
-    return undefined;
   });
 
   return undefined;
+};
+
+/**
+ * Takes a server's `checkContinue` and `checkExpectation` and hands each request on as any request,
+ * with no 100 and no 417: at a WebSocket's address, `Expect` is ignored (spec 15.2), every answer
+ * there coming from its head.
+ */
+export const ignoreExpectations = (instance: object): void => {
+  const server = instance as unknown as Partial<IExpectingServerLike>;
+  const { emit, on } = server;
+
+  if (typeof on !== 'function' || typeof emit !== 'function') {
+    return undefined;
+  }
+
+  const handOn = (request: IHTTPRequestLike, response: IExpectedResponseLike): void => {
+    // ! Node's own, as `routeExpectations` clears it: a request that declares no body keeps its
+    // socket after a final status no 100 went before
+    if (request.httpVersionMajor === 1 && !declaresBody(request)) {
+      response._expect_continue = false;
+    }
+
+    emit.call(server, 'request', request, response);
+  };
+
+  on.call(server, 'checkContinue', handOn);
+  on.call(server, 'checkExpectation', handOn);
+
+  return undefined;
+};
+
+/**
+ * Answers 417 a request whose `Expect` `isExpectationFailed` refuses, as HTTP refuses of its own
+ * (spec 15.6, 15.12): unmarked, its body empty, none of the path's fields, no refusal told. Over
+ * HTTP/1 it closes its connection, in stages where its request declares a body, as `closingOf`
+ * closes it, bounded on `clock`, its stack's platform clock; over HTTP/2, the `resetOn` its request
+ * was taken with resets its stream behind it.
+ */
+export const refuseExpectation = (exchange: IExchangeIn, { clock }: { clock: IClock }): void => {
+  const { request, response } = exchange;
+
+  if (request.httpVersionMajor !== 1) {
+    response.writeHead(417, { 'content-length': '0' });
+  } else if (declaresBody(request)) {
+    response.writeHead(417, { 'content-length': '0', ...closingOf(exchange, { clock }) });
+  } else {
+    response.writeHead(417, { 'content-length': '0', connection: 'close' });
+  }
+
+  response.end();
 };
 
 // whether a body is sent as it is (spec 15.12): a Content-Encoding that lists no coding, or
@@ -478,7 +530,8 @@ export const endWith = (response: IHTTPResponseLike, { headers, reason, status }
  * Writes the end of an exchange whose body may still come, as `endWith` does; over HTTP/1 it says
  * `connection: close`, and its socket closes in stages, its write side first, reading on and
  * dropping what still comes, so its client reads it before the close (RFC 9112 §9.6), bounded on
- * `clock`, its stack's platform clock. Over HTTP/2, its stream ends alone.
+ * `clock`, its stack's platform clock. Over HTTP/2, its stream is reset `NO_ERROR` behind it, by
+ * `resetOn`.
  */
 export const endClosing = (
   { request, response }: IExchangeIn,
@@ -505,8 +558,8 @@ export const endClosing = (
  * The fields of an answer that closes its connection behind a body it does not read whole: over
  * HTTP/1, `connection: close`, its socket closing in stages as `endClosing`'s, so what still comes
  * is dropped, never read as a next request (RFC 9112 §9.6), as Kestrel closes it, bounded on
- * `clock`, its stack's platform clock; none over HTTP/2, whose stream ends alone. Whether it closes
- * is its caller's to judge.
+ * `clock`, its stack's platform clock; none over HTTP/2, whose stream is reset `NO_ERROR` behind
+ * it, by `resetOn`. Whether it closes is its caller's to judge.
  */
 export const closingOf = (
   { request, response }: IExchangeIn,
@@ -550,6 +603,9 @@ export const refuseMalformed = ({ request, response }: IExchangeIn): void => {
 
 // the responses owed a 100, each until it is written, so that one goes out at most
 const expectingContinue = new WeakSet<object>();
+
+// the requests `routeExpectations` handed on, whose `Expect` the transport and the gateway judge
+const routedRequests = new WeakSet<object>();
 
 // the servers whose `Expect` events are taken, each once
 const routedServers = new WeakSet<object>();

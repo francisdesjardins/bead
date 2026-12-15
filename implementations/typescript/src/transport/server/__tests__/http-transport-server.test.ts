@@ -62,7 +62,7 @@ import {
   type IHTTPTransportServerOptions,
 } from '../http-transport-server';
 import type { ITransportServerRefusal, TransportServerConnectionHandle } from '../types';
-import type { IHeadBoundServerLike } from '../server-bounds';
+import { type IHeadBoundServerLike, LINGER_MILLISECONDS } from '../server-bounds';
 import { createWebSocketTransportServer } from '../websocket-transport-server';
 import {
   bindError,
@@ -80,6 +80,8 @@ import {
   PING,
   PREFACE_AND_SETTINGS,
   rawResetOverHTTP2,
+  rawSessionOverHTTP2,
+  streamEndOf,
   tlsSocketOn,
 } from './raw-http2';
 import { TLS_FIXTURE } from './tls-fixture';
@@ -6167,14 +6169,70 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
     }
   };
 
-  /** A transport under TLS, HTTP/2 and HTTP/1.1 on one port, and an HTTP/2 session to it. */
-  const startOverHTTP2 = async () => {
+  /**
+   * A POST's head on a connection from `authority`, its `Expect` lines in their order and the lines
+   * of `fields`, declaring `length` bytes of body, its connection not asked closed.
+   */
+  const withheldHeadOf = (
+    connectionToken: string,
+    {
+      authority = host,
+      expects,
+      fields = [],
+      length,
+    }: { authority?: string; expects: readonly string[]; fields?: string[]; length: number }
+  ): string => {
+    return [
+      'POST /bead HTTP/1.1',
+      `Host: ${authority}`,
+      `Content-Type: ${BEAD_MEDIA_TYPE}`,
+      `${CONNECTION_TOKEN_HEADER}: ${connectionToken}`,
+      ...fields,
+      ...expects.map((value) => {
+        return `Expect: ${value}`;
+      }),
+      `Content-Length: ${String(length)}`,
+      '',
+      '',
+    ].join('\r\n');
+  };
+
+  /** The status of a connect on `stream` of a raw session, its session ended by no GOAWAY. */
+  const connectedOn = async (
+    raw: Awaited<ReturnType<typeof rawSessionOverHTTP2>>,
+    stream: number
+  ): Promise<number | undefined> => {
+    raw.request(stream, {
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        ['content-length', '0'],
+      ],
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, stream).isWhole;
+    }, EXPECT_PATIENCE);
+    expect(
+      raw.frames.filter(({ type }) => {
+        return type === 'GOAWAY';
+      })
+    ).toEqual([]);
+
+    return streamEndOf(raw.frames, stream).status;
+  };
+
+  /**
+   * A transport under TLS, HTTP/2 and HTTP/1.1 on one port, of `options` besides, and an HTTP/2
+   * session to it.
+   */
+  const startOverHTTP2 = async (options: Partial<IHTTPTransportServerOptions> = {}) => {
     const started = await startTransport({
       createServer: (listener) => {
         return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
           listener(request, response);
         });
       },
+      ...options,
     });
     const session = connectHTTP2(`https://${host}:${String(portOf(started.url))}`, {
       ca: TLS_FIXTURE.cert,
@@ -6348,7 +6406,7 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
       );
     }
 
-    expect(statuses).toEqual([['201'], ['100', '204'], ['100', '204'], ['100', '204']]);
+    expect(statuses).toEqual([['201'], ['100', '204'], ['100', '204'], ['417']]);
     expect(seen, 'the requests its listener saw').toBe(4);
   });
 
@@ -6408,61 +6466,272 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
     }
   });
 
-  // spec 15.12; RFC 9110 §10.1.1; RFC 9113 §8.1
-  test('answers 417 to an Expect without 100-continue, judges a list or two lines that hold it as 100-continue over HTTP/1.1, and answers 417 to them over HTTP/2, its stream not reset', async () => {
+  // spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
+  test('answers 417 to an Expect other than 100-continue alone after HTTP’s own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept', async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
+    const refusals = refusalsOf(started.server);
     const { connectionToken } = await connect(started.url, started.server);
-    // * what Node's own server writes when nothing listens to checkExpectation, its date aside
-    const control = createServer(() => {});
+    const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 3 });
 
-    await new Promise<void>((resolve) => {
-      control.listen(0, host, resolve);
-    });
-
-    try {
-      const address = control.address();
-      const controlPort = typeof address === 'object' && address !== null ? address.port : 0;
-      const refused = rawConnectOf(host, 'Expect: 200-ok\r\nConnection: close\r\n');
-      const undated = (text: string): string => {
-        return text.replace(/^date: [^\r]*\r\n/imu, '');
-      };
-      const answered = undated(await closedTextOf(port, refused));
-
-      expect(statusesOf(answered)).toEqual(['417']);
-      expect(answered).toBe(undated(await closedTextOf(controlPort, refused)));
-    } finally {
-      await new Promise((resolve) => {
-        control.close(resolve);
-      });
-    }
-
+    // * its body declared and withheld, its connection not asked closed: the 417 first, no 100
+    // before it, closing its connection, with none of the path's fields, then the socket's end
     for (const expects of [
+      ['200-ok'],
       ['100-continue, foo'],
       ['100-continue', 'foo'],
       ['foo', '100-continue'],
+      ['100-continue', '100-continue'],
+      ['100-continue,'],
+      ['100-continue', ''],
     ]) {
-      const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 9 });
-      const text = await continuedOn(port, {
-        body: cancel,
-        head: expectingHeadOf(connectionToken, { expects, length: cancel.length }),
-      });
+      const text = await closedTextOf(
+        port,
+        withheldHeadOf(connectionToken, { expects, length: cancel.length })
+      );
+      const [head = '', body] = text.split('\r\n\r\n');
+      const fields = head.toLowerCase().split('\r\n').slice(1);
 
-      expect(statusesOf(text), expects.join(' | ')).toEqual(['100', '204']);
+      expect([statusesOf(text), body], expects.join(' | ')).toEqual([['417'], '']);
+      expect(fields, expects.join(' | ')).toContain('connection: close');
+      expect(
+        fields.filter((field) => {
+          return /^(?:bead-refusal|cache-control|vary|x-content-type-options):/u.test(field);
+        }),
+        expects.join(' | ')
+      ).toEqual([]);
     }
 
-    // over HTTP/2, a list is no 100-continue alone: 417, and the stream takes its body after it
-    await using over = await startOverHTTP2();
-    const { session } = over;
-    const listed = expectingOverHTTP2(session, {
-      [CONNECTION_TOKEN_HEADER]: await drawnOverHTTP2(session),
-      'content-length': '8',
-      expect: '100-continue, foo',
+    // one that holds no member, its body sent whole: its answer first, as with none
+    for (const value of ['', ',']) {
+      const text = await closedTextOf(
+        port,
+        Buffer.concat([
+          Buffer.from(
+            expectingHeadOf(connectionToken, { expects: [value], length: cancel.length }),
+            'latin1'
+          ),
+          cancel,
+        ])
+      );
+
+      expect(statusesOf(text), `Expect: ${value}`).toEqual(['204']);
+    }
+
+    // `100-continue` alone in any case: 100, then its body, then its answer
+    const cased = await continuedOn(port, {
+      body: cancel,
+      head: expectingHeadOf(connectionToken, { expects: ['100-Continue'], length: cancel.length }),
     });
 
-    await listed.until(1);
-    expect(listed.heard).toEqual(['417']);
-    listed.stream.end(envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 11 }));
-    expect(await listed.closed).toBe(http2Constants.NGHTTP2_NO_ERROR);
+    expect(statusesOf(cased)).toEqual(['100', '204']);
+
+    // HTTP's own 400 before it; the 417 before the host is judged, the lone token's 403 after it
+    const answers: (string | undefined)[][] = [];
+
+    for (const [authority, value] of [
+      ['a@b', 'foo'],
+      ['elsewhere.test', 'foo'],
+      ['elsewhere.test', '100-continue'],
+    ] as const) {
+      const text = await closedTextOf(
+        port,
+        withheldHeadOf(connectionToken, { authority, expects: [value], length: cancel.length })
+      );
+
+      answers.push([...statusesOf(text), /\r\nbead-refusal: ([^\r]*)/iu.exec(text)?.[1]]);
+    }
+
+    expect(answers).toEqual([
+      ['400', undefined],
+      ['417', undefined],
+      ['403', HTTP_REFUSALS.HOST],
+    ]);
+    // * read once each answer was read and its socket ended: a refusal is told as it is written
+    expect(
+      refusals.map(({ reason, status }) => {
+        return `${String(status)} ${reason}`;
+      })
+    ).toEqual([`403 ${HTTP_REFUSALS.HOST}`]);
+
+    // over HTTP/2, the stream left open: a whole 417, then its reset, then a connect on its session
+    await using over = await startOverHTTP2();
+    const token = await drawnOverHTTP2(over.session);
+    await using raw = await rawSessionOverHTTP2(portOf(over.started.url));
+
+    raw.request(1, {
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        [CONNECTION_TOKEN_HEADER, token],
+        ['content-length', '8'],
+        ['expect', 'foo'],
+      ],
+      isOpen: true,
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).isWhole;
+    }, EXPECT_PATIENCE);
+    // * the client never ends its stream: a reset read is the server's, within LINGER's bound
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).reset !== undefined;
+    }, LINGER_MILLISECONDS);
+    expect(streamEndOf(raw.frames, 1)).toEqual({
+      isAfterReset: false,
+      isWhole: true,
+      reset: http2Constants.NGHTTP2_NO_ERROR,
+      status: 417,
+    });
+    expect(await connectedOn(raw, 3)).toBe(201);
+  });
+
+  // spec 15.12; RFC 9112 §9.6
+  test('reads on behind a 417 to an Expect whose request sends a large body at once, its client reading the 417', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const { connectionToken } = await connect(started.url, started.server);
+    const body = Buffer.alloc(8_000_000);
+
+    // * its 417 read whole, then its socket's end, a FIN or a reset: what it read on is dropped
+    for (let run = 1; run <= 5; run += 1) {
+      const text = await closedTextOf(
+        port,
+        Buffer.concat([
+          Buffer.from(
+            withheldHeadOf(connectionToken, { expects: ['foo'], length: body.length }),
+            'latin1'
+          ),
+          body,
+        ])
+      );
+      const [head = '', rest] = text.split('\r\n\r\n');
+
+      expect([statusesOf(text), rest], `run ${String(run)}`).toEqual([['417'], '']);
+      expect(head.toLowerCase().split('\r\n'), `run ${String(run)}`).toContain('connection: close');
+    }
+  });
+
+  // spec 15.6, 15.9, 15.12; RFC 9110 §10.1.1
+  test('judges a stop under way and a listen before any 100 its request expects', async () => {
+    const held: (() => void)[] = [];
+    // * the application's server holds what names /held until the stop began
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          if (request.headers['bead-test-hold'] === undefined) {
+            return (listener(request, response), undefined);
+          }
+
+          held.push(() => {
+            listener(request, response);
+          });
+
+          return undefined;
+        });
+      },
+    });
+    const port = portOf(started.url);
+    const deaf = await connect(started.url, started.server);
+    const listening = (await post(started.url, { headers: { [LISTEN_HEADER]: '?1' } })).headers.get(
+      CONNECTION_TOKEN_HEADER
+    );
+    const listenOf = (connectionToken: string): string => {
+      return [
+        'GET /bead HTTP/1.1',
+        `Host: ${host}`,
+        `${CONNECTION_TOKEN_HEADER}: ${connectionToken}`,
+        `${AFTER_HEADER}: 0`,
+        'Expect: 100-continue',
+        'Content-Length: 8',
+        '',
+        '',
+      ].join('\r\n');
+    };
+    const answers: (string | undefined)[][] = [];
+
+    // a listen that declares a body: 400 on a connection that said it listens, 409 on one that did
+    // not, each first, its body withheld
+    for (const connectionToken of [listening ?? '', deaf.connectionToken]) {
+      const text = await closedTextOf(port, listenOf(connectionToken));
+
+      answers.push([...statusesOf(text), /\r\nbead-refusal: ([^\r]*)/iu.exec(text)?.[1]]);
+    }
+
+    // a POST of a connection the stop under way closes: 404 connection-unknown first
+    const { read, socket } = await rawSocketOn(port);
+
+    try {
+      socket.write(
+        withheldHeadOf(deaf.connectionToken, {
+          expects: ['100-continue'],
+          fields: ['Bead-Test-Hold: 1'],
+          length: 8,
+        })
+      );
+      await expect
+        .poll(() => {
+          return held.length;
+        })
+        .toBe(1);
+      started.server.once('close', () => {
+        held.shift()?.();
+      });
+      await started.server.stop();
+      await expect
+        .poll(
+          () => {
+            return read.isClosed;
+          },
+          { timeout: EXPECT_PATIENCE }
+        )
+        .toBe(true);
+      answers.push([...statusesOf(read.text), /\r\nbead-refusal: ([^\r]*)/iu.exec(read.text)?.[1]]);
+    } finally {
+      socket.destroy();
+    }
+
+    expect(answers).toEqual([
+      ['400', HTTP_REFUSALS.MALFORMED],
+      ['409', HTTP_REFUSALS.LISTEN_UNDECLARED],
+      ['404', HTTP_REFUSALS.CONNECTION_UNKNOWN],
+    ]);
+  });
+
+  // spec 15.12; RFC 9113 §8.1
+  test('resets over HTTP/2 NO_ERROR the stream of a body refused 408 as it stops after its answer, its session kept', async () => {
+    await using over = await startOverHTTP2({ bodyGracePeriod: 1_000 });
+    const refusals = refusalsOf(over.started.server);
+    const token = await drawnOverHTTP2(over.session);
+    await using raw = await rawSessionOverHTTP2(portOf(over.started.url));
+
+    // half its body, then nothing: its 408 once its grace passed, whole, then its reset
+    raw.request(1, {
+      body: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 3 }).subarray(0, 4),
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        [CONNECTION_TOKEN_HEADER, token],
+        ['content-length', '8'],
+      ],
+      isOpen: true,
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).isWhole;
+    }, EXPECT_PATIENCE);
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).reset !== undefined;
+    }, LINGER_MILLISECONDS);
+    expect(streamEndOf(raw.frames, 1)).toEqual({
+      isAfterReset: false,
+      isWhole: true,
+      reset: http2Constants.NGHTTP2_NO_ERROR,
+      status: 408,
+    });
+    expect(
+      refusals.map(({ reason, status }) => {
+        return `${String(status)} ${reason}`;
+      })
+    ).toEqual([`408 ${HTTP_REFUSALS.TOO_SLOW}`]);
+    expect(await connectedOn(raw, 3)).toBe(201);
   });
 });
