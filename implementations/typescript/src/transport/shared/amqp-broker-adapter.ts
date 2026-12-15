@@ -2171,8 +2171,14 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           () => {
             return letGo(incarnation, { losing, receiving: pending.receiving });
           },
-          () => {
-            // refused or given up: nothing is held to let go
+          (reason: unknown) => {
+            // ! its link ended before its ATTACH was answered, lost or stopped: the let-go fails
+            // with it, as what else that link awaits does (spec 15.34)
+            if (incarnation.isRetired) {
+              throw toError(reason);
+            }
+
+            // refused or given up while its link holds: nothing is held to let go
           }
         );
       }
