@@ -1112,8 +1112,8 @@ impl NameRecord {
         }
     }
 
-    // * what it has under way ended, as a heard loss or a link anew ends it: each caller answered
-    // at once, a subscription's as one that did not hold
+    // * what it has under way ended, as a heard loss, its participant's stop or a link anew ends
+    // it: each caller answered at once, a subscription's as one that did not hold
     fn end(&mut self, effects: &mut Vec<Effect>) {
         if let Some(subscribing) = self.subscribing.take() {
             effects.push(Effect::Answer(subscribing.callers, Ok(())));
@@ -1152,9 +1152,9 @@ enum Effect {
     Release(Vec<oneshot::Sender<()>>),
 }
 
-/// In its participant's turn: what is under way of each name ended, its link heard lost or linked
-/// anew, its callers answered; and where `is_unheld`, each name held no more, a link keeping no
-/// session (spec 15.21, 15.24).
+/// In its participant's turn: what is under way of each name ended, its link heard lost, stopped
+/// or linked anew, its callers answered; and where `is_unheld`, each name held no more, a link
+/// keeping no session (spec 15.21, 15.24).
 pub(crate) fn end_names(config: &Config, is_unheld: bool) {
     let mut effects = Vec::new();
 
@@ -1194,21 +1194,6 @@ pub(crate) fn end_names(config: &Config, is_unheld: bool) {
             | Effect::Refused(..) => {}
         }
     }
-}
-
-/// In its participant's turn, as its stop settles: each name held no more, what its broker said
-/// of what was under way changing nothing from then on but what a let-go met (spec 15.21).
-pub(crate) fn unhold_names(config: &Config) {
-    {
-        let mut names = locked(&config.records);
-
-        for record in names.records.values_mut() {
-            record.is_held = false;
-            record.is_residual = false;
-        }
-    }
-
-    config.unhold_names();
 }
 
 impl ConnectionOwner for ServerInner {

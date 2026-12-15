@@ -47,7 +47,6 @@ use crate::broker::parcel::{
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
 use crate::broker::server::{
     BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
-    unhold_names,
 };
 use crate::clock::{SharedClock, SystemClock};
 use crate::debug::DebugDirection;
@@ -3139,8 +3138,10 @@ impl BrokerParticipant {
             inner
                 .owner
                 .run(move |state| {
-                    // * its server transports kept, their names wanted and held no more
-                    unhold_names(&state.config);
+                    // * its server transports kept, their names wanted and held no more; what its
+                    // link was asked ended, each caller answered before its stopped, no broker
+                    // answering a link's operation once its session ended (spec 15.21)
+                    end_names(&state.config, true);
 
                     // ! an OPEN its link took as it ended, after its CLOSEs went, holds a connection
                     // on a link ended: dropped, unclean, a half-open one telling nothing

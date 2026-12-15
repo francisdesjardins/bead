@@ -4005,6 +4005,233 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public async Task Settles_its_server_s_transport_s_stop_once_its_participant_hears_the_link_that_asked_its_let_go_lost_and_starts_it_again_before_that_answer_comes()
+    {
+        var pair = await SettlingPair.Of();
+
+        await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * its let-go asked, its answer held, then its link lost and linked again
+        var mark = pair.Steps.Count;
+
+        pair.Calling.HoldsUnsubscribes = true;
+
+        var stopping = pair.Server.Stop();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Unsubscribing == 1;
+            },
+            "its name let go of");
+        pair.Inner.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Steps.Skip(mark).Contains("up");
+            },
+            "its link up again");
+
+        // * its stop settled, that answer awaited no more, and it starts again on the new link
+        await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+        await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(["interop"], pair.Participant.Names);
+
+        // * the lost link's answer, once it comes, lets nothing go and tells nothing
+        Assert.True(pair.Calling.SettleUnsubscribe());
+        await BrokerPair.Delivered(pair.Calling.LetGoAnswers.Last(), pair.Scheduler);
+        Assert.Equal(["down", "up", "held"], pair.Steps.Skip(mark));
+        Assert.Equal(["interop"], pair.Participant.Names);
+        Assert.Empty(pair.Reported);
+        Assert.Empty(pair.ServerReported);
+        await pair.Released();
+    }
+
+    [Fact]
+    public async Task Settles_started_its_server_s_transport_s_start_once_its_participant_hears_the_link_that_asked_its_subscription_lost_and_stops_it_before_that_answer_comes()
+    {
+        // * its subscription's answer held as its link is lost, then granted once linked again
+        {
+            var pair = await SettlingPair.Of();
+            var mark = pair.Steps.Count;
+
+            pair.Calling.HoldsNames = true;
+
+            var starting = pair.Server.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its name asked of its broker");
+            pair.Calling.HoldsNames = false;
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(mark).Contains("up");
+                },
+                "its link up again");
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(["interop"], pair.Participant.Names);
+            await pair.Server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.True(pair.Calling.GrantName());
+            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            Assert.Equal(["down", "held", "up", "let-go"], pair.Steps.Skip(mark));
+            Assert.Empty(pair.Participant.Names);
+            Assert.Empty(pair.Reported);
+            Assert.Empty(pair.ServerReported);
+            await pair.Released();
+        }
+
+        // * refused right after its link was heard lost, as an adapter fails what that link asked:
+        // started all the same
+        {
+            var pair = await SettlingPair.Of();
+            var mark = pair.Steps.Count;
+
+            pair.Calling.HoldsNames = true;
+
+            var starting = pair.Server.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its name asked of its broker");
+            pair.Calling.HoldsNames = false;
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(mark).Contains("down");
+                },
+                "its link heard lost");
+            Assert.True(pair.Calling.RefuseName(new IOException("the link of server went down")));
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(mark).Contains("up");
+                },
+                "its link up again");
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(["interop"], pair.Participant.Names);
+            Assert.Empty(pair.Reported);
+            Assert.Empty(pair.ServerReported);
+            await pair.Released();
+        }
+
+        // * its relink's subscription held, and its link lost again before up: linked again, that
+        // answer held still, and its stop settles
+        {
+            var pair = await SettlingPair.Of();
+
+            await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+            var mark = pair.Steps.Count;
+
+            pair.Calling.HoldsNames = true;
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its relink's subscription asked");
+            pair.Calling.HoldsNames = false;
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(mark).Contains("up");
+                },
+                "its link up again");
+            Assert.Equal(1, pair.Calling.Naming);
+            await pair.Server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.True(pair.Calling.GrantName());
+            await BrokerPair.Delivered(pair.Calling.NameAnswers.First(), pair.Scheduler);
+            Assert.Equal(["down", "held", "up", "let-go"], pair.Steps.Skip(mark));
+            Assert.Empty(pair.Participant.Names);
+            Assert.Empty(pair.Reported);
+            Assert.Empty(pair.ServerReported);
+            await pair.Released();
+        }
+    }
+
+    [Fact]
+    public async Task Settles_its_stop_once_it_hears_its_link_lost_as_it_awaits_its_broker_s_word_on_a_name()
+    {
+        var pair = await SettlingPair.Of();
+
+        await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * its let-go asked, its answer held, and its link lost as its stop awaits it
+        var mark = pair.Steps.Count;
+
+        pair.Calling.HoldsUnsubscribes = true;
+
+        var stopping = pair.Participant.Stop();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Unsubscribing == 1;
+            },
+            "its name let go of");
+        pair.Inner.Lose();
+        await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(["stopped"], pair.Steps.Skip(mark));
+
+        // * that answer, once it comes, tells nothing
+        Assert.True(pair.Calling.SettleUnsubscribe());
+        await BrokerPair.Delivered(pair.Calling.LetGoAnswers.Last(), pair.Scheduler);
+        Assert.Equal(["stopped"], pair.Steps.Skip(mark));
+        Assert.Empty(pair.Participant.Names);
+        Assert.Empty(pair.Reported);
+        Assert.Empty(pair.ServerReported);
+        await pair.Released();
+    }
+
+    [Fact]
+    public async Task Settles_started_a_server_s_start_whose_subscription_its_stop_met_once_that_stop_ended_its_link_though_its_adapter_never_answered()
+    {
+        var pair = await SettlingPair.Of();
+        var mark = pair.Steps.Count;
+
+        // * its subscription's answer held, its let-go answered
+        pair.Calling.HoldsNames = true;
+
+        var starting = pair.Server.Start();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Naming == 1;
+            },
+            "its name asked of its broker");
+        pair.Calling.HoldsNames = false;
+        await pair.Participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * started once its stop ended its link, before any next start
+        await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Empty(pair.Reported);
+        Assert.Empty(pair.ServerReported);
+
+        // * that answer, once it comes, holds nothing and tells nothing
+        Assert.True(pair.Calling.GrantName());
+        await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+        Assert.Equal(["stopped"], pair.Steps.Skip(mark));
+        Assert.Empty(pair.Participant.Names);
+        Assert.Empty(pair.Reported);
+        Assert.Empty(pair.ServerReported);
+        await pair.Released();
+    }
+
+    [Fact]
     public async Task Asks_again_at_its_group_s_next_fill_the_let_go_of_a_name_its_broker_refused_to_let_go_at_maximumConnections_spec_15_18()
     {
         // * a group of one connection, filled as it is made: its let-go refused, reported, the name
@@ -4175,6 +4402,58 @@ public sealed class BrokerParticipantTests
         {
             await Client.DisposeAsync();
             await Clients.DisposeAsync();
+        }
+    }
+
+    // a participant over an adapter of the test's, on one scheduler with its broker, linked again at
+    // once once lost, started, and its server's transport serving interop, unstarted; what each
+    // reports, and what its trace tells from then on
+    private sealed class SettlingPair
+    {
+        private SettlingPair()
+        {
+            Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
+            Inner = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+            Calling = new CallingAdapter(Inner);
+            Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = Scheduler, Reconnect = new TransportClientReconnectOptions { Delay = Immediately } });
+            Server = Participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            Reported = Hearing(Participant);
+            ServerReported = ServerHearing(Server);
+            Steps = StepsOf(Participant);
+        }
+
+        public SerialScheduler Scheduler { get; } = new();
+
+        public MemoryBroker Broker { get; }
+
+        public MemoryBrokerAdapter Inner { get; }
+
+        public CallingAdapter Calling { get; }
+
+        public BrokerParticipant Participant { get; }
+
+        public BrokerTransportServer Server { get; }
+
+        public ConcurrentQueue<Exception> Reported { get; }
+
+        public ConcurrentQueue<string> ServerReported { get; }
+
+        public ConcurrentQueue<string> Steps { get; }
+
+        public static async Task<SettlingPair> Of()
+        {
+            var pair = new SettlingPair();
+
+            await pair.Participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+            return pair;
+        }
+
+        // its participant disposed once nothing it asks is held any longer
+        public async Task Released()
+        {
+            Calling.Unhold();
+            await Participant.DisposeAsync();
         }
     }
 
