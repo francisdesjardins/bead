@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
   as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
   that fixes the locks.
+- `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
+  `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
+  tests on that floor, Node 24.9, too.
 
 ### Changed
 
@@ -57,8 +60,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
   AMQP, a subscription its unsubscription met fails (spec 15.34). The spec and its debugging
   companion each owe a minor.
-- The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
-  with trailing space and tab as one chunked body, as the C# and Rust sides do.
+- The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
+  that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
+  them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
+  before it is evaluated.
 - Every side answers 417 to an `Expect` other than `100-continue` alone over HTTP/1.1 and
   HTTP/2, a list or two lines among them, once HTTP's own refusals are judged and before the
   host. An `Expect` that holds no member is served as if absent (spec 15.12, transcoding 10.1).
