@@ -14,7 +14,8 @@
 // On every ref: the TypeScript package's `version`, the builder's where the tree has one, the C#
 // side's `<Version>` and every project range of its lock files and of an example's, and the Rust
 // workspace's `[workspace.package] version` and its lock's members where the tree has them agree; an
-// example's Rust toolchain is the channel the Rust side's `rust-toolchain.toml` pins; each
+// example's Rust toolchain is the channel the Rust side's `rust-toolchain.toml` pins; beadc's, the
+// page's and each example's TypeScript half's `engines.node` is the TypeScript side's; each
 // conformance file repeats its document's version; and each `## [x.y.z]` section of the CHANGELOG
 // is the one its `vx.y.z` shipped. On a release branch, a pull request into main and main,
 // besides: the product and each document whose files changed move one step past their last
@@ -157,6 +158,10 @@ export const CARGO_LOCK = 'implementations/rust/Cargo.lock';
 // that the example builds on the compiler the side's lints were reviewed under (decision 0044)
 export const RUST_TOOLCHAIN = 'implementations/rust/rust-toolchain.toml';
 export const TOOLCHAINS = /^examples\/[^/]+\/rust\/rust-toolchain\.toml$/;
+// the manifests that declare the TypeScript side's Node floor beside it: beadc's, the page's and
+// each example's TypeScript half's, so the repository runs on one Node (decision 0005)
+export const SITE = 'site/package.json';
+export const NODE_FLOORS = /^examples\/[^/]+\/typescript\/package\.json$/;
 export const CHANGELOG = 'CHANGELOG.md';
 
 // the C# lock files that take the side's projects: every packages.lock.json git lists under
@@ -297,6 +302,8 @@ export const readVersions = (read, paths) => {
     cargoMembers: cargoMembersOf(read(CARGO_LOCK)),
     hasCargoLock: read(CARGO_LOCK) !== null,
     channel: channelOf(read(RUST_TOOLCHAIN)),
+    node: parseJson(read(PACKAGE))?.engines?.node ?? null,
+    floors: {},
     toolchains: {},
     locks: {},
     documents: {},
@@ -306,6 +313,12 @@ export const readVersions = (read, paths) => {
   }
   for (const path of paths.filter((path) => TOOLCHAINS.test(path))) {
     versions.toolchains[path] = channelOf(read(path));
+  }
+  for (const path of [BUILDER, SITE, ...paths.filter((path) => NODE_FLOORS.test(path))]) {
+    const text = read(path);
+    if (text !== null) {
+      versions.floors[path] = parseJson(text)?.engines?.node ?? null;
+    }
   }
   for (const document of DOCUMENTS) {
     const text = read(document.path);
@@ -459,6 +472,15 @@ const judgeAxes = (versions) => {
     if (channel !== versions.channel) {
       problems.push(
         `${path}: channel ${channel}, where ${RUST_TOOLCHAIN} pins ${versions.channel}`
+      );
+    }
+  }
+  // beadc, the page and an example's TypeScript half move with the side's Node floor, in the same
+  // commit
+  for (const [path, floor] of Object.entries(versions.floors ?? {})) {
+    if (floor !== versions.node) {
+      problems.push(
+        `${path}: engines.node ${floor ?? 'missing'}, where ${PACKAGE} declares ${versions.node}`
       );
     }
   }
@@ -765,7 +787,8 @@ const treeOf = (root, commit) => {
         path.startsWith('spec/') ||
         LOCKS.test(path) ||
         TOOLCHAINS.test(path) ||
-        [PACKAGE, BUILDER, PROPS, CARGO, CARGO_LOCK, RUST_TOOLCHAIN, CHANGELOG].includes(path)
+        NODE_FLOORS.test(path) ||
+        [PACKAGE, BUILDER, SITE, PROPS, CARGO, CARGO_LOCK, RUST_TOOLCHAIN, CHANGELOG].includes(path)
       );
     })
   );

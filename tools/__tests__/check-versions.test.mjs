@@ -14,6 +14,7 @@ import {
   PACKAGE,
   PROPS,
   RUST_TOOLCHAIN,
+  SITE,
   checkVersions,
   documentOf,
   judge,
@@ -399,6 +400,34 @@ components = ["clippy", "rustfmt"]
     write({ [example]: toolchain('1.98.0') });
     assert.deepEqual(problems(), [
       'examples/hello/rust/rust-toolchain.toml: channel 1.98.0, where implementations/rust/rust-toolchain.toml pins 1.99.1',
+    ]);
+  });
+
+  test('holds beadc’s, the page’s and each example’s Node floor to the TypeScript side’s', () => {
+    const { write, problems } = repository(released());
+    const example = 'examples/hello/typescript/package.json';
+    const floors = (node) => {
+      return {
+        [PACKAGE]: json({ name: 'x', version: '0.1.0', engines: { node: '>=24.9' } }),
+        [BUILDER]: json({
+          name: 'beadc',
+          version: '0.1.0',
+          private: true,
+          engines: { node: '>=24.9' },
+        }),
+        [SITE]: json({ name: 'bead-site', private: true, engines: { node: '>=24.9' } }),
+        [example]: json({ name: 'hello', private: true, engines: { node } }),
+      };
+    };
+    write(floors('>=24.9'));
+    assert.deepEqual(problems(), []);
+    write(floors('>=22'));
+    assert.deepEqual(problems(), [
+      'examples/hello/typescript/package.json: engines.node >=22, where implementations/typescript/package.json declares >=24.9',
+    ]);
+    write({ ...floors('>=24.9'), [SITE]: json({ name: 'bead-site', private: true }) });
+    assert.deepEqual(problems(), [
+      'site/package.json: engines.node missing, where implementations/typescript/package.json declares >=24.9',
     ]);
   });
 
