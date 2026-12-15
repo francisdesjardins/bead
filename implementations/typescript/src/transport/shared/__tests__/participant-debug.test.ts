@@ -11,8 +11,10 @@ import {
 } from '../broker-parcel';
 import { createBrokerParticipant } from '../broker-participant';
 import { createMemoryBroker } from '../memory-broker';
+import { noop } from '../noop';
 import type { IBrokerAdapter } from '../types';
 import { createTestClock } from './fixtures';
+import { askedOf, createNameControl, passAll, REFUSED, untilHolds } from './name-control';
 import {
   type IParticipantDebugEvent,
   participantHexOf,
@@ -29,6 +31,8 @@ const settled = (): Promise<void> => {
 interface IPairOptions {
   /** The server participant's adapter settles an unsubscription at once, asking the one beneath. */
   isLettingGoAtOnce?: boolean;
+  /** The server's participant links anew at once once its link is lost. */
+  isRelinkingAtOnce?: boolean;
   /** The server's transport serves its name in a group, let go while it holds this many connections. */
   maximumConnections?: number;
   /** The adapter seam the scenario controls while each other operation passes through. */
@@ -48,6 +52,7 @@ const lettingGoAtOnceOf = (adapter: IBrokerAdapter): IBrokerAdapter => {
 
 const pairOf = async ({
   isLettingGoAtOnce = false,
+  isRelinkingAtOnce = false,
   maximumConnections,
   wrapAdapter,
 }: IPairOptions = {}) => {
@@ -65,6 +70,7 @@ const pairOf = async ({
   const serverParticipant = createBrokerParticipant({
     adapter: wrapAdapter?.(selected) ?? selected,
     heartbeat: Infinity,
+    ...(isRelinkingAtOnce ? { reconnect: { delay: 0 } } : {}),
   });
   const events: IParticipantDebugEvent[] = [];
   const serverEvents: IParticipantDebugEvent[] = [];
@@ -264,6 +270,7 @@ test('reports a refused server let-go after its participant loses and regains it
     const from = pair.serverEvents.length;
     armed = true;
     const stopping = pair.server.stop();
+    // * its next link up before its lost link's refusal comes: nothing of that link holds it back
     await expect
       .poll(() => {
         return {
@@ -271,7 +278,7 @@ test('reports a refused server let-go after its participant loses and regains it
           steps: transitionStepsOf(pair.serverEvents.slice(from)),
         };
       })
-      .toEqual({ linked: true, steps: ['close', 'down'] });
+      .toEqual({ linked: true, steps: ['close', 'down', 'up'] });
     refusal.reject(new Error('the broker refuses to let the name go'));
     await stopping;
     await settled();
@@ -326,12 +333,13 @@ test('counts a refused server let-go and its names with and without an open conn
       refusal.reject(new Error('the broker refuses to let the name go'));
       await stopping;
       await settled();
+      // * reported once and held still: its connection's end asks nothing of it
       expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(
-        isConnected ? ['close', 'report', 'let-go'] : ['report']
+        isConnected ? ['close', 'report'] : ['report']
       );
-      expect(calls - before).toBe(isConnected ? 2 : 1);
-      expect([...pair.serverParticipant.names]).toEqual(isConnected ? [] : ['interop']);
-      expect(pair.server.gauges().counts['names']).toBe(isConnected ? 0 : 1);
+      expect(calls - before).toBe(1);
+      expect([...pair.serverParticipant.names]).toEqual(['interop']);
+      expect(pair.server.gauges().counts['names']).toBe(1);
     } finally {
       refusal.resolve();
       await pair.stop();
@@ -393,14 +401,16 @@ test('orders a pending capacity rejoin against a server stop', async () => {
         .toBe(true);
       const from = pair.serverEvents.length;
       const before = unsubscriptions;
+      // * its unsubscription handed at once, never behind its subscription's answer, which then
+      // holds nothing
       const stopping = pair.server.stop();
-      expect(unsubscriptions).toBe(before);
       await settled();
+      expect(unsubscriptions).toBe(before + 1);
       held.resolve();
       await stopping;
       await settled();
       expect(unsubscriptions).toBe(before + 1);
-      expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual(['held', 'let-go']);
+      expect(transitionStepsOf(pair.serverEvents.slice(from))).toEqual([]);
       expect([...pair.serverParticipant.names]).toEqual([]);
       expect(pair.server.gauges().counts['names']).toBe(0);
     } finally {
@@ -958,6 +968,746 @@ test('tells a name its server’s transport lets go at maximumConnections while 
     expect([...pair.serverParticipant.names], 'its name held again').toEqual(['interop']);
   } finally {
     await pair.stop();
+  }
+});
+
+/** What `pair`'s server participant reports, and what its server's transport reports, apart. */
+const reportsOf = (pair: Awaited<ReturnType<typeof pairOf>>) => {
+  const reported = { participant: [] as string[], server: [] as string[] };
+
+  pair.serverParticipant.on('error', ({ message }) => {
+    reported.participant.push(message);
+  });
+  pair.server.on('error', ({ message }) => {
+    reported.server.push(message);
+  });
+
+  return reported;
+};
+
+/** The steps `pair`'s server participant told from `from` on. */
+const stepsFrom = (pair: Awaited<ReturnType<typeof pairOf>>, from: number): string[] => {
+  return transitionStepsOf(pair.serverEvents.slice(from));
+};
+
+/** The names `pair`'s server participant lists, and the count its server's transport gauges. */
+const heldOf = (pair: Awaited<ReturnType<typeof pairOf>>) => {
+  return {
+    gauge: pair.server.gauges().counts['names'],
+    names: [...pair.serverParticipant.names],
+  };
+};
+
+/** Resolves once `pair`'s server participant told its link up from `from` on. */
+const upFrom = (pair: Awaited<ReturnType<typeof pairOf>>, from: number): Promise<void> => {
+  return untilHolds(() => {
+    return stepsFrom(pair, from).includes('up');
+  });
+};
+
+/** A client of a participant `id`'s over `pair`'s broker, connected to its name. */
+const clientOf = async (pair: Awaited<ReturnType<typeof pairOf>>, id: string) => {
+  const participant = createBrokerParticipant({
+    adapter: pair.broker.adapter({ id }),
+    heartbeat: Infinity,
+  });
+  const client = participant.transportClient();
+
+  await client.connect({ server: 'interop' });
+
+  return { client, participant };
+};
+
+/** The connections `pair`'s server's transport told open from now on. */
+const openedOf = (pair: Awaited<ReturnType<typeof pairOf>>) => {
+  const opened = { count: 0 };
+
+  pair.server.on('connection', () => {
+    opened.count += 1;
+  });
+
+  return opened;
+};
+
+// debugging 13.5
+test('tells nothing of a name its server’s transport lets go as it stops once its link was lost', async () => {
+  for (const leg of ['by its broker', 'at once', 'told before its loss'] as const) {
+    const control = createNameControl();
+    const pair = await pairOf({ isRelinkingAtOnce: true, wrapAdapter: control.wrap });
+    const reported = reportsOf(pair);
+    const lose = () => {
+      pair.serverAdapter.lose();
+    };
+
+    try {
+      const from = pair.serverEvents.length;
+
+      control.isHoldingUnsubscribes = leg === 'by its broker';
+      control.isLettingGoAtOnce = leg !== 'by its broker';
+      control.inCall = leg === 'at once' ? lose : undefined;
+
+      const stopping = pair.server.stop();
+
+      if (leg === 'by its broker') {
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+        lose();
+        // * its lost link's word comes once the next link is up
+        await upFrom(pair, from);
+        control.unsubscribes[0]?.answer();
+      }
+
+      await stopping;
+
+      if (leg === 'told before its loss') {
+        lose();
+      }
+
+      await upFrom(pair, from);
+      await settled();
+      expect(stepsFrom(pair, from), leg).toEqual(
+        leg === 'told before its loss' ? ['close', 'let-go', 'down', 'up'] : ['close', 'down', 'up']
+      );
+      expect(heldOf(pair), leg).toEqual({ gauge: 0, names: [] });
+      expect(reported, leg).toEqual({ participant: [], server: [] });
+    } finally {
+      passAll(control);
+      await pair.stop();
+    }
+  }
+});
+
+// debugging 13.5
+test('tells nothing of a name its server’s transport leaves at maximumConnections once its link was lost', async () => {
+  for (const leg of ['by its broker', 'at once', 'with no loss'] as const) {
+    const control = createNameControl();
+    const pair = await pairOf({
+      isRelinkingAtOnce: true,
+      maximumConnections: 1,
+      wrapAdapter: control.wrap,
+    });
+    const reported = reportsOf(pair);
+    const lose = () => {
+      pair.serverAdapter.lose();
+    };
+
+    try {
+      await pair.client.disconnect();
+      await untilHolds(() => {
+        return pair.serverParticipant.names.size === 1;
+      });
+
+      const from = pair.serverEvents.length;
+      const asked = askedOf(control, 'unsubscribe');
+
+      control.isHoldingUnsubscribes = leg === 'by its broker';
+      control.isLettingGoAtOnce = leg === 'at once';
+      control.inCall = leg === 'at once' ? lose : undefined;
+
+      const connecting = pair.client.connect({ server: 'interop' }).catch(noop);
+
+      await untilHolds(() => {
+        return askedOf(control, 'unsubscribe') === asked + 1;
+      });
+
+      if (leg === 'by its broker') {
+        lose();
+        await upFrom(pair, from);
+        control.unsubscribes[0]?.answer();
+      }
+
+      await connecting;
+
+      if (leg === 'with no loss') {
+        await untilHolds(() => {
+          return pair.serverParticipant.names.size === 0;
+        });
+        await pair.client.disconnect();
+        await untilHolds(() => {
+          return pair.serverParticipant.names.size === 1;
+        });
+      } else {
+        await upFrom(pair, from);
+      }
+
+      await settled();
+      expect(stepsFrom(pair, from), leg).toEqual(
+        leg === 'with no loss' ? ['let-go', 'held'] : ['down', 'held', 'up']
+      );
+      expect(heldOf(pair), leg).toEqual({ gauge: 1, names: ['interop'] });
+      expect(reported, leg).toEqual({ participant: [], server: [] });
+    } finally {
+      passAll(control);
+      await pair.stop();
+    }
+  }
+});
+
+// debugging 13.5
+test('tells once a name its server’s transport and its participant both let go as they stop, after its CLOSEs and before its stopped, its broker asked once', async () => {
+  for (const isServerFirst of [true, false]) {
+    for (const leg of ['by its broker', 'at once', 'refused'] as const) {
+      const control = createNameControl();
+      const pair = await pairOf({ wrapAdapter: control.wrap });
+      const reported = reportsOf(pair);
+      const what = `${isServerFirst ? 'its server first' : 'its participant first'}, ${leg}`;
+
+      try {
+        const from = pair.serverEvents.length;
+        const asked = askedOf(control, 'unsubscribe');
+
+        control.isLettingGoAtOnce = leg === 'at once';
+        control.refusing = leg === 'refused' ? REFUSED : undefined;
+
+        // * both called before either settles, each kept
+        const stopping = isServerFirst
+          ? [pair.server.stop(), pair.serverParticipant.stop()]
+          : [pair.serverParticipant.stop(), pair.server.stop()];
+
+        await Promise.all(stopping);
+        await settled();
+        expect(askedOf(control, 'unsubscribe') - asked, what).toBe(1);
+        expect(stepsFrom(pair, from), what).toEqual(
+          leg === 'refused' ? ['close', 'report', 'stopped'] : ['close', 'let-go', 'stopped']
+        );
+        expect(
+          pair.serverEvents.slice(from).filter(({ event }) => {
+            return event === 'names';
+          }),
+          what
+        ).toEqual(
+          leg === 'refused'
+            ? []
+            : [{ event: 'names', name: 'interop', isHeld: false, group: undefined }]
+        );
+        expect(reported.participant, what).toEqual(leg === 'refused' ? [REFUSED.message] : []);
+        expect(heldOf(pair), what).toEqual({ gauge: 0, names: [] });
+      } finally {
+        passAll(control);
+        await pair.stop();
+      }
+    }
+  }
+});
+
+// debugging 13.5
+test('tells nothing of a name its stop lets go before its broker held it', async () => {
+  for (const isGranted of [true, false]) {
+    for (const isSubscriptionFirst of [true, false]) {
+      const what = `${isGranted ? 'granted' : 'refused'}, ${isSubscriptionFirst ? 'before' : 'after'} its unsubscription's answer`;
+      const broker = createMemoryBroker();
+      const control = createNameControl();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(broker.adapter({ id: 'server' })),
+        heartbeat: Infinity,
+      });
+      const server = participant.transportServer({ names: ['interop'] });
+      const events: IParticipantDebugEvent[] = [];
+      const reported: string[] = [];
+
+      participant.on('debug', (event) => {
+        events.push(event);
+      });
+      participant.on('error', ({ message }) => {
+        reported.push(message);
+      });
+      server.on('error', ({ message }) => {
+        reported.push(message);
+      });
+
+      try {
+        // * its participant linked first, then its server's start asks its name
+        await participant.start();
+        control.isHoldingSubscribes = true;
+        control.isHoldingUnsubscribes = true;
+
+        const starting = server.start().then(
+          () => {
+            return 'started';
+          },
+          (reason: unknown) => {
+            return reason instanceof Error ? reason.message : String(reason);
+          }
+        );
+
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+
+        const from = events.length;
+        const stopping = participant.stop();
+
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+        expect(control.asked, what).toEqual(['subscribe', 'unsubscribe']);
+
+        const subscription = control.subscribes[0];
+        const answered = () => {
+          if (isGranted) {
+            subscription?.grant();
+          } else {
+            subscription?.refuse();
+          }
+        };
+
+        if (isSubscriptionFirst) {
+          answered();
+          await settled();
+          control.unsubscribes[0]?.grant();
+          await stopping;
+        } else {
+          control.unsubscribes[0]?.grant();
+          await stopping;
+          answered();
+        }
+
+        expect(await starting, what).toBe('started');
+        await settled();
+        expect(transitionStepsOf(events.slice(from)), what).toEqual(['stopped']);
+        expect([...participant.names], what).toEqual([]);
+        expect(reported, what).toEqual([]);
+      } finally {
+        passAll(control);
+        await participant.stop();
+      }
+    }
+  }
+});
+
+// debugging 13.5
+test('tells and reports nothing of a name its server stop lets go while its rejoin awaits its broker', async () => {
+  for (const isGranted of [true, false]) {
+    for (const isSubscriptionFirst of [true, false]) {
+      const what = `${isGranted ? 'granted' : 'refused'}, its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
+      const control = createNameControl();
+      const pair = await pairOf({ maximumConnections: 1, wrapAdapter: control.wrap });
+      const reported = reportsOf(pair);
+
+      try {
+        await settled();
+        control.isHoldingSubscribes = true;
+        control.isHoldingUnsubscribes = true;
+        await pair.client.disconnect();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+
+        const from = pair.serverEvents.length;
+        const stopping = pair.server.stop();
+
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+
+        const subscription = control.subscribes[0];
+        const answered = () => {
+          if (isGranted) {
+            subscription?.grant();
+          } else {
+            subscription?.refuse();
+          }
+        };
+
+        if (isSubscriptionFirst) {
+          answered();
+          await settled();
+          control.unsubscribes[0]?.grant();
+        } else {
+          control.unsubscribes[0]?.grant();
+          await settled();
+          answered();
+        }
+
+        await stopping;
+        await settled();
+        expect(stepsFrom(pair, from), what).toEqual([]);
+        expect(heldOf(pair), what).toEqual({ gauge: 0, names: [] });
+        expect(reported, what).toEqual({ participant: [], server: [] });
+      } finally {
+        passAll(control);
+        await pair.stop();
+      }
+    }
+  }
+});
+
+// debugging 13.5
+test('hands a pending rejoin’s unsubscription before its server stop’s CLOSEs (spec 15.21)', async () => {
+  for (const isSubscriptionFirst of [true, false]) {
+    const what = `its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
+    const control = createNameControl();
+    const order: string[] = [];
+    // * what its participant hands its adapter, as it asks it, held or not
+    const recordedOf = (adapter: IBrokerAdapter): IBrokerAdapter => {
+      return Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          const read = readParcel(publication.payload);
+
+          if ('parcel' in read && read.parcel.kind === ParcelKind.CLOSE) {
+            order.push('CLOSE');
+          }
+
+          return adapter.publish(publication);
+        },
+        subscribe: (
+          topic: Parameters<IBrokerAdapter['subscribe']>[0],
+          options?: Parameters<IBrokerAdapter['subscribe']>[1]
+        ) => {
+          if (topic[1] === 's') {
+            order.push('SUBSCRIBE');
+          }
+
+          return adapter.subscribe(topic, options);
+        },
+        unsubscribe: (topic: Parameters<IBrokerAdapter['unsubscribe']>[0]) => {
+          if (topic[1] === 's') {
+            order.push('UNSUBSCRIBE');
+          }
+
+          return adapter.unsubscribe(topic);
+        },
+      });
+    };
+    const pair = await pairOf({
+      maximumConnections: 2,
+      wrapAdapter: (adapter) => {
+        return recordedOf(control.wrap(adapter));
+      },
+    });
+    const reported = reportsOf(pair);
+    const second = await clientOf(pair, 'second');
+
+    try {
+      await untilHolds(() => {
+        return pair.serverParticipant.names.size === 0;
+      });
+      await settled();
+      control.isHoldingSubscribes = true;
+      control.isHoldingUnsubscribes = true;
+      order.length = 0;
+      await pair.client.disconnect();
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+
+      const from = pair.serverEvents.length;
+      const stopping = pair.server.stop();
+
+      // * read before any answer: its unsubscription handed before the CLOSE of the one left open
+      await untilHolds(() => {
+        return order.includes('CLOSE');
+      });
+      expect(order, what).toEqual(['SUBSCRIBE', 'UNSUBSCRIBE', 'CLOSE']);
+
+      if (isSubscriptionFirst) {
+        control.subscribes[0]?.grant();
+        await settled();
+        control.unsubscribes[0]?.grant();
+      } else {
+        control.unsubscribes[0]?.grant();
+        await settled();
+        control.subscribes[0]?.grant();
+      }
+
+      await stopping;
+      await settled();
+      expect(stepsFrom(pair, from), what).toEqual(['close']);
+      expect(heldOf(pair), what).toEqual({ gauge: 0, names: [] });
+      expect(reported, what).toEqual({ participant: [], server: [] });
+    } finally {
+      passAll(control);
+      await second.participant.stop();
+      await pair.stop();
+    }
+  }
+});
+
+// debugging 13.5
+test('holds a name once at its next link, its lost link’s let-go answered after it (spec 15.21)', async () => {
+  const control = createNameControl();
+  const pair = await pairOf({
+    isRelinkingAtOnce: true,
+    maximumConnections: 1,
+    wrapAdapter: control.wrap,
+  });
+  const reported = reportsOf(pair);
+
+  try {
+    await pair.client.disconnect();
+    await untilHolds(() => {
+      return pair.serverParticipant.names.size === 1;
+    });
+
+    const from = pair.serverEvents.length;
+    const asked = askedOf(control, 'unsubscribe');
+
+    control.isHoldingUnsubscribes = true;
+
+    const connecting = pair.client.connect({ server: 'interop' }).catch(noop);
+
+    await untilHolds(() => {
+      return control.unsubscribes.length === 1;
+    });
+    pair.serverAdapter.lose();
+    await upFrom(pair, from);
+
+    const at = pair.serverEvents.length;
+    const subscribed = askedOf(control, 'subscribe');
+
+    // * the lost link's let-go answered once its next link holds the name
+    control.unsubscribes[0]?.answer();
+    await connecting;
+    await settled();
+    expect(stepsFrom(pair, from), 'held once after its loss').toEqual(['down', 'held', 'up']);
+    expect(stepsFrom(pair, at), 'nothing told of the old answer').toEqual([]);
+    expect(askedOf(control, 'subscribe'), 'no subscription asked again').toBe(subscribed);
+    expect(askedOf(control, 'unsubscribe'), 'no let-go asked again').toBe(asked + 1);
+    expect(heldOf(pair)).toEqual({ gauge: 1, names: ['interop'] });
+    expect(reported).toEqual({ participant: [], server: [] });
+  } finally {
+    passAll(control);
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('tells held once and reports a name its server stop cannot let go while its rejoin awaits its broker', async () => {
+  for (const [isGranted, isSubscriptionFirst] of [
+    [true, true],
+    [true, false],
+    [false, true],
+  ] as const) {
+    const what = `${isGranted ? 'granted' : 'refused'}, its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
+    const control = createNameControl();
+    const pair = await pairOf({ maximumConnections: 1, wrapAdapter: control.wrap });
+    const reported = reportsOf(pair);
+
+    try {
+      await settled();
+      control.isHoldingSubscribes = true;
+      control.isHoldingUnsubscribes = true;
+      await pair.client.disconnect();
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+
+      const from = pair.serverEvents.length;
+      const stopping = pair.server.stop();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+
+      const subscription = control.subscribes[0];
+      const answered = () => {
+        if (isGranted) {
+          subscription?.grant();
+        } else {
+          subscription?.refuse();
+        }
+      };
+
+      if (isSubscriptionFirst) {
+        answered();
+        await settled();
+        control.unsubscribes[0]?.refuse();
+      } else {
+        control.unsubscribes[0]?.refuse();
+        await settled();
+        answered();
+      }
+
+      await stopping;
+      await settled();
+      expect(stepsFrom(pair, from), what).toEqual(isGranted ? ['report', 'held'] : ['report']);
+      expect(reported.participant, what).toEqual([REFUSED.message]);
+      expect(heldOf(pair), what).toEqual(
+        isGranted ? { gauge: 1, names: ['interop'] } : { gauge: 0, names: [] }
+      );
+    } finally {
+      passAll(control);
+      await pair.stop();
+    }
+  }
+});
+
+// debugging 13.5
+test('tells nothing of a name its server’s transport leaves at maximumConnections while its rejoin awaits its broker', async () => {
+  for (const isSubscriptionFirst of [true, false]) {
+    const what = `its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
+    const control = createNameControl();
+    const pair = await pairOf({ maximumConnections: 1, wrapAdapter: control.wrap });
+    const reported = reportsOf(pair);
+    const opened = openedOf(pair);
+    let second: Awaited<ReturnType<typeof clientOf>> | undefined;
+
+    try {
+      await settled();
+      expect(stepsFrom(pair, 0), 'held, then let go once').toEqual(['up', 'held', 'let-go']);
+
+      const from = pair.serverEvents.length;
+
+      control.isHoldingSubscribes = true;
+      control.isHoldingUnsubscribes = true;
+      await pair.client.disconnect();
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+      // * its broker hands the name the OPEN of a new client, whose first parcel fills it again
+      second = await clientOf(pair, 'second');
+      await untilHolds(() => {
+        return opened.count === 1 && control.unsubscribes.length === 1;
+      });
+
+      if (isSubscriptionFirst) {
+        control.subscribes[0]?.grant();
+        await settled();
+        control.unsubscribes[0]?.grant();
+      } else {
+        control.unsubscribes[0]?.grant();
+        await settled();
+        control.subscribes[0]?.grant();
+      }
+
+      await settled();
+      expect(stepsFrom(pair, from), what).toEqual([]);
+      expect(heldOf(pair), what).toEqual({ gauge: 0, names: [] });
+
+      // * held once again below it
+      control.isHoldingSubscribes = false;
+      await second.client.disconnect();
+      await untilHolds(() => {
+        return pair.serverParticipant.names.size === 1;
+      });
+      await settled();
+      expect(stepsFrom(pair, from), what).toEqual(['held']);
+      expect(reported, what).toEqual({ participant: [], server: [] });
+    } finally {
+      passAll(control);
+      await second?.participant.stop();
+      await pair.stop();
+    }
+  }
+});
+
+// debugging 13.5
+test('cancels a rejoin waiting behind its let-go once its group fills again at maximumConnections (spec 15.18)', async () => {
+  const control = createNameControl();
+
+  // * its let-go held from its first fill, its UNSUBSCRIBE not handed on: its broker still hands
+  // the name an OPEN
+  control.isHoldingUnsubscribes = true;
+
+  const pair = await pairOf({ maximumConnections: 1, wrapAdapter: control.wrap });
+  const reported = reportsOf(pair);
+  const opened = openedOf(pair);
+  let second: Awaited<ReturnType<typeof clientOf>> | undefined;
+
+  try {
+    await untilHolds(() => {
+      return control.unsubscribes.length === 1;
+    });
+
+    const from = pair.serverEvents.length;
+    const subscribed = askedOf(control, 'subscribe');
+
+    // * its connection closes: the rejoin waits behind the let-go
+    await pair.client.disconnect();
+    await settled();
+    expect(askedOf(control, 'subscribe'), 'its rejoin waits').toBe(subscribed);
+    second = await clientOf(pair, 'second');
+    await untilHolds(() => {
+      return opened.count === 1;
+    });
+    control.unsubscribes[0]?.grant();
+    await settled();
+    expect(askedOf(control, 'unsubscribe'), 'one let-go asked').toBe(1);
+    expect(askedOf(control, 'subscribe'), 'no subscription asked').toBe(subscribed);
+    expect(stepsFrom(pair, from), 'one let-go told').toEqual(['let-go']);
+    expect(heldOf(pair)).toEqual({ gauge: 0, names: [] });
+
+    // * held once again below it
+    await second.client.disconnect();
+    await untilHolds(() => {
+      return pair.serverParticipant.names.size === 1;
+    });
+    await settled();
+    expect(askedOf(control, 'subscribe'), 'one subscription asked').toBe(subscribed + 1);
+    expect(stepsFrom(pair, from)).toEqual(['let-go', 'held']);
+    expect(reported).toEqual({ participant: [], server: [] });
+  } finally {
+    passAll(control);
+    await second?.participant.stop();
+    await pair.stop();
+  }
+});
+
+// debugging 13.5
+test('meets again at its group’s next fill a rejoin’s subscription a failed let-go met, and holds nothing once its broker lets it go (spec 15.18)', async () => {
+  for (const isLetGoFirst of [true, false]) {
+    const what = `its let-go answered ${isLetGoFirst ? 'first' : 'last'}`;
+    const control = createNameControl();
+    const pair = await pairOf({ maximumConnections: 1, wrapAdapter: control.wrap });
+    const reported = reportsOf(pair);
+    const opened = openedOf(pair);
+    let second: Awaited<ReturnType<typeof clientOf>> | undefined;
+    let third: Awaited<ReturnType<typeof clientOf>> | undefined;
+
+    try {
+      await settled();
+      expect(stepsFrom(pair, 0), 'held, then let go once').toEqual(['up', 'held', 'let-go']);
+
+      const from = pair.serverEvents.length;
+      const subscribed = askedOf(control, 'subscribe');
+      const unsubscribed = askedOf(control, 'unsubscribe');
+
+      // * its rejoin's SUBACK held, and the let-go of its next fill, which meets it, refused
+      control.isHoldingSubscribes = true;
+      control.isHoldingUnsubscribes = true;
+      await pair.client.disconnect();
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+      second = await clientOf(pair, 'second');
+      await untilHolds(() => {
+        return opened.count === 1 && control.unsubscribes.length === 1;
+      });
+      control.unsubscribes[0]?.refuse();
+      await settled();
+
+      // * below its bound, its rejoin waits behind that SUBACK, and its next fill meets it again
+      await second.client.disconnect();
+      await settled();
+      expect(askedOf(control, 'subscribe') - subscribed, `${what}: its rejoin waits`).toBe(1);
+      third = await clientOf(pair, 'third');
+      await untilHolds(() => {
+        return opened.count === 2 && control.unsubscribes.length === 2;
+      });
+
+      if (isLetGoFirst) {
+        control.unsubscribes[1]?.grant();
+        await settled();
+        control.subscribes[0]?.grant();
+      } else {
+        control.subscribes[0]?.grant();
+        await settled();
+        control.unsubscribes[1]?.grant();
+      }
+
+      await settled();
+      expect(askedOf(control, 'subscribe') - subscribed, `${what}: its rejoin's alone`).toBe(1);
+      expect(askedOf(control, 'unsubscribe') - unsubscribed, `${what}: one a fill`).toBe(2);
+      expect(stepsFrom(pair, from), what).toEqual(['report']);
+      expect(reported.participant, what).toEqual([REFUSED.message]);
+      expect(heldOf(pair), what).toEqual({ gauge: 0, names: [] });
+    } finally {
+      passAll(control);
+      await third?.participant.stop();
+      await second?.participant.stop();
+      await pair.stop();
+    }
   }
 });
 

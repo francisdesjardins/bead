@@ -29,6 +29,14 @@ import { noop } from '../noop';
 import type { BrokerPublished, BrokerTopic, IBrokerAdapter, IBrokerMessage } from '../types';
 import { createTestClock, trapUncaught } from './fixtures';
 import { createMqttScript, type IScriptedLink } from './mqtt-script';
+import {
+  askedOf,
+  createNameControl,
+  type INameControl,
+  passAll,
+  REFUSED,
+  untilHolds,
+} from './name-control';
 
 // interfaces
 
@@ -786,6 +794,108 @@ const scriptedServerOf = async ({
 const dataOf = (byte: number, length = 1) => {
   return { carried: new Uint8Array(length).fill(byte), kind: ParcelKind.DATA };
 };
+
+/**
+ * A participant `server` over `control`'s seam, linking anew at once, its transport serving
+ * `interop`, in a group where `maximumConnections` or `isGroup` says so, started: what it reports,
+ * what its transport reports, and what it tells, in order, from its link's states to its names'.
+ */
+const controlledOf = async (
+  control: INameControl,
+  { isGroup = false, maximumConnections }: { isGroup?: boolean; maximumConnections?: number } = {}
+) => {
+  const broker = createMemoryBroker();
+  const adapter = broker.adapter({ id: 'server' });
+  const participant = createBrokerParticipant({
+    adapter: control.wrap(adapter),
+    heartbeat: Infinity,
+    reconnect: { delay: 0 },
+  });
+  const server = participant.transportServer(
+    isGroup || maximumConnections !== undefined
+      ? { group: true, maximumConnections, names: ['interop'] }
+      : { names: ['interop'] }
+  );
+  const reported = hearing(participant);
+  const served = {
+    closed: 0,
+    opened: 0,
+    refusals: [] as number[],
+    reported: [] as string[],
+  };
+  // * its link's states, its names, its reports and each CLOSE it sends, in their order
+  const told: string[] = [];
+
+  participant.on('debug', (event) => {
+    if (event.event === 'link') {
+      told.push(`link ${String(event.state)}`);
+    } else if (event.event === 'names') {
+      told.push(`${String(event.name)} ${event.isHeld === true ? 'held' : 'let go'}`);
+    } else if (event.event === 'report') {
+      told.push('report');
+    } else if (event.kind === 'CLOSE' && event.direction === 'tx') {
+      told.push('CLOSE');
+    }
+  });
+  server.on('close', () => {
+    served.closed += 1;
+  });
+  server.on('connection', () => {
+    served.opened += 1;
+  });
+  server.on('error', ({ message }) => {
+    served.reported.push(message);
+  });
+  server.on('refusal', ({ status }) => {
+    served.refusals.push(status);
+  });
+  await server.start();
+
+  return { adapter, broker, participant, reported, served, server, told };
+};
+
+/** What `controlled` holds: the names its participant lists and the count its transport gauges. */
+const holdingOf = ({ participant, server }: Awaited<ReturnType<typeof controlledOf>>) => {
+  return { gauge: server.gauges().counts['names'], names: [...participant.names] };
+};
+
+/** A client of a participant `id`'s over `broker`, connected to `interop`. */
+const connectedOf = async (broker: IMemoryBroker, id: string) => {
+  const participant = createBrokerParticipant({
+    adapter: broker.adapter({ id }),
+    heartbeat: Infinity,
+  });
+  const client = participant.transportClient();
+
+  await client.connect({ server: 'interop' });
+
+  return { client, participant };
+};
+
+/** Publishes from `peer`, an adapter `id`'s, an OPEN of `opener`'s half to `interop`. */
+const openFrom = (
+  { adapter }: IPeer,
+  { id, opener }: { id: string; opener: Uint8Array }
+): Promise<BrokerPublished> => {
+  return adapter.publish({
+    payload: writeParcel({
+      acceptor: new Uint8Array(8),
+      bound: 65_536,
+      flags: 0,
+      id,
+      incarnation: INCARNATION,
+      kind: ParcelKind.OPEN,
+      opener,
+      sequence: 1,
+    }),
+    topic: NAME,
+  });
+};
+
+/** What a let-go past its adapter's bound fails with: its adapter's own words for it. */
+const PAST_BOUND = new GenericError(
+  'the broker of server answered the unsubscription of bead/s/interop within no 300 ms, its connectTimeout'
+);
 
 // definition
 
@@ -4513,5 +4623,434 @@ test.describe('broker participant', () => {
     letting.holding.isHoldingStops = false;
     await participant[Symbol.asyncDispose]();
     await clients[Symbol.asyncDispose]();
+  });
+
+  // ── a name its server's transport lets go, against its broker's words (spec 15.18, 15.21) ──
+
+  test('reports no name its broker refuses to let go as its server’s transport stops once its link was lost (spec 15.21)', async () => {
+    for (const [isLost, error] of [
+      [true, REFUSED],
+      [true, PAST_BOUND],
+      [false, REFUSED],
+      [false, PAST_BOUND],
+    ] as const) {
+      const what = `${isLost ? 'its link lost' : 'no loss'}, ${error.message}`;
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+      const traced = tracedOf(controlled.participant);
+
+      try {
+        const from = controlled.told.length;
+
+        control.isHoldingUnsubscribes = true;
+
+        const stopping = controlled.server.stop();
+
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+
+        if (isLost) {
+          // * its lost link's refusal comes once the next link is up
+          controlled.adapter.lose();
+          await untilHolds(() => {
+            return controlled.told.slice(from).includes('link up');
+          });
+        }
+
+        control.unsubscribes[0]?.refuse(error);
+        await stopping;
+        await settled();
+
+        const reported = isLost ? [] : [error.message];
+
+        expect(wordsOf(controlled.reported), what).toEqual(reported);
+        expect(controlled.served.reported, what).toEqual(reported);
+        expect(
+          traced.map(({ report }) => {
+            return report;
+          }),
+          what
+        ).toEqual(reported);
+        expect(controlled.participant.isLinked, what).toBe(true);
+        expect(controlled.told.slice(from), what).toEqual(
+          isLost ? ['link down', 'link up'] : ['report']
+        );
+      } finally {
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('reports once a name its broker refuses to let go as its server’s transport stops, keeps it held as its connections end, and lets it go at its participant’s stop (spec 15.21)', async () => {
+    for (const leg of ['no connection', 'one connection open', 'in a group'] as const) {
+      const control = createNameControl();
+      const controlled = await controlledOf(control, { isGroup: leg === 'in a group' });
+      const client =
+        leg === 'one connection open' ? await connectedOf(controlled.broker, 'client') : undefined;
+      const late =
+        leg === 'in a group' ? await peerOf(controlled.broker, { id: 'late' }) : undefined;
+
+      try {
+        await untilHolds(() => {
+          return controlled.served.opened === (client === undefined ? 0 : 1);
+        });
+
+        const from = controlled.told.length;
+        const asked = askedOf(control, 'unsubscribe');
+
+        // * every let-go its server's transport asks refused
+        control.refusing = REFUSED;
+        await controlled.server.stop();
+        await settled();
+        expect(holdingOf(controlled), `${leg}: held after its stop`).toEqual({
+          gauge: 1,
+          names: ['interop'],
+        });
+
+        if (client !== undefined) {
+          await untilHolds(() => {
+            return controlled.served.closed === 1;
+          });
+          await settled();
+          expect(holdingOf(controlled), `${leg}: held as its connection ended`).toEqual({
+            gauge: 1,
+            names: ['interop'],
+          });
+        }
+
+        if (late !== undefined) {
+          // * an OPEN its broker hands the name: refused 503, its let-go asked once more
+          await openFrom(late, { id: 'late', opener: HALF });
+          await untilHolds(() => {
+            return late.heard.length === 1 && askedOf(control, 'unsubscribe') === asked + 2;
+          });
+          await settled();
+          expect(
+            late.heard.map(({ parcel }) => {
+              return [parcel?.kind, parcel?.status];
+            }),
+            `${leg}: refused 503`
+          ).toEqual([[ParcelKind.REFUSE, 503]]);
+        }
+
+        expect(askedOf(control, 'unsubscribe') - asked, `${leg}: its asks`).toBe(
+          late === undefined ? 1 : 2
+        );
+        expect(wordsOf(controlled.reported), `${leg}: reported once`).toEqual([REFUSED.message]);
+        expect(holdingOf(controlled), `${leg}: held still`).toEqual({
+          gauge: 1,
+          names: ['interop'],
+        });
+
+        // * its participant's stop asks once more, and lets it go
+        control.refusing = undefined;
+        await controlled.participant.stop();
+        expect(askedOf(control, 'unsubscribe') - asked, `${leg}: asked at its stop`).toBe(
+          late === undefined ? 2 : 3
+        );
+        expect(
+          controlled.told.slice(from).filter((each) => {
+            return each !== 'CLOSE';
+          }),
+          `${leg}: told`
+        ).toEqual(['report', 'interop let go', 'link stopped']);
+        expect([...controlled.participant.names], `${leg}: cleared`).toEqual([]);
+      } finally {
+        passAll(control);
+        await late?.adapter.stop();
+        await client?.participant.stop();
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('serves at its next start a name its stop could not let go, asking its broker for it again, and lets it go at the stop after (spec 15.21)', async () => {
+    for (const isRefused of [false, true]) {
+      const what = isRefused ? 'its subscription refused' : 'its subscription granted';
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+      let client: Awaited<ReturnType<typeof connectedOf>> | undefined;
+
+      try {
+        control.refusing = REFUSED;
+        await controlled.server.stop();
+        control.refusing = undefined;
+
+        const from = controlled.told.length;
+        const subscribed = askedOf(control, 'subscribe');
+
+        if (isRefused) {
+          control.isHoldingSubscribes = true;
+
+          const starting = controlled.server.start().then(
+            () => {
+              return 'started';
+            },
+            (reason: unknown) => {
+              return reason instanceof Error ? reason.message : String(reason);
+            }
+          );
+
+          await untilHolds(() => {
+            return control.subscribes.length === 1;
+          });
+          control.subscribes[0]?.refuse();
+          expect(await starting, what).toContain(REFUSED.message);
+          expect(askedOf(control, 'subscribe') - subscribed, what).toBe(1);
+          expect(holdingOf(controlled), what).toEqual({ gauge: 1, names: ['interop'] });
+
+          continue;
+        }
+
+        await controlled.server.start();
+        expect(askedOf(control, 'subscribe') - subscribed, `${what}: asked again`).toBe(1);
+        expect(controlled.told.slice(from), `${what}: nothing told`).toEqual([]);
+
+        // * served: an OPEN accepted
+        client = await connectedOf(controlled.broker, 'client');
+        await untilHolds(() => {
+          return controlled.served.opened === 1;
+        });
+
+        const asked = askedOf(control, 'unsubscribe');
+
+        await controlled.server.stop();
+        await settled();
+        expect(askedOf(control, 'unsubscribe') - asked, `${what}: let go once`).toBe(1);
+        expect(controlled.told.slice(from), `${what}: after its CLOSE`).toEqual([
+          'CLOSE',
+          'interop let go',
+        ]);
+        expect(holdingOf(controlled), what).toEqual({ gauge: 0, names: [] });
+        expect(wordsOf(controlled.reported), what).toEqual([REFUSED.message]);
+      } finally {
+        passAll(control);
+        await client?.participant.stop();
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('waits at its start for a name’s subscription its stop met, then asks that name again (spec 15.21)', async () => {
+    for (const isGranted of [true, false]) {
+      const what = isGranted ? 'its SUBACK granted' : 'its SUBACK refused';
+      const control = createNameControl();
+      const controlled = await controlledOf(control, { maximumConnections: 1 });
+      const client = await connectedOf(controlled.broker, 'client');
+
+      try {
+        await untilHolds(() => {
+          return controlled.participant.names.size === 0 && controlled.served.opened === 1;
+        });
+
+        const subscribed = askedOf(control, 'subscribe');
+
+        // * its rejoin's SUBACK held, and its stop's let-go refused first
+        control.isHoldingSubscribes = true;
+        control.isHoldingUnsubscribes = true;
+        await client.client.disconnect();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+
+        const stopping = controlled.server.stop();
+
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+        control.unsubscribes[0]?.refuse();
+        await stopping;
+
+        const from = controlled.told.length;
+
+        control.isHoldingSubscribes = false;
+
+        const starting = controlled.server.start();
+
+        await settled();
+        expect(askedOf(control, 'subscribe') - subscribed, `${what}: none before its SUBACK`).toBe(
+          1
+        );
+
+        if (isGranted) {
+          control.subscribes[0]?.grant();
+        } else {
+          control.subscribes[0]?.refuse();
+        }
+
+        await starting;
+        await settled();
+        expect(askedOf(control, 'subscribe') - subscribed, `${what}: two in all`).toBe(2);
+        expect(controlled.told.slice(from), `${what}: held once`).toEqual(['interop held']);
+        expect(holdingOf(controlled), what).toEqual({ gauge: 1, names: ['interop'] });
+      } finally {
+        passAll(control);
+        await client.participant.stop();
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('reports once a name its broker refuses to let go as its server’s transport stops while its participant links anew (spec 15.21)', async () => {
+    for (const isGranted of [true, false]) {
+      const what = isGranted ? 'its SUBACK granted' : 'its SUBACK refused';
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+
+      try {
+        const from = controlled.told.length;
+
+        // * its link lost, and its relink's subscription held
+        control.isHoldingSubscribes = true;
+        controlled.adapter.lose();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+
+        // * its stop's let-go meets that subscription, asked on the new link, refused first
+        control.isHoldingUnsubscribes = true;
+
+        const stopping = controlled.server.stop();
+
+        await untilHolds(() => {
+          return control.unsubscribes.length === 1;
+        });
+        control.unsubscribes[0]?.refuse();
+        await settled();
+
+        if (isGranted) {
+          control.subscribes[0]?.grant();
+        } else {
+          control.subscribes[0]?.refuse();
+        }
+
+        await stopping;
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        await settled();
+        expect(wordsOf(controlled.reported), what).toEqual([REFUSED.message]);
+        expect(controlled.told.slice(from), what).toEqual(
+          isGranted
+            ? ['link down', 'report', 'interop held', 'link up']
+            : ['link down', 'report', 'link up']
+        );
+        expect(holdingOf(controlled), what).toEqual(
+          isGranted ? { gauge: 1, names: ['interop'] } : { gauge: 0, names: [] }
+        );
+      } finally {
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('asks again the let-go of a name its stopped server’s transport refuses an OPEN to, and tells it once let go (spec 15.21)', async () => {
+    for (const isRefusedAgain of [false, true]) {
+      const what = isRefusedAgain ? 'its second ask refused' : 'its second ask granted';
+      const control = createNameControl();
+      const controlled = await controlledOf(control, { isGroup: true });
+      const first = await peerOf(controlled.broker, { id: 'first' });
+      const second = await peerOf(controlled.broker, { id: 'second' });
+
+      try {
+        control.refusing = REFUSED;
+        await controlled.server.stop();
+        control.refusing = undefined;
+        control.isHoldingUnsubscribes = true;
+
+        const from = controlled.told.length;
+
+        // * an OPEN refused 503 asks its let-go again
+        await openFrom(first, { id: 'first', opener: HALF });
+        await untilHolds(() => {
+          return first.heard.length === 1 && control.unsubscribes.length === 1;
+        });
+
+        // * another, while that ask is under way, asks nothing
+        await openFrom(second, { id: 'second', opener: HALF });
+        await untilHolds(() => {
+          return second.heard.length === 1;
+        });
+        await settled();
+        expect(askedOf(control, 'unsubscribe'), `${what}: one ask under way`).toBe(2);
+        expect(controlled.served.refusals, what).toEqual([503, 503]);
+
+        if (isRefusedAgain) {
+          control.unsubscribes[0]?.refuse();
+        } else {
+          control.unsubscribes[0]?.grant();
+        }
+
+        await settled();
+        expect(askedOf(control, 'unsubscribe'), `${what}: two in all`).toBe(2);
+        expect(wordsOf(controlled.reported), `${what}: reported once`).toEqual([REFUSED.message]);
+        expect(controlled.told.slice(from), what).toEqual(isRefusedAgain ? [] : ['interop let go']);
+        expect(holdingOf(controlled), what).toEqual(
+          isRefusedAgain ? { gauge: 1, names: ['interop'] } : { gauge: 0, names: [] }
+        );
+      } finally {
+        passAll(control);
+        await first.adapter.stop();
+        await second.adapter.stop();
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('asks again at its group’s next fill the let-go of a name its broker refused to let go at maximumConnections (spec 15.18)', async () => {
+    const control = createNameControl();
+    const controlled = await controlledOf(control, { maximumConnections: 1 });
+    const second = await peerOf(controlled.broker, { id: 'second' });
+    let first: Awaited<ReturnType<typeof connectedOf>> | undefined;
+    let third: Awaited<ReturnType<typeof connectedOf>> | undefined;
+
+    try {
+      const from = controlled.told.length;
+      const subscribed = askedOf(control, 'subscribe');
+
+      // * its group fills, and its let-go is refused: reported, held
+      control.refusing = REFUSED;
+      first = await connectedOf(controlled.broker, 'first');
+      await untilHolds(() => {
+        return askedOf(control, 'unsubscribe') === 1 && controlled.reported.length === 1;
+      });
+
+      // * full: an OPEN refused 503 asks its let-go again, refused too, not reported
+      await openFrom(second, { id: 'second', opener: HALF });
+      await untilHolds(() => {
+        return second.heard.length === 1 && askedOf(control, 'unsubscribe') === 2;
+      });
+      await settled();
+      expect(holdingOf(controlled), 'held, full').toEqual({ gauge: 1, names: ['interop'] });
+
+      // * below it: its subscription asked again, its grant telling nothing
+      control.refusing = undefined;
+      await first.client.disconnect();
+      await untilHolds(() => {
+        return askedOf(control, 'subscribe') === subscribed + 1;
+      });
+      await settled();
+
+      // * full again: its let-go asked, granted, and told once
+      third = await connectedOf(controlled.broker, 'third');
+      await untilHolds(() => {
+        return controlled.participant.names.size === 0;
+      });
+      await settled();
+      expect(askedOf(control, 'unsubscribe'), 'three let-gos asked').toBe(3);
+      expect(askedOf(control, 'subscribe') - subscribed, 'one subscription asked').toBe(1);
+      expect(wordsOf(controlled.reported), 'reported once').toEqual([REFUSED.message]);
+      expect(controlled.told.slice(from), 'let go once').toEqual(['report', 'interop let go']);
+      expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
+    } finally {
+      passAll(control);
+      await second.adapter.stop();
+      await first?.participant.stop();
+      await third?.participant.stop();
+      await controlled.participant.stop();
+    }
   });
 });

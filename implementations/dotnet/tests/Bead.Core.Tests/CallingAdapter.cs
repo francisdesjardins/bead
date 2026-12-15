@@ -13,10 +13,11 @@ namespace Bead.Tests;
 /// one while <see cref="HoldingStarts"/> holds; and each
 /// start refused as a misuse while <see cref="Refusing"/> holds, as its broker would refuse one while
 /// a link of its id is up, decided before its participant hears a loss, so no thread races it; each
-/// subscription to a server's name made at once, its broker's word held until the test grants it,
-/// where <see cref="HoldsNames"/> says so; each unsubscription of a server's name held, unmade,
-/// until the test settles it, made then or failed as it says, where
-/// <see cref="HoldsUnsubscribes"/> says so; each stop held, until the test releases it, where
+/// subscription to a server's name made at once, its broker's word held until the test grants or
+/// refuses it, a refusal letting it go again, while <see cref="HoldsNames"/> says so; each
+/// unsubscription of a server's name held, unmade, until the test settles it, made then or failed as
+/// it says, while <see cref="HoldsUnsubscribes"/> says so, one asked on a link since lost made on
+/// none; each stop held, until the test releases it, where
 /// <see cref="HoldsStops"/> says so; the CLOSE of the opener <see cref="HoldsClose"/> names, when
 /// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber;
 /// each parcel of a kind <see cref="HoldsKinds"/> names held so too, each of a kind
@@ -55,6 +56,15 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     // whether each start is held, set by the test from its own thread
     private volatile bool _holdingStarts;
 
+    // whether each subscription and each unsubscription of a server's name is held, set by the test
+    // from its own thread
+    private volatile bool _holdsNames;
+
+    private volatile bool _holdsUnsubscribes;
+
+    // the links started beneath it, so that what a lost link asked reaches no later one
+    private int _generation;
+
     // the listeners its participant holds on it, counted as they come and go
     private int _listening;
 
@@ -72,9 +82,31 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     public bool HoldsStops { get; init; }
 
-    public bool HoldsNames { get; init; }
+    public bool HoldsNames
+    {
+        get
+        {
+            return _holdsNames;
+        }
 
-    public bool HoldsUnsubscribes { get; init; }
+        set
+        {
+            _holdsNames = value;
+        }
+    }
+
+    public bool HoldsUnsubscribes
+    {
+        get
+        {
+            return _holdsUnsubscribes;
+        }
+
+        set
+        {
+            _holdsUnsubscribes = value;
+        }
+    }
 
     /// <summary>The subscriptions to a server's name it holds, ungranted.</summary>
     public int Naming
@@ -229,6 +261,15 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>Each call its participant made of it, in order.</summary>
     public ConcurrentQueue<string> Calls { get; } = new();
 
+    /// <summary>
+    /// What it gave its participant for each subscription to a server's name it held, in order: what
+    /// a test awaits to know that answer is on its participant's scheduler.
+    /// </summary>
+    public ConcurrentQueue<Task> NameAnswers { get; } = new();
+
+    /// <summary>What it gave its participant for each unsubscription of a server's name it held, in order.</summary>
+    public ConcurrentQueue<Task> LetGoAnswers { get; } = new();
+
     public string Type
     {
         get
@@ -303,6 +344,8 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return Held(start);
         }
 
+        Interlocked.Increment(ref _generation);
+
         return inner.Start(start);
     }
 
@@ -322,6 +365,30 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public bool GrantName()
     {
         return _names.TryDequeue(out var grant) && grant.TrySetResult();
+    }
+
+    /// <summary>
+    /// Holds no subscription nor unsubscription of a server's name from now on, and grants or makes
+    /// each it holds still: what a test calls before its participant's dispose, which awaits them.
+    /// </summary>
+    public void Unhold()
+    {
+        _holdsNames = false;
+        _holdsUnsubscribes = false;
+
+        while (GrantName())
+        {
+        }
+
+        while (SettleUnsubscribe())
+        {
+        }
+    }
+
+    /// <summary>Refuses the subscription to a server's name its participant asked first with <paramref name="failure"/>, its broker's word.</summary>
+    public bool RefuseName(Exception failure)
+    {
+        return _names.TryDequeue(out var refuse) && refuse.TrySetException(failure);
     }
 
     /// <summary>
@@ -383,6 +450,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
         _held.Enqueue(release);
         await release.Task;
+        Interlocked.Increment(ref _generation);
         await inner.Start(start);
     }
 
@@ -396,10 +464,13 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
             // * made as it is asked: its broker's word held until the test grants it
             var subscribing = inner.Subscribe(topic, subscription);
+            var answer = Granted((grant.Task, subscribing), (topic, Volatile.Read(ref _generation)));
 
+            // ! its answer listed before the test can see it held, so that what the test awaits is there
+            NameAnswers.Enqueue(answer);
             _names.Enqueue(grant);
 
-            return Granted((grant.Task, subscribing));
+            return answer;
         }
 
         return inner.Subscribe(topic, subscription);
@@ -413,26 +484,48 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         {
             var settle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            var answer = Unsubscribed((settle.Task, topic), Volatile.Read(ref _generation));
+
+            LetGoAnswers.Enqueue(answer);
             _unsubscribing.Enqueue(settle);
 
-            return Unsubscribed((settle.Task, topic));
+            return answer;
         }
 
         return inner.Unsubscribe(topic);
     }
 
-    // its broker's word once the test granted it
-    private static async Task Granted((Task Grant, Task Subscribing) granted)
+    // its broker's word once the test granted it; refused, the subscription made let go again, on
+    // the link that asked it alone
+    private async Task Granted((Task Grant, Task Subscribing) granted, (IReadOnlyList<string> Topic, int Generation) asked)
     {
-        await granted.Grant;
+        try
+        {
+            await granted.Grant;
+        }
+        catch (Exception reason) when (reason is not OutOfMemoryException)
+        {
+            if (asked.Generation == Volatile.Read(ref _generation))
+            {
+                await inner.Unsubscribe(asked.Topic);
+            }
+
+            throw;
+        }
+
         await granted.Subscribing;
     }
 
-    // * unread by its broker until the test settles it: made then, or failed as it says
-    private async Task Unsubscribed((Task Settle, IReadOnlyList<string> Topic) unsubscribed)
+    // * unread by its broker until the test settles it: made then, on the link that asked it alone,
+    // or failed as it says
+    private async Task Unsubscribed((Task Settle, IReadOnlyList<string> Topic) unsubscribed, int generation)
     {
         await unsubscribed.Settle;
-        await inner.Unsubscribe(unsubscribed.Topic);
+
+        if (generation == Volatile.Read(ref _generation))
+        {
+            await inner.Unsubscribe(unsubscribed.Topic);
+        }
     }
 
     public Task<BrokerPublished> Publish(BrokerPublication publication)

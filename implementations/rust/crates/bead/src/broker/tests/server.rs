@@ -1064,7 +1064,7 @@ async fn starts_once_its_broker_holds_each_name_it_serves_fails_its_start_on_a_n
     Holding::settle(
         &holding.unsubscribing,
         Err(BrokerError::failed(
-            "its broker refused to let bead/s/echo go: 0x80",
+            "its broker refused to let bead/s/interop go: 0x80",
         )),
     );
     stopping.await.expect("joined").expect("stopped");
@@ -1078,22 +1078,24 @@ async fn starts_once_its_broker_holds_each_name_it_serves_fails_its_start_on_a_n
             .iter()
             .map(|(message, _)| message.clone())
             .collect::<Vec<_>>(),
-        ["its broker refused to let bead/s/echo go: 0x80"],
+        ["its broker refused to let bead/s/interop go: 0x80"],
         "reported"
     );
 
-    // * a name its broker refuses fails its start as it is refused, and is counted none; the one
-    // its broker holds still is asked nothing
+    // * at its next start, the name let go and the one its broker holds still are asked anew, a
+    // grant of the second telling nothing; a name its broker refuses fails its start as it is
+    // refused, and is counted none (spec 15.21)
     let refusing = crate::testing::spawn(server.start());
 
     until(
-        || locked(&holding.subscribing).len() == 1,
-        "the name let go asked anew",
+        || locked(&holding.subscribing).len() == 2,
+        "each name asked anew",
     )
     .await;
+    Holding::settle(&holding.subscribing, Ok(()));
     Holding::settle(
         &holding.subscribing,
-        Err(BrokerError::failed("its broker refused bead/s/interop")),
+        Err(BrokerError::failed("its broker refused bead/s/echo")),
     );
     assert_eq!(
         refusing
@@ -1101,7 +1103,7 @@ async fn starts_once_its_broker_holds_each_name_it_serves_fails_its_start_on_a_n
             .expect("joined")
             .map_err(|error: RouterError| error.to_string())
             .expect_err("refused"),
-        "its broker refused bead/s/interop",
+        "its broker refused bead/s/echo",
         "its start fails"
     );
     super::settle().await;
@@ -1110,6 +1112,11 @@ async fn starts_once_its_broker_holds_each_name_it_serves_fails_its_start_on_a_n
         "nothing more asked"
     );
     assert_eq!(names_of(&server), Some(1), "the one held still");
+    assert_eq!(
+        participant.names().into_iter().collect::<Vec<_>>(),
+        ["interop"],
+        "the name its broker held still"
+    );
     assert_eq!(locked(&told.errors).len(), 1, "nothing more reported");
 
     // its participant's stop lets go of the name its broker holds still
@@ -1441,8 +1448,8 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
     Holding::settle(&holding.subscribing, Ok(()));
     until(|| names_of(&server) == Some(1), "its name served again").await;
 
-    // * one its broker refuses to let go is reported, and held still: nothing is asked of it once
-    // it holds fewer
+    // * one its broker refuses to let go is reported, and held still: its subscription is asked
+    // again once it holds fewer, a grant telling nothing (spec 15.18)
     let second = clients
         .client(&BrokerTransportClientOptions::default())
         .expect("a client");
@@ -1470,8 +1477,14 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
             .expect("closed"),
     );
     until(|| locked(&told.closed).len() == 2, "the connection closed").await;
+    until(
+        || locked(&holding.subscribing).len() == 1,
+        "its subscription asked again",
+    )
+    .await;
+    Holding::settle(&holding.subscribing, Ok(()));
     super::settle().await;
-    assert!(locked(&holding.subscribing).is_empty(), "nothing asked");
+    assert_eq!(names_of(&server), Some(1), "held still, nothing told");
 
     // and one its broker refuses to serve again is reported, and left unheld
     let third = clients

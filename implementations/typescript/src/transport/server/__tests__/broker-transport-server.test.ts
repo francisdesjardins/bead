@@ -1153,8 +1153,8 @@ test.describe('createBrokerTransportServer', () => {
     });
     expect(server.gauges().counts['names']).toBe(1);
 
-    // * one its broker refuses to let go is reported, and held still: served again, it asks
-    // nothing, counted
+    // * one its broker refuses to let go is reported, and held still: served again, its
+    // subscription asked anew, its grant telling nothing, counted all along (spec 15.21)
     const second = clients.transportClient();
 
     await second.connect({ server: 'interop' });
@@ -1167,8 +1167,10 @@ test.describe('createBrokerTransportServer', () => {
     });
     await second.disconnect();
     await until(() => {
-      return closes.length > 1;
+      return closes.length > 1 && asked('subscribe bead/s/interop') === 1;
     });
+    expect(server.gauges().counts['names']).toBe(1);
+    answers.shift()?.settle();
     await turn();
     expect([answers.length, server.gauges().counts['names']]).toEqual([0, 1]);
 

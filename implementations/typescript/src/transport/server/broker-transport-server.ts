@@ -229,6 +229,8 @@ export const createBrokerTransportServer = (
       const held = new Map<string, IHeld>();
       let ordinal = 0;
       let isServing = false;
+      // in a group, whether it held `maximumConnections` open connections at its last change
+      let isFull = false;
 
       const countOf = (id: string): number => {
         let count = 0;
@@ -265,8 +267,17 @@ export const createBrokerTransportServer = (
         await Promise.all([...served].map(wantOf));
       };
 
-      // a name its broker refuses at a rejoin is reported and left unheld, the gauge saying so
+      // a name its broker refuses at a rejoin is reported and left unheld, the gauge saying so; a
+      // name let go once it filled, or as it stopped, asked nothing as a connection ends (spec 15.21)
       const replace = (): void => {
+        const wasFull = isFull;
+
+        isFull = group && openCount() >= maximumConnections;
+
+        if (!isServing || (wasFull && isFull)) {
+          return;
+        }
+
         for (const name of served) {
           wantOf(name).catch((reason: unknown) => {
             report(notServedOf(name, reason), '');
@@ -454,9 +465,11 @@ export const createBrokerTransportServer = (
         }
 
         // * its participant's stop under way: what its broker hands it as it lets its names go is
-        // refused, its adapter still up (spec 15.18, 15.21)
+        // refused, its adapter still up; a name a failed let-go left held asked to go again
+        // (spec 15.18, 15.21)
         if (!isServing || !server.isOpen() || port.stopped.aborted || !placeFor(id)) {
           refuse(open, 503);
+          port.release(name);
 
           return;
         }
@@ -578,6 +591,7 @@ export const createBrokerTransportServer = (
           }
 
           isServing = true;
+          isFull = group && openCount() >= maximumConnections;
           await place();
 
           return { address: port.id, port: 0 };
