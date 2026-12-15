@@ -1314,8 +1314,6 @@ pub(crate) fn write_connect(connect: &Connect) -> Result<Vec<u8>, MqttRefusal> {
     properties.extend_from_slice(&RECEIVE_MAXIMUM_OF_ITS_OWN.to_be_bytes());
     properties.push(MAXIMUM_PACKET_SIZE_PROPERTY);
     properties.extend_from_slice(&connect.maximum_packet_size.to_be_bytes());
-    properties.push(TOPIC_ALIAS_MAXIMUM);
-    properties.extend_from_slice(&0_u16.to_be_bytes());
     put_variable(
         &mut body,
         u32::try_from(properties.len()).unwrap_or_default(),
@@ -1327,14 +1325,7 @@ pub(crate) fn write_connect(connect: &Connect) -> Result<Vec<u8>, MqttRefusal> {
     )?;
 
     if let Some(will) = &connect.will {
-        // its Will Delay Interval, 0
-        let will_properties = [WILL_DELAY_INTERVAL, 0, 0, 0, 0];
-
-        put_variable(
-            &mut body,
-            u32::try_from(will_properties.len()).unwrap_or_default(),
-        );
-        body.extend_from_slice(&will_properties);
+        body.push(0);
         put_text(&mut body, (&will.topic, "a Will Topic"))?;
         put_binary(&mut body, (&will.payload, "a Will Payload"))?;
     }

@@ -22,7 +22,7 @@ internal sealed class MqttScript : IAsyncDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly X509Certificate2? _certificate;
     private readonly List<ScriptedLink> _links = [];
     private readonly List<ScriptedLink> _every = [];
@@ -30,9 +30,10 @@ internal sealed class MqttScript : IAsyncDisposable
     private readonly CancellationTokenSource _closing = new();
     private Task? _accepting;
 
-    private MqttScript(X509Certificate2? certificate)
+    private MqttScript(X509Certificate2? certificate, int port)
     {
         _certificate = certificate;
+        _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
     /// <summary>Where it listens: <c>mqtt://127.0.0.1:…</c>, or <c>mqtts://127.0.0.1:…</c> under a certificate.</summary>
@@ -45,9 +46,9 @@ internal sealed class MqttScript : IAsyncDisposable
     public bool IsTakingNoCertificate { get; set; }
 
     /// <summary>A script on a port of its own, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
-    public static MqttScript Start(X509Certificate2? certificate = null)
+    public static MqttScript Start(X509Certificate2? certificate = null, int port = 0)
     {
-        var script = new MqttScript(certificate);
+        var script = new MqttScript(certificate, port);
 
         script._listener.Start();
         script.Uri = new Uri($"{(certificate is null ? "mqtt" : "mqtts")}://127.0.0.1:{((IPEndPoint)script._listener.LocalEndpoint).Port}");
@@ -171,6 +172,7 @@ internal sealed class ScriptedLink
     private readonly List<MqttPacket> _packets = [];
     private readonly List<MqttPacket> _unread = [];
     private byte[] _connectBody = [];
+    private byte[] _connectFixedHeader = [];
     private readonly Lock _gate = new();
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource _heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -195,6 +197,18 @@ internal sealed class ScriptedLink
             lock (_packets)
             {
                 return (MqttConnectPacket)_packets[0];
+            }
+        }
+    }
+
+    /// <summary>The CONNECT's fixed header as received, including its Remaining Length.</summary>
+    public byte[] ConnectFixedHeader
+    {
+        get
+        {
+            lock (_packets)
+            {
+                return [.. _connectFixedHeader];
             }
         }
     }
@@ -439,6 +453,7 @@ internal sealed class ScriptedLink
             return null;
         }
 
+        var fixedHeader = new List<byte> { header[0] };
         var remaining = 0;
         var multiplier = 1;
         var length = 1;
@@ -451,6 +466,7 @@ internal sealed class ScriptedLink
                 return null;
             }
 
+            fixedHeader.Add(one[0]);
             remaining += (one[0] & 0x7F) * multiplier;
             multiplier *= 128;
             length += 1;
@@ -469,6 +485,7 @@ internal sealed class ScriptedLink
             lock (_packets)
             {
                 _connectBody = body;
+                _connectFixedHeader = [.. fixedHeader];
             }
         }
 

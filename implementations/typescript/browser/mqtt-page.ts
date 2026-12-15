@@ -151,4 +151,17 @@ const refuseTls = (): string[] => {
   });
 };
 
-Object.assign(globalThis, { burstOverMqtt, callOverMqtt, refuseCertificate, refuseTls });
+/** The refusal of a broker URL whose scheme needs TCP, which a page does not open. */
+const refuseTcp = (): string[] => {
+  return ['mqtt://broker.example', 'mqtts://broker.example'].map((url) => {
+    try {
+      createMqttBrokerAdapter({ id: 'page', url });
+    } catch (error) {
+      return (error as Error).message;
+    }
+
+    return 'taken';
+  });
+};
+
+Object.assign(globalThis, { burstOverMqtt, callOverMqtt, refuseCertificate, refuseTcp, refuseTls });

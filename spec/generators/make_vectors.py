@@ -1147,6 +1147,32 @@ for name, clauses, _, code, detail in header_refusals:
     assert code != MALFORMED or '5.1.5' in clauses or detail is not None, name
 
 
+# The CONNECT fixture pins the properties present, in any order, and its raw flags (spec 15.26).
+mqtt_connect = [
+    {
+        'name': 'a CONNECT with its will: the properties whose value is 0 left out',
+        'clauses': ['15.26'],
+        'id': 'ada',
+        'keepAlive': 30,
+        'maximumPacketSize': 2048,
+        'will': {'topic': 'bead/d/ada', 'payload': '07'},
+        'fixedHeader': '102d',
+        'connectFlags': '8e',
+        'properties': {'21': 'ffff', '27': '00000800'},
+        'willProperties': '',
+    },
+    {
+        'name': 'a CONNECT without a will: no will property length',
+        'clauses': ['15.26'],
+        'id': 'ada',
+        'keepAlive': 30,
+        'maximumPacketSize': 2048,
+        'fixedHeader': '101d',
+        'connectFlags': '82',
+        'properties': {'21': 'ffff', '27': '00000800'},
+    },
+]
+
 document = {
     '$schema': 'schemas/vectors.schema.json',
     '$comment': [
@@ -1204,6 +1230,7 @@ document = {
                           for name, clauses, topic, maximum, qos, expiry, largest, packet in mqtt_publish_bounds],
     'mqttAcknowledgementCodes': [{'name': name, 'clauses': clauses, 'packet': packet, 'type': kind, 'named': named}
                                  for name, clauses, packet, kind, named in mqtt_acknowledgement_codes],
+    'mqttConnect': mqtt_connect,
     'amqpMessages': [entry(name=name, clauses=clauses, to=to, payloadLength=payload, payloadByte=PAYLOAD_BYTE, ttl=ttl,
                            bytes=data)
                      for name, clauses, to, payload, ttl, data in amqp_message_vectors],

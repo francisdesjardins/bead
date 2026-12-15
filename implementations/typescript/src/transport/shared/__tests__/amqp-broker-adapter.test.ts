@@ -301,23 +301,167 @@ const brokerUrl = (): string => {
 // definition
 
 test.describe('createAmqpBrokerAdapter', () => {
-  test('refuses simultaneous invalid AMQP options in its side’s order', () => {
-    expect(() => {
-      return createAmqpBrokerAdapter({
-        id: '',
-        idleTimeout: 0,
-        url: 'https://broker.invalid/path',
-      });
-    }).toThrow('idleTimeout');
-    expect(() => {
-      return createAmqpBrokerAdapter({ id: '', url: 'https://broker.invalid/path' });
-    }).toThrow('an AMQP 1.0 adapter\'s id is the user its broker authenticates, not ""');
+  test('refuses an AMQP 1.0 id that is no token', async () => {
+    for (const id of ['', 'a\0b', 'a'.repeat(65), 'a'.repeat(65_536), 'a.b', 'é', 'a b']) {
+      expect(builtRefusalOf({ id, url: 'amqp://127.0.0.1', password: PASSWORD })).toBe(
+        "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters"
+      );
+    }
+    for (const id of ['ada', 'a'.repeat(64), 'A-_0']) {
+      const adapter = createAmqpBrokerAdapter({ id, url: 'amqp://127.0.0.1', password: PASSWORD });
+
+      expect(adapter.id).toBe(id);
+      await adapter.stop();
+    }
   });
 
-  test('names a refused AMQP scheme as its side does', () => {
-    expect(() => {
-      return createAmqpBrokerAdapter({ id: ID, url: 'https://broker.invalid/path' });
-    }).toThrow("an AMQP 1.0 adapter's url is amqp or amqps, not https://broker.invalid/path");
+  test('refuses an AMQP 1.0 URL in words that name nothing of it', async () => {
+    const words = 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host';
+    const urls = [
+      'http://sentinel.example/p?token=sentinel#sentinel',
+      'unknown://sentinel.example/',
+      'sentinel.example:1883',
+      'localhost:1883',
+      'ada:pw＠sentinel.example',
+      'amqp:127.0.0.1',
+      'amqp:/127.0.0.1',
+      'amqp://',
+      'amqp://sentinel.example:0',
+      'amqp://sentinel.example:+1883',
+      'amqp://sentinel.example:65536',
+      'amqp://[::1]junk?token=sentinel',
+      'amqp://sentinel.123/',
+      'amqp://sentinel.example\\x',
+    ];
+    for (const url of urls) {
+      const error = refusalOf(() => {
+        return createAmqpBrokerAdapter({ id: ID, url, password: PASSWORD });
+      });
+
+      expect(error).toBeInstanceOf(ProgrammerError);
+      expect(error).toMatchObject({ message: words });
+      expect((error as Error).cause).toBeUndefined();
+      expect(String(error)).not.toMatch(/sentinel|s3ntinel/u);
+    }
+    for (const url of [
+      'amqp://sentinel.example/?token=sentinel',
+      'amqp://sentinel.example/#sentinel',
+    ]) {
+      expect(builtRefusalOf({ id: ID, url, tls: CERTIFIED })).toBe(
+        "an adapter's tls is carried over amqps"
+      );
+    }
+    for (const url of [
+      'ws://sentinel.example/?token=sentinel',
+      'wss://[::1]junk/',
+      'ws:sentinel.example',
+      'ws://sentinel.example:0',
+    ]) {
+      expect(builtRefusalOf({ id: ID, url, password: PASSWORD })).toBe(
+        'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket'
+      );
+    }
+    for (const url of ['amqp://127.0.0.1:05672', 'amqp://127.0.0.1:']) {
+      const adapter = createAmqpBrokerAdapter({ id: ID, url, password: PASSWORD });
+
+      expect(adapter.isSecure).toBe(true);
+      await adapter.stop();
+    }
+  });
+
+  test('refuses simultaneous invalid AMQP options in one order', async () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    let options: IAmqpBrokerAdapterOptions = {
+      id: '',
+      url: 'ftp://user@sentinel.example:0/?token=sentinel',
+      idleTimeout: 0,
+      linkCredit: 0,
+      maximumMessageSize: 0,
+      connectTimeout: 0,
+      tls: { certificate: TLS_FIXTURE.cert },
+      password: '',
+      passwordProvider: provider,
+    };
+    const rows: { change: Partial<IAmqpBrokerAdapterOptions>; words: string; exact?: boolean }[] = [
+      { change: {}, words: 'idleTimeout' },
+      { change: { idleTimeout: 1_000 }, words: 'connectTimeout' },
+      { change: { connectTimeout: 1_000 }, words: 'linkCredit' },
+      { change: { linkCredit: 1 }, words: 'maximumMessageSize' },
+      {
+        change: { maximumMessageSize: 2_048 },
+        words:
+          "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters",
+        exact: true,
+      },
+      { change: { id: ID }, words: USER_INFORMATION, exact: true },
+      {
+        change: { url: 'ws://sentinel.example:0' },
+        words:
+          'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket',
+        exact: true,
+      },
+      {
+        change: { url: 'amqp://sentinel.123:0' },
+        words: 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host',
+        exact: true,
+      },
+      {
+        change: { url: 'amqp://127.0.0.1' },
+        words: "an adapter's tls is carried over amqps",
+        exact: true,
+      },
+      {
+        change: { url: 'amqps://127.0.0.1' },
+        words: 'a TLS client certificate is given with its key, and a key with its certificate',
+        exact: true,
+      },
+      {
+        change: { tls: CERTIFIED },
+        words: 'a link takes a password or a password provider, not both',
+        exact: true,
+      },
+      {
+        change: { passwordProvider: undefined },
+        words: 'a link authenticates by its client certificate or by a password, not both',
+        exact: true,
+      },
+      {
+        change: { tls: undefined, password: undefined },
+        words: 'an AMQP link authenticates by a password or by its client certificate',
+        exact: true,
+      },
+      {
+        change: { tls: undefined, password: '' },
+        words: 'a password is a non-empty string holding no NUL',
+        exact: true,
+      },
+      {
+        change: { password: PASSWORD, url: 'amqp://broker.example' },
+        words: IN_THE_CLEAR,
+        exact: true,
+      },
+    ];
+
+    for (const row of rows) {
+      options = { ...options, ...row.change };
+      const refusal = builtRefusalOf(options);
+
+      if (row.exact === true) {
+        expect(refusal).toBe(row.words);
+      } else {
+        expect(refusal).toContain(row.words);
+      }
+    }
+
+    const adapter = createAmqpBrokerAdapter({ ...options, securedElsewhere: true });
+
+    expect(asked).toBe(0);
+    await adapter.stop();
   });
 
   test.describe.configure({ timeout: 20_000 });
@@ -400,7 +544,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     // a certificate in the clear is refused as it is built
     expect(() => {
       return createAmqpBrokerAdapter({ id: ID, tls: CERTIFIED, url: script.url });
-    }).toThrow('a TLS client certificate is carried over amqps');
+    }).toThrow("an adapter's tls is carried over amqps");
   });
 
   test('fails its start over TLS where its broker’s certificate chains to no authority it trusts', async () => {
@@ -3511,7 +3655,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(ordered).toEqual([
       'a link takes a password or a password provider, not both',
       'a password is a non-empty string holding no NUL',
-      'foo.123 is no host a URL can name',
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host',
     ]);
 
     for (const message of [...refused, ...ordered]) {
@@ -3581,7 +3725,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     for (const url of ['ws://broker.example/amqp', 'wss://broker.example/amqp']) {
       expect(() => {
         return createAmqpBrokerAdapter({ id: ID, url });
-      }).toThrow('RabbitMQ 4 carries AMQP 1.0 over no WebSocket');
+      }).toThrow('no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket');
     }
 
     // * a page: no Node beneath it
@@ -4163,7 +4307,11 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
             password: PASSWORD,
             url: `${scheme}://${host}:5672`,
           });
-        }).toThrow(new ProgrammerError(`${host} is no host a URL can name`));
+        }).toThrow(
+          new ProgrammerError(
+            'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
+          )
+        );
       }
     }
 

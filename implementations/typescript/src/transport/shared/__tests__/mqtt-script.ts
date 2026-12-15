@@ -17,6 +17,8 @@ import { generate, type Packet, parser } from 'mqtt-packet';
 export interface IScriptedLink {
   /** Every packet that came, in its order. */
   readonly packets: Packet[];
+  /** The CONNECT as received, including its fixed header and property identifiers. */
+  readonly connectBytes: Uint8Array;
   /** Whether the adapter's end of it closed. */
   readonly isClosed: boolean;
   /** Ends it at once, as a broker that drops a link does. */
@@ -58,6 +60,7 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
   const waiting: (() => void)[] = [];
   const reader = parser(VERSION);
   let isClosed = false;
+  let connectBytes = Buffer.alloc(0);
 
   reader.on('packet', (packet: Packet) => {
     packets.push(packet);
@@ -68,6 +71,9 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
     }
   });
   socket.on('data', (chunk: Buffer) => {
+    if (packets.length === 0) {
+      connectBytes = Buffer.concat([connectBytes, chunk]);
+    }
     reader.parse(chunk);
   });
   socket.on('error', () => {
@@ -88,6 +94,9 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
       return isClosed;
     },
     packets,
+    get connectBytes() {
+      return connectBytes;
+    },
     cut: () => {
       socket.resetAndDestroy();
     },
@@ -146,6 +155,7 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
  * certificate, `mqtts://localhost`.
  */
 export const createMqttScript = async (options?: {
+  port?: number;
   tls?: { cert: string; key: string } | undefined;
 }): Promise<IMqttScript> => {
   const links: (IScriptedLink & { connect: Packet })[] = [];
@@ -181,7 +191,7 @@ export const createMqttScript = async (options?: {
       ? createServer(accept)
       : createTLSServer({ cert: tls.cert, key: tls.key }, accept);
 
-  server.listen(0, '127.0.0.1');
+  server.listen(options?.port ?? 0, '127.0.0.1');
   await once(server, 'listening');
 
   return {

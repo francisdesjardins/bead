@@ -21,7 +21,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from './clock';
-import { isOfTokens } from './broker-parcel';
+import { isOfTokens, isToken } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
@@ -47,7 +47,13 @@ import {
   raceLoopback,
 } from './loopback';
 import { noop } from './noop';
-import { holdsUserInformation, isLoopbackUrl, isSecureUrl, urlHostOf } from './secure';
+import {
+  holdsUserInformation,
+  isBrokerUrlWellFormed,
+  isLoopbackUrl,
+  isSecureUrl,
+  urlHostOf,
+} from './secure';
 import { withSlicedSends } from './sliced-sends';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
 import type {
@@ -287,10 +293,17 @@ interface ITlsConnectLike {
   connect(options: object): IStream & { readonly authorized: boolean };
 }
 
-/** The port an `mqtt` or `mqtts` URL names, or its scheme's own. */
-const mqttPortOf = (url: string): number => {
-  const parsed = new URL(url);
+/** The URL's destination and WebSocket target, read before MQTT.js builds its link. */
+interface IBrokerUrlReading {
+  protocol: NonNullable<IClientOptions['protocol']>;
+  host: string;
+  hostname: string;
+  port: number;
+  path?: string;
+}
 
+/** The port an `mqtt` or `mqtts` URL names, or its scheme's own. */
+const mqttPortOf = (parsed: URL): number => {
   return parsed.port === '' ? (parsed.protocol === 'mqtts:' ? 8883 : 1883) : Number(parsed.port);
 };
 
@@ -308,15 +321,13 @@ const bareOf = (host: string): string => {
 // ! what `mqtt.connect` derives from the URL, and its TCP and TLS streams, mirrored: a bump of
 // MQTT.js re-reads its lib/connect/index.js, tcp.js and tls.js
 const loopbackLinkOf = (
-  url: string,
+  reading: IBrokerUrlReading,
   { clientOptions, raced }: { clientOptions: IClientOptions; raced: IStream | undefined }
 ): MqttClient => {
-  const parsed = new URL(url);
-  const isTls = parsed.protocol === 'mqtts:';
+  const isTls = reading.protocol === 'mqtts';
   const protocol = isTls ? 'mqtts' : 'mqtt';
-  const host = bareOf(urlHostOf(url) ?? '');
-  const port = mqttPortOf(url);
-  const clientId = parsed.searchParams.get('clientId');
+  const host = reading.hostname;
+  const port = reading.port;
   const options: IClientOptions = {
     ...clientOptions,
     defaultProtocol: protocol,
@@ -324,7 +335,6 @@ const loopbackLinkOf = (
     hostname: host,
     port,
     protocol,
-    ...(clientId === null ? {} : { clientId }),
   };
   const net = builtinOf('node:net') as INetLike;
   // * its stream built once, `reconnectPeriod` 0: over the raced socket, or one of its own
@@ -488,9 +498,9 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     options.connectTimeout ?? CONNECT_TIMEOUT
   );
 
-  if (typeof id !== 'string' || id.length === 0) {
+  if (typeof id !== 'string' || !isToken(id)) {
     throw new ProgrammerError(
-      `an MQTT 5 adapter's id is its Client Identifier, not ${JSON.stringify(id)}`
+      "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters"
     );
   }
 
@@ -504,31 +514,50 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     );
   }
 
+  // * the URL's text, scheme and host are judged before TLS and authentication
+  if (holdsUserInformation(url)) {
+    throw new ProgrammerError(USER_INFORMATION);
+  }
+
+  if (!isBrokerUrlWellFormed(url)) {
+    throw new ProgrammerError(
+      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
+    );
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ProgrammerError(
+      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
+    );
+  }
+
+  const protocol = parsed.protocol;
+  const read = urlHostOf(url);
+
+  if (!['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(protocol) || read === undefined) {
+    throw new ProgrammerError(
+      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
+    );
+  }
+
+  if (!isNode() && (protocol === 'mqtt:' || protocol === 'mqtts:')) {
+    throw new ProgrammerError(
+      'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss'
+    );
+  }
+
   if (tls !== undefined && !isNode()) {
     throw new ProgrammerError(
       'a page chooses no TLS client certificate, its browser does: authenticate it by a password'
     );
   }
 
-  // * read from its text before any parser, so that no parser's reading of it is ever named
-  if (holdsUserInformation(url)) {
-    throw new ProgrammerError(USER_INFORMATION);
-  }
-
-  let protocol: string;
-
-  try {
-    protocol = new URL(url).protocol;
-  } catch {
-    throw new ProgrammerError(`an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not ${url}`);
-  }
-
-  if (!['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(protocol)) {
-    throw new ProgrammerError(`an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not ${url}`);
-  }
-
   if (tls !== undefined && protocol !== 'mqtts:' && protocol !== 'wss:') {
-    throw new ProgrammerError(`a TLS client certificate is carried over mqtts or wss, not ${url}`);
+    throw new ProgrammerError("an adapter's tls is carried over mqtts or wss");
   }
 
   if (tls !== undefined) {
@@ -536,14 +565,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   }
 
   assertAuthentication({ password, passwordProvider, tls });
-
-  // * its host read once, as the URL Standard reads a special scheme's host, whatever its scheme:
-  // judged, dialed, written in its CONNECT and sent as its TLS name; one it fails on refused here
-  const read = urlHostOf(url);
-
-  if (read === undefined) {
-    throw new ProgrammerError(`${new URL(url).hostname} is no host a URL can name`);
-  }
 
   // * a password crosses off the machine under TLS, or over a leg its application says is secured
   // elsewhere (RFC 4616 §5); its leg's security stays as its URL says
@@ -972,7 +993,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
     if (isStreamOwned && isLocalhostName(hostname)) {
       try {
-        raced = await raceLoopback(mqttPortOf(url), {
+        raced = await raceLoopback(mqttPortOf(parsed), {
           clock: platform,
           signal: giveUp,
           timeout: leftOf(),
@@ -1058,8 +1079,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       properties: {
         maximumPacketSize,
         receiveMaximum: RECEIVE_MAXIMUM,
-        sessionExpiryInterval: 0,
-        topicAliasMaximum: 0,
       },
       protocolVersion: 5,
       queueQoSZero: false,
@@ -1075,23 +1094,41 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         : {
             will: {
               payload: will.payload as never,
-              properties: { willDelayInterval: 0 },
               qos: 1,
               retain: false,
               topic: topicOf(will.topic),
             },
           }),
     };
-    // ! MQTT.js reads its URL again by Node's legacy parser, which keeps `127.1` as given: over
-    // `mqtt` and `mqtts`, it is handed the host read once, which its streams dial and name
+    // ! MQTT.js takes a clientId from a URL's query and drops an IPv6 host's brackets:
+    // hand it the URL's reading, never its text
+    const isTcp = protocol === 'mqtt:' || protocol === 'mqtts:';
+    const host = isTcp ? bareOf(hostname) : hostname;
+    const reading: IBrokerUrlReading = {
+      protocol: protocol.slice(0, -1) as NonNullable<IClientOptions['protocol']>,
+      host,
+      hostname: host,
+      port:
+        parsed.port === ''
+          ? protocol === 'mqtt:'
+            ? 1883
+            : protocol === 'mqtts:'
+              ? 8883
+              : protocol === 'ws:'
+                ? 80
+                : 443
+          : Number(parsed.port),
+      ...(isTcp
+        ? {}
+        : {
+            path: `${parsed.pathname}${parsed.search}`.replace(/[|[\]^`{}]/gu, (character) => {
+              return `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
+            }),
+          }),
+    };
     const client = isStreamOwned
-      ? loopbackLinkOf(url, { clientOptions, raced })
-      : mqtt.connect(
-          url,
-          protocol === 'mqtt:' || protocol === 'mqtts:'
-            ? { ...clientOptions, host: bareOf(hostname), hostname: bareOf(hostname) }
-            : clientOptions
-        );
+      ? loopbackLinkOf(reading, { clientOptions, raced })
+      : mqtt.connect({ ...clientOptions, ...reading });
     const held: IIncarnation = {
       client,
       drained: undefined,
