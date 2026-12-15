@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { MARGIN, judge, measure, raise, summaryOf } from '../coverage-report.mjs';
+import { MARGIN, NEAR, judge, measure, nearOf, raise, summaryOf } from '../coverage-report.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -220,6 +220,30 @@ describe('judge', () => {
   });
 });
 
+describe('nearOf', () => {
+  test('tells a measure that holds its floor by less than 0.2, and none under it or further over', () => {
+    const floor = { ...FLOOR, branches: 97.8, lines: 99.1 };
+
+    assert.equal(NEAR, 0.2);
+    assert.deepEqual(
+      nearOf({ branches: 10000, branchesRun: 9785, lines: 1000, linesRun: 995 }, floor),
+      ['97.85% of the branches run, within 0.2 of the floor of 97.8%']
+    );
+    assert.deepEqual(
+      nearOf({ branches: 10000, branchesRun: 9800, lines: 1000, linesRun: 995 }, floor),
+      []
+    );
+    assert.deepEqual(
+      nearOf({ branches: 10000, branchesRun: 9779, lines: 1000, linesRun: 995 }, floor),
+      []
+    );
+    assert.deepEqual(
+      nearOf({ branches: 0, branchesRun: 0, lines: 1000, linesRun: 995 }, floor),
+      []
+    );
+  });
+});
+
 describe('raise', () => {
   test('to what was measured less the margin, to a tenth rounded down', () => {
     const raised = raise({ branches: 1000, branchesRun: 987, lines: 1000, linesRun: 999 }, FLOOR);
@@ -252,6 +276,14 @@ describe('summaryOf', () => {
     assert.match(summary, /^### Coverage: the TypeScript side/);
     assert.match(summary, /\*\*Under its floor:\*\* 50\.00% of the lines run/);
     assert.match(summary, /\| 50\.0% \| 50\.0% \| `src\/a\.ts` \| 2 \|/);
+  });
+
+  test('says which measure is near its floor', () => {
+    const measured = measure([istanbulOf('src/a.ts', { branch: [1, 0], runs: [1, 1] })], []);
+    const near = ['50.10% of the branches run, within 0.2 of the floor of 50%'];
+    const summary = summaryOf({ floor: FLOOR, measured, near, problems: [] });
+
+    assert.match(summary, /\*\*Near its floor:\*\* 50\.10% of the branches run, within 0\.2/);
   });
 
   test('says when the floor can rise', () => {
