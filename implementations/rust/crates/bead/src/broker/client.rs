@@ -1198,6 +1198,7 @@ impl ClientTransport for BrokerTransportClient {
                 &TransportClientDisconnectOptions::default(),
             ));
             client.drop_all();
+            locked(&client.inner.state).ready = ReadyState::Closed;
 
             Box::pin(async { Ok(()) })
         })
