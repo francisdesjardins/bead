@@ -465,7 +465,7 @@ jobs:
           key: rust-build-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
           restore-keys: rust-build-ubuntu-26.04-lines-
       # cargo-deny's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all -- --check
@@ -495,7 +495,7 @@ jobs:
       # ! a cargo update moves errno, rustix and their kin back onto ring's windows-sys 0.52, a
       # duplicate cargo-deny refuses: every lock is checked first, failing with the command that
       # realigns it
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: node ../../tools/cargo-lock-align.mjs --check
@@ -610,7 +610,7 @@ jobs:
           key: rust-coverage-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
           restore-keys: rust-coverage-ubuntu-26.04-lines-
       # cargo-llvm-cov's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-llvm-cov@0.9.1
       # the unit tests, a module's tests.rs and its tests/ folder, the test kit, the code beadc
