@@ -46,7 +46,7 @@ updates:
         group-by: dependency-name
         patterns: ['*']
     ignore:
-      # @types/node follows `engines.node`, the floor of 24.24: its line moves with that floor
+      # @types/node follows `engines.node`, the floor of 24.9: its line moves with that floor
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
       # the half's `typescript` is the side's `typescript-7` alias, which Dependabot leaves alone,

@@ -284,7 +284,7 @@
     "minimatch": "^11.0.8"
   },
   "engines": {
-    "node": ">=24.24"
+    "node": ">=24.9"
   },
   "packageManager": "yarn@4.18.1"
 }
