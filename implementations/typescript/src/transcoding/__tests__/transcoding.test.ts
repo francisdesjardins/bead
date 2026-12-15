@@ -147,6 +147,8 @@ interface IExchangeEntry extends IEntry {
     /** A request on a socket of its own; or, with no head, the rest of a body its head declared. */
     send?: { body?: string; head?: string };
     until?: Record<string, number>;
+    /** Milliseconds waited on the real clock, in an exchange marked realTime. */
+    wait?: number;
   }[];
 }
 
@@ -361,6 +363,7 @@ const EXCHANGE_STEP_KEYS: ReadonlySet<string> = new Set([
   'on',
   'send',
   'until',
+  'wait',
 ]);
 
 const HEAD_END = Buffer.from('\r\n\r\n');
@@ -984,6 +987,9 @@ test.describe('plays transcoding.json', () => {
             }
           } else if (step.close !== undefined) {
             peers.get(step.close)?.socket.destroy();
+          } else if (step.wait !== undefined) {
+            // on the real clock, which an exchange marked realTime plays on
+            await sleep(step.wait);
           } else if (step.until !== undefined) {
             const deadline = performance.now() + PATIENCE;
 

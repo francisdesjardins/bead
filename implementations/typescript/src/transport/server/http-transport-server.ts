@@ -63,6 +63,7 @@ import {
   MAXIMUM_CONNECTIONS,
   MAXIMUM_CONNECTIONS_PER_ADDRESS,
   MINIMUM_SEND_BYTES_PER_SECOND,
+  resetOn,
   SEND_GRACE_PERIOD,
 } from './server-bounds';
 import { withPolicy } from './http-policy';
@@ -84,6 +85,7 @@ import {
   inTurn,
   isBeadBody,
   isContentLengthCounted,
+  isExpectationFailed,
   isTeTaken,
   isTransferEncodingTaken,
   joinedOf,
@@ -91,6 +93,7 @@ import {
   listeningOf,
   preflightOf,
   HTTP_REFUSALS,
+  refuseExpectation,
   refuseMalformed,
   RESPONSE_HEADERS,
   sendHead,
@@ -1038,6 +1041,9 @@ export const createHTTPTransportServer = (
       const serveExchange: HTTPRequestListener = (request, response) => {
         const exchange = { request, response };
 
+        // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
+        resetOn(response, { clock: platform });
+
         // * a field or a target past visible ASCII, or a target holding a #, before anything else:
         // Node's parser answers a control character itself and hands a # on, nghttp2 in :path too,
         // and drops a padded field over HTTP/2 unless `strictFieldWhitespaceValidation` is false
@@ -1062,6 +1068,11 @@ export const createHTTPTransportServer = (
         }
 
         const { authority } = named;
+
+        // the last of what HTTP refuses of its own, before its host (spec 15.6)
+        if (isExpectationFailed(request)) {
+          return (refuseExpectation(exchange, { clock: platform }), undefined);
+        }
 
         if (!isTakenHost(authority, hosts)) {
           return (finish(exchange, { reason: HTTP_REFUSALS.HOST, status: 403 }), undefined);

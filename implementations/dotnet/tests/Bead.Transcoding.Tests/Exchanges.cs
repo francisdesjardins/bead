@@ -272,6 +272,11 @@ internal static partial class Exchanges
                         }
                     }
                 }
+                else if (step.TryGetProperty("wait", out var wait))
+                {
+                    // * so many milliseconds on the real clock, which an exchange marked realTime plays on
+                    await Task.Delay(TimeSpan.FromMilliseconds(wait.GetInt32()), TimeProvider.System);
+                }
                 else
                 {
                     // ! a step this player does not know fails its exchange, never passes unplayed

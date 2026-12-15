@@ -1219,33 +1219,36 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         Assert.True(_connections.Reader.Count == 0);
     }
 
-    // docs/support.md, "An Expect at a WebSocket's address": Node answers it before the
-    // TypeScript side's judgement
+    // spec 15.2; RFC 9110 §10.1.1: every answer at a WebSocket's address comes from its head
     [Fact]
-    public async Task Ignores_an_Expect_and_sends_no_100_answering_403_host_refused_to_a_host_it_does_not_take_and_426_upgrade_required_to_a_request_that_asks_no_WebSocket()
+    public async Task Ignores_Expect_at_a_WebSocket_s_address_and_judges_the_request_before_its_answer_with_no_100_and_no_417()
     {
         await StartDated(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
 
-        // an upgrade from a host it does not take, which expects 100 or another value
-        await AssertAnswered(
-            [
-                HandshakeOf("GET / HTTP/1.1", "Host: elsewhere.test", "Expect: 100-continue"),
-                HandshakeOf("GET / HTTP/1.1", "Host: elsewhere.test", "Expect: foo"),
-            ],
-            (403, RefusedWith(WebSocketRefusals.Host)));
+        // * its first answer the refusal, marked and told, whatever the Expect: a host it does not
+        // take, then a request from a host it takes that asks no WebSocket
+        foreach (var expectation in new[] { "Expect: foo", "Expect: 100-continue" })
+        {
+            await AssertAnswered([HandshakeOf("GET / HTTP/1.1", "Host: elsewhere.test", expectation)], (403, RefusedWith(WebSocketRefusals.Host)));
+            await AssertAnswered(
+                [HandshakeOf("GET / HTTP/1.1", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", expectation)],
+                (426, RefusedWith(WebSocketRefusals.Upgrade, ("connection", "upgrade, close"), ("upgrade", "websocket"))));
+        }
 
-        // a request from a host it takes that asks no WebSocket
-        await AssertAnswered(
-            [HandshakeOf("GET / HTTP/1.1", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Expect: foo")],
-            (426, RefusedWith(WebSocketRefusals.Upgrade, ("connection", "upgrade, close"), ("upgrade", "websocket"))));
         await Until(() =>
         {
-            return _refusals.Count == 3;
+            return _refusals.Count == 4;
         });
-        Assert.Equal([WebSocketRefusals.Host, WebSocketRefusals.Host, WebSocketRefusals.Upgrade], _refusals.Select((refusal) =>
-        {
-            return refusal.Reason;
-        }));
+
+        // an upgrade it takes, its Expect ignored: 101, nothing told
+        Assert.Equal(101, await StatusOf(HandshakeOf("GET / HTTP/1.1", "Expect: foo")));
+        Assert.StartsWith("type=WS;", await Next(_connections), StringComparison.Ordinal);
+        Assert.Equal(
+            [WebSocketRefusals.Host, WebSocketRefusals.Upgrade, WebSocketRefusals.Host, WebSocketRefusals.Upgrade],
+            _refusals.Select((refusal) =>
+            {
+                return refusal.Reason;
+            }));
     }
 
     [Fact]

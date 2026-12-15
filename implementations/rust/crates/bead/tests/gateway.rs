@@ -6265,6 +6265,604 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
     }
 }
 
+// ── An Expect ─────────────────────────────────────────────────────────────────
+
+// a POST to the echo from `host`, a line of `expect` for each of `expects`, its body of 2 bytes
+// declared, then sent where given and withheld otherwise
+fn expecting_octets(host: &str, (expects, body): (&[&str], Option<&str>)) -> Vec<u8> {
+    let mut lines = vec![
+        "POST /api/Transcoding/echo HTTP/1.1".to_owned(),
+        format!("host: {host}"),
+        JSON.to_owned(),
+    ];
+
+    lines.extend(expects.iter().map(|expect| format!("expect: {expect}")));
+    lines.extend([
+        "content-length: 2".to_owned(),
+        String::new(),
+        body.unwrap_or_default().to_owned(),
+    ]);
+    lines.join("\r\n").into_bytes()
+}
+
+// HTTP's own 417 (spec 15.12), read first: unmarked, its body empty, with none of the fields a
+// response on the path carries, its connection closed
+fn assert_expectation_failed(answer: &Response, what: &str) {
+    assert_eq!(answer.head.status, 417, "{what}: its 417 first, {answer:?}");
+    assert_eq!(
+        field(answer, "connection"),
+        Some("close"),
+        "{what}: its connection closed"
+    );
+
+    for name in [
+        "cache-control",
+        "x-content-type-options",
+        "vary",
+        "bead-refusal",
+    ] {
+        assert_eq!(field(answer, name), None, "{what}: no {name}");
+    }
+
+    assert!(answer.body.is_empty(), "{what}: its body empty");
+}
+
+// the steps over HTTP/1.1 of a gateway's `Expect` on `port`, its own listener or the server it is
+// mounted on: each other than 100-continue alone answered 417 before any 100 and before its host,
+// then its socket's end; one that holds no member served; HTTP's own 400 before it
+async fn plays_expect_over_http_1_1(fixture: &TranscodingFixture, (port, what): (u16, &str)) {
+    let own = format!("{HOST}:{port}");
+    let drawn = drawn_by(fixture);
+
+    for (host, expects) in [
+        (own.as_str(), &["200-ok"][..]),
+        (own.as_str(), &["100-continue, foo"]),
+        (own.as_str(), &["foo", "100-continue"]),
+        (own.as_str(), &["100-continue", "foo"]),
+        (own.as_str(), &["100-continue", "100-continue"]),
+        (own.as_str(), &["100-continue,"]),
+        (own.as_str(), &["100-continue", ""]),
+        (own.as_str(), &["", "100-continue"]),
+        ("elsewhere.test", &["foo"]),
+    ] {
+        let step = format!("{what}, {host}, {expects:?}");
+        let exchange = opened(port, &expecting_octets(host, (expects, None))).await;
+        let answer = exchange
+            .response(PATIENCE)
+            .await
+            .map_err(|failed| format!("{step}: {failed}"))
+            .expect("its answer");
+
+        assert_expectation_failed(&answer, &step);
+        assert_eq!(
+            exchange.next(PATIENCE).await,
+            Some(bead::testing::wire::Heard::End),
+            "{step}: then its socket's end"
+        );
+    }
+
+    assert_eq!(
+        drawn.count.load(Ordering::SeqCst),
+        0,
+        "{what}: no call made"
+    );
+
+    // one that holds no member, its body sent whole: served as one that carries none
+    for expect in ["", ","] {
+        let answer = exchanged(port, &expecting_octets(&own, (&[expect], Some("{}")))).await;
+
+        assert_eq!(
+            (answer.head.status, text_of(&answer)),
+            (200, "{}".to_owned()),
+            "{what}, {expect:?}: served, its answer first"
+        );
+    }
+
+    // 100-continue in any case: its 100, its body, then its answer
+    let cased = opened(port, &expecting_octets(&own, (&["100-Continue"], None))).await;
+    let interim = cased.response(PATIENCE).await.expect("its 100");
+
+    assert_eq!(interim.head.status, 100, "{what}, 100-Continue: its 100");
+    cased.pass();
+    cased.write(b"{}").await.expect("its body written");
+
+    let answer = cased.response(PATIENCE).await.expect("its answer");
+
+    assert_eq!(
+        (answer.head.status, text_of(&answer)),
+        (200, "{}".to_owned()),
+        "{what}, 100-Continue: its answer"
+    );
+
+    // HTTP's own 400 before the 417; the lone token from a host it does not take, its 403 with no
+    // 100 before it
+    let malformed = exchanged(port, &expecting_octets("a@b", (&["foo"], None))).await;
+
+    assert_eq!(
+        (
+            malformed.head.status,
+            field(&malformed, "bead-refusal"),
+            malformed.body.is_empty()
+        ),
+        (400, None, true),
+        "{what}: foo beside host: a@b, HTTP's own 400 first"
+    );
+
+    let refused = exchanged(
+        port,
+        &expecting_octets("elsewhere.test", (&["100-continue"], None)),
+    )
+    .await;
+
+    assert_eq!(
+        (refused.head.status, field(&refused, "bead-refusal")),
+        (403, Some("host-refused")),
+        "{what}: the lone token from a host it does not take, its 403 first"
+    );
+}
+
+// a session over HTTP/2 with no TLS, by prior knowledge, its connection driven apart
+async fn plain_http2_session(port: u16) -> h2::client::SendRequest<Bytes> {
+    let socket = tokio::net::TcpStream::connect(address_of(port))
+        .await
+        .expect("a socket to the server");
+    let (session, connection) = h2::client::handshake(socket).await.expect("its session");
+
+    drop(bead::testing::spawn(async move {
+        drop(connection.await);
+    }));
+
+    session
+}
+
+// an HTTP/2 response's body read to its END_STREAM; a reset before it fails the read
+async fn http2_body_of(mut received: h2::RecvStream) -> Vec<u8> {
+    let mut bytes = Vec::new();
+
+    while let Some(data) = patience(PATIENCE, received.data())
+        .await
+        .expect("its body in time")
+    {
+        let data = data.expect("its body, its stream not reset before its end");
+
+        received.flow_control().release_capacity(data.len()).ok();
+        bytes.extend_from_slice(&data);
+    }
+
+    bytes
+}
+
+// a stream's reset by its server before its client ends it, within LINGER's 2 seconds of its
+// answer: its reason, or none
+async fn http2_reset_of(sending: &mut h2::SendStream<Bytes>) -> Option<h2::Reason> {
+    patience(
+        Duration::from_secs(2),
+        poll_fn(|context| sending.poll_reset(context)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+}
+
+// a POST over `session` to the echo at `origin`, its fields besides its type `fields`, its stream
+// left open behind its head: its response to come, and its stream to send on
+async fn http2_posted(
+    session: &h2::client::SendRequest<Bytes>,
+    (origin, fields): (&str, &[(&str, &str)]),
+) -> (h2::client::ResponseFuture, h2::SendStream<Bytes>) {
+    let mut request = http::Request::builder()
+        .method("POST")
+        .uri(format!("{origin}/api/Transcoding/echo"))
+        .header("content-type", "application/json");
+
+    for (name, value) in fields {
+        request = request.header(*name, *value);
+    }
+
+    let mut ready = patience(PATIENCE, session.clone().ready())
+        .await
+        .expect("ready in time")
+        .expect("ready");
+
+    ready
+        .send_request(request.body(()).expect("a request"), false)
+        .expect("sent")
+}
+
+// an echo over `session` to `origin`, whole: its status
+async fn http2_echoed(session: &h2::client::SendRequest<Bytes>, origin: &str) -> u16 {
+    let (response, mut sending) = http2_posted(session, (origin, &[])).await;
+
+    sending
+        .send_data(Bytes::from_static(b"{}"), true)
+        .expect("its body sent");
+
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("answered in time")
+        .expect("a response");
+    let status = response.status().as_u16();
+
+    http2_body_of(response.into_body()).await;
+
+    status
+}
+
+// `foo` over HTTP/2, a length of 8 and its stream left open: its 417 whole, then its stream reset
+// `NO_ERROR` before its client ends it, then its session serving on (RFC 9113 §8.1)
+async fn plays_expect_over_http_2(session: &h2::client::SendRequest<Bytes>, origin: &str) {
+    let (response, mut sending) = http2_posted(
+        session,
+        (origin, &[("content-length", "8"), ("expect", "foo")]),
+    )
+    .await;
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("answered in time")
+        .expect("a response");
+
+    assert_eq!(response.status().as_u16(), 417, "{origin}: its 417");
+
+    for name in [
+        "cache-control",
+        "x-content-type-options",
+        "vary",
+        "bead-refusal",
+    ] {
+        assert!(
+            !response.headers().contains_key(name),
+            "{origin}: no {name}"
+        );
+    }
+
+    assert!(
+        http2_body_of(response.into_body()).await.is_empty(),
+        "{origin}: its body empty, its stream ended"
+    );
+    assert_eq!(
+        http2_reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "{origin}: its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        http2_echoed(session, origin).await,
+        200,
+        "{origin}: its session kept"
+    );
+}
+
+// transcoding 10.1, step 1; spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_417_on_its_own_server_and_mounted_to_an_expect_other_than_100_continue_alone_after_http_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_http_2_resets_its_stream_no_error_after_the_417_its_session_kept()
+ {
+    let own = started().await;
+    let reported = reported_by(&own);
+
+    plays_expect_over_http_1_1(&own, (own.port, "its own server")).await;
+    assert_eq!(*locked(&reported), Vec::<String>::new(), "nothing reported");
+    own.dispose().await.expect("disposed");
+
+    let secure = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+        },
+        true,
+    ))
+    .await;
+
+    plays_expect_over_http_2(
+        &http2_session(secure.port).await,
+        &format!("https://{HOST}:{}", secure.port),
+    )
+    .await;
+    secure.dispose().await.expect("disposed");
+
+    let mounted = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let reported = reported_by(&mounted);
+    let over_http_1_1 = mounted_on(mounted.gateway.clone(), false).await;
+    let over_http_2 = mounted_on(mounted.gateway.clone(), true).await;
+
+    plays_expect_over_http_1_1(&mounted, (over_http_1_1, "mounted")).await;
+    plays_expect_over_http_2(
+        &plain_http2_session(over_http_2).await,
+        &format!("http://{HOST}:{over_http_2}"),
+    )
+    .await;
+    assert_eq!(*locked(&reported), Vec::<String>::new(), "nothing reported");
+    mounted.dispose().await.expect("disposed");
+}
+
+// `head` and a body of `length` bytes written at once on a socket of its own, while what comes is
+// read: the head of its response, and whether its socket then ended, closed or reset
+async fn answered_behind(
+    port: u16,
+    (head, length): (&[u8], usize),
+) -> (Option<bead::testing::wire::ResponseHead>, bool) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let (mut reading, mut writing) = tokio::net::TcpStream::connect(address_of(port))
+        .await
+        .expect("a socket to the gateway")
+        .into_split();
+    let mut request = head.to_vec();
+
+    request.resize(head.len().saturating_add(length), 0);
+
+    // * a write refused is no failure: its server may close behind its answer; its socket held
+    // open past it, as a client still sending holds it
+    let sending = bead::testing::spawn(async move {
+        writing.write_all(&request).await.ok();
+        core::future::pending::<()>().await;
+    });
+    let mut reader = bead::testing::wire::ResponseReader::new();
+    let mut chunk = vec![0_u8; 65_536];
+    let ended = patience(PATIENCE, async {
+        loop {
+            match reading.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(count) => reader.feed(&chunk[..count]),
+            }
+        }
+    })
+    .await
+    .is_ok();
+
+    sending.abort();
+    reader.end();
+
+    (reader.head().cloned(), ended)
+}
+
+// transcoding 10.1, step 1; spec 15.12; RFC 9112 §9.6: its socket closes in stages behind the 417,
+// so a body sent at once behind its head does not reset what its client has still to read; a reset
+// once it read the 417 counts as its end
+// ! on one thread, as the transport's twin runs: a client read on a thread of its own takes the 417
+// before a reset of a socket closed at once comes, and would pass without the stages
+#[tokio::test]
+async fn reads_on_behind_its_417_to_an_expect_whose_request_to_the_gateway_sends_a_large_body_at_once_its_client_reading_the_417()
+ {
+    const LARGE: usize = 8_000_000;
+
+    let fixture = started().await;
+    let port = fixture.port;
+    let head = format!(
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: foo\r\ncontent-length: {LARGE}\r\n\r\n"
+    );
+
+    for run in 1..=5 {
+        let (answered, ended) = answered_behind(port, (head.as_bytes(), LARGE)).await;
+
+        assert_eq!(
+            answered.as_ref().map(|answered| (
+                answered.status,
+                answered.fields.get("connection").map(String::as_str)
+            )),
+            Some((417, Some("close"))),
+            "run {run}: its 417 read whole"
+        );
+        assert!(ended, "run {run}: then its socket's end");
+    }
+
+    fixture.dispose().await.expect("disposed");
+}
+
+// transcoding 10.1, 10.3; spec 15.12; RFC 9110 §10.1.1: its bounds are judged before any 100 hyper
+// would send as the body is first read
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_503_past_its_bounds_before_any_100_its_request_expects() {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| options.maximum_exchanges = Some(1),
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    // a call that hangs holds its bound, its body sent once its 100 is read
+    let holding = opened(
+        port,
+        format!(
+            "POST /api/Transcoding/hang HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: 100-continue\r\ncontent-length: 2\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+    .await;
+
+    assert_eq!(
+        holding
+            .response(PATIENCE)
+            .await
+            .expect("its 100")
+            .head
+            .status,
+        100,
+        "the held call's 100"
+    );
+    holding.pass();
+    holding.write(b"{}").await.expect("its body written");
+    until(|| fixture.counts.by_name("hanging") == Some(1)).await;
+
+    let busy = exchanged(
+        port,
+        &expecting_octets(&format!("{HOST}:{port}"), (&["100-continue"], None)),
+    )
+    .await;
+
+    assert_eq!(
+        (
+            busy.head.status,
+            field(&busy, "bead-refusal"),
+            field(&busy, "retry-after")
+        ),
+        (503, Some("busy"), Some("1")),
+        "its 503 first"
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
+// transcoding 10.2; spec 15.12; RFC 9113 §8.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_no_error_the_stream_of_a_body_refused_413_as_it_is_read_after_its_answer_its_session_kept()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+            options.maximum_body_bytes = Some(1_024);
+        },
+        true,
+    ))
+    .await;
+    let origin = format!("https://{HOST}:{}", fixture.port);
+    let session = http2_session(fixture.port).await;
+    let (response, mut sending) = http2_posted(&session, (&origin, &[])).await;
+
+    // 2,000 bytes of no length, past its 1,024, its stream left open
+    sending
+        .send_data(Bytes::from(vec![b' '; 2_000]), false)
+        .expect("its body sent");
+
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("answered in time")
+        .expect("a response");
+
+    assert_eq!(
+        (
+            response.status().as_u16(),
+            response
+                .headers()
+                .get("bead-refusal")
+                .and_then(|value| value.to_str().ok())
+        ),
+        (413, Some("too-large")),
+        "too large"
+    );
+    http2_body_of(response.into_body()).await;
+    assert_eq!(
+        http2_reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        http2_echoed(&session, &origin).await,
+        200,
+        "its session kept"
+    );
+    fixture.dispose().await.expect("disposed");
+}
+
+// what an application's server answers with: a route's own bytes, or the gateway's body
+enum Routed {
+    Own(Option<Bytes>),
+    Gateway(HttpGatewayBody),
+}
+
+impl Body for Routed {
+    type Data = Bytes;
+    type Error = Box<dyn core::error::Error + Send + Sync>;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        match self.get_mut() {
+            Self::Own(bytes) => Poll::Ready(bytes.take().map(|bytes| Ok(Frame::data(bytes)))),
+            Self::Gateway(body) => Pin::new(body).poll_frame(context),
+        }
+    }
+}
+
+// docs/support.md, "A 100 over HTTP/2": over HTTP/1.1 alone, since hyper's HTTP/2 server sends no
+// 100; spec 15.12; RFC 9110 §10.1.1: hyper sends an application's route its 100 as it first reads
+// its body, and none once its answer began, the request it no longer reads closing its socket
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_100_as_an_application_route_first_reads_its_body_and_none_after_a_final_response() {
+    let fixture = started_with((|_: &mut HttpGatewayOptions| {}, false)).await;
+    let listener = tokio::net::TcpListener::bind((HOST, 0))
+        .await
+        .expect("bound");
+    let port = listener.local_addr().expect("its address").port();
+    let gateway = fixture.gateway.clone();
+    let application = bead::testing::spawn(async move {
+        while let Ok((socket, peer)) = listener.accept().await {
+            let gateway = gateway.clone();
+            let service =
+                hyper::service::service_fn(move |request: http::Request<hyper::body::Incoming>| {
+                    let gateway = gateway.clone();
+
+                    async move {
+                        let response = match request.uri().path() {
+                            // a route that reads its body, then answers it back
+                            "/app/read" => {
+                                let mut body = request.into_body();
+                                let read = drained(&mut body).await;
+
+                                http::Response::new(Routed::Own(Some(Bytes::from(read))))
+                            }
+                            // a route that answers from its head, its request no longer read
+                            "/app/early" => {
+                                drop(request);
+
+                                http::Response::new(Routed::Own(Some(Bytes::from_static(b"early"))))
+                            }
+                            _ => gateway
+                                .answer(request, Some(peer))
+                                .await
+                                .map(Routed::Gateway),
+                        };
+
+                        Ok::<_, core::convert::Infallible>(response)
+                    }
+                });
+
+            drop(bead::testing::spawn(async move {
+                drop(
+                    hyper::server::conn::http1::Builder::new()
+                        .serve_connection(hyper_util::rt::TokioIo::new(socket), service)
+                        .await,
+                );
+            }));
+        }
+    });
+    let head_of = |path: &str| {
+        format!(
+            "POST {path} HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: 100-continue\r\ncontent-length: 2\r\n\r\n"
+        )
+    };
+
+    // a route that reads: its 100, then its body, then its answer
+    let read = opened(port, head_of("/app/read").as_bytes()).await;
+    let interim = read.response(PATIENCE).await.expect("its 100");
+
+    assert_eq!((interim.head.status, interim.body), (100, Vec::new()));
+    read.pass();
+    read.write(b"{}").await.expect("its body written");
+
+    let answer = read.response(PATIENCE).await.expect("its answer");
+
+    assert_eq!(
+        (answer.head.status, text_of(&answer)),
+        (200, "{}".to_owned())
+    );
+
+    // a route that answers from its head: its answer first, no 100 before it, then its socket's
+    // end
+    let early = opened(port, head_of("/app/early").as_bytes()).await;
+    let answer = early.response(PATIENCE).await.expect("its answer");
+
+    assert_eq!(
+        (answer.head.status, text_of(&answer)),
+        (200, "early".to_owned()),
+        "its answer first"
+    );
+    assert_eq!(
+        early.next(PATIENCE).await,
+        Some(bead::testing::wire::Heard::End),
+        "then its socket's end"
+    );
+
+    application.abort();
+    fixture.dispose().await.expect("disposed");
+}
+
 // ── Its streams, scripted ─────────────────────────────────────────────────────
 
 // a transport that answers each request the envelopes `replies` writes of its call, standing for

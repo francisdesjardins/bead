@@ -81,6 +81,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
   them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
   before it is evaluated.
+- Every side answers 417 to an `Expect` other than `100-continue` alone over HTTP/1.1 and
+  HTTP/2, a list or two lines among them, once HTTP's own refusals are judged and before the
+  host. An `Expect` that holds no member is served as if absent (spec 15.12, transcoding 10.1).
+- At a WebSocket's address, the TypeScript side ignores `Expect` and judges each request itself,
+  with no 100 and no 417 (spec 15.2).
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own is handed any `Expect` as it came, where a value other than `100-continue`
+  alone was answered 417.
+- Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
+  request's body ended, read or not, and keeps its session (spec 15.12).
 
 ### Fixed
 
@@ -98,6 +108,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
   the HTTP client transport's quick disconnect tells its close before a dispose made right after
   it settles (spec 15.15).
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own gets its 100 as it first reads its body, once, whoever writes it; a route that
+  set its head before that read gets the head sent then.
+- The C# transport closes its connection in stages behind a preflight whose request declares a
+  body (spec 15.12).
 
 ### Security
 

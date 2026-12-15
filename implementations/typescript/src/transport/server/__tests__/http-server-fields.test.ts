@@ -1,5 +1,12 @@
 import { EventEmitter, once } from 'node:events';
+import { createServer as createHTTPServer, type IncomingMessage } from 'node:http';
+import {
+  connect as connectHTTP2,
+  createServer as createHTTP2Server,
+  type Http2ServerRequest,
+} from 'node:http2';
 import { connect as connectTcp } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { EnvelopeKind } from '../../../router/shared/constants';
 import { createTestClock, tcpSocketsClosed, timersBy } from '../../shared/__tests__/fixtures';
@@ -24,6 +31,7 @@ import {
   MAXIMUM_UNSERVED_REQUESTS,
   UNSERVED_REQUESTS_BUDGET,
   isBeadBody,
+  isExpectationFailed,
   joinedOf,
   linesOf,
   listeningOf,
@@ -52,7 +60,18 @@ import {
   requestLikeOf,
   startScripted,
   startTransport,
+  statusesOf,
 } from './http-transport-server-fixtures';
+
+// interfaces
+
+// the part of a response a bare server's route writes, over HTTP/1 or HTTP/2
+interface IRouteResponse {
+  readonly headersSent: boolean;
+  end(): unknown;
+  writeContinue(): unknown;
+  writeHead(status: number, headers?: Record<string, string>): unknown;
+}
 
 // helpers
 
@@ -1170,14 +1189,21 @@ test.describe('the fields a request carries', () => {
       { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
-    // any other value, 417 as Node writes it when nothing listens: over HTTP/1, by its head; over
-    // HTTP/2, by its status
+    // any other value handed on as any request, owed no 100: its 417 is its transport's or its
+    // gateway's to write, and one with no body keeps its socket
     expect([
       metOn('checkExpectation', { fields: [['Expect', '200-ok']] }),
+      metOn('checkContinue', {
+        fields: [
+          ['Expect', '100-continue, foo'],
+          ['Content-Length', '8'],
+        ],
+      }),
       metOn('checkExpectation', { fields: [['Expect', '100-continue, foo']], stream: open }),
     ]).toEqual([
-      { isHanded: false, isOwed: true, status: 200, written: ['head 417', 'end'] },
-      { isHanded: false, isOwed: true, status: 417, written: ['end'] },
+      { isHanded: true, isOwed: false, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
     // an application's own listener answers the event: the request is not handed on, nor owed
@@ -1193,6 +1219,186 @@ test.describe('the fields a request carries', () => {
       written: [],
     });
     expect(own).toHaveLength(1);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('routeExpectations owes a route’s 100 to its body’s first read, once whichever of the read and a writeContinue of its own comes first, sends a head the route set as it first reads, none once its answer began, and judges Expect for the requests it routes alone', async () => {
+    // how long each client withholds its body, the route's reads and writes done by then
+    const WITHHELD = 700;
+    const judged: boolean[] = [];
+    // the routes of a bare server: each reads its body to its end, then answers 200
+    const route = (request: IncomingMessage | Http2ServerRequest, response: IRouteResponse) => {
+      const answer = (): void => {
+        if (!response.headersSent) {
+          response.writeHead(200, { 'content-length': '0' });
+        }
+
+        response.end();
+      };
+
+      judged.push(isExpectationFailed(request));
+
+      if (request.url === '/head') {
+        answer();
+        request.resume();
+      } else if (request.url === '/pipe') {
+        // * its head set before the body is read, then the body given back
+        response.writeHead(200);
+        request.pipe(response as unknown as NodeJS.WritableStream);
+      } else if (request.url === '/continue-read') {
+        response.writeContinue();
+        request.on('data', noop);
+        request.on('end', answer);
+      } else {
+        request.on('data', noop);
+        request.on('end', answer);
+
+        // * once the read began: Node calls `_read` before it emits `resume`
+        if (request.url === '/read-continue') {
+          request.once('resume', () => {
+            response.writeContinue();
+          });
+        }
+      }
+    };
+    const paths = ['/read', '/read-continue', '/continue-read', '/head', '/pipe'];
+    // each status heard over HTTP/1.1, and those heard before the body went
+    const http1 = createHTTPServer(route);
+    const http2 = createHTTP2Server(route);
+
+    routeExpectations(http1);
+    routeExpectations(http2);
+    await Promise.all(
+      [http1, http2].map((server) => {
+        return new Promise<void>((resolve) => {
+          server.listen(0, host, resolve);
+        });
+      })
+    );
+
+    try {
+      const portOn = (server: { address(): unknown }): number => {
+        return (server.address() as { port: number }).port;
+      };
+      const overHTTP1 = async (path: string) => {
+        const socket = connectTcp(portOn(http1), host);
+        let text = '';
+        let isClosed = false;
+
+        socket.on('data', (chunk: Buffer) => {
+          text += chunk.toString('latin1');
+        });
+        socket.on('error', noop);
+        socket.on('close', () => {
+          isClosed = true;
+        });
+        socket.write(
+          `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nExpect: 100-continue\r\nContent-Length: 2\r\n` +
+            'Connection: close\r\n\r\n'
+        );
+        await sleep(WITHHELD);
+
+        const before = statusesOf(text);
+
+        socket.write('hi');
+        await expect
+          .poll(() => {
+            return isClosed;
+          })
+          .toBe(true);
+        socket.destroy();
+
+        return [before, statusesOf(text)];
+      };
+      const session = connectHTTP2(`http://${host}:${String(portOn(http2))}`);
+
+      session.on('error', noop);
+
+      const overHTTP2 = async (path: string) => {
+        const heard: string[] = [];
+        const stream = session.request({
+          ':method': 'POST',
+          ':path': path,
+          'content-length': '2',
+          expect: '100-continue',
+        });
+
+        stream.on('continue', () => {
+          heard.push('100');
+        });
+        stream.on('response', (fields) => {
+          heard.push(String(fields[':status']));
+        });
+        stream.on('data', noop);
+        stream.on('error', noop);
+        await sleep(WITHHELD);
+
+        const before = [...heard];
+
+        stream.end('hi');
+        await once(stream, 'close');
+
+        return [before, heard];
+      };
+
+      try {
+        for (const [name, over] of [
+          ['HTTP/1.1', overHTTP1],
+          ['HTTP/2', overHTTP2],
+        ] as const) {
+          const heard: string[][][] = [];
+
+          for (const path of paths) {
+            heard.push(await over(path));
+          }
+
+          // one 100 as the body is first read, whichever comes first; none to a head the route
+          // wrote, which a read set before it sends at once
+          expect(heard, name).toEqual([
+            [['100'], ['100', '200']],
+            [['100'], ['100', '200']],
+            [['100'], ['100', '200']],
+            [['200'], ['200']],
+            [['200'], ['200']],
+          ]);
+        }
+      } finally {
+        session.close();
+      }
+
+      // a request routed whose Expect is no 100-continue alone is judged; one on a server nothing
+      // routes, which its application's own listener hears, is not
+      const unrouted = createHTTPServer(route);
+
+      unrouted.on('checkExpectation', route);
+      await new Promise<void>((resolve) => {
+        unrouted.listen(0, host, resolve);
+      });
+
+      try {
+        judged.length = 0;
+
+        for (const server of [http1, unrouted]) {
+          const socket = connectTcp(portOn(server), host);
+
+          socket.on('error', noop);
+          socket.write(
+            `POST /head HTTP/1.1\r\nHost: ${host}\r\nExpect: foo\r\nContent-Length: 0\r\n` +
+              'Connection: close\r\n\r\n'
+          );
+          socket.resume();
+          await once(socket, 'close');
+        }
+
+        expect(judged).toEqual([true, false]);
+      } finally {
+        unrouted.close();
+      }
+    } finally {
+      http1.closeAllConnections();
+      http1.close();
+      http2.close();
+    }
   });
 });
 

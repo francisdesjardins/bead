@@ -2229,20 +2229,7 @@ fn waiting_for_bodies() -> HttpTransportServerOptions {
 // a `POST` on `token` whose head declares a cancel's length and carries a line of `Expect` for each
 // of `expects`, its body left to come
 fn expecting_head_of(port: u16, (token, expects): (&str, &[&str])) -> Vec<u8> {
-    let mut lines = vec![
-        format!("Content-Type: {BEAD_MEDIA_TYPE}"),
-        format!("{CONNECTION_TOKEN_HEADER}: {token}"),
-    ];
-
-    lines.extend(expects.iter().map(|expect| format!("Expect: {expect}")));
-    lines.push(format!(
-        "Content-Length: {}",
-        envelope_of(CANCEL, (1, 0)).len()
-    ));
-
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-
-    head_of(("POST", "/bead"), (port, &lines)).into_bytes()
+    expecting_from(&format!("{HOST}:{port}"), (token, expects))
 }
 
 // spec 15.12; RFC 9110 §10.1.1: hyper sends 100 as the body is first read, even one that came with
@@ -2273,61 +2260,353 @@ async fn sends_100_to_an_admitted_request_that_expects_it_and_sent_its_body_with
     started.stop().await;
 }
 
-// spec 15.12; RFC 9110 §10.1.1: hyper takes the last line of `Expect` alone, and compares it whole
+// a `POST` on `token` from `host`, its head carrying a line of `Expect` for each of `expects` and
+// declaring a cancel's length, its body left to come
+fn expecting_from(host: &str, (token, expects): (&str, &[&str])) -> Vec<u8> {
+    let mut lines = vec![
+        "POST /bead HTTP/1.1".to_owned(),
+        format!("Host: {host}"),
+        format!("Content-Type: {BEAD_MEDIA_TYPE}"),
+        format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+    ];
+
+    lines.extend(expects.iter().map(|expect| format!("Expect: {expect}")));
+    lines.push(format!(
+        "Content-Length: {}",
+        envelope_of(CANCEL, (1, 0)).len()
+    ));
+    lines.extend([String::new(), String::new()]);
+
+    lines.join("\r\n").into_bytes()
+}
+
+// HTTP's own 417 (spec 15.12), read first: unmarked, its body empty, with none of the fields a
+// response on the path carries, its connection closed
+fn assert_expectation_failed(answer: &crate::testing::wire::Response, what: &str) {
+    let fields = &answer.head.fields;
+
+    assert_eq!(answer.head.status, 417, "{what}: its 417 first, {answer:?}");
+    assert_eq!(
+        fields.get("connection").map(String::as_str),
+        Some("close"),
+        "{what}: its connection closed"
+    );
+
+    for name in [
+        "cache-control",
+        "x-content-type-options",
+        "vary",
+        REFUSAL_HEADER,
+    ] {
+        assert!(!fields.contains_key(name), "{what}: no {name}, {fields:?}");
+    }
+
+    assert!(answer.body.is_empty(), "{what}: its body empty");
+}
+
+// spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18: an `Expect` other than `100-continue`
+// alone is answered 417 as HTTP refuses of its own, the last of those refusals, before the host;
+// its half over HTTP/2 is `over_tls`'s
 #[tokio::test]
-async fn ignores_an_expect_other_than_100_continue_alone_and_sends_100_to_two_lines_only_when_the_last_is_100_continue()
+async fn answers_417_to_an_expect_other_than_100_continue_alone_after_http_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_http_2_resets_its_stream_no_error_after_the_417_its_session_kept()
  {
     let started = started(&waiting_for_bodies()).await;
     let port = started.port;
     let (_, token) = connect(&started).await;
-    let mut request = expecting_head_of(port, (&token, &["200-ok"]));
+    let own = format!("{HOST}:{port}");
 
-    request.extend_from_slice(&envelope_of(CANCEL, (1, 0)));
-
-    let served = exchange_of(port, &request).await.response(PATIENCE).await;
-
-    assert_eq!(
-        served.map(|served| refusal_of(&served.head)),
-        Ok((204, None)),
-        "200-ok: served, its answer first"
-    );
-
-    for (expects, sends_100, call_id) in [
-        (&["100-continue, foo"][..], false, 3),
-        (&["foo", "100-continue"][..], true, 5),
-        (&["100-continue", "foo"][..], false, 7),
+    // each body declared and withheld: its 417 first, no 100 before it, then its socket's end; from
+    // a host the server does not take too, the 417 coming before the host is judged
+    for (host, expects) in [
+        (own.as_str(), &["200-ok"][..]),
+        (own.as_str(), &["100-continue, foo"]),
+        (own.as_str(), &["foo", "100-continue"]),
+        (own.as_str(), &["100-continue", "foo"]),
+        (own.as_str(), &["100-continue", "100-continue"]),
+        (own.as_str(), &["100-continue,"]),
+        (own.as_str(), &["100-continue", ""]),
+        (own.as_str(), &["", "100-continue"]),
+        ("elsewhere.test", &["foo"]),
     ] {
-        let exchange = exchange_of(port, &expecting_head_of(port, (&token, expects))).await;
+        let what = format!("{host}, {expects:?}");
+        let exchange = exchange_of(port, &expecting_from(host, (&token, expects))).await;
+        let answer = exchange
+            .response(PATIENCE)
+            .await
+            .unwrap_or_else(|failed| panic!("{what}: {failed}"));
 
-        if sends_100 {
-            let interim = exchange.response(PATIENCE).await.unwrap();
+        assert_expectation_failed(&answer, &what);
+        assert_eq!(
+            exchange.next(PATIENCE).await,
+            Some(crate::testing::wire::Heard::End),
+            "{what}: then its socket's end"
+        );
+    }
 
-            assert_eq!(interim.head.status, 100, "{expects:?}: its 100");
-            exchange.pass();
-        } else {
-            let early = exchange.head(NO_CONTINUE).await;
+    // one that holds no member, its body sent whole: served as one that carries none
+    for (expect, call_id) in [("", 1), (",", 3)] {
+        let mut request = expecting_head_of(port, (&token, &[expect]));
 
-            assert!(
-                early.is_err(),
-                "{expects:?}: nothing before its body, {early:?}"
-            );
-        }
+        request.extend_from_slice(&envelope_of(CANCEL, (call_id, 0)));
 
-        exchange
-            .write(&envelope_of(CANCEL, (call_id, 0)))
+        let answer = exchange_of(port, &request)
+            .await
+            .response(PATIENCE)
             .await
             .unwrap();
-
-        let answer = exchange.response(PATIENCE).await.unwrap();
 
         assert_eq!(
             refusal_of(&answer.head),
             (204, None),
-            "{expects:?}: its answer"
+            "{expect:?}: served, its answer first"
         );
     }
 
+    // 100-continue in any case: its 100, its body, then its answer
+    let cased = exchange_of(port, &expecting_head_of(port, (&token, &["100-Continue"]))).await;
+    let interim = cased.response(PATIENCE).await.unwrap();
+
+    assert_eq!(interim.head.status, 100, "100-Continue: its 100");
+    cased.pass();
+    cased.write(&envelope_of(CANCEL, (5, 0))).await.unwrap();
+    assert_eq!(
+        refusal_of(&cased.response(PATIENCE).await.unwrap().head),
+        (204, None),
+        "100-Continue: its answer"
+    );
+
+    // HTTP's own 400 before the 417; the lone token from a host it does not take, its 403 with no
+    // 100 before it
+    let malformed = exchange_of(port, &expecting_from("a@b", (&token, &["foo"])))
+        .await
+        .response(PATIENCE)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (refusal_of(&malformed.head), malformed.body.is_empty()),
+        ((400, None), true),
+        "foo beside Host: a@b, HTTP's own 400 first"
+    );
+
+    let elsewhere = exchange_of(
+        port,
+        &expecting_from("elsewhere.test", (&token, &["100-continue"])),
+    )
+    .await;
+    let refused = elsewhere.response(PATIENCE).await.unwrap();
+
+    assert_eq!(
+        refusal_of(&refused.head),
+        (403, Some(HTTP_REFUSALS.host.to_owned())),
+        "the lone token from a host it does not take: its 403 first"
+    );
+    assert_eq!(
+        elsewhere.next(PATIENCE).await,
+        Some(crate::testing::wire::Heard::End),
+        "its 403's socket's end"
+    );
+
+    // * the 403 alone told: a server tells a refusal in the turn that writes it
+    assert_eq!(
+        started
+            .recorder
+            .told()
+            .refusals
+            .iter()
+            .map(|refusal| (refusal.status, refusal.reason.as_str()))
+            .collect::<Vec<_>>(),
+        [(403, HTTP_REFUSALS.host)],
+        "no 417 told, nor HTTP's own 400"
+    );
     started.stop().await;
+
+    over_tls::answers_417_over_http_2_then_resets_its_stream_no_error().await;
+}
+
+// `head` and a body of `length` bytes written at once on a socket of its own, while what comes is
+// read: the head of its response, and whether its socket then ended, closed or reset
+async fn answered_behind(
+    port: u16,
+    (head, length): (&[u8], usize),
+) -> (Option<crate::testing::wire::ResponseHead>, bool) {
+    let (mut reading, mut writing) = TcpStream::connect((HOST, port)).await.unwrap().into_split();
+    let mut request = head.to_vec();
+
+    request.resize(head.len().saturating_add(length), 0);
+
+    // * a write refused is no failure: its server may close behind its answer; its socket held
+    // open past it, as a client still sending holds it
+    let sending = crate::testing::spawn(async move {
+        writing.write_all(&request).await.ok();
+        core::future::pending::<()>().await;
+    });
+    let mut reader = ResponseReader::new();
+    let mut chunk = vec![0_u8; 65_536];
+    let ended = patience(PATIENCE, async {
+        loop {
+            match reading.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(count) => reader.feed(&chunk[..count]),
+            }
+        }
+    })
+    .await
+    .is_ok();
+
+    sending.abort();
+    reader.end();
+
+    (reader.head().cloned(), ended)
+}
+
+// spec 15.12; RFC 9112 §9.6: its socket closes in stages behind the 417, so a body sent at once
+// behind its head does not reset what its client has still to read; a reset once it read the 417
+// counts as its end
+#[tokio::test]
+async fn reads_on_behind_a_417_to_an_expect_whose_request_sends_a_large_body_at_once_its_client_reading_the_417()
+ {
+    const LARGE: usize = 8_000_000;
+
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let (_, token) = connect(&started).await;
+    let head = head_of(
+        ("POST", "/bead"),
+        (
+            port,
+            &[
+                &format!("Content-Type: {BEAD_MEDIA_TYPE}"),
+                &format!("{CONNECTION_TOKEN_HEADER}: {token}"),
+                "Expect: foo",
+                &format!("Content-Length: {LARGE}"),
+            ],
+        ),
+    );
+
+    for run in 1..=5 {
+        let (answered, ended) = answered_behind(port, (head.as_bytes(), LARGE)).await;
+
+        assert_eq!(
+            answered.as_ref().map(|answered| (
+                answered.status,
+                answered.fields.get("connection").map(String::as_str)
+            )),
+            Some((417, Some("close"))),
+            "run {run}: its 417 read whole"
+        );
+        assert!(ended, "run {run}: then its socket's end");
+    }
+
+    started.stop().await;
+}
+
+// a listener of closes whose first holds the stop under way until its test lets it go, so that an
+// exchange comes as it stops
+struct HoldingStop {
+    reached: tokio::sync::mpsc::UnboundedSender<()>,
+    go: Mutex<std::sync::mpsc::Receiver<()>>,
+    is_held: AtomicBool,
+}
+
+impl ServerListener for HoldingStop {
+    fn on_close(&self, _was_clean: bool, _connection_handle: &ConnectionHandle) {
+        if self.is_held.swap(true, Ordering::SeqCst) {
+            return;
+        }
+
+        self.reached.send(()).ok();
+
+        // ! its stop's thread held, as no turn of Bead's is: the exchange is served on another of
+        // its runtime's, which its test gives it
+        let go = self.go.lock().unwrap();
+
+        go.recv_timeout(PATIENCE).ok();
+    }
+}
+
+// spec 15.9, 15.12; RFC 9110 §10.1.1: each gate before the body is judged before any 100 hyper
+// would send as the body is first read
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn judges_a_stop_under_way_and_a_listen_before_any_100_its_request_expects() {
+    let started = started(&waiting_for_bodies()).await;
+    let port = started.port;
+    let (_, token) = connect(&started).await;
+    let (_, listening) = connect_listening(&started).await;
+
+    // a listen that declares a body: 400 on a connection that said it listens, 409 on one that
+    // did not, each first
+    for (on, refused) in [
+        (listening.as_str(), (400, HTTP_REFUSALS.malformed)),
+        (token.as_str(), (409, HTTP_REFUSALS.listen_undeclared)),
+    ] {
+        let listen = head_of(
+            ("GET", "/bead"),
+            (
+                port,
+                &[
+                    &format!("{CONNECTION_TOKEN_HEADER}: {on}"),
+                    "bead-after: 0",
+                    "Expect: 100-continue",
+                    "Content-Length: 8",
+                ],
+            ),
+        );
+        let answer = exchange_of(port, listen.as_bytes())
+            .await
+            .response(PATIENCE)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            refusal_of(&answer.head),
+            (refused.0, Some(refused.1.to_owned())),
+            "a listen with a body: {refused:?} first"
+        );
+    }
+
+    // a socket served a connect and kept alive, on which a POST comes as the server stops
+    let kept = posting(port, &Post::default()).await;
+
+    assert_eq!(
+        kept.response(PATIENCE).await.unwrap().head.status,
+        201,
+        "served, its socket kept"
+    );
+    kept.pass();
+
+    let (reached, mut reaching) = tokio::sync::mpsc::unbounded_channel();
+    let (going, go) = std::sync::mpsc::channel();
+
+    started.server.listen(Arc::new(HoldingStop {
+        reached,
+        go: Mutex::new(go),
+        is_held: AtomicBool::new(false),
+    }));
+
+    let server = started.server.clone();
+    let stopping = crate::testing::spawn(async move { server.stop().await });
+
+    patience(PATIENCE, reaching.recv())
+        .await
+        .expect("its stop under way");
+    kept.write(&expecting_head_of(port, (&token, &["100-continue"])))
+        .await
+        .unwrap();
+
+    let answer = kept.response(PATIENCE).await;
+
+    going.send(()).ok();
+    assert_eq!(
+        answer.map(|answer| refusal_of(&answer.head)),
+        Ok((404, Some(HTTP_REFUSALS.connection_unknown.to_owned()))),
+        "a POST as it stops: its 404 first"
+    );
+    patience(PATIENCE, stopping)
+        .await
+        .expect("a stop within patience")
+        .unwrap()
+        .expect("a stop");
 }
 
 #[tokio::test]

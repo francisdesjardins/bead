@@ -68,6 +68,7 @@ import {
   type IExchangeIn,
   inTurn,
   isContentLengthCounted,
+  isExpectationFailed,
   isTeTaken,
   isTransferEncodingTaken,
   isUnencoded,
@@ -76,6 +77,7 @@ import {
   linesOf,
   preflightOf,
   HTTP_REFUSALS,
+  refuseExpectation,
   refuseMalformed,
   RESPONSE_HEADERS,
   routeExpectations,
@@ -90,6 +92,7 @@ import {
   MAXIMUM_CONNECTIONS,
   MAXIMUM_CONNECTIONS_PER_ADDRESS,
   MINIMUM_SEND_BYTES_PER_SECOND,
+  resetOn,
   SEND_GRACE_PERIOD,
 } from '../transport/server/server-bounds';
 import {
@@ -153,17 +156,21 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /**
    * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
    * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
-   * Mounted, it leaves `Expect` to the server it is mounted on: Node's server sends 100 before the
-   * gateway judges the request and answers 417 to another expectation, and a server that listens to
-   * `checkContinue` writes its own 100. The gateway sets its `headersTimeout` and its
+   * Mounted on a server nothing routes, it leaves `Expect` to that server: Node's server sends 100
+   * before the gateway judges the request to a value its token test takes, and answers 417 itself to
+   * any other, a value that holds no member among them; a server that listens to `checkContinue`
+   * writes its own 100. Mounted on a server the transport's `createServer` builds, it judges
+   * `Expect` as on its own. The gateway sets its `headersTimeout` and its
    * `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
    * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
    * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
    * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
    * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
    * listener hands on the response it is given, the same object: the 100 owed is kept against it.
-   * A request the listener keeps for a route of the application's own gets no 100 from Node: the
-   * route writes it, by `response.writeContinue()`, before it reads the body.
+   * A request the listener keeps for a route of the application's own is handed on with its
+   * `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body, once,
+   * whether the read or the route's own `response.writeContinue()` writes it. A route that set its
+   * head before that read has its head sent then, and no 100; none comes once its answer ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -1868,6 +1875,13 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       return;
     }
 
+    // and last of those, an Expect other than 100-continue alone, 417
+    if (isExpectationFailed(request)) {
+      refuseExpectation({ request, response }, { clock: platform });
+
+      return;
+    }
+
     // 2: its host
     if (!isTakenHost(named.authority, hosts)) {
       refuse(exchange, {
@@ -1995,6 +2009,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       if (createServer === undefined && !isDocument && matching.length === 0) {
         return false;
       }
+
+      // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
+      resetOn(response, { clock: platform });
 
       // ! over HTTP/1, in its socket's turn, none behind an answer that closes its connection, and
       // its socket read no further than its bound

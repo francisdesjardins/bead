@@ -2485,52 +2485,76 @@ async fn refuses_an_upgrade_403_before_its_handshake_marked_host_refused_for_a_h
     stopped(&server).await;
 }
 
-// docs/support.md, "An Expect at a WebSocket's address": Node answers it before the TypeScript
-// side's judgement
+// spec 15.2; RFC 9110 §10.1.1: every answer at a WebSocket's address comes from its head, so its
+// `Expect` is ignored, whatever it holds
 #[tokio::test]
-async fn ignores_an_expect_and_sends_no_100_answering_403_host_refused_to_a_host_it_does_not_take_and_426_upgrade_required_to_a_request_that_asks_no_websocket()
+async fn ignores_expect_at_a_websocket_s_address_and_judges_the_request_before_its_answer_with_no_100_and_no_417()
  {
     let (server, recorder, port) = started(&judging(&["bead.test"], &[])).await;
-    let mut no_upgrade = NO_UPGRADE.to_vec();
 
-    no_upgrade.push("Expect: foo");
+    for expect in ["Expect: foo", "Expect: 100-continue"] {
+        let mut no_upgrade = NO_UPGRADE.to_vec();
 
-    // an upgrade from a host it does not take, which expects 100 or another value
-    expect_answered(
-        port,
-        (
-            &refused_with("403 Forbidden", ("host-refused", &[])),
-            &[
-                request_of(
+        no_upgrade.push(expect);
+
+        // an upgrade from a host it does not take: its 403, marked, with no 100 before it
+        expect_answered(
+            port,
+            (
+                &refused_with("403 Forbidden", ("host-refused", &[])),
+                &[request_of(
                     "GET / HTTP/1.1",
-                    &["Host: elsewhere.test", "Expect: 100-continue"],
-                ),
-                request_of("GET / HTTP/1.1", &["Host: elsewhere.test", "Expect: foo"]),
-            ],
-        ),
-    )
-    .await;
-    // a request from a host it takes that asks no WebSocket
-    expect_answered(
-        port,
-        (
-            &refused_with(
-                "426 Upgrade Required",
-                ("upgrade-required", &["upgrade: websocket"]),
+                    &["Host: elsewhere.test", expect],
+                )],
             ),
-            &[request_of("GET / HTTP/1.1", &no_upgrade)],
-        ),
-    )
-    .await;
+        )
+        .await;
+        // a request from a host it takes that asks no WebSocket: its 426, marked
+        expect_answered(
+            port,
+            (
+                &refused_with(
+                    "426 Upgrade Required",
+                    ("upgrade-required", &["upgrade: websocket"]),
+                ),
+                &[request_of("GET / HTTP/1.1", &no_upgrade)],
+            ),
+        )
+        .await;
+        // HTTP's own 400, unmarked
+        assert_eq!(
+            answer_of(port, &request_of("GET / HTTP/1.1", &["Host: a@b", expect])).await,
+            (
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    .to_owned(),
+                true
+            ),
+            "{expect}: HTTP's own 400"
+        );
 
+        // an upgrade it takes: its 101
+        let (answer, is_closed) = answer_of(port, &request_of("GET / HTTP/1.1", &[expect])).await;
+
+        assert!(
+            answer.starts_with("HTTP/1.1 101 ") && !is_closed,
+            "{expect}: taken, {answer}"
+        );
+    }
+
+    // * one tell for each marked refusal, none for a 101 or for HTTP's own 400
     assert_eq!(
         recorder
             .refusals()
             .iter()
             .map(|refusal| refusal.reason.as_str())
             .collect::<Vec<_>>(),
-        ["host-refused", "host-refused", "upgrade-required"],
-        "each told"
+        [
+            "host-refused",
+            "upgrade-required",
+            "host-refused",
+            "upgrade-required"
+        ],
+        "each marked refusal told"
     );
     stopped(&server).await;
 }

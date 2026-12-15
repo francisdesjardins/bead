@@ -1480,8 +1480,11 @@ machine in the clear (section 13.4), its upgrade being where it would cross. No 
 credential from its target's query, which logs keep
 ([RFC 6750 §2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)), from a cookie, which a page's
 browser sends on its own, or from a subprotocol. A client writes no `Origin` on its upgrade: a
-page's browser writes its own, which the server judges (step 7). A server judges a request at its
-WebSocket's address in this order, and answers the first that applies:
+page's browser writes its own, which the server judges (step 7). A request at a WebSocket's
+address is judged whatever its `Expect` holds, which is ignored: no 100 and no 417 is sent, whether
+it asks an upgrade or not, since every answer there is given from its head
+([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). A server judges a
+request at its WebSocket's address in this order, and answers the first that applies:
 
 1. What HTTP refuses of its own, a `Host` missing or repeated, a target in absolute-form it does not
    read, an authority that is no host, a target that holds an octet other than visible ASCII or a
@@ -1676,8 +1679,9 @@ of its own (section 15.12), which carries none of them; every refusal of a WebSo
 carries the first two.
 
 A server judges a request at its path in this order, and answers the first that applies. What HTTP
-refuses of its own, its HTTP server answers, unmarked (section 15.12); then a host the server does
-not take, 403; a path not its own, 404; an origin it does not take, 403; a preflight from an origin
+refuses of its own, its HTTP server answers, unmarked (section 15.12), an `Expect` it answers 417
+last; then a host the server does not take, 403; a path not its own, 404; an origin it does not
+take, 403; a preflight from an origin
 it lists, answered 204 (section 15.12); a method but `GET`, `POST` or `DELETE`, 405. A method is
 compared as it came, a case-sensitive token
 ([RFC 9110 §9.1](https://www.rfc-editor.org/rfc/rfc9110#section-9.1)): `get` is no `GET`, and is
@@ -1897,7 +1901,11 @@ connection. An answer written before its request's body is whole carries `connec
 its server closes the connection in stages, its write side first, reading on and dropping what still
 comes until its client closes or 2 seconds pass, so its client reads the answer before the close
 ([RFC 9112 §9.6](https://www.rfc-editor.org/rfc/rfc9112#section-9.6)). Nothing of such an exchange
-is handed on, and the close of its socket closes no Bead connection. What HTTP refuses of its own
+is handed on, and the close of its socket closes no Bead connection. Over HTTP/2, an answer
+written before its request's body ended ends its stream, which is then reset `NO_ERROR` so that
+its client sends no more of it
+([RFC 9113 §8.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.1)), and its session is kept.
+HTTP's own 417 is answered so, never reset `PROTOCOL_ERROR`. What HTTP refuses of its own
 closes the connection. A chunk size a server cannot hold is refused as HTTP's own, 400 unmarked
 ([RFC 9112 §7.1](https://www.rfc-editor.org/rfc/rfc9112#section-7.1)), never answered 2xx (section
 15.7); past 2⁶⁴ − 1, every server refuses it ([`docs/support.md`](../docs/support.md),
@@ -2022,13 +2030,22 @@ reset `PROTOCOL_ERROR` over HTTP/2, before anything else of the request is judge
 URI leaves out, `\`, `|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a
 page's browser sends them unencoded
 ([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)).
-Over HTTP/1.1 and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged
-by every gate before its body first: a refusal one of them gives is answered with no 100 before
-it, and a request they admit is sent 100 as its body's first byte is awaited, unless it declares
-no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). Over
-HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
-request's `Expect` is ignored, and no 1xx is sent to it
-([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
+At an HTTP transport's address, and for a request a gateway judges, `Expect` is read with its
+lines joined, as any field is. One of OWS and commas alone holds no expectation, and the request
+is judged as if it carried none
+([RFC 9110 §5.6.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.2)). Over HTTP/1.1
+and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged first by
+every gate that comes before its body: a refusal one of them gives is answered with no 100
+before it, and a request they admit is sent 100 as its body's first byte is awaited, unless it
+declares no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)).
+Over HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. Any
+other `Expect` over HTTP/1.1 or HTTP/2, a list or two field lines among them, even of
+`100-continue`, is answered 417 as HTTP refuses of its own, the last of those refusals, before
+its host ([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)); a
+client that reads it repeats its request without the expectation. An HTTP/1.0 request's
+`Expect` is ignored, and no 1xx is sent to it
+([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)). At a WebSocket's
+address, section 15.2 says what `Expect` does.
 An empty authority, which an empty `Host` carries, names an empty host, which
 [RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) leaves a server to reject or to
 take by its configuration; a name of invalid punycode is a host. It takes the hosts a request may

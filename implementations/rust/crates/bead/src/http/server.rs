@@ -575,6 +575,23 @@ fn malformed() -> Response<AnswerBody> {
     response
 }
 
+// what HTTP answers of its own to an `Expect` it does not meet (spec 15.12; RFC 9110 §15.5.18),
+// 417 unmarked, with none of the path's fields, its connection closed; over HTTP/2 an answer whose
+// stream h2 resets `NO_ERROR` once it went, its body not ended (RFC 9113 §8.1), never a
+// `PROTOCOL_ERROR`
+fn expectation_failed() -> Response<AnswerBody> {
+    response_of(
+        417,
+        (
+            &[
+                ("connection", "close".to_owned()),
+                ("content-length", "0".to_owned()),
+            ],
+            AnswerBody::whole(None),
+        ),
+    )
+}
+
 // an exchange the server answers at once, its head ready
 fn ready(response: Response<AnswerBody>) -> Answered {
     Box::pin(async move { Ok(response) })
@@ -885,6 +902,17 @@ impl ServerInner {
             has_body: fields.has_body(),
         };
         let hosts = &self.settings.hosts;
+
+        // * an `Expect` HTTP does not meet, the last of its own refusals, before the host; over
+        // HTTP/1, a body it will not read closes its socket in stages, lest a client sending it at
+        // once reset its 417 before it is read
+        if fields.is_expectation_failed() {
+            if facts.is_http1 && facts.has_body {
+                flow.linger();
+            }
+
+            return ready(expectation_failed());
+        }
 
         if !is_taken_host(authority.as_deref(), hosts) {
             return self.finished(
