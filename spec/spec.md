@@ -1939,26 +1939,32 @@ A request names its authority by its target when the target is in absolute-form,
 beside it ignored ([RFC 9112 §3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)); over
 HTTP/2, by its `:authority`, a `host` beside it ignored
 ([RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)); otherwise by its
-`Host`. A request with none names no host. An authority is a host and an optional port, of this
-grammar, a restriction of [RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)
+`Host`. A request with none names no host. An authority is empty, or a host and an optional port,
+of this grammar, a restriction of
+[RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)
 ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)):
 
 ```abnf
-authority = host [ ":" port ]
+authority = [ host [ ":" port ] ]
 host      = "[" IPv6address "]" / IPv4address / name
-name      = *( unreserved / "!" / "$" / "&" / "'" / "(" / ")" )
+name      = 1*( unreserved / "!" / "$" / "&" / "'" / "(" / ")" )
 port      = 1*DIGIT
 ```
 
 `IPv6address`, `IPv4address` and `unreserved` are RFC 3986's, and `DIGIT` is RFC 5234's core rule
 ([Appendix B.1](https://www.rfc-editor.org/rfc/rfc5234#appendix-B.1)). An authority that is not of
-it is no host, a userinfo and a colon with no port among them. A target in absolute-form is read
-when its scheme is `http` or `https`, in any case
+it is no host. An authority that carries a userinfo is none, which
+[RFC 9110 §4.2.4](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.4) has a recipient treat as an
+error. Nor is an empty name before a port, as in `:8080`: a recipient rejects an `http` or `https`
+URI with an empty host as invalid
+([RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1),
+[§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2)). Nor is a colon with no port. A
+target in absolute-form is read when its scheme is `http` or `https`, in any case
 ([RFC 3986 §3.1](https://www.rfc-editor.org/rfc/rfc3986#section-3.1)), then `://` and an authority
 that is not empty ([RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1)). A
-server answers 400, as HTTP does, an HTTP/1.1 request without a `Host`, and one with more than one
-`Host` field line, a target in absolute-form it does not read, or an authority that is no host,
-before it reads anything else of it
+server answers 400, as HTTP does, an HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0
+request with more than one `Host` field line, a target in absolute-form it does not read, or an
+authority that is no host, before it reads anything else of it
 ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2)): no refusal of the
 transport's own, unmarked. The `Host` beside a target in absolute-form is judged as one field line
 alone, which an HTTP/1.0 request may leave out. Over HTTP/2, it resets the stream of a request that
@@ -2010,7 +2016,9 @@ no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1
 HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
 request's `Expect` is ignored, and no 1xx is sent to it
 ([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
-An empty `Host` is a host, and so is a name of invalid punycode. It takes the hosts a request may
+An empty authority, which an empty `Host` carries, names an empty host, which
+[RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) leaves a server to reject or to
+take by its configuration; a name of invalid punycode is a host. It takes the hosts a request may
 name besides those every server takes, `hosts`, and the origins an exchange may come from besides
 its own, `origins`, none when not given. Its own is its request's authority under `http` or `https`,
 when its host is one the server takes by name — one every server takes, or one `hosts` lists —
@@ -2150,7 +2158,7 @@ names it. Whether a page reaches a server on the loopback or a private address i
 judge, by its local network permission, never a field the server writes. A WebSocket server answers
 no CORS: no same-origin policy guards an upgrade (section 15.2).
 
-A request's host is its authority's `host`, its port aside, since a browser leaves a scheme's
+A request's host is its authority's host, its port aside, since a browser leaves a scheme's
 default port out ([RFC 9110 §4.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.3)), in the
 form the field carries it, an IDN host in its punycode, compared ASCII case-insensitively. Every
 server takes `localhost`, a name that ends in `.localhost`, an IPv6 address in brackets and an

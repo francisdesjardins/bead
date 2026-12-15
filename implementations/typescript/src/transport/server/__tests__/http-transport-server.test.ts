@@ -123,19 +123,6 @@ interface IRead {
   text: string;
 }
 
-test('judges an HTTP authority whose host name is empty before its port', async () => {
-  for (const hosts of [['*'], ['localhost']]) {
-    await using started = await startTransport({ hosts });
-    for (const target of ['/bead', 'http://:8080/bead']) {
-      const response = await rawAnswerOf(
-        portOf(started.url),
-        `POST ${target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
-      );
-      expect(response.answer).toEqual(hosts[0] === '*' ? [201, null] : [403, HTTP_REFUSALS.HOST]);
-    }
-  }
-});
-
 test('compares a configured pathname with the raw request path', async () => {
   for (const [pathname, target, status] of [
     ['/bead path', '/bead%20path', 404],
@@ -2268,51 +2255,56 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     ]);
   });
 
-  test('judges an HTTP/2 authority whose host name is empty before its port', async () => {
+  test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
     for (const hosts of [['*'], ['localhost']]) {
       await using started = await startSecure({ hosts });
-      expect(await answerOverHTTP2(started.session, { ':authority': ':8080' })).toEqual(
-        hosts[0] === '*' ? [201, undefined] : [403, HTTP_REFUSALS.HOST]
-      );
-    }
-  });
+      const { server, session } = started;
+      const connections: unknown[] = [];
+      const told: unknown[] = [];
 
-  test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
-    await using started = await startSecure({ hosts: ['*'] });
-    const { server, session } = started;
-    const connections: unknown[] = [];
+      server.on('connection', (...params) => {
+        connections.push(params);
+      });
+      server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
 
-    server.on('connection', (...params) => {
-      connections.push(params);
-    });
-
-    // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon with
-    // no port, after a name and after a literal; then one it takes, on the same session
-    expect(
-      await Promise.all(
-        [
-          'a%41.test',
-          'a*b.test',
-          'a;b=c',
-          'a+b.test',
-          '[v1.bead]',
-          'localhost:',
-          '[::1]:',
-          'bad host',
-        ].map((authority) => {
-          return resetOf(session, { ':authority': authority });
+      // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
+      // with no port, after a name and after a literal, and an empty name before a port, with a
+      // port and with 0; then one it takes, on the same session
+      expect(
+        await Promise.all(
+          [
+            'a%41.test',
+            'a*b.test',
+            'a;b=c',
+            'a+b.test',
+            '[v1.bead]',
+            'localhost:',
+            '[::1]:',
+            'bad host',
+            ':8080',
+            ':0',
+          ].map((authority) => {
+            return resetOf(session, { ':authority': authority });
+          })
+        ),
+        String(hosts)
+      ).toEqual(
+        Array.from({ length: 10 }, () => {
+          return PROTOCOL_ERROR;
         })
-      )
-    ).toEqual(
-      Array.from({ length: 8 }, () => {
-        return PROTOCOL_ERROR;
-      })
-    );
-    expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
-    expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
-    expect(connections).toEqual([]);
-    expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([201, undefined]);
-    expect(connections).toHaveLength(1);
+      );
+      expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
+      expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
+      expect(connections).toEqual([]);
+      expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([
+        201,
+        undefined,
+      ]);
+      expect(connections).toHaveLength(1);
+      expect(told).toEqual([]);
+    }
   });
 
   test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {

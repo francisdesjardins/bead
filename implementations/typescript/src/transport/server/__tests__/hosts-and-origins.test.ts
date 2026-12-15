@@ -69,7 +69,6 @@ const EVERY_SERVERS = [
 const NO_SERVERS = [
   undefined,
   '',
-  ':8080',
   'elsewhere.test',
   'localhost.',
   'localhost.example',
@@ -105,13 +104,11 @@ const TAKEN_HOSTS = [
 const OTHER_HOSTS = [
   undefined,
   '',
-  ':80',
   'sub.bead.test',
   'bead.test.',
   'bead.testx',
   'béad.test',
   'xn--a.test',
-  ':8080',
   'elsewhere.test',
   'bead.testing',
 ];
@@ -128,7 +125,6 @@ const WELL_FORMED_HOSTS = [
   'bead.test:65536',
   'BEAD.TEST',
   '',
-  ':8080',
   '127.0.0.1',
   '127.0.0.1:8080',
   '127.1',
@@ -148,6 +144,8 @@ const MALFORMED_HOSTS = [
   'bead.test:',
   'localhost:',
   '[::1]:',
+  ':8080',
+  ':0',
   'a%41.test',
   'bead%2Etest',
   'b%C3%A9ad.test',
@@ -352,7 +350,7 @@ test('trims only spaces and tabs around a carried credential and keeps its schem
 });
 
 test.describe('hosts and origins', () => {
-  test('takes a Host HTTP takes: one line, none in a request that needs none, its value uri-host and an optional port without the whitespace around it, and none of a percent-encoded octet, *+,;= in a name, an IPvFuture literal or a colon with no port', () => {
+  test('takes a Host HTTP takes: one line, none in a request that needs none, its value uri-host and an optional port without the whitespace around it, and none of a percent-encoded octet, *+,;= in a name, an IPvFuture literal, an empty name before a port or a colon with no port', () => {
     for (const isRequired of [false, true]) {
       expect(
         WELL_FORMED_HOSTS.filter((host) => {

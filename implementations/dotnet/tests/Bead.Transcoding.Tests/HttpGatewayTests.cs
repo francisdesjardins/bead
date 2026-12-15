@@ -2485,6 +2485,39 @@ public sealed class HttpGatewayTests
         Assert.Equal((StatusCodes.Status200OK, (int?)null, "{\"name\":\"a\\u0001b\",\"title\":\"A tale\"}"), await Http2Of(gateway, ("/v1/books/a%01b", [])));
     }
 
+    // spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_PROTOCOL_ERROR_nothing_written()
+    {
+        foreach (var hosts in new[] { new[] { "bead.test" }, new[] { "*" } })
+        {
+            await using var service = await TranscodingService.Start();
+            await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Hosts = hosts });
+            var (application, port) = await MountedOverTls(gateway);
+            var drawn = 0;
+
+            service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+            await using (application)
+            {
+                // ! Kestrel resets each before the gateway reads the request, whatever its Hosts
+                foreach (var authority in new[] { ":8080", ":0", "bad host" })
+                {
+                    var answer = await Http2Over(port, [(":method", "GET"), (":path", "/v1/books/2"), (":authority", authority)]);
+
+                    Assert.Equal((authority, new TlsAnswer(null, null, 0x1)), (authority, answer));
+                }
+
+                Assert.Equal(0, Volatile.Read(ref drawn));
+
+                // its own authority, an IP literal every hosts takes
+                Assert.Equal(new TlsAnswer(200, null, null), await Http2Over(port, [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")]));
+                Assert.Equal(1, Volatile.Read(ref drawn));
+                await application.StopAsync(Cancelled);
+            }
+        }
+    }
+
     // spec 15.12
     [Fact]
     public async Task Resets_over_HTTP_2_the_stream_of_a_request_carrying_a_connection_specific_field_a_transfer_encoding_with_a_content_length_beside_it_or_none_a_keep_alive_a_proxy_connection_or_an_upgrade()

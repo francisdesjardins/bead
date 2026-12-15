@@ -5037,7 +5037,9 @@ fn framed(head: &FrameHead, payload: &[u8]) -> Vec<u8> {
 
 // how the gateway on `port`, under the fixture's TLS, ends a GET over HTTP/2 of the fields given,
 // each written as it is, where h2's client refuses to send a connection-specific one: the code its
-// stream was reset with, or none when it answered
+// stream was reset with, or none when it answered. Its `:authority` is its own, `{HOST}:{port}`,
+// unless `fields` carries one, which takes its place among the pseudo-fields, before every other
+// field
 async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -5057,7 +5059,11 @@ async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32>
         )
         .await
         .expect("its handshake");
-    let authority = format!("{HOST}:{port}");
+    let own = format!("{HOST}:{port}");
+    let authority = fields
+        .iter()
+        .find(|(name, _)| *name == ":authority")
+        .map_or(own.as_str(), |(_, value)| value);
     let mut block = Vec::new();
 
     // each field a literal never indexed nor Huffman-coded (RFC 7541 §6.2.2), shorter than 127
@@ -5065,11 +5071,11 @@ async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32>
     for (name, value) in [
         (":method", "GET"),
         (":scheme", "https"),
-        (":authority", authority.as_str()),
+        (":authority", authority),
         (":path", "/v1/books/2"),
     ]
     .iter()
-    .chain(fields)
+    .chain(fields.iter().filter(|(name, _)| *name != ":authority"))
     {
         block.push(0x10);
         block.push(u8::try_from(name.len()).expect("a short name"));
@@ -6189,6 +6195,74 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     );
 
     fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
+ {
+    // * its own listener under TLS, HTTP/2 by ALPN, whatever its hosts, * among them: an empty name
+    // before a port, with a port and with 0, and a space, each reset before its hosts are read,
+    // nothing drawn; then its own authority, an IP literal every `hosts` takes, answered
+    for hosts in ["bead.test", "*"] {
+        let fixture = started_with((
+            move |options: &mut HttpGatewayOptions| {
+                options.tls =
+                    Some(bead::testing::tls::server_config().expect("the server's config"));
+                options.hosts = Some(vec![hosts.to_owned()]);
+            },
+            true,
+        ))
+        .await;
+        let port = fixture.port;
+        let drawn = drawn_by(&fixture);
+
+        for authority in [":8080", ":0", "bad host"] {
+            assert_eq!(
+                reset_over_http_2_of(port, &[(":authority", authority)]).await,
+                Some(u32::from(h2::Reason::PROTOCOL_ERROR)),
+                "{authority} under {hosts}"
+            );
+        }
+
+        assert_eq!(
+            drawn.count.load(Ordering::SeqCst),
+            0,
+            "nothing drawn under {hosts}"
+        );
+
+        let mut session = http2_session(port).await.ready().await.expect("ready");
+        let request = http::Request::builder()
+            .method("GET")
+            .uri(format!("https://{HOST}:{port}/v1/books/2"))
+            .body(())
+            .expect("a request");
+        let (response, _) = session.send_request(request, true).expect("sent");
+        let response = patience(PATIENCE, response)
+            .await
+            .expect("answered in time")
+            .expect("its answer");
+        let status = response.status().as_u16();
+        let mut body = response.into_body();
+        let mut read = Vec::new();
+
+        while let Some(data) = body.data().await {
+            read.extend_from_slice(&data.expect("its data"));
+        }
+
+        assert_eq!(
+            (status, String::from_utf8(read).expect("UTF-8")),
+            (200, "{\"name\":\"2\",\"title\":\"A tale\"}".to_owned()),
+            "its own authority under {hosts}"
+        );
+        assert_eq!(
+            drawn.count.load(Ordering::SeqCst),
+            1,
+            "one drawn under {hosts}"
+        );
+
+        fixture.dispose().await.expect("disposed");
+    }
 }
 
 // ── Its streams, scripted ─────────────────────────────────────────────────────

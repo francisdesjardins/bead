@@ -20,33 +20,6 @@ mod over_tls;
 mod tls_wire;
 
 #[tokio::test]
-async fn judges_an_http_authority_whose_host_name_is_empty_before_its_port() {
-    for host in ["*", "localhost"] {
-        let started = started(&HttpTransportServerOptions {
-            hosts: Some(vec![host.to_owned()]),
-            ..HttpTransportServerOptions::default()
-        })
-        .await;
-        for target in ["/bead", "http://:8080/bead"] {
-            let head = format!(
-                "POST {target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: {BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-            let answer = raw_answer_of(started.port, head.as_bytes()).await;
-            assert_eq!(answer.status, if host == "*" { 201 } else { 403 });
-            assert_eq!(
-                answer.fields.get(REFUSAL_HEADER).map(String::as_str),
-                if host == "*" {
-                    None
-                } else {
-                    Some("host-refused")
-                }
-            );
-        }
-        started.stop().await;
-    }
-}
-
-#[tokio::test]
 async fn compares_a_configured_pathname_with_the_raw_request_path() {
     for (pathname, target, status) in [
         ("/bead path", "/bead%20path", 404),

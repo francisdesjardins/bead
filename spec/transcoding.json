@@ -13954,6 +13954,206 @@
       ]
     },
     {
+      "name": "an empty name before a port, in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form, refused as HTTP refuses it, unmarked, its body empty, before the gateway's hosts are read",
+      "clauses": [
+        "7.7",
+        "10.1",
+        "10.1.1",
+        "spec:15.12"
+      ],
+      "options": {
+        "hosts": [
+          "bead.test"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.1\r\nhost: :8080\r\nconnection: close\r\n\r\n"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "a"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.1\r\nhost: :0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "b"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "b"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.0\r\nhost: :8080\r\nconnection: close\r\n\r\n"
+          },
+          "on": "c"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "c"
+        },
+        {
+          "send": {
+            "head": "GET http://:8080/v1/books/2 HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"
+          },
+          "on": "d"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "d"
+        }
+      ]
+    },
+    {
+      "name": "a gateway whose hosts is * takes no empty name before a port: one in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form is refused as HTTP refuses it, unmarked, its body empty",
+      "clauses": [
+        "7.7",
+        "10.1",
+        "10.1.1",
+        "spec:15.12"
+      ],
+      "options": {
+        "hosts": [
+          "*"
+        ]
+      },
+      "steps": [
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.1\r\nhost: :8080\r\nconnection: close\r\n\r\n"
+          },
+          "on": "a"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "a"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.1\r\nhost: :0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "b"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "b"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/2 HTTP/1.0\r\nhost: :8080\r\nconnection: close\r\n\r\n"
+          },
+          "on": "c"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "c"
+        },
+        {
+          "send": {
+            "head": "GET http://:8080/v1/books/2 HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n"
+          },
+          "on": "d"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "d"
+        }
+      ]
+    },
+    {
       "name": "a target holding an octet other than visible ASCII, or a path whose percent-decoding holds NUL, refused as HTTP refuses it, unmarked, its body empty, before its path is matched; one percent-encoded is taken",
       "clauses": [
         "3.6",
