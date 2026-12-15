@@ -24,7 +24,7 @@ the format's schemas from [`spec/`](../spec/) in place, beside `builder/`.
 ## Building and testing
 
 The builder is a Yarn project of its own
-([decision 0005](../docs/decisions/0005-a-toolchain-per-language.md)), on Node 24.24 or later, its
+([decision 0005](../docs/decisions/0005-a-toolchain-per-language.md)), on Node 24.9 or later, its
 Yarn release vendored:
 
 ```sh
@@ -1551,7 +1551,7 @@ holds each side's interop to what beadc generates from its blueprint, and from t
 over its own, the sign-up service, then the root's `tools/check-validations.mjs` and
 `tools/check-transcoding.mjs`, which hold each side's validators of `spec/validations.proto`, and
 its route table and document of `spec/transcoding.proto`, to what beadc writes for them, on Linux
-and on Windows, on Node 26, and on Linux on Node 24.24 besides; and `yarn check` on Linux, whose
+and on Windows, on Node 26, and on Linux on Node 24.9 besides; and `yarn check` on Linux, whose
 types, the goldens' types, lint, format and generated code no platform moves. On every leg, the
 wrappers' tests hold `beadc.sh` and `beadc.ps1` to one contract against a stand-in engine, a native
 `docker.exe` on Windows, `BEADC_WRAPPERS_REQUIRED=1` turning a test that would skip without bash,
