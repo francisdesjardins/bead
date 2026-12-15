@@ -213,8 +213,9 @@ public sealed class WebSocketTransportClient : IClientTransport
     // the credential the upgrade of a connection carried, which it carries alone; none for one whose
     // upgrade carried none
     private (WebSocketConnection Connection, string Credential)? _carried;
-    // the close handshake under way on the open connection, told whether a dispose dropped it
-    private (WebSocketConnection Connection, TaskCompletionSource<bool> Closed)? _disconnecting;
+    // the close handshake under way on the open connection, told whether a drop let it go, with the
+    // close it asked for; whichever end comes first takes it, its own or a drop
+    private (WebSocketConnection Connection, TaskCompletionSource<bool> Closed, bool IsClean)? _disconnecting;
     private Action? _reconnect;
     // * paused whole by its router, a pause outlasting its connection; under the lock (spec 15.12)
     private bool _isPaused;
@@ -265,8 +266,9 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// <summary>
     /// The connection closed: clean when this side's close was told so, as the TypeScript side's
     /// <c>disconnect</c> says it was told, never when the server or the network closed it; quick
-    /// when this side dropped it without a handshake. A connection a dispose drops, or a
-    /// reconnection replaces, tells none.
+    /// when this side's close was told so, dropping it without a handshake. A connection a
+    /// reconnection replaces tells none. A disconnect a dispose cuts short tells its close once,
+    /// as it asked, before the dispose settles. A drop tells none.
     /// </summary>
     public event Action<bool, bool>? Close;
 
@@ -489,8 +491,8 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// at once, the socket dropped, its close going out going away, 1001, unwaited. Refused with a
     /// <see cref="ReadyStateException"/> unless Open, as the TypeScript side's ReadyStateError. What
     /// its socket throws as it is dropped past the close timeout is raised as its error, and its
-    /// close is unclean (spec 15.1). A dispose meanwhile drops the socket, and no close is raised.
-    /// It ends Closed.
+    /// close is unclean (spec 15.1). A dispose meanwhile drops the socket and raises this close
+    /// itself, once, before it settles. It ends Closed.
     /// </summary>
     public async Task CloseConnection(TransportClientDisconnectOptions? options = null)
     {
@@ -516,7 +518,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
             else
             {
-                _disconnecting = (connection, closed);
+                _disconnecting = (connection, closed, isClean);
             }
         }
 
@@ -538,8 +540,8 @@ public sealed class WebSocketTransportClient : IClientTransport
             _readyState = ReadyState.Closed;
         }
 
-        // a dispose dropped the socket meanwhile, without a handshake: it tells no close, as a
-        // dispose never does
+        // a drop let the socket go meanwhile, without a handshake: it tells no close, and a dispose
+        // tells it
         if (isDropped)
         {
             return;
@@ -580,11 +582,13 @@ public sealed class WebSocketTransportClient : IClientTransport
 
     /// <summary>
     /// Closes an open connection cleanly as <see cref="CloseConnection"/> does, its close raised;
-    /// otherwise drops the socket — a connect under way fails, a close under way settles without
-    /// its close — and lets go of its own TLS. It is final (spec 15.15): a reconnection under way
-    /// is cancelled first, as its token does, ending Closed with an
-    /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
-    /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// otherwise drops the socket — a connect under way fails, a close still waiting on its server is
+    /// cut short, its close raised once, as it asked, before the dispose settles — and lets go of its
+    /// own TLS. It is final (spec 15.15): a reconnection under way is cancelled first, as its token
+    /// does, ending Closed with an <see cref="OperationCanceledException"/>; a connect or a reconnect
+    /// after it is refused with an <see cref="ObjectDisposedException"/>; a later dispose settles
+    /// with the first. It ends Closed once it settles, whatever its state before it, one never
+    /// connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -684,44 +688,65 @@ public sealed class WebSocketTransportClient : IClientTransport
     }
 
     // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
-    // the socket dropped and its own TLS let go of
+    // the socket dropped and its own TLS let go of, the close of a disconnect it cut short told
     private async Task Disposing()
     {
-        var wasOpen = _readyState == ReadyState.Open;
-
-        if (wasOpen)
+        try
         {
+            var wasOpen = _readyState == ReadyState.Open;
+
+            if (wasOpen)
+            {
+                try
+                {
+                    await CloseConnection();
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is dropped below
+                }
+            }
+
+            var dropped = Dropping();
+
+            HttpMessageInvoker? own;
+            TlsCredentials? tls;
+
+            lock (_gate)
+            {
+                // ! closed before the close of a disconnect cut short is told below
+                _readyState = ReadyState.Closed;
+
+                // * its own TLS let go of, for good: no connect builds it anew
+                own = _own;
+                tls = _ownTls;
+                _own = null;
+                _ownTls = null;
+            }
+
             try
             {
-                await CloseConnection();
+                own?.Dispose();
+                tls?.Dispose();
             }
-            catch (ReadyStateException)
+            finally
             {
-                // closed or replaced meanwhile: what is left is dropped below
+                // * a disconnect still waiting on its server, cut short: its close told once, as it
+                // asked, before the disconnect settles and before the dispose does
+                if (dropped is { } disconnecting)
+                {
+                    _listeners.Tell(Close, (disconnecting.IsClean, false));
+                    disconnecting.Closed.TrySetResult(true);
+                }
             }
         }
-
-        Drop();
-
-        HttpMessageInvoker? own;
-        TlsCredentials? tls;
-
-        lock (_gate)
+        finally
         {
-            if (wasOpen)
+            lock (_gate)
             {
                 _readyState = ReadyState.Closed;
             }
-
-            // * its own TLS let go of, for good: no connect builds it anew
-            own = _own;
-            tls = _ownTls;
-            _own = null;
-            _ownTls = null;
         }
-
-        own?.Dispose();
-        tls?.Dispose();
     }
 
     // what sends a handshake: the handler given, its own under its TLS or a test's platform clock,
@@ -1196,9 +1221,15 @@ public sealed class WebSocketTransportClient : IClientTransport
     // fails, a close under way settles; an open client ends Closed
     internal void Drop()
     {
+        Dropping()?.Closed.TrySetResult(true);
+    }
+
+    // the drop itself, which gives back the close under way it took, for its caller to settle
+    private (WebSocketConnection Connection, TaskCompletionSource<bool> Closed, bool IsClean)? Dropping()
+    {
         ClientWebSocket? connecting;
         WebSocketConnection? connection;
-        TaskCompletionSource<bool>? disconnecting;
+        (WebSocketConnection Connection, TaskCompletionSource<bool> Closed, bool IsClean)? disconnecting;
         CancellationTokenSource? disposed;
 
         lock (_gate)
@@ -1206,7 +1237,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             connecting = _connecting;
             disposed = _connectDisposed;
             connection = _connection;
-            disconnecting = _disconnecting?.Closed;
+            disconnecting = _disconnecting;
             _connecting = null;
             _connection = null;
             _disconnecting = null;
@@ -1234,12 +1265,12 @@ public sealed class WebSocketTransportClient : IClientTransport
             // the dispose goes on
         }
 
-        disconnecting?.TrySetResult(true);
-
         if (connection is not null)
         {
             Release(connection);
         }
+
+        return disconnecting;
     }
 
     // the attempt ends and its callbacks are scheduled by CancelAsync: neither their throw nor

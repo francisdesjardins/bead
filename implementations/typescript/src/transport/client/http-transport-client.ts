@@ -467,8 +467,18 @@ export const createHTTPTransportClient = (
   };
 
   return createTransportClient<IHTTPClientConnection, IHTTPTransportClientConnectOptions>(
-    (client, { report, tell }) => {
+    (client, { dropped, report, tell }) => {
       let drawn: IDrawn | undefined;
+      // the disconnect waiting on its server's answer to its DELETE, taken by whichever end comes
+      // first: that answer, a failure or its bound, or a drop
+      let disconnecting:
+        | {
+            connection: IDrawn;
+            deleting: Promise<GenericError | undefined>;
+            isClean: boolean;
+            settle: () => void;
+          }
+        | undefined;
       // settles the connect in flight, so a dispose under it cannot leave it pending
       let rejectConnect: ((reason: Error) => void) | undefined;
       // whether the URL of the last connect is secure
@@ -994,29 +1004,38 @@ export const createHTTPTransportClient = (
           setReadyStateClosing(client);
           drawn = undefined;
           hold.drop();
-          let failure: GenericError | undefined;
 
           if (isQuick) {
             connection.controller.abort();
             void release(connection);
-          } else {
-            // the server ends it first, so what waits there learns it; then what waits here goes. Its
-            // bound runs on its platform's clock, as a close handshake's: it bounds the platform's
-            // own exchange with a server that does not answer (decision 0011)
-            const bound = new AbortController();
-            const timer = platform.setTimeout(() => {
-              // the reason `AbortSignal.timeout` aborts with
-              bound.abort(
-                new DOMException('The operation was aborted due to timeout', 'TimeoutError')
-              );
-            }, DISCONNECT_TIMEOUT);
-            const { signal } = bound;
+            client.socket = null;
+            setReadyStateClosed(client);
+            tell(CLOSE_EVENT, [isClean, true]);
 
-            // keeping no process alive, where its timer can: a browser's has no `unref`
-            (timer as { unref?: () => unknown }).unref?.();
+            return;
+          }
+
+          // the server ends it first, so what waits there learns it; then what waits here goes. Its
+          // bound runs on its platform's clock, as a close handshake's: it bounds the platform's
+          // own exchange with a server that does not answer (decision 0011)
+          const bound = new AbortController();
+          const timer = platform.setTimeout(() => {
+            // the reason `AbortSignal.timeout` aborts with
+            bound.abort(
+              new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+            );
+          }, DISCONNECT_TIMEOUT);
+          const { signal } = bound;
+
+          // keeping no process alive, where its timer can: a browser's has no `unref`
+          (timer as { unref?: () => unknown }).unref?.();
+
+          // ! it never rejects, and it outlives a wait that a drop ends: the server is told
+          // all the same, under its own bound
+          const deleting = (async (): Promise<GenericError | undefined> => {
             try {
               drain(
-                await fetchImpl(connection.url, {
+                await execute(connection.url, {
                   headers: { [CONNECTION_TOKEN_HEADER]: connection.connectionToken },
                   keepalive: true,
                   method: 'DELETE',
@@ -1024,15 +1043,38 @@ export const createHTTPTransportClient = (
                   signal,
                 })
               );
+
+              return undefined;
             } catch (reason) {
-              failure = executorFailureOf(reason, signal);
+              return executorFailureOf(reason, signal);
             } finally {
               platform.clearTimeout(timer);
             }
+          })();
+          const { promise: dropping, resolve: settle } = Promise.withResolvers<undefined>();
+          const own = {
+            connection,
+            deleting,
+            isClean,
+            settle: () => {
+              settle(undefined);
+            },
+          };
 
-            connection.controller.abort();
+          disconnecting = own;
+
+          const failure = await Promise.race([deleting, dropping]);
+
+          // * a drop took its record first: its close is the dispose's to tell, and nothing that
+          // comes of the DELETE is told
+          if (disconnecting !== own) {
+            setReadyStateClosed(client);
+
+            return;
           }
 
+          disconnecting = undefined;
+          connection.controller.abort();
           client.socket = null;
           setReadyStateClosed(client);
 
@@ -1040,7 +1082,7 @@ export const createHTTPTransportClient = (
             report(failure);
           }
 
-          tell(CLOSE_EVENT, [isClean, isQuick]);
+          tell(CLOSE_EVENT, [isClean, false]);
         },
 
         send: ({ credential, data }) => {
@@ -1193,11 +1235,25 @@ export const createHTTPTransportClient = (
 
         [dispose]: () => {
           const connection = drawn;
+          // taken with the rest it drops, so the disconnect's own end finds it gone
+          const waiting = disconnecting;
 
           rejectConnect?.(new ConnectError('the transport client was disposed as it connected'));
+          disconnecting = undefined;
           drawn = undefined;
           client.socket = null;
           hold.drop();
+
+          // a disconnect still waiting on its server: its close handed back, its DELETE left to its
+          // own end, the agent closed after it
+          if (waiting !== undefined) {
+            waiting.connection.controller.abort();
+            dropped(waiting.isClean, false);
+            waiting.settle();
+            closeAgent(waiting.deleting.then(noop));
+
+            return;
+          }
 
           if (connection === undefined) {
             closeAgent(Promise.resolve());

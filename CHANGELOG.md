@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- On the TypeScript side, `ITransportClientDefineOptions.dropped`, which a transport's
+  `[dispose]` calls for a disconnect it drops while that disconnect waits on its server, so that
+  the client's dispose tells its close (spec 15.15). A `[dispose]` that never calls it gets no
+  close from the shared half.
 - `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
   holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
@@ -20,6 +24,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** a client transport's dispose leaves it closed once the dispose settles, failed
+  or not, on every side and every client transport, the Web Worker's among them. Disposed before
+  any connect, it no longer stays `uninitialized`. Disposed as it connects, it no longer reads
+  `connecting` until that connect ends. In both cases a send, or a call through its router, then
+  fails as a disconnection and counts `closed` where it failed by its ready state and counted
+  `error`: a `DisconnectError` for a `ReadyStateError` on the TypeScript side, a
+  `DisconnectException` for a `ReadyStateException` on the C# side, and a
+  `CallError::Disconnected` for a `CallError::ReadyState` on the Rust side. Disposed as it
+  reconnects or disconnects, it reads `closed` at once where it read `reconnecting` or `closing`.
+  The refusal and its count stay. A dispose that finds a disconnect still waiting on its server
+  tells that disconnect's close once, as the disconnect asked, before the dispose settles, and a
+  router's waiting calls fail as a disconnection: the WebSocket client transports told no close
+  there, and the HTTP ones told it after the dispose. A client's facade shows the state through its
+  transport (spec 15.15, debugging 9.7).
 - **Breaking:** each router limit has a range (spec 12.2), and a router refuses a value outside
   it as it is built, in one sentence naming the limit, its range and the value. The same
   sentence refuses a value that is not a whole number, in an order 12.2 states. A payload, an
@@ -30,7 +48,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. On the C# side,
   `RouterLimits.BufferedBytesBudget` is a `long`, so an application built against 0.18 must be
   rebuilt, and a refusal writes its numbers alike in every culture.
-
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
@@ -72,6 +89,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
   TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
   space or a tab at either end, as the URL Standard does.
+- On the TypeScript side, the WebSocket client transport's quick disconnect tells its close
+  within its call, so a dispose made right after it no longer settles before that close (spec
+  15.15).
+- On the C# side, a client transport's dispose lets go of what it holds even when cancelling its
+  reconnection throws. The dispose still fails with that throw (spec 15.15).
+- On the C# side, a client transport's dispose no longer cancels the `DELETE` of a disconnect
+  still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
+  the HTTP client transport's quick disconnect tells its close before a dispose made right after
+  it settles (spec 15.15).
 
 ### Security
 

@@ -901,9 +901,9 @@ impl ClientInner {
     }
 
     // gives up on the connect under way, and drops the open connection, its close going out going
-    // away, 1001, unwaited: what it ends tells nothing; a close under way settles, its close told
-    // to no one
-    fn drop_all(&self) {
+    // away, 1001, unwaited: what it ends tells nothing; a close still waiting on its server is
+    // handed back, its close told by the dispose that called it, and by no one when it runs alone
+    fn dropping(&self) -> Option<Disconnecting> {
         let (attempt, open, disconnecting) = {
             let mut state = locked(&self.state);
             let attempt = state.attempt.take();
@@ -929,7 +929,12 @@ impl ClientInner {
             released(&open);
         }
 
-        if let Some(disconnecting) = disconnecting {
+        disconnecting
+    }
+
+    // drops it all, alone: a disconnect it cut short settles, its close told to no one
+    fn drop_all(&self) {
+        if let Some(disconnecting) = self.dropping() {
             disconnecting.done.send(()).ok();
         }
     }
@@ -1193,8 +1198,8 @@ impl RouterClientTransport for WebSocketTransportClient {
     /// Closes its connection and tells its close, which says it was clean as its options say: with
     /// 1000, settling once its server answered or its close timeout passed; or, quick, at once, its
     /// socket dropped, its close going out going away, 1001, unwaited. A dispose meanwhile drops the
-    /// socket, and no close is told. It ends closed. Its close starts as it is called, the future
-    /// only waiting for its end.
+    /// socket and tells this close itself, once, before it settles. It ends closed. Its close
+    /// starts as it is called, the future only waiting for its end.
     ///
     /// # Errors
     ///
@@ -1428,9 +1433,10 @@ impl ClientTransport for WebSocketTransportClient {
         }))
     }
 
-    // * its connection closed cleanly when open, as its disconnect does, telling its close, then
-    // everything let go, as its drop does; not open, let go at once: its close waits on its
-    // server's answer, its close timeout at most
+    // * open, its connection closed cleanly, as its disconnect does, telling its close, then
+    // everything let go, as its drop does: its close waits on its server's answer, its close
+    // timeout at most; not open, let go at once, a disconnect still waiting on its server cut
+    // short, its close told before it settles
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         let client = self.clone();
 
@@ -1439,7 +1445,14 @@ impl ClientTransport for WebSocketTransportClient {
                 &client,
                 &TransportClientDisconnectOptions::default(),
             ) else {
-                client.inner.drop_all();
+                let dropped = client.inner.dropping();
+                locked(&client.inner.state).ready = ReadyState::Closed;
+                if let Some(Disconnecting { is_clean, done, .. }) = dropped {
+                    client
+                        .inner
+                        .tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+                    done.send(()).ok();
+                }
 
                 return Box::pin(async { Ok(()) });
             };
@@ -1447,6 +1460,7 @@ impl ClientTransport for WebSocketTransportClient {
             Box::pin(async move {
                 closing.await;
                 client.inner.drop_all();
+                locked(&client.inner.state).ready = ReadyState::Closed;
 
                 Ok(())
             })

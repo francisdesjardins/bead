@@ -191,9 +191,12 @@ export interface ITransportClient<
   send(message: ITransportMessage): Promise<void>;
   /**
    * What `await using` calls: ends it for good. A reconnection under way is cancelled, as its
-   * signal's abort does. An open client disconnects, and a connecting one is dropped. A connect or a
-   * reconnect after it is a {@link ProgrammerError}, `the transport client is disposed`, its state
-   * kept; a later dispose settles with the first (spec 15.15).
+   * signal's abort does. An open client disconnects, and a connecting one is dropped. It ends closed
+   * once it settles, whatever its state before it, one never connected among them. A disconnect it
+   * finds still waiting on its server it cuts short, telling that close once, as the disconnect
+   * asked, before it settles. A connect or a reconnect after it is a {@link ProgrammerError}, `the
+   * transport client is disposed`, its state kept; a later dispose settles with the first (spec
+   * 15.15).
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -209,8 +212,8 @@ export interface ITransportClientInternal<
 > extends ITransportClient<Socket, ConnectOptions> {
   /**
    * The drop: the socket let go without a handshake and without a `close`, a connect in flight
-   * rejecting, a disconnect in flight resolving. It is not final: a reconnection replaces a
-   * connection by it, and a connect may follow it.
+   * rejecting, a disconnect in flight resolving, its close handed to `dropped`. It is not final: a
+   * reconnection replaces a connection by it, and a connect may follow it.
    */
   [dispose](): void;
 }
@@ -219,7 +222,8 @@ export interface ITransportClientInternal<
  * What a transport supplies to {@link createTransportClient}. It sets OPEN on every successful
  * connect, and moves its client through CONNECTING, CLOSING and CLOSED, emitting `close`, except
  * while `client.isReconnecting()`, when the shared half owns those; its `[dispose]` never touches the
- * state.
+ * state. Its `[dispose]` tells nothing: a disconnect it drops while that disconnect waits on its
+ * server it hands to `dropped`, whose close the client's dispose tells.
  */
 export interface ITransportClientImplementation<
   ConnectOptions extends ITransportClientConnectOptions,
@@ -257,6 +261,12 @@ export interface ITransportClientImplementation<
 /** What {@link createTransportClient} gives its transport beside the client. */
 export interface ITransportClientDefineOptions {
   /**
+   * What a `[dispose]` calls for a disconnect it drops while that disconnect waits on its server,
+   * before it settles it: the close that disconnect asked. The client's dispose tells it once its
+   * drop returns; a drop by itself tells nothing.
+   */
+  readonly dropped: (wasClean: boolean, wasQuick: boolean) => void;
+  /**
    * Tells `error` to each of its listeners within a guard (spec 15.1): what one throws is dropped,
    * and the listeners after it are told all the same. Returns whether it had any.
    */
@@ -288,7 +298,7 @@ export type ConnectParameters<ConnectOptions extends ITransportClientConnectOpti
 export type TransportClientEventMap = {
   /**
    * `wasClean` is what `disconnect` was told, and false when the peer or the network closed;
-   * `wasQuick` is true when the socket was dropped without a handshake.
+   * `wasQuick` is what `disconnect` was told: true when it dropped the socket without a handshake.
    */
   close: [wasClean: boolean, wasQuick: boolean];
   /**

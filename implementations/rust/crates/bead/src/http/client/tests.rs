@@ -815,7 +815,7 @@ async fn http_client_diagnostics_name_its_state_without_its_tls_or_connection() 
     client.dispose().await.expect("disposed");
     assert_eq!(
         format!("{client:?}"),
-        "HttpTransportClient { ready_state: Uninitialized, .. }"
+        "HttpTransportClient { ready_state: Closed, .. }"
     );
 }
 

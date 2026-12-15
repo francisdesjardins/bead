@@ -548,6 +548,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// cancelled first, as its token does, ending Closed with an
     /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
     /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// It ends Closed once it settles, whatever its state before it, one never connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -558,35 +559,45 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     // what it holds let go of
     private async Task Disposing()
     {
-        if (_readyState == ReadyState.Open)
-        {
-            try
-            {
-                await CloseConnection();
-
-                return;
-            }
-            catch (ReadyStateException)
-            {
-                // closed or replaced meanwhile: what is left is let go of below
-            }
-        }
-
-        CancellationTokenSource? connecting;
-
-        lock (_gate)
-        {
-            connecting = _connecting;
-            _connecting = null;
-        }
-
         try
         {
-            connecting?.Cancel();
+            if (_readyState == ReadyState.Open)
+            {
+                try
+                {
+                    await CloseConnection();
+
+                    return;
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is let go of below
+                }
+            }
+
+            CancellationTokenSource? connecting;
+
+            lock (_gate)
+            {
+                connecting = _connecting;
+                _connecting = null;
+            }
+
+            try
+            {
+                connecting?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // the connect ended meanwhile: there is nothing left to cancel
+            }
         }
-        catch (ObjectDisposedException)
+        finally
         {
-            // the connect ended meanwhile: there is nothing left to cancel
+            lock (_gate)
+            {
+                _readyState = ReadyState.Closed;
+            }
         }
     }
 

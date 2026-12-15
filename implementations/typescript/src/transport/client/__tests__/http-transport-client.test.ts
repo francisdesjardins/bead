@@ -1603,6 +1603,111 @@ test.describe('createHTTPTransportClient', () => {
     await expect(failing).rejects.toBeInstanceOf(ConnectError);
     refusals.push(await sendRefusalOf(client));
 
+    // ! a DELETE left unanswered is let go at its bound, on the real clock: the wait past it
+    test.setTimeout(DISCONNECT_TIMEOUT * 4);
+
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      const held = createFakeFetch();
+      const disposed = createHTTPTransportClient({ fetch: held.fetch, isListening: false });
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        const opened = disposed.connect({ host, port: 8_080 });
+
+        held.calls[0]?.answer({
+          headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
+          status: 201,
+        });
+        await opened;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+      } else if (phase === 'connecting') {
+        interrupted = disposed.connect({ host, port: 8_080 }).catch((reason: unknown) => {
+          return reason;
+        });
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
+    // * closed by a dispose during a disconnect: one waiting on its DELETE is dropped, its close
+    // told once before the dispose settles and nothing of the DELETE's end, which goes on unaborted;
+    // a quick one, an exchange in flight, has told its own close already
+    for (const ending of ['answered', 'failed', 'unanswered', 'quick'] as const) {
+      const held = createFakeFetch();
+      const disposed = createHTTPTransportClient({ fetch: held.fetch, isListening: false });
+      const opened = disposed.connect({ host, port: 8_080 });
+      const isQuick = ending === 'quick';
+
+      held.calls[0]?.answer({
+        headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
+        status: 201,
+      });
+      await opened;
+
+      if (isQuick) {
+        void disposed.send({ data: Uint8Array.of(0xa1) }).catch(() => {});
+      }
+
+      const closes: unknown[] = [];
+      const errors: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      disposed.on('error', (reason) => {
+        errors.push(reason);
+      });
+
+      const disconnecting = disposed.disconnect({ isQuick });
+
+      await disposed[Symbol.asyncDispose]();
+      expect
+        .soft([disposed.isClosed(), closes, errors], ending)
+        .toEqual([true, [[true, isQuick]], []]);
+
+      const deleting = held.calls.at(-1);
+
+      expect.soft(deleting?.init.method, ending).toBe('DELETE');
+      expect.soft(deleting?.init.signal?.aborted, ending).not.toBe(true);
+      await disconnecting;
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (ending === 'failed') {
+        deleting?.fail(new Error('executor refused'));
+      } else if (ending !== 'unanswered') {
+        deleting?.answer({ status: 204 });
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, ending === 'unanswered' ? DISCONNECT_TIMEOUT + 1_000 : 0);
+      });
+      expect
+        .soft([disposed.isClosed(), closes, errors], `${ending}, at its late end`)
+        .toEqual([true, [[true, isQuick]], []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -1614,6 +1719,13 @@ test.describe('createHTTPTransportClient', () => {
       ['DisconnectError', undefined, 'the transport client is closing, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
   });
@@ -1732,10 +1844,30 @@ test.describe('createHTTPTransportClient', () => {
     const { client, fake } = await connectFake();
     const closed = nextEvent(client, 'close');
 
-    await client.disconnect({ isClean: false, isQuick: true });
+    // * it ends at its tell: a listener of `close` that connects again keeps its connect
+    let connecting: Promise<void> | undefined;
 
+    client.once('close', () => {
+      connecting = client.connect({ host, port: 8_080 });
+    });
+    await client.disconnect({ isClean: false, isQuick: true });
+    expect(client.isConnecting()).toBe(true);
+    await expect(client.connect({ host, port: 8_080 })).rejects.toThrow(
+      new ProgrammerError('the transport client is already connecting')
+    );
     expect(await closed).toEqual([false, true]);
     expect(fake.calls[1]?.init).toMatchObject({ keepalive: true, method: 'DELETE' });
+    expect(fake.calls).toHaveLength(3);
+    expect(fake.calls[2]?.init.method).toBe('POST');
+    fake.calls[1]?.answer({ status: 204 });
+    fake.calls[2]?.answer({ status: 201, headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) } });
+    expect(connecting).toBeDefined();
+    await connecting;
+    expect(client.isOpen()).toBe(true);
+    const closing = client.disconnect();
+    fake.calls[3]?.answer({ status: 204 });
+    await closing;
+    await client[Symbol.asyncDispose]();
   });
 
   test('reconnects to a connection drawn anew', async () => {

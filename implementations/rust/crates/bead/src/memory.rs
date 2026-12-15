@@ -1479,7 +1479,14 @@ impl ClientTransport for MemoryTransportClient {
             self.drop_all();
         }
 
-        locked(&inner.state).ready = ReadyState::Reconnecting;
+        {
+            let mut state = locked(&inner.state);
+            // ! a listener of its reconnect may have disposed it: the closed its dispose set stands
+            if inner.life.is_disposed() {
+                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+            }
+            state.ready = ReadyState::Reconnecting;
+        }
 
         let (reply, outcome) = oneshot::channel();
         let client = self.clone();
@@ -1520,6 +1527,7 @@ impl ClientTransport for MemoryTransportClient {
                 &TransportClientDisconnectOptions::default(),
             ));
             client.drop_all();
+            locked(&client.inner.state).ready = ReadyState::Closed;
 
             Box::pin(async { Ok(()) })
         })
