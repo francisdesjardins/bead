@@ -90,6 +90,74 @@ pub fn holds_user_information(url: &str) -> bool {
         .any(|span| authority_of(span).contains('@'))
 }
 
+/// Whether a broker URL's text has the form of spec 15.26, before a parser reads it.
+#[cfg(feature = "mqtt")]
+pub(crate) fn is_broker_url_well_formed(url: &str) -> bool {
+    let removed: String = url
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+    let text = removed.trim_matches(|character: char| character <= '\u{20}');
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return false;
+    };
+
+    if !scheme
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+        || !scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+        || text.contains('\\')
+    {
+        return false;
+    }
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+
+    if authority.is_empty() {
+        return false;
+    }
+
+    let port = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((_, after)) = bracketed.split_once(']') else {
+            return false;
+        };
+
+        if after.is_empty() {
+            None
+        } else if let Some(port) = after.strip_prefix(':') {
+            Some(port)
+        } else {
+            return false;
+        }
+    } else {
+        authority.rsplit_once(':').map(|(_, port)| port)
+    };
+
+    port.is_none_or(|port| {
+        port.is_empty()
+            || (port.bytes().all(|byte| byte.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|value| value > 0))
+    })
+}
+
+/// The URL without user information, a query or a fragment, for printed options.
+#[cfg(feature = "mqtt")]
+pub(crate) fn printable_of(url: &str) -> String {
+    if holds_user_information(url) {
+        return "(holds user information)".to_owned();
+    }
+
+    let text: String = url
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'))
+        .collect();
+
+    text.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
 // what a span holds of an authority: past the run of `/` and `\` that opens it, up to the next
 // `/`, `?` or `#`
 fn authority_of(span: &str) -> &str {

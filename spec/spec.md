@@ -1952,26 +1952,32 @@ A request names its authority by its target when the target is in absolute-form,
 beside it ignored ([RFC 9112 §3.2.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2)); over
 HTTP/2, by its `:authority`, a `host` beside it ignored
 ([RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)); otherwise by its
-`Host`. A request with none names no host. An authority is a host and an optional port, of this
-grammar, a restriction of [RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)
+`Host`. A request with none names no host. An authority is empty, or a host and an optional port,
+of this grammar, a restriction of
+[RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)
 ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)):
 
 ```abnf
-authority = host [ ":" port ]
+authority = [ host [ ":" port ] ]
 host      = "[" IPv6address "]" / IPv4address / name
-name      = *( unreserved / "!" / "$" / "&" / "'" / "(" / ")" )
+name      = 1*( unreserved / "!" / "$" / "&" / "'" / "(" / ")" )
 port      = 1*DIGIT
 ```
 
 `IPv6address`, `IPv4address` and `unreserved` are RFC 3986's, and `DIGIT` is RFC 5234's core rule
 ([Appendix B.1](https://www.rfc-editor.org/rfc/rfc5234#appendix-B.1)). An authority that is not of
-it is no host, a userinfo and a colon with no port among them. A target in absolute-form is read
-when its scheme is `http` or `https`, in any case
+it is no host. An authority that carries a userinfo is none, which
+[RFC 9110 §4.2.4](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.4) has a recipient treat as an
+error. Nor is an empty name before a port, as in `:8080`: a recipient rejects an `http` or `https`
+URI with an empty host as invalid
+([RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1),
+[§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2)). Nor is a colon with no port. A
+target in absolute-form is read when its scheme is `http` or `https`, in any case
 ([RFC 3986 §3.1](https://www.rfc-editor.org/rfc/rfc3986#section-3.1)), then `://` and an authority
 that is not empty ([RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1)). A
-server answers 400, as HTTP does, an HTTP/1.1 request without a `Host`, and one with more than one
-`Host` field line, a target in absolute-form it does not read, or an authority that is no host,
-before it reads anything else of it
+server answers 400, as HTTP does, an HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0
+request with more than one `Host` field line, a target in absolute-form it does not read, or an
+authority that is no host, before it reads anything else of it
 ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2)): no refusal of the
 transport's own, unmarked. The `Host` beside a target in absolute-form is judged as one field line
 alone, which an HTTP/1.0 request may leave out. Over HTTP/2, it resets the stream of a request that
@@ -2023,7 +2029,9 @@ no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1
 HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
 request's `Expect` is ignored, and no 1xx is sent to it
 ([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
-An empty `Host` is a host, and so is a name of invalid punycode. It takes the hosts a request may
+An empty authority, which an empty `Host` carries, names an empty host, which
+[RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) leaves a server to reject or to
+take by its configuration; a name of invalid punycode is a host. It takes the hosts a request may
 name besides those every server takes, `hosts`, and the origins an exchange may come from besides
 its own, `origins`, none when not given. Its own is its request's authority under `http` or `https`,
 when its host is one the server takes by name — one every server takes, or one `hosts` lists —
@@ -2163,7 +2171,7 @@ names it. Whether a page reaches a server on the loopback or a private address i
 judge, by its local network permission, never a field the server writes. A WebSocket server answers
 no CORS: no same-origin policy guards an upgrade (section 15.2).
 
-A request's host is its authority's `host`, its port aside, since a browser leaves a scheme's
+A request's host is its authority's host, its port aside, since a browser leaves a scheme's
 default port out ([RFC 9110 §4.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.3)), in the
 form the field carries it, an IDN host in its punycode, compared ASCII case-insensitively. Every
 server takes `localhost`, a name that ends in `.localhost`, an IPv6 address in brackets and an
@@ -2475,8 +2483,12 @@ adapter, which sends what it was handed, those CLOSEs among it, then has its bro
 subscription of the link, before it ends the link so that its broker publishes no will (section
 15.24), its incarnation ending with the link. Once its broker let a name go, an OPEN to it reaches
 another participant serving it, waits in its queue (section 15.38), or finds no subscriber. A name
-its broker refuses to let go, or does not let go within that bound, is reported unless its link
-was lost meanwhile, and stays held until the link ends. A participant that stops as its link
+its broker refuses to let go, or does not let go within that bound, is reported unless its link was
+lost meanwhile, and stays held until the link ends. A name it lets go while its subscription awaits
+its answer is never held, and that subscription's refusal is not reported: a server's start that
+asked it settles started, the name kept wanted for its next link. A name whose let-go a server's
+transport has under way, as it stops or at `maximumConnections`, is not asked again: the stop awaits
+that let-go. A participant that stops as its link
 connects, at its start or at an attempt of its reconnection, fails that link, stopped as it
 started: it gives up its adapter's start under way and ends its link once that start settled, never
 while it runs, so that nothing that start linked or subscribed outlives the stop, nor meets its id's
@@ -2509,10 +2521,27 @@ adapter leaves
 a will has its broker publish, once it loses the link without a clean end, a GONE of its
 incarnation to its departure; it subscribes the departure of each peer it holds a connection with
 while it holds one, and closes, unclean, each connection bound to the id and incarnation a GONE
-names, never another. A server's transport that stops takes no OPEN, a REFUSE 503 answering one
-that comes, lets go of each of its names and closes each connection with a CLOSE of 1001, its
-names' unsubscriptions handed first, and settles once its broker let each go; its participant's
-link is kept.
+names, never another. A server's transport that stops takes no OPEN, a REFUSE 503 answering one that
+comes, lets go of each name its broker holds or was asked to hold for it, and closes each connection
+with a CLOSE of 1001, its names' unsubscriptions handed to its adapter first, never behind a
+subscription's answer. It settles once its broker's word on each name came, within its adapter's
+bound (section 15.24); its participant's link is kept. Two stops letting a name go ask its broker
+once, and each awaits that answer. An answer from a link its participant heard lost changes no names
+and is not reported, whenever it comes, and nothing of that link holds back the next. A name let go
+while its subscription awaits its answer is never held, and that subscription's refusal is not
+reported; until its let-go failed it is not among the names held, though its broker may hand it an
+OPEN before it reads the let-go
+([MQTT 5.0 §3.8.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), refused 503. A
+name its broker refuses to let go, or does not let go within that bound, is reported unless the link
+that asked it was lost, and stays held, as does a subscription its broker confirmed while that
+let-go failed. Its broker may still hand it some or every OPEN of the name, at its choice
+([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)): each is
+refused 503 and asks that let-go again unless one is under way, a failure of it not reported again.
+A connection's end asks nothing of it. Its server's transport asks its subscription again at its
+next start, a grant telling nothing, and the stop after that start lets it go, as do its
+participant's stop and its link's end. A name let go at `maximumConnections` follows the same rules,
+its group's return under that bound standing for the next start and its next fill for the stop after
+it (section 15.18).
 
 15.22. A client's transport over a broker carries the credential a request presents, any field
 value (section 15.5), on the first part of the DATA that carries the request, toward its server
@@ -2581,7 +2610,7 @@ type is `BROKER`, and it never leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttConnect`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -2608,17 +2637,17 @@ whose CONNACK says Shared Subscription Available 0, or that answers a shared sub
 alone (section 15.18). Its connections' handles' type is `MQTT` (section 15.1).
 
 15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5;
-Clean Start 1 and a Session Expiry Interval of 0, written or left out as its default, so that its
+Clean Start 1 and a Session Expiry Interval of 0, left out as its default, so that its
 broker keeps no session past it and each link is a new incarnation (section 15.21); its
-participant's id as its Client Identifier; the deployment's authentication, a User Name, the id,
+participant's id as its Client Identifier, whatever its URL's query names; the deployment's authentication, a User Name, the id,
 with its password as its Password, or without one where its adapter is given neither a password nor
 a TLS client certificate, or none where its client certificate authenticates it; a Receive Maximum
-of 65,535; a Topic Alias Maximum of 0, written or left out as its default, so that its broker sends
+of 65,535; a Topic Alias Maximum of 0, left out as its default, so that its broker sends
 no alias; its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole seconds
 rounded up, as its Keep Alive. Where its adapter leaves a will, the will is its participant's GONE
-to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, written or left out as its
-default, so that its broker publishes it as it sees the link close without a clean end, a takeover
-by another link of its Client Identifier among them. A link is up once its CONNACK's Reason Code is
+to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, left out as its default, so that its broker publishes it as it sees the link close without a clean end, a takeover
+by another link of its Client Identifier among them. What its CONNECT carries for one fixture is
+the group `mqttConnect` of `spec/vectors.json`. A link is up once its CONNACK's Reason Code is
 0x00, its Session Present 0 and its Maximum QoS not 0, as that CONNACK is read, its packets judged
 in the order they came
 ([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A CONNACK of
@@ -2689,6 +2718,21 @@ link lost. Nothing of a link reaches another: no library reconnects it, subscrib
 holds what it publishes while it is down, or keeps its aliases, and what is asked of a link that is
 down is refused at once.
 
+Its adapter is refused as it is built given an id that is no token (section 15.16). It judges its
+options as it is built in this order, refused by the first that fails: its `keepAlive`, its
+`connectTimeout`, its id and its `maximumPacketSize`; its URL; its `tls`, against its scheme and
+then itself (section 15.39); its password and its provider, as above; then its password in the
+clear. Its URL is judged by its text first: the user information above, then its form. Once its
+tabs and line breaks are removed and its leading and trailing C0 controls and spaces set aside,
+as the URL Standard's basic URL parser does, its text opens with a scheme followed by `://`
+([RFC 3986 §3](https://www.rfc-editor.org/rfc/rfc3986#section-3)), holds no `\`, and has a
+non-empty authority; after an IP literal comes its port or nothing
+([RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)); its port, where it
+names one, is ASCII digits naming 1 to 65,535
+([RFC 3986 §3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)). Then its scheme, and
+its host read once as section 13.4 reads a client's. No refusal of its URL names anything of it,
+nor carries a reading of it as its cause.
+
 15.27. A participant subscribes each topic in a SUBSCRIBE of its own, at QoS 1, No Local 0, Retain
 As Published 0 and Retain Handling 2, with no Subscription Identifier. A subscription is held once
 its SUBACK's Reason Code is 0x01, Granted QoS 1; it is refused on 0x00 or 0x02, Granted QoS 0 or 2,
@@ -2698,14 +2742,20 @@ it
 A SUBACK says a subscription is installed. Of a filter that matches a name's topic it also says
 that its subscriber may read every name whose topic it matches; of any other it says nothing of what
 its broker's access control delivers (section 15.31). An UNSUBSCRIBE names one filter,
-the one its SUBSCRIBE named, whether or not its SUBACK came: its broker, reading a link's packets in
-their order, removes it all the same
-([MQTT 5.0 §3.10.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A
+the one its SUBSCRIBE named, whether or not its SUBACK came, and goes at once, never behind that
+SUBACK. A participant requires of its broker that it read a link's packets in their order, so that
+the subscription that UNSUBSCRIBE meets is removed all the same: MQTT 5.0 orders a link's bytes and
+has a matching subscription deleted, but states no order of processing
+([MQTT 5.0 §4.2, §3.10.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A
+broker that answered that UNSUBSCRIBE first would keep the subscription its SUBACK then grants until
+the link ends, its session ending with it
+([MQTT 5.0 §3.1.2.11.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A
 subscription is let go once its UNSUBACK came with a Reason Code of 0x00 or 0x11, No subscription
 existed, and refused on any code of 0x80 or more
 ([MQTT 5.0 §3.11.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)); one whose
-UNSUBACK has not come within `connectTimeout` of its UNSUBSCRIBE fails, its link kept so that no will
-goes, and its filter kept for its stop (section 15.26). Any other SUBACK or UNSUBACK is section
+UNSUBACK has not come within `connectTimeout` of its UNSUBSCRIBE fails, its link kept so that no
+will goes, and its filter kept for its stop unless that UNSUBACK comes later and lets it go (section
+15.26). Any other SUBACK or UNSUBACK is section
 15.29's.
 
 15.28. A participant publishes each parcel in a PUBLISH of QoS 1 where its adapter delivers at least
@@ -2834,7 +2884,12 @@ the `connectTimeout` that bounds its start. PLAIN carries its password in the cl
 beneath it keeps it confidential ([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)):
 its adapter is refused as it is built given a password or a provider over `amqp` to a host off the
 loopback, unless its application says that its leg is secured elsewhere, as section 15.26 says. Its
-URL holds no user information, as section 15.26 says. On it a participant holds a session for its
+URL holds no user information, as section 15.26 says. Its adapter judges its options as an MQTT 5
+adapter does (section 15.26), its URL's form among them, its `idleTimeout`, `connectTimeout`,
+`linkCredit` and `maximumMessageSize` before its id. It refuses a URL whose text's scheme is `ws` or
+`wss` in words of their own once its user information is judged, since no open-source RabbitMQ 4
+carries AMQP 1.0 over a WebSocket. Among its authentication's refusals, an adapter given neither a
+password nor a client certificate is refused after one given either beside a certificate. On it a participant holds a session for its
 inbox's receiver, one for each name it serves, holding that name's receiver, one sending to inboxes
 and one sending to names, each sending one to the anonymous terminus
 ([Anonymous Terminus v1.0](https://docs.oasis-open.org/amqp/anonterm/v1.0/anonterm-v1.0.html)); a
@@ -2890,8 +2945,9 @@ each message its receiver handed on was settled and then its DETACH came, none h
 is asked, all within one `connectTimeout`, past which its link is lost: a message detached
 unsettled goes back to its queue, and an OPEN whose connection its server took and has since closed
 would be answered anew, its pair gone. A name whose receiver is attached again is let go at once
-(section 15.33). A name whose subscription is under way as it is let go is never held, and is let
-go once its ATTACH is answered, its receiver given no credit, so that its broker sends it nothing
+(section 15.33). A name whose subscription is under way as it is let go is never held: that
+subscription fails once its ATTACH is answered, and the name is let go then, its receiver given no
+credit, so that its broker sends it nothing
 before its DETACH. An inbox is let go once its broker's management deleted it, answered within
 `connectTimeout`, what comes to it meanwhile handed on and credited.
 

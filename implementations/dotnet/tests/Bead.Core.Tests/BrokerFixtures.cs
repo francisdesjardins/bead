@@ -91,6 +91,34 @@ internal sealed class BrokerPair : IAsyncDisposable
         Assert.True(holds(), what);
     }
 
+    /// <summary>
+    /// Waits until an answer a test scripted was taken in its participant's turns: the task its
+    /// participant awaits settled, its turn on that answer then queued, then each turn queued behind
+    /// it run. A task its scheduler covers, a rejoin awaiting a held answer, does not hold it, as
+    /// that scheduler's idle would.
+    /// </summary>
+    public static async Task Delivered(Task answer, SerialScheduler scheduler)
+    {
+        await answer.WaitAsync(Patience, Cancelled).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Assert.True(answer.IsCompleted, "the answer scripted settled");
+        await Drained(scheduler);
+    }
+
+    /// <summary>
+    /// Waits until each turn queued in its participant's scheduler ran, and each turn those queued.
+    /// A task its scheduler covers, a rejoin waiting behind a let-go, does not hold it, as that
+    /// scheduler's idle would.
+    /// </summary>
+    public static async Task Drained(SerialScheduler scheduler)
+    {
+        while (await scheduler.RunBehind(() =>
+        {
+            return Task.FromResult(scheduler.Queued > 0);
+        }))
+        {
+        }
+    }
+
     /// <summary>A client of the clients' participant, connected to <c>interop</c>, its connection told open at the server.</summary>
     public async Task<BrokerTransportClient> Connect()
     {

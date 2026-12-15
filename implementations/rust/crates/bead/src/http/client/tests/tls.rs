@@ -3,12 +3,68 @@
 //! clear, under Bead's test PKI.
 
 use rustls::ProtocolVersion;
+use tokio::io::AsyncBufReadExt;
 
 use super::*;
 use crate::http::peer::Started;
 use crate::http::server::HttpTransportServer;
 use crate::router::types::ConnectionHandle;
 use crate::testing::tls::{PkiLeaf, PkiServerOptions, TlsFront, pki, pki_client};
+
+#[tokio::test]
+async fn uses_http_1_1_against_a_tls_server_that_offers_http_2_too() {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut config = (*crate::testing::tls::pki_server_config(&PkiServerOptions {
+        requires_certificate: Some(false),
+        ..PkiServerOptions::default()
+    })
+    .unwrap())
+    .clone();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let serving = spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let secure = acceptor.accept(socket).await.unwrap();
+        let negotiated = secure.get_ref().1.alpn_protocol().unwrap().to_vec();
+        let mut reader = tokio::io::BufReader::new(secure);
+        let mut requests = Vec::new();
+        for index in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            requests.push(line.trim_end().to_owned());
+            loop {
+                line.clear();
+                reader.read_line(&mut line).await.unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let answer = if index == 0 {
+                format!(
+                    "HTTP/1.1 201 Created\r\nBead-Connection-Token: {TOKEN}\r\nContent-Length: 0\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_owned()
+            };
+            reader.get_mut().write_all(answer.as_bytes()).await.unwrap();
+        }
+        (negotiated, requests)
+    });
+    let client = tls_client(&TlsOptions {
+        authorities: Some(pki("root.pem").unwrap()),
+        ..TlsOptions::default()
+    });
+    settled(client.connect(&secured_to(port))).await.unwrap();
+    client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .expect("an open client")
+        .await;
+    let (negotiated, requests) = serving.await.unwrap();
+    assert_eq!(negotiated, b"http/1.1");
+    assert_eq!(requests, ["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"]);
+    client.dispose().await.unwrap();
+}
 
 fn handle_of(server: &HttpTransportServer) -> ConnectionHandle {
     Arc::clone(

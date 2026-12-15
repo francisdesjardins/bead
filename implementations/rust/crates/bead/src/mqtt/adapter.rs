@@ -52,12 +52,12 @@ use crate::broker::adapter::{
     BrokerMessage, BrokerMessageOptions, BrokerPublication, BrokerPublished, BrokerStart,
     BrokerSubscription, Settle, publication_not_of_tokens, subscription_not_of_tokens,
 };
-use crate::broker::parcel::is_of_tokens;
+use crate::broker::parcel::{is_of_tokens, is_token};
 use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
-use crate::judgement::security::holds_user_information;
+use crate::judgement::security::{holds_user_information, is_broker_url_well_formed, printable_of};
 use crate::mqtt::link::{
     Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open, ready_reset,
 };
@@ -104,6 +104,8 @@ const NOT_A_PASSWORD: &str = "a password is a non-empty string holding no NUL";
 // ! no word of the URL it refuses: its user information may carry a secret
 const HOLDS_USER_INFORMATION: &str =
     "a broker's URL holds no user information: its id is its user, and its password its own";
+const BROKER_URL_REFUSAL: &str =
+    "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
 
 const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere";
 
@@ -188,11 +190,11 @@ impl MqttBrokerAdapterOptions {
 }
 
 impl fmt::Debug for MqttBrokerAdapterOptions {
-    // ! whether it carries a password, never the password
+    // ! a password and a URL's user information, query and fragment reach no log or debugger
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("MqttBrokerAdapterOptions")
-            .field("url", &self.url)
+            .field("url", &printable_of(&self.url))
             .field("id", &self.id)
             .field("has_password", &self.password.is_some())
             .field("has_password_provider", &self.password_provider.is_some())
@@ -369,10 +371,10 @@ impl MqttBrokerAdapter {
         )?;
         let id = &options.id;
 
-        if id.is_empty() || id.contains('\0') || id.len() > usize::from(u16::MAX) {
-            return Err(refused(format!(
-                "an MQTT 5 adapter's id is its Client Identifier, not {id:?}"
-            )));
+        if !is_token(id) {
+            return Err(refused(
+                "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters",
+            ));
         }
 
         let maximum_packet_size = options.maximum_packet_size.unwrap_or(MAXIMUM_PACKET_SIZE);
@@ -389,18 +391,16 @@ impl MqttBrokerAdapter {
             return Err(refused(HOLDS_USER_INFORMATION));
         }
 
-        let address = address_of(url).ok_or_else(|| {
-            refused(format!(
-                "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not {url}"
-            ))
-        })?;
+        if !is_broker_url_well_formed(url) {
+            return Err(refused(BROKER_URL_REFUSAL));
+        }
+
+        let address = address_of(url).ok_or_else(|| refused(BROKER_URL_REFUSAL))?;
         // * one given none of its members is none
         let tls = options.tls.as_ref().filter(|tls| !tls.is_empty());
 
         if tls.is_some() && !address.scheme.is_tls() {
-            return Err(refused(format!(
-                "a TLS client certificate is carried over mqtts or wss, not {url}"
-            )));
+            return Err(refused("an adapter's tls is carried over mqtts or wss"));
         }
 
         let read = tls.map(read_tls).transpose()?.unwrap_or_default();

@@ -1,4 +1,6 @@
 import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
+import { create } from '@bufbuild/protobuf';
+import { ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
 import { FailureScope, ProtocolCode } from '../../router/shared/constants';
@@ -96,6 +98,37 @@ const failureOf = (call: PromiseLike<unknown>): Promise<FailureError> => {
 // definition
 
 test.describe('createServiceClient', () => {
+  test('reads a typed proto message nested 100 deep over a Bead transport', async () => {
+    await using connected = await connectWorker();
+    const codec = protoCodecOf(ProbeSchema);
+    const procedures = Object.freeze({
+      deep: requestOf({
+        admission: 'none',
+        failures: {},
+        procedure: { serviceId: 8, serviceRevision: 1, procedureId: 41, procedureName: 'deep' },
+        request: codec,
+        result: codec,
+      }),
+    });
+    const server = createServiceServer(procedures);
+    server.on('deep', (request, response) => {
+      return response(request.payload);
+    });
+    server.offer(connected.server);
+    const client = createServiceClient(procedures, connected.client);
+    let payload = create(ProbeSchema, { text: 'leaf' });
+    for (let depth = 0; depth < 100; depth += 1) {
+      payload = create(ProbeSchema, { child: payload });
+    }
+
+    let leaf = await client.request.deep(payload)();
+    for (let depth = 0; depth < 100; depth += 1) {
+      expect(leaf.child).toBeDefined();
+      leaf = leaf.child!;
+    }
+    expect(leaf.text).toBe('leaf');
+  });
+
   test('admits a command by its rule', async () => {
     await using connected = await connectWorker();
     const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {

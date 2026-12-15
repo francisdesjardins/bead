@@ -20,6 +20,51 @@ mod over_tls;
 mod tls_wire;
 
 #[tokio::test]
+async fn compares_a_configured_pathname_with_the_raw_request_path() {
+    for (pathname, target, status) in [
+        ("/bead path", "/bead%20path", 404),
+        ("/bead%20path", "/bead%20path", 201),
+        ("/a\tb", "/a%09b", 404),
+        ("/a\nb", "/a%0Ab", 404),
+        ("/a\rb", "/a%0Db", 404),
+        ("/a\x01b", "/a%01b", 404),
+        ("/a\x7fb", "/a%7Fb", 404),
+        ("/a<>`b", "/a%3C%3E%60b", 404),
+        ("/a\"{}^b", "/a%22%7B%7D%5Eb", 404),
+        ("/aéb", "/a%C3%A9b", 404),
+        ("/a|b", "/a|b", 201),
+        ("/a\\b", "/a\\b", 201),
+        ("/a/../b", "/a/../b", 201),
+        ("/a/%2e%2e/b", "/a/%2e%2e/b", 201),
+        ("/%41/%7e/%zz", "/%41/%7e/%zz", 201),
+        ("/a", "/a?b=1", 201),
+        ("/a?b=1", "/a?b=1", 404),
+        ("/a#b", "/a#b", 404),
+        ("/a\0b", "/a%00b", 400),
+        ("/a%00b", "/a%00b", 400),
+    ] {
+        let started = started(&HttpTransportServerOptions {
+            pathname: Some(pathname.to_owned()),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let request = head_of(
+            ("POST", target),
+            (
+                started.port,
+                &[
+                    &format!("Content-Type: {BEAD_MEDIA_TYPE}"),
+                    "Content-Length: 0",
+                ],
+            ),
+        );
+        let answer = raw_answer_of(started.port, request.as_bytes()).await;
+        assert_eq!(answer.status, status, "{pathname:?}, {target:?}");
+        started.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn refuses_431_a_head_past_16_kib_its_request_line_among_it_or_past_100_fields_over_http() {
     let started = started(&HttpTransportServerOptions::default()).await;
     let port = started.port;

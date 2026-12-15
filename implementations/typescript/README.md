@@ -1155,34 +1155,34 @@ or `https` in any ASCII case, `HTTP://` among them, then `://` (spec 15.12, RFC 
 authority read as it came, its `Host` judged as one field line alone, which an HTTP/1.0 request may
 leave out (RFC 9112 §3.2.2); over HTTP/2, by its `:authority`, a `host` beside it ignored (RFC 9113
 §8.3.1); otherwise by its `Host`. An authority is a host and an optional port of spec 15.12's
-grammar, RFC 3986's narrowed: no userinfo, no percent-encoded octet, no `*`, `+`, `,`, `;` or `=`
-in a name, no `IPvFuture` literal, no colon without a port. An HTTP/1.1 request without a `Host`,
-and one with two `Host` fields, a target in absolute-form of another scheme or an authority that is
-none, is answered 400 as HTTP answers it, unmarked, before anything else of it is read (RFC 9112
-§3.2); over HTTP/2, its
-stream is reset, `PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). An empty `Host` is a host, and
-so is a name of invalid punycode. So is a request answered whose field holds a control character but
-a tab, or an octet past ASCII: RFC 9110 §5.5 calls the first invalid and keeps the second out of
-every field defined since, and Node's parser answers the first itself. So is one whose target holds
-an octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds
+grammar, RFC 3986's narrowed: no userinfo, no percent-encoded octet, no `*`, `+`, `,`, `;` or `=` in
+a name, no `IPvFuture` literal, no empty name before a port, no colon without a port. An HTTP/1.1
+request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request with two `Host` fields, a target in
+absolute-form of another scheme or an authority that is none, is answered 400 as HTTP answers it,
+unmarked, before anything else of it is read (RFC 9112 §3.2); over HTTP/2, its stream is reset,
+`PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). An empty `Host` names an empty host, and a name
+of invalid punycode is a host. So is a request answered whose field holds a control character but a
+tab, or an octet past ASCII: RFC 9110 §5.5 calls the first invalid and keeps the second out of every
+field defined since, and Node's parser answers the first itself. So is one whose target holds an
+octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds
 NUL, `%00`: a target holds a URI's characters (RFC 3986 §2). So is one whose target holds a `#`
 anywhere, since no form of a request-target carries a fragment (RFC 9112 §3.2), or a visible
-character a URI leaves out that a page's browser always percent-encodes where it stands — `"`,
-`<` or `>` in a path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and
-query percent-encode sets — which make the request-line invalid (RFC 9112 §3). Node's parser
-answers each octet other than visible ASCII itself over HTTP/1.1, and hands on a `#` and the
-characters a page's browser percent-encodes; nghttp2 resets a control character, a space or DEL in
-`:path`, and hands on a `#`, and an octet past ASCII as the character of its Latin-1 code; the
-transport answers what they hand on, through `isVisibleTarget`: 400 unmarked over HTTP/1.1, its
-stream reset `PROTOCOL_ERROR` over HTTP/2. `%00` in a query, and every other octet
-percent-encoded, `%23` among them, are taken, and so are the other visible characters a URI leaves
-out, `\` and `|`, and `^`, `` ` ``, `{` and `}` in a query, as they came, as a page's browser sends
-them unencoded (spec 15.12). So is one whose field value starts or ends with a space or a tab,
-which RFC 9113 §8.2.1 calls malformed over HTTP/2; over HTTP/1.1 the parser strips it first
-(RFC 9110 §5.5). Node's HTTP/2 parser drops a field whose value starts or ends with a space or a
-tab, and a control character's, so the request is judged without it; a server created with
-`strictFieldWhitespaceValidation: false` hands the padded value to the transport, which resets the
-stream `PROTOCOL_ERROR`, as the C# side does.
+character a URI leaves out that a page's browser always percent-encodes where it stands — `"`, `<`
+or `>` in a path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and
+query percent-encode sets — which make the request-line invalid (RFC 9112 §3). Node's parser answers
+each octet other than visible ASCII itself over HTTP/1.1, and hands on a `#` and the characters a
+page's browser percent-encodes; nghttp2 resets a control character, a space or DEL in `:path`, and
+hands on a `#`, and an octet past ASCII as the character of its Latin-1 code; the transport answers
+what they hand on, through `isVisibleTarget`: 400 unmarked over HTTP/1.1, its stream reset
+`PROTOCOL_ERROR` over HTTP/2. `%00` in a query, and every other octet percent-encoded, `%23` among
+them, are taken, and so are the other visible characters a URI leaves out, `\` and `|`, and `^`,
+`` ` ``, `{` and `}` in a query, as they came, as a page's browser sends them unencoded (spec
+15.12). So is one whose field value starts or ends with a space or a tab, which RFC 9113 §8.2.1
+calls malformed over HTTP/2; over HTTP/1.1 the parser strips it first (RFC 9110 §5.5). Node's HTTP/2
+parser drops a field whose value starts or ends with a space or a tab, and a control character's, so
+the request is judged without it; a server created with `strictFieldWhitespaceValidation: false`
+hands the padded value to the transport, which resets the stream `PROTOCOL_ERROR`, as the C# side
+does.
 
 Every server takes `localhost`, a name under `.localhost`, an IPv6 address in brackets and an IPv4
 address, by the request's host, its port aside: no name a browser fetches is written as an IP
@@ -1473,8 +1473,8 @@ twice `heartbeat`; nothing else has a life.
 `mqtt-broker-adapter`'s `createMqttBrokerAdapter` binds a participant to a broker of MQTT 5.0 (spec
 15.25 to 15.31, decision 0041), over [MQTT.js](https://github.com/mqttjs/MQTT.js), which the
 package takes as an optional peer, `mqtt@^5.16.1`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
-WebSocket of subprotocol `mqtt` (`ws://`, `wss://`), in Node and in a page, whose bundler takes
-MQTT.js's browser build.
+WebSocket of subprotocol `mqtt` (`ws://`, `wss://`) in Node, and over a WebSocket alone in a page,
+whose bundler takes MQTT.js's browser build.
 
 ```ts
 const adapter = createMqttBrokerAdapter({
@@ -1560,6 +1560,16 @@ test:mqtt` runs the cases, the adapter's link over a WebSocket and the interop o
 it. Where `BEAD_MQTT_URL` names no broker, each is skipped, saying so; `BEAD_MQTT_REQUIRED=1` fails
 it instead. The adapter's own tests play a scripted MQTT 5 peer, and need none.
 
+An MQTT 5 adapter's id is a token of base64url's alphabet, 1 to 64 characters (spec 15.16),
+and its Client Identifier whatever its URL's query names. It judges its `keepAlive`,
+`connectTimeout`, id and `maximumPacketSize`, then its URL, `tls`, authentication and password in
+the clear, in that order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no
+`\`, and names an authority and a port of ASCII digits from 1 to 65,535, where one is given.
+An IPv6 literal is followed by its port or nothing. No construction refusal names anything of
+the URL or carries a parser's cause. A page refuses `mqtt` and `mqtts`: it opens no TCP connection.
+The CONNECT leaves out Session Expiry Interval, Topic Alias Maximum and Will Delay Interval,
+each 0 by its absence.
+
 #### AMQP 1.0 on RabbitMQ 4
 
 `amqp-broker-adapter`'s `createAmqpBrokerAdapter` binds a participant to a RabbitMQ 4 over AMQP 1.0
@@ -1579,6 +1589,12 @@ const transport = participant.transportServer({ group: true, names: ['interop'] 
 
 await transport.start();
 ```
+
+An AMQP 1.0 adapter's id is a token as an MQTT 5 adapter's is. It judges `idleTimeout`,
+`connectTimeout`, `linkCredit` and `maximumMessageSize` before its id, then its URL, `tls`,
+authentication and password in the clear. Its URL takes the same form, its IPv6 guard among it,
+and no construction refusal names anything of it. A `ws` or `wss` scheme is refused in words
+that name why, before the URL's form is judged (spec 15.33).
 
 Each link is one fresh network connection, its OPEN's container-id the participant's id, its
 `hostname` `vhost:` and its `virtualHost` where one is given, its idle-time-out its `idleTimeout`,

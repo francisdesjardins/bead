@@ -482,56 +482,70 @@ async fn takes_over_http_2_a_head_of_300_fields_its_size_its_one_bound() {
 #[tokio::test]
 async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
  {
-    let started = started_secure(&HttpTransportServerOptions {
-        hosts: Some(vec!["*".to_owned()]),
-        ..HttpTransportServerOptions::default()
-    })
-    .await;
-    let bead = ("content-type", BEAD_MEDIA_TYPE);
-    let mut session = TlsWire::open(started.port).await;
+    // whatever its hosts, * among them
+    for hosts in ["*", "localhost"] {
+        let started = started_secure(&HttpTransportServerOptions {
+            hosts: Some(vec![hosts.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let bead = ("content-type", BEAD_MEDIA_TYPE);
+        let mut session = TlsWire::open(started.port).await;
 
-    // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon with
-    // no port, after a name and after a literal, a space; on one session
-    for authority in [
-        "a%41.test",
-        "a*b.test",
-        "a;b=c",
-        "a+b.test",
-        "[v1.bead]",
-        "localhost:",
-        "[::1]:",
-        "bad host",
-    ] {
+        // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
+        // with no port, after a name and after a literal, a space, an empty name before a port,
+        // with a port and with 0; on one session
+        for authority in [
+            "a%41.test",
+            "a*b.test",
+            "a;b=c",
+            "a+b.test",
+            "[v1.bead]",
+            "localhost:",
+            "[::1]:",
+            "bad host",
+            ":8080",
+            ":0",
+        ] {
+            assert_eq!(
+                session.ask(&[(":authority", authority), bead]).await,
+                TlsAnswer::reset(PROTOCOL_ERROR),
+                "{authority} under {hosts}"
+            );
+        }
+
+        // a host alone, where :authority is absent, judged as it would be; then neither
         assert_eq!(
-            session.ask(&[(":authority", authority), bead]).await,
+            session.ask(&[("host", "a*b.test"), bead]).await,
             TlsAnswer::reset(PROTOCOL_ERROR),
-            "{authority}"
+            "a host alone under {hosts}"
         );
+        assert_eq!(
+            session.ask(&[bead]).await,
+            TlsAnswer::reset(PROTOCOL_ERROR),
+            "no authority or host under {hosts}"
+        );
+        assert!(
+            started.recorder.told().connections.is_empty(),
+            "nothing drawn under {hosts}"
+        );
+        // then one it takes, on the same session
+        assert_eq!(
+            session.ask(&[(":authority", "localhost"), bead]).await,
+            TlsAnswer::of(201, None),
+            "an authority it takes under {hosts}"
+        );
+        assert_eq!(
+            started.recorder.told().connections.len(),
+            1,
+            "one drawn under {hosts}"
+        );
+        assert!(
+            started.recorder.told().refusals.is_empty(),
+            "nothing told under {hosts}"
+        );
+        started.stop().await;
     }
-
-    // a host alone, where :authority is absent, judged as it would be; then neither
-    assert_eq!(
-        session.ask(&[("host", "a*b.test"), bead]).await,
-        TlsAnswer::reset(PROTOCOL_ERROR),
-        "a host alone"
-    );
-    assert_eq!(
-        session.ask(&[bead]).await,
-        TlsAnswer::reset(PROTOCOL_ERROR),
-        "no authority or host"
-    );
-    assert!(
-        started.recorder.told().connections.is_empty(),
-        "nothing drawn"
-    );
-    // then one it takes, on the same session
-    assert_eq!(
-        session.ask(&[(":authority", "localhost"), bead]).await,
-        TlsAnswer::of(201, None),
-        "an authority it takes"
-    );
-    assert_eq!(started.recorder.told().connections.len(), 1, "one drawn");
-    started.stop().await;
 }
 
 #[tokio::test]

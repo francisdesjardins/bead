@@ -189,8 +189,8 @@ anchors or naming another host, fails the connect as a handshake its server refu
 **In the clear, a client holds `tls` and uses it on a secured connect alone**, on every side:
 `secured` is a connect's, `tls` its client's. A client certificate is no bearer credential, so 13.4
 refuses nothing of it in the clear. A broker's adapter, whose URL and `tls` are one record, refuses
-a `tls` over a URL that is not TLS: `a TLS client certificate is carried over mqtts or wss, not
-{url}`, and its AMQP 1.0 twin over `amqps`.
+a `tls` over a URL that is not TLS: `an adapter's tls is carried over mqtts or wss`, and its AMQP 1.0 twin
+`an adapter's tls is carried over amqps`.
 
 **Beside the transport's credential, `tls` is taken**: the certificate authenticates the TLS peer to
 whatever terminates TLS, the credential the call to the router, two layers Bead binds neither to

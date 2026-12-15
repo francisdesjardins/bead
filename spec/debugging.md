@@ -638,19 +638,26 @@ event after it.
 (`spec.md` 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn on `up`, and on a
 `down`, `taken-over` or `stopped` the ordinals of the connections it ends, `ended`, read as it is
 called. Its names are cleared and those connections dropped first. Before it, and once its CLOSEs
-were handed, a stop has told a `names` event for each name its broker or its adapter let go, unless
-it heard its link lost before telling that name, and its `stopped` clears each name it told nothing
-of (`spec.md` 15.21, 15.24). A server's transport that stops tells no `link` event of its own. If
-its participant stays linked through that stop, it tells, once its CLOSEs were handed, the `names`
-event of each name its broker or its adapter let go (`spec.md` 15.21). A takeover tells no later
+were handed, a stop has told one `names` event for each held name its broker or its adapter let go,
+unless it heard its link lost before telling that name, and its `stopped` clears each name it told
+nothing of (`spec.md` 15.21, 15.24). A server's transport that stops tells no `link` event of its
+own. Once its CLOSEs were handed, it tells one `names` event for each held name its broker or its
+adapter let go, unless its participant heard the link that asked it lost (`spec.md` 15.21). A name
+two stops let go together is told once. A takeover tells no later
 transition until the application starts the participant again. A stop tells none after its
 `stopped` until the participant's next link, told `up`; a link the stop met as it connected is never
 told `up`, a stop after a stop with no link between tells nothing, and a dispose tells none after
 it. A `names` event gives `name`, `isHeld` and `group` when any. It tells a name held or let go only
 when its adapter says so: once its broker acknowledged it, or at once where its adapter holds or
-lets it go at once (`spec.md` 15.24, 15.33, 15.34). It is never told on a refusal. It covers a name
-let go at `maximumConnections` while its participant stays linked, and taken again below it
-(`spec.md` 15.18), and each name a stop lets go, as said above (`spec.md` 15.21).
+lets it go at once (`spec.md` 15.24, 15.33, 15.34). It is never told on a refusal, nor on an answer
+from a link its participant heard lost, whenever that answer comes. A name is told let go only once
+it was told held, and a subscription asked again of a name held tells nothing. A name let go while
+its subscription awaits its answer is never held, and neither transition is told of it. If that
+let-go fails, at a server's transport's stop or at `maximumConnections`, and its adapter says the
+subscription held, the name is told held once, as the later of the two answers comes and after that
+failure's report (`spec.md` 15.21). It covers a name let go at `maximumConnections` while its
+participant stays linked, and taken again below it (`spec.md` 15.18), and each name a stop lets go,
+as said above (`spec.md` 15.21).
 
 13.6. A `report` event tells what the participant or one of its transports reports through its error
 event while watched, in its own words, `report` (`spec.md` 15.1, 15.19 to 15.23). It names the
@@ -681,10 +688,14 @@ filters what it receives, as 0013's call listener does; there is no per-kind sel
 source.
 
 13.10. Twin tests hold each event and verdict, a takeover and no later transition, a link lost with
-the ordinals it ends and restored as another incarnation, each name a stop lets go told after its
-CLOSEs and before its `stopped`, each name a server transport's stop lets go told after its CLOSEs
-while its participant stays linked, a name let go at `maximumConnections` while its participant
-stays linked and told held again below it, the acceptor's half absent from every event, a throwing
+the ordinals it ends and restored as another incarnation, each name a stop lets go told once after
+its CLOSEs and before its `stopped`, each name a server transport's stop lets go told once after its
+CLOSEs while its participant stays linked, a name two stops let go told once, nothing told of a name
+let go once its link was lost, the answer coming before or after the next link is up, or before it
+was held, at a stop or at `maximumConnections`, a name whose let-go its broker refuses kept held and
+told held once, after the report, where its subscription was under way, a name let go at
+`maximumConnections` while its participant stays linked and told held again below it, the acceptor's
+half absent from every event, a throwing
 listener reported while the
 participant goes on, and no clock reading or trace construction while unwatched. Where the platform counts a thread's allocations, that count around a
 parcel taken and one sent pins what they allocate while nobody listens and shows no additional trace

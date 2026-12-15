@@ -3526,11 +3526,11 @@ ORIGIN = 'https://app.example'
 CALL_FIELDS = {'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'vary': 'Origin'}
 
 
-def head(method, target, fields=(), *, body=b'', close=True):
-    """A request's head as a test's socket sends it: its own exchange, closed once answered unless
-    close is false, so that requests are written behind it."""
+def head(method, target, fields=(), *, body=b'', close=True, http='HTTP/1.1'):
+    """A request's head as a test's socket sends it, of HTTP/1.1 unless told otherwise: its own
+    exchange, closed once answered unless close is false, so that requests are written behind it."""
     named = any(field.lower().startswith('host:') for field in fields)
-    lines = [f'{method} {target} HTTP/1.1', *([] if named else ['host: {host}']), *fields]
+    lines = [f'{method} {target} {http}', *([] if named else ['host: {host}']), *fields]
 
     if body:
         lines.append(f'content-length: {len(body)}')
@@ -3538,9 +3538,9 @@ def head(method, target, fields=(), *, body=b'', close=True):
     return '\r\n'.join([*lines, *(['connection: close'] if close else []), '', ''])
 
 
-def send(method, target, fields=(), body=None, *, on='a', close=True):
+def send(method, target, fields=(), body=None, *, on='a', close=True, http='HTTP/1.1'):
     data = body.encode('utf-8') if isinstance(body, str) else (body or b'')
-    step = {'send': {'head': head(method, target, fields, body=data, close=close)}, 'on': on}
+    step = {'send': {'head': head(method, target, fields, body=data, close=close, http=http)}, 'on': on}
 
     if data:
         step['send']['body'] = hexadecimal(data)
@@ -4207,6 +4207,34 @@ EXCHANGES = [
              [send('GET', '/v1/books/2', ['host: {host}', 'host: {host}']),
               {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
                'on': 'a'}]),
+    # spec 15.12: an empty name before a port is no host (RFC 9110 §4.2.1), what HTTP refuses of its
+    # own, before the gateway's hosts are read
+    exchange("an empty name before a port, in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form, refused as HTTP refuses it, unmarked, its body empty, before the gateway's hosts are read",
+             ['7.7', '10.1', '10.1.1', 'spec:15.12'],
+             [step for on, target, host, http in (('a', '/v1/books/2', ':8080', 'HTTP/1.1'),
+                                                  ('b', '/v1/books/2', ':0', 'HTTP/1.1'),
+                                                  ('c', '/v1/books/2', ':8080', 'HTTP/1.0'),
+                                                  ('d', 'http://:8080/v1/books/2', '{host}', 'HTTP/1.1'))
+              for step in (send('GET', target, [f'host: {host}'], on=on, http=http),
+                           {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None,
+                                                                 'cache-control': None, 'x-content-type-options': None,
+                                                                 'vary': None, 'access-control-allow-origin': None},
+                                       'body': ''}, 'on': on})],
+             options={'hosts': ['bead.test']}),
+    # spec 15.12: an empty name before a port is no host (RFC 9110 §4.2.1), what HTTP refuses of its
+    # own, before the gateway's hosts are read
+    exchange("a gateway whose hosts is * takes no empty name before a port: one in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form is refused as HTTP refuses it, unmarked, its body empty",
+             ['7.7', '10.1', '10.1.1', 'spec:15.12'],
+             [step for on, target, host, http in (('a', '/v1/books/2', ':8080', 'HTTP/1.1'),
+                                                  ('b', '/v1/books/2', ':0', 'HTTP/1.1'),
+                                                  ('c', '/v1/books/2', ':8080', 'HTTP/1.0'),
+                                                  ('d', 'http://:8080/v1/books/2', '{host}', 'HTTP/1.1'))
+              for step in (send('GET', target, [f'host: {host}'], on=on, http=http),
+                           {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None,
+                                                                 'cache-control': None, 'x-content-type-options': None,
+                                                                 'vary': None, 'access-control-allow-origin': None},
+                                       'body': ''}, 'on': on})],
+             options={'hosts': ['*']}),
     # * a head's characters are its octets, so a character past U+007F is one octet past US-ASCII: é as
     # the two octets of its UTF-8, in the path and in the query; each control character the octet
     # itself, judged before the path is matched, so a path no route matches is 400 and not 404; a " in

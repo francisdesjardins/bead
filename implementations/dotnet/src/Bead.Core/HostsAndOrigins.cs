@@ -112,7 +112,8 @@ internal static class HostsAndOrigins
     }
 
     // an authority read by 15.12's grammar, its host and its port apart: an IPv6 address in
-    // brackets, or a name, then a colon and one digit at least, or nothing; none when it is not of it
+    // brackets, or a name, then a colon and one digit at least, or nothing, the name not empty
+    // before a port; none when it is not of it
     private static (string Host, string? Port)? PartsOf(string authority)
     {
         string host;
@@ -148,7 +149,7 @@ internal static class HostsAndOrigins
             return (host, null);
         }
 
-        return rest[0] == ':' && rest.Length > 1 && rest[1..].All(char.IsAsciiDigit) ? (host, rest[1..]) : null;
+        return host.Length > 0 && rest[0] == ':' && rest.Length > 1 && rest[1..].All(char.IsAsciiDigit) ? (host, rest[1..]) : null;
     }
 
     // the error naming an entry of a server's option that is refused as it is built
@@ -185,9 +186,9 @@ internal static class HostsAndOrigins
     // definition
 
     /// <summary>
-    /// Whether a string is an authority of 15.12's grammar: a host — an IPv6 address in brackets, an
-    /// IPv4 address, or a name of letters, digits and <c>-._~!$&amp;'()</c>, empty among them, with
-    /// no percent-encoded octet — then a colon and one digit at least, or nothing.
+    /// Whether a string is an authority of 15.12's grammar: empty, or a host — an IPv6 address in
+    /// brackets, an IPv4 address, or a name of one letter, digit or <c>-._~!$&amp;'()</c> at least,
+    /// with no percent-encoded octet — then a colon and one digit at least, or nothing.
     /// </summary>
     public static bool IsAuthority(string text)
     {
@@ -201,8 +202,8 @@ internal static class HostsAndOrigins
     /// they came: one line at most, none only where <paramref name="isRequired"/> is false, as in an
     /// HTTP/1.0 request; its value, without the whitespace around it, an authority of 15.12's
     /// grammar, so none of a percent-encoded octet, <c>*+,;=</c> in a name, an <c>IPvFuture</c>
-    /// literal or a colon with no port. An empty value is one, and so is a name of invalid punycode,
-    /// which <see cref="IsTakenHost"/> judges.
+    /// literal, an empty name before a port or a colon with no port. An empty value is one, and so
+    /// is a name of invalid punycode, which <see cref="IsTakenHost"/> judges.
     /// </summary>
     public static bool IsWellFormedHost(IReadOnlyList<string?> lines, bool isRequired)
     {
@@ -620,7 +621,7 @@ internal static class HostsAndOrigins
                 throw Refused((name, entry), "an empty host is taken under * alone");
             }
 
-            if (PartsOf(entry) is not { } parts || parts.Host.Length == 0)
+            if (PartsOf(entry) is not { } parts)
             {
                 throw Refused((name, entry), "it is no host, as a request's Host carries one, an IDN in its punycode");
             }

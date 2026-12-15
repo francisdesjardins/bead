@@ -311,6 +311,30 @@ test.describe('validatorOf', () => {
       },
     ]);
   });
+
+  test('keeps a violation value for a message and for lists and maps of messages', async () => {
+    const pair = { left: 'one', right: 'two' };
+    const { validate } = await judgingOf('bead.validations.v1.Nested');
+    const violation = validate({ pair }).violations.find(({ ruleId }) => {
+      return ruleId === 'message.oneof';
+    });
+    expect(violation).toMatchObject({ fieldPath: 'pair', ruleId: 'message.oneof' });
+    expect(violation).not.toHaveProperty('value');
+    const list = [pair];
+    const map = { ada: pair };
+    for (const [value, ruleId, bounds] of [
+      [pair, 'message.oneof', { fields: ['left', 'right'] }],
+      [list, 'repeated.min_items', { min_items: 2 }],
+      [map, 'map.min_pairs', { min_pairs: 2 }],
+    ] as const) {
+      const judged = judgeRules((sink) => {
+        return sink.add({ bounds, message: 'must hold at least two', ruleId }, value);
+      });
+      expect(judged.violations).toHaveLength(1);
+      expect(judged.violations[0]?.value).toBe(value);
+      expect(judged.violations[0]?.value).toEqual(value);
+    }
+  });
 });
 
 test.describe('judgeRules', () => {

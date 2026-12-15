@@ -769,8 +769,8 @@ test.describe('refusalOfHandshake', () => {
           naming('localhost:8080', [['Origin', 'https://bead.example']]),
           naming('elsewhere.test', [['Origin', 'http://elsewhere.test']]),
           naming('elsewhere.test', [], { method: 'POST', without: ['upgrade', 'connection'] }),
-          naming(':8080'),
           requestOf([], { httpVersion: '2.0', method: 'POST', without: ['host'] }),
+          naming(':8080'),
           requestOf([], { without: ['host'] }),
           naming('[::1'),
         ].map(answerGiven(hosts))
@@ -782,7 +782,7 @@ test.describe('refusalOfHandshake', () => {
         HOST_REFUSED,
         HOST_REFUSED,
         HOST_REFUSED,
-        HOST_REFUSED,
+        HOST,
         HOST,
         HOST,
       ]);
@@ -817,7 +817,7 @@ test.describe('refusalOfHandshake', () => {
         requestOf([], { httpVersion: '2.0', method: 'POST', without: ['host'] }),
         requestOf([], { without: ['host'] }),
       ].map(answerGiven(['*']))
-    ).toEqual([ORIGIN, 'taken', ORIGIN, METHOD, HOST]);
+    ).toEqual([ORIGIN, HOST, ORIGIN, METHOD, HOST]);
   });
 });
 

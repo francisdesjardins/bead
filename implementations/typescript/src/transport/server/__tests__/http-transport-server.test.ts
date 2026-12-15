@@ -123,6 +123,39 @@ interface IRead {
   text: string;
 }
 
+test('compares a configured pathname with the raw request path', async () => {
+  for (const [pathname, target, status] of [
+    ['/bead path', '/bead%20path', 404],
+    ['/bead%20path', '/bead%20path', 201],
+    ['/a\tb', '/a%09b', 404],
+    ['/a\nb', '/a%0Ab', 404],
+    ['/a\rb', '/a%0Db', 404],
+    ['/a\x01b', '/a%01b', 404],
+    ['/a\x7fb', '/a%7Fb', 404],
+    ['/a<>`b', '/a%3C%3E%60b', 404],
+    ['/a"{}^b', '/a%22%7B%7D%5Eb', 404],
+    ['/aéb', '/a%C3%A9b', 404],
+    ['/a|b', '/a|b', 201],
+    ['/a\\b', '/a\\b', 201],
+    ['/a/../b', '/a/../b', 201],
+    ['/a/%2e%2e/b', '/a/%2e%2e/b', 201],
+    ['/%41/%7e/%zz', '/%41/%7e/%zz', 201],
+    ['/a', '/a?b=1', 201],
+    ['/a?b=1', '/a?b=1', 404],
+    ['/a#b', '/a#b', 400],
+    ['/a\0b', '/a%00b', 400],
+    ['/a%00b', '/a%00b', 400],
+  ] as const) {
+    await using server = createHTTPTransportServer({ createServer, pathname });
+    const { port } = await server.start({ address: host, findOpenPort: true });
+    const response = await rawAnswerOf(
+      port,
+      `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n`
+    );
+    expect(response.answer[0], JSON.stringify({ pathname, target })).toBe(status);
+  }
+});
+
 // helpers
 
 /** HTTP/2's error code of a malformed request (RFC 9113 §7). */
@@ -2230,41 +2263,55 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
-    await using started = await startSecure({ hosts: ['*'] });
-    const { server, session } = started;
-    const connections: unknown[] = [];
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
+      const { server, session } = started;
+      const connections: unknown[] = [];
+      const told: unknown[] = [];
 
-    server.on('connection', (...params) => {
-      connections.push(params);
-    });
+      server.on('connection', (...params) => {
+        connections.push(params);
+      });
+      server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
 
-    // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon with
-    // no port, after a name and after a literal; then one it takes, on the same session
-    expect(
-      await Promise.all(
-        [
-          'a%41.test',
-          'a*b.test',
-          'a;b=c',
-          'a+b.test',
-          '[v1.bead]',
-          'localhost:',
-          '[::1]:',
-          'bad host',
-        ].map((authority) => {
-          return resetOf(session, { ':authority': authority });
+      // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
+      // with no port, after a name and after a literal, and an empty name before a port, with a
+      // port and with 0; then one it takes, on the same session
+      expect(
+        await Promise.all(
+          [
+            'a%41.test',
+            'a*b.test',
+            'a;b=c',
+            'a+b.test',
+            '[v1.bead]',
+            'localhost:',
+            '[::1]:',
+            'bad host',
+            ':8080',
+            ':0',
+          ].map((authority) => {
+            return resetOf(session, { ':authority': authority });
+          })
+        ),
+        String(hosts)
+      ).toEqual(
+        Array.from({ length: 10 }, () => {
+          return PROTOCOL_ERROR;
         })
-      )
-    ).toEqual(
-      Array.from({ length: 8 }, () => {
-        return PROTOCOL_ERROR;
-      })
-    );
-    expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
-    expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
-    expect(connections).toEqual([]);
-    expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([201, undefined]);
-    expect(connections).toHaveLength(1);
+      );
+      expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
+      expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
+      expect(connections).toEqual([]);
+      expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([
+        201,
+        undefined,
+      ]);
+      expect(connections).toHaveLength(1);
+      expect(told).toEqual([]);
+    }
   });
 
   test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {

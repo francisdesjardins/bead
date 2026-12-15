@@ -106,6 +106,23 @@ async fn resets_its_socket_once_its_disconnect_cannot_leave_within_its_connect_t
 }
 
 #[tokio::test]
+async fn prints_its_url_without_its_user_information_query_or_fragment() {
+    let mut options = MqttBrokerAdapterOptions::new(
+        "mqtt://broker.example:1883/mqtt?token=sentinel#sentinel",
+        ID,
+    );
+    let shown = format!("{options:?}");
+
+    assert!(shown.contains("broker.example"));
+    assert!(!shown.contains("sentinel"));
+    options.url = "mqtt://ada:sentinel@broker.example/".to_owned();
+    let shown = format!("{options:?}");
+
+    assert!(shown.contains("(holds user information)"));
+    assert!(!shown.contains("sentinel"));
+}
+
+#[tokio::test]
 async fn prints_no_password_nor_its_provider() {
     let script = script().await;
     let options = options_of(&script);

@@ -1089,7 +1089,6 @@ fn takes_whatever_its_hosts_the_hosts_every_server_takes_and_any_page_of_its_own
                         ..Shape::default()
                     }
                 ),
-                naming(":8080", &[]),
                 request_of(
                     &[],
                     Shape {
@@ -1100,6 +1099,7 @@ fn takes_whatever_its_hosts_the_hosts_every_server_takes_and_any_page_of_its_own
                     }
                 ),
                 without(&[], &["host"]),
+                naming(":8080", &[]),
                 naming("[::1", &[]),
             ]),
             [
@@ -1110,7 +1110,7 @@ fn takes_whatever_its_hosts_the_hosts_every_server_takes_and_any_page_of_its_own
                 HOST_REFUSED,
                 HOST_REFUSED,
                 HOST_REFUSED,
-                HOST_REFUSED,
+                HOST,
                 HOST,
                 HOST,
             ],
@@ -1184,7 +1184,7 @@ fn takes_whatever_its_hosts_the_hosts_every_server_takes_and_any_page_of_its_own
             ),
             without(&[], &["host"]),
         ]),
-        [ORIGIN, TAKEN, ORIGIN, METHOD, HOST],
+        [ORIGIN, HOST, ORIGIN, METHOD, HOST],
         "under *"
     );
 }
