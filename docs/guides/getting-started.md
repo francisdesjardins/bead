@@ -38,7 +38,7 @@ The server is C#, over WebSocket. The client is TypeScript, run in Node and in a
   image's check uses to read the release's commit.
 - `sha256sum`, or PowerShell's `Get-FileHash`, to check the files' sums.
 - The .NET 10 SDK, for the server.
-- Node 24.24 or later and npm, for the client.
+- Node 24.9 or later and npm, for the client.
 - bash 3.2 or later, or PowerShell 7.6 or later (`pwsh`, not Windows PowerShell), for beadc's
   wrappers.
 
@@ -763,7 +763,7 @@ client in Node runs on Node's global `WebSocket`, so it takes no `ws`.
     "build:page": "esbuild src/page.ts --bundle --platform=browser --format=esm --target=es2024 --outfile=dist/page.js"
   },
   "engines": {
-    "node": ">=24.24"
+    "node": ">=24.9"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
