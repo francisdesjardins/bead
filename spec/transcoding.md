@@ -680,7 +680,7 @@ _Transcoding: `spec/transcoding.json`._
 
 1. what HTTP refuses of its own, unmarked (section 15.12 of `spec.md`), a body HTTP cannot frame, or
    a `Content-Length` or a `Transfer-Encoding` section 15.12 of `spec.md` refuses, among it,
-   whenever it comes;
+   whenever it comes; and last, an `Expect` section 15.12 of `spec.md` answers 417;
 2. a host it does not take, 403 `host-refused` (`hosts`);
 3. a path no route matches, 404 `path-unknown` (section 3.10);
 4. an `origin` neither its own nor one `origins` names, its lines joined as section 15.12 of

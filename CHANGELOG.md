@@ -59,6 +59,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   companion each owe a minor.
 - The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
   with trailing space and tab as one chunked body, as the C# and Rust sides do.
+- Every side answers 417 to an `Expect` other than `100-continue` alone over HTTP/1.1 and
+  HTTP/2, a list or two lines among them, once HTTP's own refusals are judged and before the
+  host. An `Expect` that holds no member is served as if absent (spec 15.12, transcoding 10.1).
+- At a WebSocket's address, the TypeScript side ignores `Expect` and judges each request itself,
+  with no 100 and no 417 (spec 15.2).
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own is handed any `Expect` as it came, where a value other than `100-continue`
+  alone was answered 417.
+- Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
+  request's body ended, read or not, and keeps its session (spec 15.12).
 
 ### Fixed
 
@@ -67,6 +77,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
   TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
   space or a tab at either end, as the URL Standard does.
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own gets its 100 as it first reads its body, once, whoever writes it; a route that
+  set its head before that read gets the head sent then.
+- The C# transport closes its connection in stages behind a preflight whose request declares a
+  body (spec 15.12).
 
 ### Security
 
