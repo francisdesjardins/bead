@@ -32,6 +32,7 @@ const LIMIT_RULES: readonly { holds: (limits: IRouterLimits) => boolean; rule: s
     },
   ]);
 
+// each whole-number limit's floor and ceiling, in spec 12.2's order, the order they are checked in
 const LIMIT_RANGES = Object.freeze({
   bufferedBytesBudget: { minimum: 1, maximum: 9007199254740991 },
   chunkBytes: { minimum: 64, maximum: 1073741823 },
@@ -44,7 +45,32 @@ const LIMIT_RANGES = Object.freeze({
   windowBytes: { minimum: 128, maximum: 2147483647 },
 });
 
+// helpers
+
+// a refused value as it was given: a whole number in its digits, past 2⁵³ too, never an exponent
+const writtenOf = (value: unknown): string => {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? String(BigInt(value)) : String(value);
+  }
+
+  return typeof value === 'bigint' ? String(value) : JSON.stringify(value);
+};
+
 // definition
+
+/**
+ * A {@link ProgrammerError} for `value` outside `limit`'s whole-number range (spec 12.2), naming the
+ * limit, its range and the value.
+ */
+export const assertInItsRange = (limit: keyof typeof LIMIT_RANGES, value: unknown): void => {
+  const { minimum, maximum } = LIMIT_RANGES[limit];
+
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new ProgrammerError(
+      `${limit} is a whole number from ${minimum} to ${maximum}, not ${writtenOf(value)}`
+    );
+  }
+};
 
 /**
  * `given` over {@link LIMIT_DEFAULTS}, where it says nothing. A {@link ProgrammerError} for a limit
@@ -59,24 +85,8 @@ export const limitsOf = (given: RouterLimitsOptions | undefined): IRouterLimits 
     })
   ) as unknown as IRouterLimits;
 
-  for (const key of Object.keys(LIMIT_RANGES) as (keyof typeof LIMIT_RANGES)[]) {
-    const value = limits[key];
-    const { minimum, maximum } = LIMIT_RANGES[key];
-
-    if (!Number.isInteger(value) || value < minimum || value > maximum) {
-      const written =
-        typeof value === 'number'
-          ? Number.isInteger(value)
-            ? String(BigInt(value))
-            : String(value)
-          : typeof value === 'bigint'
-            ? String(value)
-            : JSON.stringify(value);
-
-      throw new ProgrammerError(
-        `${key} is a whole number from ${minimum} to ${maximum}, not ${written}`
-      );
-    }
+  for (const limit of Object.keys(LIMIT_RANGES) as (keyof typeof LIMIT_RANGES)[]) {
+    assertInItsRange(limit, limits[limit]);
   }
 
   for (const { holds, rule } of LIMIT_RULES) {

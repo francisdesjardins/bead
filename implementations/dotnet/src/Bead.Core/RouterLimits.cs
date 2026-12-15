@@ -15,6 +15,11 @@ public sealed record RouterLimits
     // and its record
     private const int FailureOverheadBytes = 8 + Credential.AnnouncementBytes + 4;
 
+    // spec 12.2's ranges: an envelope's and a chunk's floor, and their ceiling
+    private const int EnvelopeFloor = 64;
+
+    private const int ByteCeiling = 1_073_741_823;
+
     private readonly int _maximumTransfers = 4;
 
     /// <summary>The limits a router holds by when its options say nothing.</summary>
@@ -40,10 +45,11 @@ public sealed record RouterLimits
                 nameof(limits));
         }
 
-        if (given.MaximumEnvelopeBytes is < 64 or > 1_073_741_823)
+        // before the chunk and the window are set from it (spec 15.11)
+        if (given.MaximumEnvelopeBytes is < EnvelopeFloor or > ByteCeiling)
         {
             throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
-                $"{nameof(MaximumEnvelopeBytes)} is a whole number from 64 to 1073741823, not {given.MaximumEnvelopeBytes}"));
+                $"{nameof(MaximumEnvelopeBytes)} is a whole number from {EnvelopeFloor} to {ByteCeiling}, not {given.MaximumEnvelopeBytes}"));
         }
 
         return given with
@@ -140,12 +146,12 @@ public sealed record RouterLimits
         (string Name, long Value, long Minimum, long Maximum)[] limits =
         [
             (nameof(BufferedBytesBudget), BufferedBytesBudget, 1, 9007199254740991L),
-            (nameof(ChunkBytes), ChunkBytes, 64, 1073741823L),
+            (nameof(ChunkBytes), ChunkBytes, EnvelopeFloor, ByteCeiling),
             (nameof(MaximumAnsweringCalls), MaximumAnsweringCalls, 1, 2147483647L),
             (nameof(MaximumChunkRuns), MaximumChunkRuns, 1, 2147483647L),
             (nameof(MaximumDetailBytes), MaximumDetailBytes, 0, 16777215L),
-            (nameof(MaximumEnvelopeBytes), MaximumEnvelopeBytes, 64, 1073741823L),
-            (nameof(MaximumPayloadBytes), MaximumPayloadBytes, 1, 1073741823L),
+            (nameof(MaximumEnvelopeBytes), MaximumEnvelopeBytes, EnvelopeFloor, ByteCeiling),
+            (nameof(MaximumPayloadBytes), MaximumPayloadBytes, 1, ByteCeiling),
             (nameof(MaximumTransfers), MaximumTransfers, 0, 2147483647L),
             (nameof(WindowBytes), WindowBytes, 128, 2147483647L),
         ];

@@ -112,6 +112,8 @@ pub const LIMIT_DEFAULTS: RouterLimits = RouterLimits {
     window_bytes: 4_194_304,
 };
 
+// spec 12.2's ranges: an envelope's and a chunk's floor, and the ceilings
+const ENVELOPE_FLOOR: u64 = 64;
 const BYTE_CEILING: u64 = 1_073_741_823;
 const COUNT_CEILING: u64 = 2_147_483_647;
 const BUDGET_CEILING: u64 = 9_007_199_254_740_991;
@@ -137,7 +139,12 @@ fn limit_ranges(limits: &RouterLimits) -> [(&str, u64, u64, u64); 9] {
             1,
             BUDGET_CEILING,
         ),
-        ("chunkBytes", limits.chunk_bytes, 64, BYTE_CEILING),
+        (
+            "chunkBytes",
+            limits.chunk_bytes,
+            ENVELOPE_FLOOR,
+            BYTE_CEILING,
+        ),
         (
             "maximumAnsweringCalls",
             limits.maximum_answering_calls,
@@ -159,7 +166,7 @@ fn limit_ranges(limits: &RouterLimits) -> [(&str, u64, u64, u64); 9] {
         (
             "maximumEnvelopeBytes",
             limits.maximum_envelope_bytes,
-            64,
+            ENVELOPE_FLOOR,
             BYTE_CEILING,
         ),
         (
@@ -277,9 +284,10 @@ pub fn whole_envelope_limits_of(
         )));
     }
 
-    if !(64..=1_073_741_823).contains(&maximum_envelope_bytes) {
+    // before the chunk and the window are set from it (spec 15.11)
+    if !(ENVELOPE_FLOOR..=BYTE_CEILING).contains(&maximum_envelope_bytes) {
         return Err(ProgrammerError::new(format!(
-            "maximumEnvelopeBytes is a whole number from 64 to 1073741823, not {maximum_envelope_bytes}"
+            "maximumEnvelopeBytes is a whole number from {ENVELOPE_FLOOR} to {BYTE_CEILING}, not {maximum_envelope_bytes}"
         )));
     }
 
