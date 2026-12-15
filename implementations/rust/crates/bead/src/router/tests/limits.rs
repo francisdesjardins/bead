@@ -45,7 +45,9 @@ fn holds_the_limits_given_over_the_defaults_frozen_and_refuses_limits_that_do_no
     );
     assert_eq!(
         refusal_of(&RouterLimitsOptions {
-            window_bytes: Some(64),
+            window_bytes: Some(128),
+            chunk_bytes: Some(128),
+            maximum_envelope_bytes: Some(128),
             ..given
         }),
         format!(
@@ -165,7 +167,7 @@ fn refuses_limits_that_do_not_hold_together_each_by_its_own_rule_scenario() {
                 window_bytes: Some(0),
                 ..RouterLimitsOptions::default()
             },
-            "windowBytes is a whole number above 0, not 0".to_owned(),
+            "windowBytes is a whole number from 128 to 2147483647, not 0".to_owned(),
         ),
         (
             RouterLimitsOptions {
@@ -173,14 +175,14 @@ fn refuses_limits_that_do_not_hold_together_each_by_its_own_rule_scenario() {
                 maximum_envelope_bytes: Some(63),
                 ..RouterLimitsOptions::default()
             },
-            format!("{HOLD} an envelope is 64 bytes at least"),
+            "chunkBytes is a whole number from 64 to 1073741823, not 63".to_owned(),
         ),
         (
             RouterLimitsOptions {
                 chunk_bytes: Some(63),
                 ..RouterLimitsOptions::default()
             },
-            format!("{HOLD} a chunk's envelope is 64 bytes at least, and an envelope at most"),
+            "chunkBytes is a whole number from 64 to 1073741823, not 63".to_owned(),
         ),
         (
             RouterLimitsOptions {
@@ -188,7 +190,7 @@ fn refuses_limits_that_do_not_hold_together_each_by_its_own_rule_scenario() {
                 maximum_envelope_bytes: Some(1_023),
                 ..RouterLimitsOptions::default()
             },
-            format!("{HOLD} a chunk's envelope is 64 bytes at least, and an envelope at most"),
+            format!("{HOLD} a chunk's envelope is an envelope at most"),
         ),
         (
             RouterLimitsOptions {
@@ -196,7 +198,7 @@ fn refuses_limits_that_do_not_hold_together_each_by_its_own_rule_scenario() {
                 maximum_envelope_bytes: Some(2_048),
                 ..RouterLimitsOptions::default()
             },
-            format!("{HOLD} a chunk's envelope is 64 bytes at least, and an envelope at most"),
+            format!("{HOLD} a chunk's envelope is an envelope at most"),
         ),
         (
             RouterLimitsOptions {
@@ -261,21 +263,21 @@ fn refuse_a_limit_that_is_not_a_whole_number_or_not_above_0_where_0_means_nothin
                 window_bytes: Some(0),
                 ..RouterLimitsOptions::default()
             },
-            "windowBytes is a whole number above 0, not 0",
+            "windowBytes is a whole number from 128 to 2147483647, not 0",
         ),
         (
             RouterLimitsOptions {
                 chunk_bytes: Some(0),
                 ..RouterLimitsOptions::default()
             },
-            "chunkBytes is a whole number above 0, not 0",
+            "chunkBytes is a whole number from 64 to 1073741823, not 0",
         ),
         (
             RouterLimitsOptions {
                 maximum_payload_bytes: Some(0),
                 ..RouterLimitsOptions::default()
             },
-            "maximumPayloadBytes is a whole number above 0, not 0",
+            "maximumPayloadBytes is a whole number from 1 to 1073741823, not 0",
         ),
     ] {
         assert_eq!(refusal_of(&limits), words, "{limits:?}");
@@ -302,7 +304,7 @@ fn refuses_a_maximum_answering_calls_that_is_not_a_whole_number_above_0() {
             maximum_answering_calls: Some(0),
             ..RouterLimitsOptions::default()
         }),
-        "maximumAnsweringCalls is a whole number above 0, not 0"
+        "maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0"
     );
 
     // a call at once holds, and the default is 64
@@ -362,4 +364,70 @@ fn refuses_limits_that_do_not_hold_together_each_by_its_own_rule() {
 #[test]
 fn refuse_limits_that_do_not_hold_together_each_rule_by_its_own_failure() {
     refuses_limits_that_do_not_hold_together_each_by_its_own_rule_scenario();
+}
+
+// spec 12.2
+#[tokio::test]
+async fn refuses_a_limit_outside_its_range_as_the_router_is_built_naming_its_range_and_value() {
+    use crate::constants::RouterSide;
+    use crate::testing::core_port::{Peer, PeerOptions};
+
+    for (options, words) in [
+        (
+            RouterLimitsOptions {
+                chunk_bytes: Some(1_073_741_824),
+                ..RouterLimitsOptions::default()
+            },
+            "chunkBytes is a whole number from 64 to 1073741823, not 1073741824",
+        ),
+        (
+            RouterLimitsOptions {
+                maximum_answering_calls: Some(0),
+                ..RouterLimitsOptions::default()
+            },
+            "maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0",
+        ),
+    ] {
+        let refused = Peer::with_options(
+            RouterSide::Server,
+            &PeerOptions {
+                limits: Some(options),
+                ..PeerOptions::default()
+            },
+        );
+        assert_eq!(
+            refused
+                .map(drop)
+                .expect_err("a limit outside its range")
+                .to_string(),
+            words
+        );
+    }
+
+    for budget in [2_147_483_648, 4_294_967_296, 9_007_199_254_740_991] {
+        assert_eq!(
+            limits_of(&RouterLimitsOptions {
+                buffered_bytes_budget: Some(budget),
+                ..RouterLimitsOptions::default()
+            })
+            .expect("budget holds")
+            .buffered_bytes_budget,
+            budget
+        );
+    }
+}
+
+// spec 15.11
+#[test]
+fn refuses_an_envelope_outside_its_range_under_its_own_name_before_it_sets_the_chunk_and_the_window()
+ {
+    assert_eq!(
+        whole_envelope_limits_of(&RouterLimitsOptions {
+            maximum_envelope_bytes: Some(1_073_741_824),
+            ..RouterLimitsOptions::default()
+        })
+        .expect_err("envelope range")
+        .to_string(),
+        "maximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824"
+    );
 }

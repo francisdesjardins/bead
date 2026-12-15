@@ -2248,4 +2248,14 @@ public sealed class TransportsTests
             return ValueTask.FromResult(count);
         }
     }
+
+    // spec 15.11
+    [Fact]
+    public void Refuses_an_envelope_outside_its_range_under_its_own_name_before_it_sets_the_chunk_and_the_window()
+    {
+        Assert.Equal("MaximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824", Assert.Throws<ArgumentException>(() =>
+        {
+            _ = new HttpServer<string>(new() { Server = new() { Limits = new() { MaximumEnvelopeBytes = 1_073_741_824 } } });
+        }).Message);
+    }
 }

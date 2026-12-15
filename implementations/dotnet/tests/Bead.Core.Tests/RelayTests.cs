@@ -799,7 +799,7 @@ public sealed class RelayTests
         Assert.Equal(500, LimitOf(new RecordingTarget(new RouterLimits { MaximumPayloadBytes = 500, MaximumTransfers = 0 })));
         Assert.Equal(
             LimitDefaults.MaximumPayloadBytes,
-            LimitOf(new RecordingTarget(new RouterLimits { MaximumPayloadBytes = 1 << 30 })));
+            LimitOf(new RecordingTarget(new RouterLimits { MaximumPayloadBytes = 1_073_741_823 })));
 
         // a request's header, 12 bytes, and the rest of an envelope of 1 024
         Assert.Equal(

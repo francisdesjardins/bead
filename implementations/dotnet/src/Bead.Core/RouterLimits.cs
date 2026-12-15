@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -12,6 +14,11 @@ public sealed record RouterLimits
     // what a failure's envelope holds besides its detail: its prefix, the announcement it may carry,
     // and its record
     private const int FailureOverheadBytes = 8 + Credential.AnnouncementBytes + 4;
+
+    // spec 12.2's ranges: an envelope's and a chunk's floor, and their ceiling
+    private const int EnvelopeFloor = 64;
+
+    private const int ByteCeiling = 1_073_741_823;
 
     private readonly int _maximumTransfers = 4;
 
@@ -38,6 +45,13 @@ public sealed record RouterLimits
                 nameof(limits));
         }
 
+        // before the chunk and the window are set from it (spec 15.11)
+        if (given.MaximumEnvelopeBytes is < EnvelopeFloor or > ByteCeiling)
+        {
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"{nameof(MaximumEnvelopeBytes)} is a whole number from {EnvelopeFloor} to {ByteCeiling}, not {given.MaximumEnvelopeBytes}"));
+        }
+
         return given with
         {
             ChunkBytes = given.MaximumEnvelopeBytes,
@@ -48,9 +62,9 @@ public sealed record RouterLimits
 
     /// <summary>
     /// The bytes the transfers the router receives reserve together: each one's total, from its
-    /// admission until its payload is whole or it ends.
+    /// admission until its payload is whole or it ends; from 1 to 9,007,199,254,740,991 bytes.
     /// </summary>
-    public int BufferedBytesBudget { get; init; } = 268_435_456;
+    public long BufferedBytesBudget { get; init; } = 268_435_456;
 
     /// <summary>
     /// A chunk's envelope, its header included, in bytes: a payload whose envelope would be larger
@@ -121,43 +135,40 @@ public sealed record RouterLimits
     }
 
     /// <summary>
-    /// These limits, checked, a transfer's inactivity held: whole numbers, positive but for the
-    /// transfers and the detail, a number of calls of 1 at least among them, each refused by its name
-    /// and its value; then, held together, an envelope of 64 bytes at least; a chunk from 64 bytes
-    /// to an envelope; a window of two chunks at least; a payload within the budget; a transfer's
-    /// inactivity from 1 to 2³¹ − 1 milliseconds, rounded to the nearest whole one. Throws an
-    /// <see cref="ArgumentException"/> for the first that does not hold, an
-    /// <see cref="ArgumentOutOfRangeException"/> for the inactivity.
+    /// These limits, checked against their ranges in spec 12.2's order, then their relations,
+    /// then the transfer's inactivity held by spec 1.4. Throws an <see cref="ArgumentException"/>
+    /// for the first range or relation that fails, an <see cref="ArgumentOutOfRangeException"/>
+    /// for the inactivity.
     /// </summary>
     public RouterLimits Validate()
     {
-        // each limit by its name, in the order of their names, and whether it may be 0
-        (string Name, int Value, bool MayBeNone)[] limits =
+        // each limit's floor and ceiling, in spec 12.2's order
+        (string Name, long Value, long Minimum, long Maximum)[] limits =
         [
-            (nameof(BufferedBytesBudget), BufferedBytesBudget, false),
-            (nameof(ChunkBytes), ChunkBytes, false),
-            (nameof(MaximumAnsweringCalls), MaximumAnsweringCalls, false),
-            (nameof(MaximumChunkRuns), MaximumChunkRuns, false),
-            (nameof(MaximumDetailBytes), MaximumDetailBytes, true),
-            (nameof(MaximumEnvelopeBytes), MaximumEnvelopeBytes, false),
-            (nameof(MaximumPayloadBytes), MaximumPayloadBytes, false),
-            (nameof(MaximumTransfers), MaximumTransfers, true),
-            (nameof(WindowBytes), WindowBytes, false),
+            (nameof(BufferedBytesBudget), BufferedBytesBudget, 1, 9007199254740991L),
+            (nameof(ChunkBytes), ChunkBytes, EnvelopeFloor, ByteCeiling),
+            (nameof(MaximumAnsweringCalls), MaximumAnsweringCalls, 1, 2147483647L),
+            (nameof(MaximumChunkRuns), MaximumChunkRuns, 1, 2147483647L),
+            (nameof(MaximumDetailBytes), MaximumDetailBytes, 0, 16777215L),
+            (nameof(MaximumEnvelopeBytes), MaximumEnvelopeBytes, EnvelopeFloor, ByteCeiling),
+            (nameof(MaximumPayloadBytes), MaximumPayloadBytes, 1, ByteCeiling),
+            (nameof(MaximumTransfers), MaximumTransfers, 0, 2147483647L),
+            (nameof(WindowBytes), WindowBytes, 128, 2147483647L),
         ];
 
-        foreach (var (name, value, mayBeNone) in limits)
+        foreach (var (name, value, minimum, maximum) in limits)
         {
-            if (value < (mayBeNone ? 0 : 1))
+            if (value < minimum || value > maximum)
             {
-                throw new ArgumentException($"{name} is a whole number{(mayBeNone ? "" : " above 0")}, not {value}");
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                    $"{name} is a whole number from {minimum} to {maximum}, not {value}"));
             }
         }
 
         (string Rule, bool Holds)[] rules =
         [
-            ("an envelope is 64 bytes at least", MaximumEnvelopeBytes >= 64),
-            ("a chunk's envelope is 64 bytes at least, and an envelope at most",
-                ChunkBytes >= 64 && ChunkBytes <= MaximumEnvelopeBytes),
+            ("a chunk's envelope is an envelope at most",
+                ChunkBytes <= MaximumEnvelopeBytes),
             ("a window holds two chunks at least, so a sender waits for no credit it is owed",
                 (long)WindowBytes >= 2L * ChunkBytes),
             ("a payload fits in the budget of the transfers received", MaximumPayloadBytes <= BufferedBytesBudget),

@@ -44,6 +44,7 @@
     <Content Include="../../../../spec/debug-filters.json" Link="debug-filters.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/metrics.json" Link="metrics.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/identities.json" Link="identities.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../spec/limits.json" Link="limits.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/codecs.json" Link="codecs.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/validations.json" Link="validations.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- the transports' cases, of which the core's broker plays its own, both roles (spec 15.16 to 15.24) -->

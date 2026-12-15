@@ -730,6 +730,7 @@ const GENERATORS = [
   'transports',
   'clocks',
   'durations',
+  'limits',
   'debug_filters',
   'metrics',
   'codecs',
