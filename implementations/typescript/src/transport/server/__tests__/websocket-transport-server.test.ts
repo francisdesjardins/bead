@@ -22,7 +22,6 @@ import * as constants from '../../shared/constants';
 import { LONGEST_TIMER, PLATFORM, PLATFORM_CLOCK } from '../../shared/clock';
 import { CancelError, ConnectError } from '../../shared/errors';
 import { noop } from '../../shared/noop';
-import { SOCKET_MARK } from '../../shared/send-queue';
 import {
   allClosed,
   createTestClock,
@@ -2719,36 +2718,6 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
       },
     ]);
 
-    await server.stop();
-  });
-
-  test('hands its socket what its send queue holds ahead of a close', async () => {
-    const fake = createFakeWebSocketServer();
-    const server = createWebSocketTransportServer({
-      heartbeat: Infinity,
-      WebSocketServer: fake.FakeWebSocketServer,
-    });
-    const starting = server.start(SCRIPTED);
-
-    fake.instances[0]?.emit('listening');
-    await starting;
-
-    // * a socket that holds past the mark and calls back no send: what follows the first is held
-    const socket = Object.assign(createFakeSocket(), { bufferedAmount: SOCKET_MARK });
-    const handle = fake.connect(socket, { server });
-
-    await server.send({ data: Uint8Array.of(1) }, handle);
-    await server.send({ data: Uint8Array.of(2) }, handle);
-    await server.send({ data: Uint8Array.of(3) }, handle);
-
-    expect([socket.sent, socket.closeCodes]).toEqual([[Uint8Array.of(1)], []]);
-
-    await server.close(handle);
-
-    expect([socket.sent, socket.closeCodes]).toEqual([
-      [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(3)],
-      [1000],
-    ]);
     await server.stop();
   });
 

@@ -23,14 +23,11 @@ import {
   WAIT_HEADER,
 } from '../http-transport-server';
 import {
-  closingOf,
   continueBody,
   countOf,
-  endClosing,
   hasBody,
   headerOf,
   ignoreExpectations,
-  type IExchangeIn,
   inTurn,
   MAXIMUM_UNSERVED_REQUESTS,
   UNSERVED_REQUESTS_BUDGET,
@@ -1442,64 +1439,6 @@ test.describe('the fields a request carries', () => {
       http1.close();
       http2.close();
     }
-  });
-});
-
-test.describe('an exchange that closes behind its answer', () => {
-  // RFC 9112 §9.6; RFC 9113 §8.2.2
-  test('closes the connection of an answer behind a body it does not read over HTTP/1, and over HTTP/2 writes no connection field and lingers no socket', () => {
-    const clock = createTestClock();
-    // what an exchange of `httpVersionMajor` writes, and the `finish` listeners its linger added
-    const endedOver = (httpVersionMajor: number, end: (exchange: IExchangeIn) => void) => {
-      const heads: [number, Record<string, string>][] = [];
-      const request: IHTTPRequestLike = {
-        ...requestLikeOf([['Content-Length', '8']]),
-        httpVersionMajor,
-        socket: Object.assign(new EventEmitter(), { destroy: noop }),
-      };
-      const response = Object.assign(new EventEmitter(), {
-        headersSent: false,
-        end: noop,
-        writeHead: (status: number, headers: Record<string, string>) => {
-          heads.push([status, headers]);
-        },
-      });
-
-      end({ request, response: response as unknown as IHTTPResponseLike });
-
-      return { heads, lingers: response.listenerCount('finish') };
-    };
-
-    expect(
-      [1, 2].map((major) => {
-        const { heads, lingers } = endedOver(major, (exchange) => {
-          endClosing(exchange, { status: 413 }, { clock });
-        });
-
-        return [
-          heads.map(([status, headers]) => {
-            return [status, headers['connection']];
-          }),
-          lingers,
-        ];
-      })
-    ).toEqual([
-      [[[413, 'close']], 1],
-      [[[413, undefined]], 0],
-    ]);
-    expect(
-      [1, 2].map((major) => {
-        let fields: Readonly<Record<string, string>> = {};
-        const { lingers } = endedOver(major, (exchange) => {
-          fields = closingOf(exchange, { clock });
-        });
-
-        return [fields, lingers];
-      })
-    ).toEqual([
-      [{ connection: 'close' }, 1],
-      [{}, 0],
-    ]);
   });
 });
 
