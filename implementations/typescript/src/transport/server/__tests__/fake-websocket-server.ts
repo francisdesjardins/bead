@@ -133,14 +133,23 @@ export const createFakeWebSocketServer = (options?: {
   };
 
   /**
-   * A connection from `10.0.0.1`, on `remotePort`, 40,000 unless it says: the handle `server` drew
-   * for it, as its `connection` event tells it, never one the test predicts.
+   * A connection from `10.0.0.1`, on `remotePort`, 40,000 unless it says, its upgraded socket `raw`
+   * where it gives one: the handle `server` drew for it, as its `connection` event tells it, never
+   * one the test predicts.
    */
   const connect = (
     socket: IServerSocketLike,
-    { remotePort = 40_000, server }: { remotePort?: number; server: WebSocketTransportServer }
+    {
+      raw = {},
+      remotePort = 40_000,
+      server,
+    }: {
+      raw?: IIncomingMessageLike['socket'];
+      remotePort?: number;
+      server: WebSocketTransportServer;
+    }
   ): TransportServerConnectionHandle => {
-    const request = requestOf({ remoteAddress: '10.0.0.1', remotePort });
+    const request = requestOf(Object.assign(raw, { remoteAddress: '10.0.0.1', remotePort }));
     let drawn: TransportServerConnectionHandle | undefined;
     const listener = (...params: TransportServerEventMap['connection']) => {
       [, drawn] = params;
@@ -185,7 +194,7 @@ export const createFakeWebSocketServer = (options?: {
     }
   };
 
-  return { builtAt, connect, connectGone, FakeWebSocketServer, instances, listenEach };
+  return { builtAt, connect, connectGone, FakeWebSocketServer, instances, listenEach, requestOf };
 };
 
 /**

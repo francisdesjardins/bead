@@ -392,6 +392,13 @@ test.describe('boundHandshakeOf', () => {
       secure.emit('connection', socket);
     }
 
+    // * a socket gone before it is read names no peer: none to wait for, nothing armed
+    const unnamed = Object.assign(createPeerSocket(4), {
+      remoteAddress: undefined as string | undefined,
+    });
+
+    secure.emit('connection', unnamed);
+
     // the TLS socket its handshake gives is another object, of the same peer
     secure.emit('secureConnection', { remoteAddress: '127.0.0.1', remotePort: 2 });
     gone.emit('close');
@@ -422,6 +429,7 @@ test.describe('boundHandshakeOf', () => {
       [0, []],
       [0, []],
     ]);
+    expect(unnamed.destroys).toBe(0);
   });
 });
 
@@ -479,6 +487,21 @@ test.describe('answerBeforeClose', () => {
       );
       expect(socket.destroyed).toEqual([error]);
     }
+
+    // a refusal with no code of its parser's answered 400; a socket no longer writable, nothing
+    const uncoded = socketOf(null);
+    const unwritable = socketOf(null);
+    const uncodedError = new Error('Parse Error');
+
+    unwritable.writable = false;
+    http1.emit('clientError', uncodedError, uncoded);
+    http1.emit('clientError', uncodedError, unwritable);
+
+    expect([uncoded.written, unwritable.written, unwritable.destroyed]).toEqual([
+      ['HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'],
+      [],
+      [uncodedError],
+    ]);
 
     // a server without a head's bounds heard nothing
     expect(http2.listenerCount('clientError')).toBe(0);
