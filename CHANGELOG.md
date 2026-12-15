@@ -9,14 +9,45 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- On the TypeScript side, `ITransportClientDefineOptions.dropped`, which a transport's
+  `[dispose]` calls for a disconnect it drops while that disconnect waits on its server, so that
+  the client's dispose tells its close (spec 15.15). A `[dispose]` that never calls it gets no
+  close from the shared half.
 - `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
   holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
   as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
   that fixes the locks.
+- `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
+  `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
+  tests on that floor, Node 24.9, too.
 
 ### Changed
 
+- **Breaking:** a client transport's dispose leaves it closed once the dispose settles, failed
+  or not, on every side and every client transport, the Web Worker's among them. Disposed before
+  any connect, it no longer stays `uninitialized`. Disposed as it connects, it no longer reads
+  `connecting` until that connect ends. In both cases a send, or a call through its router, then
+  fails as a disconnection and counts `closed` where it failed by its ready state and counted
+  `error`: a `DisconnectError` for a `ReadyStateError` on the TypeScript side, a
+  `DisconnectException` for a `ReadyStateException` on the C# side, and a
+  `CallError::Disconnected` for a `CallError::ReadyState` on the Rust side. Disposed as it
+  reconnects or disconnects, it reads `closed` at once where it read `reconnecting` or `closing`.
+  The refusal and its count stay. A dispose that finds a disconnect still waiting on its server
+  tells that disconnect's close once, as the disconnect asked, before the dispose settles, and a
+  router's waiting calls fail as a disconnection: the WebSocket client transports told no close
+  there, and the HTTP ones told it after the dispose. A client's facade shows the state through its
+  transport (spec 15.15, debugging 9.7).
+- **Breaking:** each router limit has a range (spec 12.2), and a router refuses a value outside
+  it as it is built, in one sentence naming the limit, its range and the value. The same
+  sentence refuses a value that is not a whole number, in an order 12.2 states. A payload, an
+  envelope and a chunk are at most 1,073,741,823 bytes. A failure's detail is at most 16,777,215
+  bytes, since it is read into a string and escaped. `windowBytes`, `maximumAnsweringCalls`,
+  `maximumTransfers` and `maximumChunkRuns` are at most 2,147,483,647, and the transfer budget at
+  most 2⁵³ − 1 bytes. Over HTTP, a `maximumEnvelopeBytes` past 1,073,741,823 is refused under its
+  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. On the C# side,
+  `RouterLimits.BufferedBytesBudget` is a `long`, so an application built against 0.18 must be
+  rebuilt, and a refusal writes its numbers alike in every culture.
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
@@ -39,15 +70,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `]` in its path and query, as RFC 3986 asks.
 - A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
   alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
-  link tells and reports nothing, whenever it comes, and the next link waits for none. Two stops ask
+  link tells and reports nothing, whenever it comes, and the next link waits for none. A start, a
+  stop or a let-go under way on a link settles once its participant hears that link lost, or once
+  its participant's stop ended it, and never waits for an answer no broker sends then. Two stops ask
   a name's let-go once and tell it once. A name let go before its broker held it is never told. A
   name whose let-go fails stays held: an OPEN its stopped or full server refuses asks that let-go
   again, the server's next start asks its subscription again, and a later stop or the link's end
   lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
-  AMQP, a subscription its unsubscription met fails (spec 15.34). The spec and its debugging
-  companion each owe a minor.
-- The TypeScript side asks Node 24.24 or later, whose llhttp 9.5 reads a `Transfer-Encoding: chunked`
-  with trailing space and tab as one chunked body, as the C# and Rust sides do.
+  AMQP, a subscription its unsubscription met fails, and so does that unsubscription when the link
+  is lost first (spec 15.34). The spec and its debugging companion each owe a minor.
+- The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
+  that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
+  them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
+  before it is evaluated.
+- Every side answers 417 to an `Expect` other than `100-continue` alone over HTTP/1.1 and
+  HTTP/2, a list or two lines among them, once HTTP's own refusals are judged and before the
+  host. An `Expect` that holds no member is served as if absent (spec 15.12, transcoding 10.1).
+- At a WebSocket's address, the TypeScript side ignores `Expect` and judges each request itself,
+  with no 100 and no 417 (spec 15.2).
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own is handed any `Expect` as it came, where a value other than `100-continue`
+  alone was answered 417.
+- Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
+  request's body ended, read or not, and keeps its session (spec 15.12).
 
 ### Fixed
 
@@ -56,6 +101,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
   TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
   space or a tab at either end, as the URL Standard does.
+- On the TypeScript side, the WebSocket client transport's quick disconnect tells its close
+  within its call, so a dispose made right after it no longer settles before that close (spec
+  15.15).
+- On the C# side, a client transport's dispose lets go of what it holds even when cancelling its
+  reconnection throws. The dispose still fails with that throw (spec 15.15).
+- On the C# side, a client transport's dispose no longer cancels the `DELETE` of a disconnect
+  still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
+  the HTTP client transport's quick disconnect tells its close before a dispose made right after
+  it settles (spec 15.15).
+- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
+  application's own gets its 100 as it first reads its body, once, whoever writes it; a route that
+  set its head before that read gets the head sent then.
+- The C# transport closes its connection in stages behind a preflight whose request declares a
+  body (spec 15.12).
 
 ### Security
 
@@ -64,6 +123,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
   others, a token in its query among it. The C# and Rust options print their URL without its user
   information, query or fragment.
+- `semver` 7.8.6 in the TypeScript side and beadc, and 6.3.2 with 7.8.6 in their fuzz harnesses,
+  past advisory GHSA-rfgr-cjwv-66j6.
 
 ## [0.18.3] - 2026-12-14
 

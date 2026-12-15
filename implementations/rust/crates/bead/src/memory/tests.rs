@@ -1381,6 +1381,8 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     ends.clock.settle().await;
     connecting.await.expect("connected");
 
+    told.extend(dispose_state_cases().await);
+
     assert_eq!(
         told,
         [
@@ -1399,6 +1401,18 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
                 "disconnected: the transport client is closed, not open".to_owned()
             ),
             ("CONNECTING", "ready state CONNECTING".to_owned()),
+            (
+                "fresh",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "connecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "reconnecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
         ],
         "each state's"
     );
@@ -2506,4 +2520,84 @@ async fn memory_transport_diagnostics_hide_their_connections_and_held_payloads()
     assert_eq!(format!("{client:?}"), "MemoryTransportClient { .. }");
     client.dispose().await.expect("disposed");
     ends.server.stop().await.expect("stopped");
+}
+
+async fn dispose_state_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    let mut states = Vec::new();
+    for phase in ["fresh", "connecting", "reconnecting"] {
+        let ends = Ends::started().await;
+        let (client, heard) = ends.client();
+        if phase == "reconnecting" {
+            let opened = client.connect(&MemoryTransportClientConnectOptions::new(
+                ends.server.clone(),
+            ));
+            ends.clock.settle().await;
+            opened.await.expect("opened");
+        }
+        let disposal = Arc::new(Mutex::new(None));
+        let disposing = Arc::clone(&disposal);
+        let reached = Arc::new(tokio::sync::Notify::new());
+        let ready = Arc::clone(&reached);
+        let owned = client.clone();
+        // ! disposed from within the accept, its connect held there until its listener returns:
+        // the unsettled clock holds a connect, but a reconnection's attempt runs past it
+        ends.server
+            .listen(Arc::new(OnConnection(move |_: &ConnectionHandle| {
+                *locked(&disposing) = Some(owned.dispose());
+                ready.notify_one();
+            })));
+        locked(&heard).clear();
+        let interrupted: Option<BoxFuture<Result<(), TransportError>>> = match phase {
+            "connecting" => Some(Box::pin(client.connect(
+                &MemoryTransportClientConnectOptions::new(ends.server.clone()),
+            ))),
+            "reconnecting" => Some(
+                client
+                    .reconnect(&TransportClientReconnectOptions::default())
+                    .expect("reconnecting"),
+            ),
+            _ => None,
+        };
+        if interrupted.is_some() {
+            reached.notified().await;
+            let disposing = locked(&disposal)
+                .take()
+                .expect("dispose in the held accept");
+            disposing.await.expect("disposed");
+        } else {
+            client.dispose().await.expect("disposed");
+        }
+        states.push((phase, client.ready_state()));
+        refusals.push((phase, sent_in(client.send(message_of(&[1], None)))));
+        if let Some(interrupted) = interrupted {
+            let reason = crate::testing::patience(Duration::from_secs(10), interrupted)
+                .await
+                .expect("within patience")
+                .expect_err("interrupted")
+                .to_string();
+            assert!(
+                reason.contains(if phase == "connecting" {
+                    "disposed"
+                } else {
+                    "cancelled"
+                }),
+                "{phase}: {reason}"
+            );
+        }
+        crate::testing::yield_now().await;
+        states.push((phase, client.ready_state()));
+        assert!(
+            locked(&heard)
+                .iter()
+                .all(|event| !event.starts_with("closed ")),
+            "no close after dispose"
+        );
+        ends.server.stop().await.expect("stopped");
+    }
+    assert!(
+        states.iter().all(|(_, state)| *state == ReadyState::Closed),
+        "{states:?}"
+    );
+    refusals
 }

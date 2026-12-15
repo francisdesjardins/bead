@@ -694,6 +694,7 @@ came.
 ## 12. Transfers
 
 _Conversations: `spec/conversations.json`._
+_Limits: `spec/limits.json`._
 
 12.1. A payload whose envelope would pass `chunkBytes` goes as a transfer: a request's, or a
 result's, a result's header counted with the 20 bytes of an announcement, whether it carries one or
@@ -712,23 +713,33 @@ among them, so nothing of it is held. A result past its bound ends its call as o
 `chunkBytes` within its transfer, by section 12.6, item 1; one for no transfer under way is judged
 as section 12.9's table says, whatever its size.
 
-| Limit                       | By default  | Bounds                                                                                                                                                                                                              |
-| --------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maximumEnvelopeBytes`      | 16,778,240  | an envelope, as it comes in and as it goes out                                                                                                                                                                      |
-| `chunkBytes`                | 1,048,576   | a request's and a result's envelope, whole or an opening; a chunk's, within its transfer; and the largest a payload goes whole in                                                                                   |
-| `windowBytes`               | 4,194,304   | how far past what it received from the start a receiver lets its sender send: one transfer's share of its connection, so the envelopes beside it go between its chunks, the budget holding its total (section 12.4) |
-| `maximumPayloadBytes`       | 16,777,216  | a payload, whole or as a transfer; a procedure's own limit narrows it                                                                                                                                               |
-| `bufferedBytesBudget`       | 268,435,456 | the bytes a side reserves for the transfers it receives, together: each one's total, from its admission until its payload is whole or it ends (section 12.4)                                                        |
-| `maximumTransfers`          | 4           | the transfers a connection receives at once, and twice as many with those whose resolvers outlive their calls (section 9.2, step 3); 0 takes none, and sends none                                                   |
-| `maximumChunkRuns`          | 1,024       | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                |
-| `transferInactivityTimeout` | 30 s        | how long a transfer waits for its next chunk or credit; half of it, how long an opening waits for the budget (section 12.4)                                                                                         |
-| `maximumDetailBytes`        | 1,024       | a failure's detail                                                                                                                                                                                                  |
-| `maximumAnsweringCalls`     | 64          | the requests a connection's peer has it answer at once, and twice as many with the calls whose resolvers outlive them; the calls a requester has wait on it (sections 9.1, 9.2)                                     |
+| Limit                       | By default  | Range                      | Bounds                                                                                                                                                                                                              |
+| --------------------------- | ----------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maximumEnvelopeBytes`      | 16,778,240  | 64 to 1,073,741,823        | an envelope, as it comes in and as it goes out                                                                                                                                                                      |
+| `chunkBytes`                | 1,048,576   | 64 to 1,073,741,823        | a request's and a result's envelope, whole or an opening; a chunk's, within its transfer; and the largest a payload goes whole in                                                                                   |
+| `windowBytes`               | 4,194,304   | 128 to 2,147,483,647       | how far past what it received from the start a receiver lets its sender send: one transfer's share of its connection, so the envelopes beside it go between its chunks, the budget holding its total (section 12.4) |
+| `maximumPayloadBytes`       | 16,777,216  | 1 to 1,073,741,823         | a payload, whole or as a transfer; a procedure's own limit narrows it                                                                                                                                               |
+| `bufferedBytesBudget`       | 268,435,456 | 1 to 9,007,199,254,740,991 | the bytes a side reserves for the transfers it receives, together: each one's total, from its admission until its payload is whole or it ends (section 12.4)                                                        |
+| `maximumTransfers`          | 4           | 0 to 2,147,483,647         | the transfers a connection receives at once, and twice as many with those whose resolvers outlive their calls (section 9.2, step 3); 0 takes none, and sends none                                                   |
+| `maximumChunkRuns`          | 1,024       | 1 to 2,147,483,647         | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                |
+| `transferInactivityTimeout` | 30 s        | section 1.4                | how long a transfer waits for its next chunk or credit; half of it, how long an opening waits for the budget (section 12.4)                                                                                         |
+| `maximumDetailBytes`        | 1,024       | 0 to 16,777,215            | a failure's detail                                                                                                                                                                                                  |
+| `maximumAnsweringCalls`     | 64          | 1 to 2,147,483,647         | the requests a connection's peer has it answer at once, and twice as many with the calls whose resolvers outlive them; the calls a requester has wait on it (sections 9.1, 9.2)                                     |
 
-They MUST hold together: an envelope of 64 bytes at least; a chunk from 64 bytes to an envelope; a
-window of two chunks at least, so a sender never waits for a credit it is owed; a payload within the
-budget; a number of calls of 1 at least; a timeout section 1.4 allows, never without end, so a
-transfer's call id comes free. A side that takes or presents a `JWT` — given its keys, or one to
+Each byte bound and count is a whole number in its range. A side MUST refuse an option outside
+its range as the router is built, naming the limit, its range and the value. It checks the limits
+in this order, each against its whole range: `bufferedBytesBudget`, `chunkBytes`,
+`maximumAnsweringCalls`, `maximumChunkRuns`, `maximumDetailBytes`, `maximumEnvelopeBytes`,
+`maximumPayloadBytes`, `maximumTransfers`, `windowBytes`. Then come the rules below in their
+order, then `transferInactivityTimeout` by section 1.4, then, on a side that takes or presents a
+`JWT`, the floor below. It refuses the first that fails. A payload, an envelope and a chunk stay
+under 2³⁰ bytes, so a side holds each in one buffer, well under the 2 GiB protobuf allows a
+message. A detail is read into a string and escaped into its error's message (section 7.7), so its
+ceiling is lower. The budget is a sum of totals, up to section 1.2's 2⁵³ − 1.
+
+They MUST hold together: a chunk within an envelope; a window of two chunks at least, so a sender
+never waits for a credit it is owed; a payload within the budget; a timeout section 1.4 allows,
+never without end, so a transfer's call id comes free. A side that takes or presents a `JWT` — given its keys, or one to
 present by default — sets `chunkBytes` and `maximumEnvelopeBytes` to 1,024 bytes at least besides,
 past the 1,021 that a header of 1,020 bytes (section 4.3) and the byte of payload an opening carries
 (section 12.3) need. Under 1,024 bytes, its limits do not hold together.
@@ -1469,8 +1480,11 @@ machine in the clear (section 13.4), its upgrade being where it would cross. No 
 credential from its target's query, which logs keep
 ([RFC 6750 §2.3](https://www.rfc-editor.org/rfc/rfc6750#section-2.3)), from a cookie, which a page's
 browser sends on its own, or from a subprotocol. A client writes no `Origin` on its upgrade: a
-page's browser writes its own, which the server judges (step 7). A server judges a request at its
-WebSocket's address in this order, and answers the first that applies:
+page's browser writes its own, which the server judges (step 7). A request at a WebSocket's
+address is judged whatever its `Expect` holds, which is ignored: no 100 and no 417 is sent, whether
+it asks an upgrade or not, since every answer there is given from its head
+([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). A server judges a
+request at its WebSocket's address in this order, and answers the first that applies:
 
 1. What HTTP refuses of its own, a `Host` missing or repeated, a target in absolute-form it does not
    read, an authority that is no host, a target that holds an octet other than visible ASCII or a
@@ -1665,8 +1679,9 @@ of its own (section 15.12), which carries none of them; every refusal of a WebSo
 carries the first two.
 
 A server judges a request at its path in this order, and answers the first that applies. What HTTP
-refuses of its own, its HTTP server answers, unmarked (section 15.12); then a host the server does
-not take, 403; a path not its own, 404; an origin it does not take, 403; a preflight from an origin
+refuses of its own, its HTTP server answers, unmarked (section 15.12), an `Expect` it answers 417
+last; then a host the server does not take, 403; a path not its own, 404; an origin it does not
+take, 403; a preflight from an origin
 it lists, answered 204 (section 15.12); a method but `GET`, `POST` or `DELETE`, 405. A method is
 compared as it came, a case-sensitive token
 ([RFC 9110 §9.1](https://www.rfc-editor.org/rfc/rfc9110#section-9.1)): `get` is no `GET`, and is
@@ -1770,7 +1785,9 @@ the count.
 come back. An HTTP server or client sets `maximumTransfers` to 0, `chunkBytes` to
 `maximumEnvelopeBytes` and `windowBytes` to twice it, so a payload is what one envelope holds. Built
 as one, it refuses limits that give `maximumTransfers` other than 0, as limits that do not hold
-together are refused (section 12.2), and replaces a `chunkBytes` or a `windowBytes` given: those ask
+together are refused (section 12.2),
+then a `maximumEnvelopeBytes` outside its range (section 12.2), before any other limit and before
+it sets the chunk and the window from it, and replaces a `chunkBytes` or a `windowBytes` given: those ask
 for nothing HTTP drops, since every payload they let go whole still goes whole.
 
 15.12. A server bounds what its clients hold, and times what is under way, by these names; a client
@@ -1780,27 +1797,27 @@ again an envelope refused `busy` by `exchangeTimeout` (sections 15.6, 15.7), eac
 whether it may be without end alike; and each end of a connection, on every transport, paces its
 reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 
-| Bound                          | By default                                                                                                     | Bounds                                                                                                                                                | Transports                         |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `maximumConnections`           | 10,000                                                                                                         | the connections a server holds, all of them                                                                                                           | HTTP, WebSocket, broker            |
-| `maximumConnectionsPerAddress` | 64                                                                                                             | the connections one address holds, over a broker one participant's id                                                                                 | HTTP, WebSocket, broker            |
-| `maximumWaitingExchanges`      | `maximumAnsweringCalls`                                                                                        | the requests waiting on one connection; the exchanges under way on it, twice that                                                                     | HTTP                               |
-| `bodyBytesBudget`              | 268,435,456                                                                                                    | the bytes of body a server reads at once, across its exchanges                                                                                        | HTTP                               |
-| `maximumBodyBytes`             | `maximumEnvelopeBytes`                                                                                         | a body                                                                                                                                                | HTTP                               |
-| `maximumOutboxBytes`           | twice `maximumEnvelopeBytes`                                                                                   | what one connection's outbox holds                                                                                                                    | HTTP                               |
-| `maximumWait`                  | 30 s                                                                                                           | the longest a server holds a listen                                                                                                                   | HTTP                               |
-| `exchangeTimeout`              | 5 min                                                                                                          | how long an exchange a server handed on waits for its answer, and how long a client sends again an envelope refused `busy`, from its first send       | HTTP                               |
-| `inactivityTimeout`            | 5 min                                                                                                          | how long a connection with no exchange under way stays                                                                                                | HTTP                               |
-| `connectionInactivityTimeout`  | 30 s                                                                                                           | the server's own connection timeout (section 13.7)                                                                                                    | HTTP                               |
-| `minimumSendBytesPerSecond`    | 240                                                                                                            | the slowest a socket may take what waits for it, once its grace passed; 0 holds none                                                                  | HTTP, WebSocket                    |
-| `sendGracePeriod`              | 5 s                                                                                                            | the least time an envelope is given to be taken                                                                                                       | HTTP, WebSocket                    |
-| `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes` | what waits for a WebSocket's socket, or for a broker at both ends                                                                                     | WebSocket, broker                  |
-| `headersTimeout`               | 30 s                                                                                                           | how long a TLS handshake or a request's head may take to come whole, and an HTTP socket or HTTP/2 session may go with no head and no answer under way | HTTP, WebSocket                    |
-| `minimumBodyBytesPerSecond`    | 240                                                                                                            | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed                                       | HTTP, WebSocket, broker            |
-| `bodyGracePeriod`              | 5 s                                                                                                            | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                           | HTTP, WebSocket, broker            |
-| `maximumUntakenEnvelopes`      | 64                                                                                                             | the envelopes one connection's transport handed its router that no turn of it took yet                                                                | HTTP, WebSocket, broker, in memory |
-| `maximumUntakenBytes`          | 1,048,576                                                                                                      | their bytes                                                                                                                                           | HTTP, WebSocket, broker, in memory |
-| `messageBytesBudget`           | 268,435,456                                                                                                    | the bytes a WebSocket server holds of messages partway, across its connections                                                                        | WebSocket                          |
+| Bound                          | By default                                                                                                                                    | Bounds                                                                                                                                                | Transports                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `maximumConnections`           | 10,000                                                                                                                                        | the connections a server holds, all of them                                                                                                           | HTTP, WebSocket, broker            |
+| `maximumConnectionsPerAddress` | 64                                                                                                                                            | the connections one address holds, over a broker one participant's id                                                                                 | HTTP, WebSocket, broker            |
+| `maximumWaitingExchanges`      | `maximumAnsweringCalls`                                                                                                                       | the requests waiting on one connection; the exchanges under way on it, twice that                                                                     | HTTP                               |
+| `bodyBytesBudget`              | 268,435,456                                                                                                                                   | the bytes of body a server reads at once, across its exchanges                                                                                        | HTTP                               |
+| `maximumBodyBytes`             | `maximumEnvelopeBytes`                                                                                                                        | a body                                                                                                                                                | HTTP                               |
+| `maximumOutboxBytes`           | twice `maximumEnvelopeBytes`                                                                                                                  | what one connection's outbox holds                                                                                                                    | HTTP                               |
+| `maximumWait`                  | 30 s                                                                                                                                          | the longest a server holds a listen                                                                                                                   | HTTP                               |
+| `exchangeTimeout`              | 5 min                                                                                                                                         | how long an exchange a server handed on waits for its answer, and how long a client sends again an envelope refused `busy`, from its first send       | HTTP                               |
+| `inactivityTimeout`            | 5 min                                                                                                                                         | how long a connection with no exchange under way stays                                                                                                | HTTP                               |
+| `connectionInactivityTimeout`  | 30 s                                                                                                                                          | the server's own connection timeout (section 13.7)                                                                                                    | HTTP                               |
+| `minimumSendBytesPerSecond`    | 240                                                                                                                                           | the slowest a socket may take what waits for it, once its grace passed; 0 holds none                                                                  | HTTP, WebSocket                    |
+| `sendGracePeriod`              | 5 s                                                                                                                                           | the least time an envelope is given to be taken                                                                                                       | HTTP, WebSocket                    |
+| `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes`, at most 2⁵³ − 1 (section 1.2) | what waits for a WebSocket's socket, or for a broker at both ends                                                                                     | WebSocket, broker                  |
+| `headersTimeout`               | 30 s                                                                                                                                          | how long a TLS handshake or a request's head may take to come whole, and an HTTP socket or HTTP/2 session may go with no head and no answer under way | HTTP, WebSocket                    |
+| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed                                       | HTTP, WebSocket, broker            |
+| `bodyGracePeriod`              | 5 s                                                                                                                                           | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                           | HTTP, WebSocket, broker            |
+| `maximumUntakenEnvelopes`      | 64                                                                                                                                            | the envelopes one connection's transport handed its router that no turn of it took yet                                                                | HTTP, WebSocket, broker, in memory |
+| `maximumUntakenBytes`          | 1,048,576                                                                                                                                     | their bytes                                                                                                                                           | HTTP, WebSocket, broker, in memory |
+| `messageBytesBudget`           | 268,435,456                                                                                                                                   | the bytes a WebSocket server holds of messages partway, across its connections                                                                        | WebSocket                          |
 
 `exchangeTimeout`, `inactivityTimeout` and `connectionInactivityTimeout` may be without end;
 `maximumWait`, `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod` are never without end.
@@ -1884,7 +1901,11 @@ connection. An answer written before its request's body is whole carries `connec
 its server closes the connection in stages, its write side first, reading on and dropping what still
 comes until its client closes or 2 seconds pass, so its client reads the answer before the close
 ([RFC 9112 §9.6](https://www.rfc-editor.org/rfc/rfc9112#section-9.6)). Nothing of such an exchange
-is handed on, and the close of its socket closes no Bead connection. What HTTP refuses of its own
+is handed on, and the close of its socket closes no Bead connection. Over HTTP/2, an answer
+written before its request's body ended ends its stream, which is then reset `NO_ERROR` so that
+its client sends no more of it
+([RFC 9113 §8.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.1)), and its session is kept.
+HTTP's own 417 is answered so, never reset `PROTOCOL_ERROR`. What HTTP refuses of its own
 closes the connection. A chunk size a server cannot hold is refused as HTTP's own, 400 unmarked
 ([RFC 9112 §7.1](https://www.rfc-editor.org/rfc/rfc9112#section-7.1)), never answered 2xx (section
 15.7); past 2⁶⁴ − 1, every server refuses it ([`docs/support.md`](../docs/support.md),
@@ -2009,13 +2030,22 @@ reset `PROTOCOL_ERROR` over HTTP/2, before anything else of the request is judge
 URI leaves out, `\`, `|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a
 page's browser sends them unencoded
 ([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)).
-Over HTTP/1.1 and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged
-by every gate before its body first: a refusal one of them gives is answered with no 100 before
-it, and a request they admit is sent 100 as its body's first byte is awaited, unless it declares
-no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)). Over
-HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. An HTTP/1.0
-request's `Expect` is ignored, and no 1xx is sent to it
-([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)).
+At an HTTP transport's address, and for a request a gateway judges, `Expect` is read with its
+lines joined, as any field is. One of OWS and commas alone holds no expectation, and the request
+is judged as if it carried none
+([RFC 9110 §5.6.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.2)). Over HTTP/1.1
+and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is judged first by
+every gate that comes before its body: a refusal one of them gives is answered with no 100
+before it, and a request they admit is sent 100 as its body's first byte is awaited, unless it
+declares no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)).
+Over HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. Any
+other `Expect` over HTTP/1.1 or HTTP/2, a list or two field lines among them, even of
+`100-continue`, is answered 417 as HTTP refuses of its own, the last of those refusals, before
+its host ([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)); a
+client that reads it repeats its request without the expectation. An HTTP/1.0 request's
+`Expect` is ignored, and no 1xx is sent to it
+([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)). At a WebSocket's
+address, section 15.2 says what `Expect` does.
 An empty authority, which an empty `Host` carries, names an empty host, which
 [RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) leaves a server to reject or to
 take by its configuration; a name of invalid punycode is a host. It takes the hosts a request may
@@ -2293,7 +2323,11 @@ hold what the connect awaits; work its application's code does before it returns
 A client's dispose closes its open connection cleanly, as its disconnect does, then lets go of what
 it holds. It is final: a connect or a reconnection made after it is its application's misuse,
 refused before anything of the client moves, and a dispose after it settles with it, as a
-participant's does (section 15.21).
+participant's does (section 15.21). A disconnect its dispose finds still waiting on its server,
+on the answer to its `DELETE` or to its socket's close, is cut short: its close is told once, as
+that disconnect asked, before the dispose settles, and nothing its server answers after is told.
+A disconnect whose own end came first tells its own close, once. Once its dispose settles, failed
+or not, a client is closed, whatever its state before it, one never connected among them.
 
 ### Broker
 
@@ -2465,7 +2499,8 @@ A participant's stop ends its link in place, and with it what is under way as it
 lets go of each name its broker holds or was asked to hold on the link, each kept wanted for its
 next link, and closes each of its connections with a CLOSE of 1001, its names' unsubscriptions
 handed first. It then awaits its broker's word on each name, within its adapter's bound (section
-15.24), refusing 503 `busy` an OPEN its broker hands it meanwhile (section 15.18), then stops its
+15.24), or until it hears its link lost, refusing 503 `busy` an OPEN its broker hands it meanwhile
+(section 15.18), then stops its
 adapter, which sends what it was handed, those CLOSEs among it, then has its broker let go of each
 subscription of the link, before it ends the link so that its broker publishes no will (section
 15.24), its incarnation ending with the link. Once its broker let a name go, an OPEN to it reaches
@@ -2475,7 +2510,12 @@ lost meanwhile, and stays held until the link ends. A name it lets go while its 
 its answer is never held, and that subscription's refusal is not reported: a server's start that
 asked it settles started, the name kept wanted for its next link. A name whose let-go a server's
 transport has under way, as it stops or at `maximumConnections`, is not asked again: the stop awaits
-that let-go. A participant that stops as its link
+that let-go. Once its adapter's stop settled, nothing that link was asked is awaited any more, its
+session having ended with it (sections 15.26, 15.33;
+[MQTT 5.0 §3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
+[AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections)):
+a server's start whose subscription had no answer settles started, its name kept wanted for its
+next link, and a server's stop settles. A participant that stops as its link
 connects, at its start or at an attempt of its reconnection, fails that link, stopped as it
 started: it gives up its adapter's start under way and ends its link once that start settled, never
 while it runs, so that nothing that start linked or subscribed outlives the stop, nor meets its id's
@@ -2512,9 +2552,17 @@ names, never another. A server's transport that stops takes no OPEN, a REFUSE 50
 comes, lets go of each name its broker holds or was asked to hold for it, and closes each connection
 with a CLOSE of 1001, its names' unsubscriptions handed to its adapter first, never behind a
 subscription's answer. It settles once its broker's word on each name came, within its adapter's
-bound (section 15.24); its participant's link is kept. Two stops letting a name go ask its broker
-once, and each awaits that answer. An answer from a link its participant heard lost changes no names
-and is not reported, whenever it comes, and nothing of that link holds back the next. A name let go
+bound (section 15.24), or once its participant heard the link that asked it lost; its participant's
+link is kept. Two stops letting a name go ask its broker once, and each awaits that answer. A link
+its participant heard lost, whether linked, linking or stopping, answers nothing more on any link:
+its session ends with it, and nothing of it is sent again
+([MQTT 5.0 §3.1.2.11.2, §4.1, §4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
+[AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
+What its names' operations asked of it settles as its participant hears it lost, and nothing of it
+fails: a server's start, a rejoin or a relink's subscription settles as one that did not hold, the
+name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then. An
+answer from that link changes no names and is not reported, whenever it comes, and nothing of that
+link holds back the next. A name let go
 while its subscription awaits its answer is never held, and that subscription's refusal is not
 reported; until its let-go failed it is not among the names held, though its broker may hand it an
 OPEN before it reads the let-go
@@ -2935,7 +2983,8 @@ would be answered anew, its pair gone. A name whose receiver is attached again i
 (section 15.33). A name whose subscription is under way as it is let go is never held: that
 subscription fails once its ATTACH is answered, and the name is let go then, its receiver given no
 credit, so that its broker sends it nothing
-before its DETACH. An inbox is let go once its broker's management deleted it, answered within
+before its DETACH. A link that ends before that ATTACH is answered, lost or stopped, fails that
+let-go with it. An inbox is let go once its broker's management deleted it, answered within
 `connectTimeout`, what comes to it meanwhile handed on and credited.
 
 15.35. A participant publishes each parcel as one message of format 0, unsettled where its adapter

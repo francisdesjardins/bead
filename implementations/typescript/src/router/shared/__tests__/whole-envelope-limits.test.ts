@@ -51,3 +51,14 @@ test.describe('wholeEnvelopeLimitsOf', () => {
     }).toThrow(ProgrammerError);
   });
 });
+
+// spec 15.11
+test('refuses an envelope outside its range under its own name, before it sets the chunk and the window', () => {
+  expect(() => {
+    return wholeEnvelopeLimitsOf({ maximumEnvelopeBytes: 1_073_741_824 });
+  }).toThrow(
+    new ProgrammerError(
+      'maximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824'
+    )
+  );
+});

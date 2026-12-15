@@ -268,12 +268,15 @@ export const createWebSocketTransportClient = (
   const dialer = createUndiciDialer({ clock: platform, tls: {} });
 
   return createTransportClient<IWebSocketLike, IWebSocketTransportClientConnectOptions>(
-    (client, { report, tell }) => {
+    (client, { dropped, report, tell }) => {
       // settle the connect or the disconnect in flight, so a socket dropped under either cannot leave
       // it pending, and the client with it
       let rejectConnect: ((reason: Error) => void) | undefined;
-      // told whether a dispose dropped the socket, rather than its close handshake ending
-      let resolveDisconnect: ((isDropped: boolean) => void) | undefined;
+      // the disconnect waiting on its peer's Close, and what it asked: told whether a drop let the
+      // socket go, rather than its close handshake ending
+      let resolveDisconnect:
+        | { isClean: boolean; resolve: (isDropped: boolean) => void }
+        | undefined;
       // the open socket's, when it can ping, and what it holds that its socket was not handed yet,
       // so its ping goes ahead of it (spec 15.3)
       let beating: IHeartbeat | undefined;
@@ -887,8 +890,28 @@ export const createWebSocketTransportClient = (
           const { isClean = DISCONNECT_DEFAULTS.isClean, isQuick = DISCONNECT_DEFAULTS.isQuick } =
             disconnectOptions ?? {};
 
+          // * a quick one ends within its call, at its tell: nothing after it writes the state, so a
+          // listener of `close` that connects again keeps its connect
+          if (isQuick) {
+            const { socket } = client;
+
+            if (!client.isOpen() || socket === null) {
+              throw new ReadyStateError(getReadyState(client), ReadyState.OPEN);
+            }
+
+            setReadyStateClosing(client);
+            stopBeating();
+            hold.drop();
+            socket.resume?.();
+            client[dispose]();
+            setReadyStateClosed(client);
+            tell(CLOSE_EVENT, [isClean, true]);
+
+            return;
+          }
+
           // this call's own resolver, so that only this call clears the shared one
-          let ownResolve: ((isDropped: boolean) => void) | undefined;
+          let ownResolve: typeof resolveDisconnect;
 
           const closing = createPromise<boolean>((resolve, reject) => {
             const { socket } = client;
@@ -906,16 +929,13 @@ export const createWebSocketTransportClient = (
             hold.drop();
             socket.resume?.();
 
-            if (isQuick) {
-              client[dispose]();
-
-              return (resolve(false), undefined);
-            }
-
-            resolveDisconnect = ownResolve = resolve;
+            resolveDisconnect = ownResolve = { isClean, resolve };
 
             socket.onerror = noop;
             socket.onclose = () => {
+              if (resolveDisconnect === ownResolve) {
+                resolveDisconnect = undefined;
+              }
               resolve(false);
             };
 
@@ -951,8 +971,8 @@ export const createWebSocketTransportClient = (
 
           setReadyStateClosed(client);
 
-          // a dispose dropped the socket meanwhile, without a handshake: it tells no `close`, as a
-          // dispose never does
+          // a drop let the socket go meanwhile, without a handshake: it tells no `close`, and a
+          // dispose tells it
           if (!isDropped) {
             tell(CLOSE_EVENT, [isClean, isQuick]);
           }
@@ -995,39 +1015,49 @@ export const createWebSocketTransportClient = (
 
         [dispose]: () => {
           const { socket } = client;
+          // taken with the rest it drops, so the socket's own close finds it gone
+          const waiting = resolveDisconnect;
 
           rejectConnect?.(new ConnectError('the transport client was disposed as it connected'));
-          resolveDisconnect?.(true);
+          resolveDisconnect = undefined;
           stopBeating();
           hold.drop();
           // its agent closed, drawn again at its next connect: a socket it upgraded is the
           // WebSocket's own, which the agent no longer holds
           dialer.close(Promise.resolve());
 
-          if (socket === null) {
-            return;
-          }
+          if (socket !== null) {
+            // parked on `noop` rather than `null`: `ws` emits `error` when a connecting socket is
+            // aborted, and an `error` nobody listens to throws
+            socket.onerror = noop;
+            socket.onclose = noop;
+            socket.onmessage = noop;
+            socket.onopen = noop;
 
-          // parked on `noop` rather than `null`: `ws` emits `error` when a connecting socket is aborted,
-          // and an `error` nobody listens to throws
-          socket.onerror = noop;
-          socket.onclose = noop;
-          socket.onmessage = noop;
-          socket.onopen = noop;
-
-          // a connecting socket is aborted rather than left to open; `close()` ends the handshake on
-          // both implementations, behind what its queue holds
-          if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) {
-            try {
-              flushQueue();
-              socket.close();
-            } catch {
-              /* a close that throws changes nothing: the socket is dropped below either way */
+            // a connecting socket is aborted rather than left to open; `close()` ends the handshake
+            // on both implementations, behind what its queue holds
+            if (
+              socket.readyState === WebSocket.CONNECTING ||
+              socket.readyState === WebSocket.OPEN
+            ) {
+              try {
+                flushQueue();
+                socket.close();
+              } catch {
+                /* a close that throws changes nothing: the socket is dropped below either way */
+              }
             }
+
+            dropQueue();
+            client.socket = null;
           }
 
-          dropQueue();
-          client.socket = null;
+          // a disconnect still waiting on its peer's Close: its close handed back once the socket
+          // is let go, then the disconnect settled as dropped
+          if (waiting !== undefined) {
+            dropped(waiting.isClean, false);
+            waiting.resolve(true);
+          }
         },
       };
     }

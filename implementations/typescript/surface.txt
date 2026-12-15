@@ -3186,6 +3186,7 @@ src/transport/client/types.ts ITransportClientConnectOptions
     timeout?: number | undefined
 src/transport/client/types.ts ITransportClientDefineOptions
   interface ITransportClientDefineOptions
+    readonly dropped: (wasClean: boolean, wasQuick: boolean) => void
     readonly report: (error: Error) => boolean
     readonly tell: <K extends TransportClientToldEvent>(event: K, params: TransportClientEventMap[K]) => boolean
 src/transport/client/types.ts ITransportClientDisconnectOptions

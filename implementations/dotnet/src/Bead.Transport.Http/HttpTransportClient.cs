@@ -189,6 +189,15 @@ public sealed class HttpTransportClient : IClientTransport
 
     // the connection the server drew; one this side let go of is none, and its end tells nothing
     private Drawn? _drawn;
+
+    // the disconnect still waiting on its server's answer to its DELETE, told whether a drop let it
+    // go, with the close it asked for; whichever end comes first takes it, its own or a drop
+    private (Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)? _disconnecting;
+
+    // the DELETEs in flight through its HTTP client, and that client and its TLS once a dispose let
+    // go of them: the last DELETE to end lets go of them in turn, so a dispose aborts none
+    private int _deletes;
+    private (HttpClient? Http, TlsCredentials? Tls)? _retired;
     private Action? _reconnect;
 
     // how its events are told: what a listener throws is reported through Error
@@ -246,8 +255,9 @@ public sealed class HttpTransportClient : IClientTransport
 
     /// <summary>
     /// The connection closed: clean when this side's close was told so, never when the server or the
-    /// network ended it; quick when this side dropped it. A connection a dispose drops, or a
-    /// reconnection replaces, tells none.
+    /// network ended it; quick when this side's close was told so, dropping it at once. A connection
+    /// a reconnection replaces tells none. A disconnect a dispose cuts short tells its close once,
+    /// as it asked, before the dispose settles. A drop tells none.
     /// </summary>
     public event Action<bool, bool>? Close;
 
@@ -430,15 +440,17 @@ public sealed class HttpTransportClient : IClientTransport
     /// <summary>
     /// Deletes the connection — the server ends it first, so what waits there learns it, then what
     /// waits here goes — and raises its close, which says it was clean as
-    /// <see cref="TransportClientDisconnectOptions.IsClean"/> does; quick, it lets the connection go at once,
-    /// the server told unwaited. Refused with a <see cref="ReadyStateException"/> unless Open.
+    /// <see cref="TransportClientDisconnectOptions.IsClean"/> does; quick, it lets the connection go
+    /// at once, the server told unwaited. A dispose meanwhile cuts it short and raises its close
+    /// itself, once, before it settles. Refused with a <see cref="ReadyStateException"/> unless Open.
     /// </summary>
     public async Task CloseConnection(TransportClientDisconnectOptions? options = null)
     {
         var isClean = options?.IsClean ?? true;
         var isQuick = options?.IsQuick ?? false;
+        var dropped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Drawn connection;
-        Exception? failure = null;
+        HttpClient? http = null;
 
         lock (_gate)
         {
@@ -450,39 +462,73 @@ public sealed class HttpTransportClient : IClientTransport
             _readyState = ReadyState.Closing;
             connection = _drawn;
             _drawn = null;
+
+            // * its record set as it turns closing, so a dispose from now on finds it
+            if (!isQuick)
+            {
+                http = HttpOf();
+                _deletes++;
+                _disconnecting = (connection, dropped, isClean);
+            }
         }
 
+        // ! nothing awaited between closing and its close: a dispose made right after it finds the
+        // client closed, its close told
         if (isQuick)
         {
-            await connection.Exchanges.CancelAsync();
-            Release(connection);
-        }
-        else
-        {
-            using var deleting = new CancellationTokenSource(DisconnectTimeout, _platform);
             try
             {
-                using var deleted = await Deleting(connection, deleting.Token);
+                CancelExchanges(connection);
             }
-            catch (Exception reason)
+            finally
             {
-                failure = ExecutorFailureOf(reason, deleting.Token);
+                Release(connection);
+
+                lock (_gate)
+                {
+                    _readyState = ReadyState.Closed;
+                }
+
+                _listeners.Tell(Close, (isClean, true));
             }
 
-            await connection.Exchanges.CancelAsync();
+            return;
         }
 
-        lock (_gate)
+        var deleting = Deleting(connection, http!);
+        var failure = await Task.WhenAny(deleting, dropped.Task) == deleting ? await deleting : null;
+
+        try
         {
-            _readyState = ReadyState.Closed;
+            CancelExchanges(connection);
         }
-
-        if (failure is not null)
+        finally
         {
-            ListenerGuard.TellError(Error, failure);
-        }
+            bool isDropped;
 
-        _listeners.Tell(Close, (isClean, isQuick));
+            lock (_gate)
+            {
+                isDropped = _disconnecting?.Dropped != dropped;
+
+                if (!isDropped)
+                {
+                    _disconnecting = null;
+                }
+
+                _readyState = ReadyState.Closed;
+            }
+
+            // a drop let it go meanwhile: it tells no close, and a dispose tells it
+            if (!isDropped)
+            {
+                if (failure is not null)
+                {
+                    ListenerGuard.TellError(Error, failure);
+                }
+
+                _listeners.Tell(Close, (isClean, false));
+            }
+        }
     }
 
     /// <summary>
@@ -503,7 +549,9 @@ public sealed class HttpTransportClient : IClientTransport
     /// is final (spec 15.15): a reconnection under way is cancelled first, as its token does,
     /// ending Closed with an <see cref="OperationCanceledException"/>; a connect or a reconnect
     /// after it is refused with an <see cref="ObjectDisposedException"/>; a later dispose settles
-    /// with the first.
+    /// with the first. A disconnect it finds still waiting on its server it cuts short, raising that
+    /// close once, as the disconnect asked, before it settles. It ends Closed once it settles,
+    /// whatever its state before it, one never connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -604,37 +652,77 @@ public sealed class HttpTransportClient : IClientTransport
     }
 
     // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
-    // what it holds let go of, its HTTP client among it
+    // what it holds let go of, its HTTP client among it, the close of a disconnect it cut short told
     private async Task Disposing()
     {
-        if (_readyState == ReadyState.Open)
+        try
         {
-            try
+            if (_readyState == ReadyState.Open)
             {
-                await CloseConnection();
+                try
+                {
+                    await CloseConnection();
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is dropped below
+                }
             }
-            catch (ReadyStateException)
+
+            // * a disconnect still waiting on its server, cut short: its close told once, as it
+            // asked, before the disconnect settles and before the dispose does
+            if (await LettingGo(true) is { } dropped)
             {
-                // closed or replaced meanwhile: what is left is dropped below
+                try
+                {
+                    CancelExchanges(dropped.Connection);
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _readyState = ReadyState.Closed;
+                    }
+
+                    _listeners.Tell(Close, (dropped.IsClean, false));
+                    dropped.Dropped.TrySetResult(true);
+                }
             }
         }
-
-        await LettingGo(true);
+        finally
+        {
+            lock (_gate)
+            {
+                _readyState = ReadyState.Closed;
+            }
+        }
     }
 
     // lets go of what it holds without a close, and tells nothing of it: a connect under way fails,
-    // an open client ends Closed
-    internal Task Drop()
+    // a disconnect still waiting on its server settles, an open client ends Closed
+    internal async Task Drop()
     {
-        return LettingGo(false);
+        if (await LettingGo(false) is { } dropped)
+        {
+            try
+            {
+                CancelExchanges(dropped.Connection);
+            }
+            finally
+            {
+                dropped.Dropped.TrySetResult(true);
+            }
+        }
     }
 
     // what a drop lets go of, and its HTTP client with it when it is final, taken in one lock: a
-    // connection it lets go of after that goes through a client of its own
-    private async Task LettingGo(bool isFinal)
+    // connection it lets go of after that goes through a client of its own. It gives back the
+    // disconnect it took still waiting on its server, for its caller to settle
+    private async Task<(Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)?> LettingGo(bool isFinal)
     {
         CancellationTokenSource? connecting;
         Drawn? connection;
+        (Drawn Connection, TaskCompletionSource<bool> Dropped, bool IsClean)? dropped;
         HttpClient? http = null;
         TlsCredentials? tls = null;
 
@@ -642,8 +730,10 @@ public sealed class HttpTransportClient : IClientTransport
         {
             connecting = _connecting;
             connection = _drawn;
+            dropped = _disconnecting;
             _connecting = null;
             _drawn = null;
+            _disconnecting = null;
 
             if (_readyState == ReadyState.Open)
             {
@@ -657,6 +747,14 @@ public sealed class HttpTransportClient : IClientTransport
                 tls = _httpTls;
                 _http = null;
                 _httpTls = null;
+
+                // ! a DELETE in flight keeps them to its end: the last one lets go of them
+                if (_deletes != 0)
+                {
+                    _retired = (http, tls);
+                    http = null;
+                    tls = null;
+                }
             }
         }
 
@@ -676,6 +774,8 @@ public sealed class HttpTransportClient : IClientTransport
 
         http?.Dispose();
         tls?.Dispose();
+
+        return dropped;
     }
 
     // * what this side closes a connection for of its own, as its Error tells it before its close
@@ -822,9 +922,54 @@ public sealed class HttpTransportClient : IClientTransport
         return request;
     }
 
-    private Task<HttpResponseMessage> Deleting(Drawn connection, CancellationToken cancellationToken)
+    // its exchanges cut at once, within its caller's step, where a cancel awaited would yield first:
+    // what tells a close after it tells nothing in between
+    private static void CancelExchanges(Drawn connection)
     {
-        return HttpOf().SendAsync(RequestOf(connection, (HttpMethod.Delete, connection.Uri)), HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        connection.Exchanges.Cancel();
+    }
+
+    // a disconnect's DELETE, under its own bound, which gives back what failed it, classified, and
+    // never throws: what waits on it may have gone, cut short by a dispose
+    private async Task<Exception?> Deleting(Drawn connection, HttpClient http)
+    {
+        using var deleting = new CancellationTokenSource(DisconnectTimeout, _platform);
+
+        try
+        {
+            using var request = RequestOf(connection, (HttpMethod.Delete, connection.Uri));
+            using var deleted = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deleting.Token);
+
+            return null;
+        }
+        catch (Exception reason)
+        {
+            return ExecutorFailureOf(reason, deleting.Token);
+        }
+        finally
+        {
+            DeleteEnded();
+        }
+    }
+
+    // a DELETE through its HTTP client ended: the last one lets go of the client a dispose let go of
+    private void DeleteEnded()
+    {
+        (HttpClient? Http, TlsCredentials? Tls)? retired = null;
+
+        lock (_gate)
+        {
+            _deletes--;
+
+            if (_deletes == 0)
+            {
+                retired = _retired;
+                _retired = null;
+            }
+        }
+
+        retired?.Http?.Dispose();
+        retired?.Tls?.Dispose();
     }
 
     // a DELETE nobody waits on: the server told the connection goes. Once a dispose let go of the
@@ -834,12 +979,21 @@ public sealed class HttpTransportClient : IClientTransport
         HttpClient? own = null;
         TlsCredentials? ownTls = null;
         HttpClient http;
+        bool isShared;
 
         lock (_gate)
         {
             if (_http is null)
             {
                 own = NewHttp(out ownTls);
+            }
+
+            // counted through its HTTP client, which a dispose then keeps to its end
+            isShared = _http is not null;
+
+            if (isShared)
+            {
+                _deletes++;
             }
 
             http = _http ?? own!;
@@ -861,6 +1015,11 @@ public sealed class HttpTransportClient : IClientTransport
             }
             finally
             {
+                if (isShared)
+                {
+                    DeleteEnded();
+                }
+
                 own?.Dispose();
                 ownTls?.Dispose();
             }
@@ -902,24 +1061,29 @@ public sealed class HttpTransportClient : IClientTransport
             }
         }
 
-        connection.Exchanges.Cancel();
-
-        // what it held of the connection goes with it; a pause outlasts it
-        _hold.Drop();
-
-        if (isReleased)
+        try
         {
-            Release(connection);
+            CancelExchanges(connection);
         }
-
-        if (isClosing)
+        finally
         {
-            if (failure is not null)
+            // what it held of the connection goes with it; a pause outlasts it
+            _hold.Drop();
+
+            if (isReleased)
             {
-                ListenerGuard.TellError(Error, failure);
+                Release(connection);
             }
 
-            _listeners.Tell(Close, (false, false));
+            if (isClosing)
+            {
+                if (failure is not null)
+                {
+                    ListenerGuard.TellError(Error, failure);
+                }
+
+                _listeners.Tell(Close, (false, false));
+            }
         }
     }
 

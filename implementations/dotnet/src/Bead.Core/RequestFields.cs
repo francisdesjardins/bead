@@ -7,7 +7,8 @@ namespace Bead;
 /// <c>Content-Length</c> beside a <c>Transfer-Encoding</c> over HTTP/1.x, a
 /// <c>Transfer-Encoding</c> that lists a coding before its <c>chunked</c>, anything after its first
 /// <c>chunked</c> or that an HTTP/1.0 request carries, and the connection-specific fields over
-/// HTTP/2, which every server judges before anything else of the request.
+/// HTTP/2, which every server judges before anything else of the request; and, last of HTTP's own
+/// refusals, an <c>Expect</c> other than <c>100-continue</c> alone.
 /// </summary>
 internal static class RequestFields
 {
@@ -73,6 +74,35 @@ internal static class RequestFields
             {
                 return element.Length == 0;
             });
+    }
+
+    /// <summary>
+    /// Whether a request's <c>Expect</c>, its field lines as they came, is one spec 15.12 answers 417:
+    /// over HTTP/1.1 and HTTP/2, lines that, joined by <c>, </c> (RFC 9110 §5.3), hold a member, a
+    /// character other than OWS and commas (RFC 9110 §5.6.1.2), and are not, trimmed of OWS,
+    /// <c>100-continue</c> alone in any ASCII case. A list, two lines, and <c>100-continue</c>
+    /// beside an empty element are among them. An HTTP/1.0 request's is ignored (RFC 9110 §15.2).
+    /// </summary>
+    public static bool IsExpectationFailed(string protocol, IReadOnlyList<string?> expect)
+    {
+        ArgumentNullException.ThrowIfNull(protocol);
+        ArgumentNullException.ThrowIfNull(expect);
+
+        if (string.Equals(protocol, "HTTP/1.0", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var joined = string.Join(", ", expect.Select((line) =>
+        {
+            return line ?? "";
+        }));
+        var holdsMember = joined.Any((character) =>
+        {
+            return character != ',' && !HostsAndOrigins.FieldWhitespace.Contains(character);
+        });
+
+        return holdsMember && !HostsAndOrigins.IsAsciiEqual(joined.Trim(HostsAndOrigins.FieldWhitespace), "100-continue");
     }
 
     /// <summary>

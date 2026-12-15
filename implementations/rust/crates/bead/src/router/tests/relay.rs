@@ -666,8 +666,8 @@ async fn holds_a_payload_to_the_smaller_of_the_two_legs_limits_and_to_one_envelo
         (
             9,
             RouterLimitsOptions {
-                maximum_payload_bytes: Some(1 << 30),
-                buffered_bytes_budget: Some(1 << 30),
+                maximum_payload_bytes: Some(1_073_741_823),
+                buffered_bytes_budget: Some(1_073_741_823),
                 ..RouterLimitsOptions::default()
             },
             crate::router::types::LIMIT_DEFAULTS.maximum_payload_bytes,

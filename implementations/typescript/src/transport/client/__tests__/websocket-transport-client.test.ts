@@ -1280,18 +1280,24 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       // debugging 9.7
       test('refuses a close before it connects and once closed', async () => {
         // a lifecycle operation, refused by its ready state in every state but open
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.UNINITIALIZED,
-          message: 'the transport client is uninitialized, not open',
-          name: 'ReadyStateError',
-        });
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.UNINITIALIZED,
+            message: 'the transport client is uninitialized, not open',
+            name: 'ReadyStateError',
+          });
+        }
+
         await client.connect({ host, port });
         await client.disconnect();
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.CLOSED,
-          message: 'the transport client is closed, not open',
-          name: 'ReadyStateError',
-        });
+
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.CLOSED,
+            message: 'the transport client is closed, not open',
+            name: 'ReadyStateError',
+          });
+        }
       });
 
       test('emits "close" with wasClean=true and wasQuick=false when the client disconnects', async () => {
@@ -1314,12 +1320,29 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       test('says a quick close was quick and settles it without waiting on the server', async () => {
         const closed = nextEvent(client, 'close');
 
-        await client.connect({ host, port });
-        await client.disconnect({ isClean: true, isQuick: true });
+        let connections = 0;
 
+        server.on('connection', () => {
+          connections += 1;
+        });
+        await client.connect({ host, port });
+
+        // * it ends at its tell: a listener of `close` that connects again keeps its connect
+        let connecting: Promise<void> | undefined;
+
+        client.once('close', () => {
+          connecting = client.connect({ host, port });
+        });
+        await client.disconnect({ isClean: true, isQuick: true });
+        expect(client.isConnecting()).toBe(true);
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is already connecting')
+        );
         expect(await closed).toEqual([true, true]);
-        expect(client.isClosed()).toBe(true);
-        expect(client.socket).toBeNull();
+        expect(connecting).toBeDefined();
+        await connecting;
+        expect(client.isOpen()).toBe(true);
+        expect(connections).toBe(2);
       });
 
       test('says a close the server made was neither clean nor quick and refuses a send after it', async () => {
@@ -1379,10 +1402,16 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         expect(client.isUninitialized()).toBe(true);
       });
 
-      test('a dispose on a client never connected does nothing', async () => {
+      test('a dispose on a client never connected leaves it closed, refusing a send and a connect', async () => {
         await client[Symbol.asyncDispose]();
 
-        expect(client.isUninitialized()).toBe(true);
+        expect(client.isClosed()).toBe(true);
+        await expect(client.send({ data: 'x' })).rejects.toThrow(
+          new DisconnectError('the transport client is closed, not open')
+        );
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is disposed')
+        );
       });
 
       test('a drop on an open client leaves it closed, refusing a send, and ready to connect again', async () => {
@@ -1410,7 +1439,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       });
 
       // spec 15.15
-      test('a dispose during a close settles it without a close, a second close refused meanwhile, and a connect after it refused', async () => {
+      test('a dispose during a close settles it, its close told once, a second close refused meanwhile, and a connect after it refused', async () => {
         const closes: unknown[] = [];
 
         client.on('close', (...params) => {
@@ -1429,8 +1458,8 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         await disposing;
         // * past Node's one-second check of its connections, so a close told late is seen
         await sleep(1_100);
-        // dropped, not closed by a handshake
-        expect(closes).toEqual([]);
+        // cut short by the dispose, which tells its close once
+        expect(closes).toEqual([[true, false]]);
         expect(client.isClosed()).toBe(true);
 
         await expect(client.connect({ host, port })).rejects.toThrow(
@@ -1730,7 +1759,7 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     expect(client.isOpen()).toBe(true);
   });
 
-  test('a second disconnect, rejected, leaves the first for dispose to settle, with no close', async () => {
+  test('a second disconnect, rejected, leaves the first for a drop to settle, with no close', async () => {
     const { FakeWebSocket, sockets } = createFakeWebSocket();
     const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
     const closes: unknown[] = [];
@@ -1757,7 +1786,7 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
 
     await expect(first).resolves.toBeUndefined();
     expect(client.isClosed()).toBe(true);
-    // dropped without a handshake, as a dispose does: no close says otherwise
+    // dropped without a handshake: a drop tells no close, and a dispose tells it
     expect(closes).toEqual([]);
 
     const again = client.connect({ host: 'h', port: 1 });
@@ -1818,6 +1847,93 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     await expect(failing).rejects.toBeInstanceOf(ConnectError);
     refusals.push(await sendRefusalOf(client));
 
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      const scripted = createFakeWebSocket();
+      const disposed = createWebSocketTransportClient({ WebSocket: scripted.FakeWebSocket });
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        const opened = disposed.connect({ host: 'h', port: 1 });
+
+        scripted.sockets[0]?.fireOpen();
+        await opened;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+      } else if (phase === 'connecting') {
+        interrupted = disposed.connect({ host: 'h', port: 1 }).catch((reason: unknown) => {
+          return reason;
+        });
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
+    // * closed by a dispose during a disconnect: one waiting on its peer's Close is dropped, its
+    // close told once before the dispose settles, and nothing told of the peer's late Close; a
+    // quick one has told its own close already
+    for (const isQuick of [false, true]) {
+      const scripted = createFakeWebSocket();
+      const disposed = createWebSocketTransportClient({ WebSocket: scripted.FakeWebSocket });
+      const opened = disposed.connect({ host: 'h', port: 1 });
+      const peer = scripted.sockets[0];
+
+      peer?.fireOpen();
+      await opened;
+
+      if (peer !== undefined) {
+        peer.closeBehaviour = 'ignore';
+      }
+
+      const closes: unknown[] = [];
+      const errors: unknown[] = [];
+      const label = isQuick ? 'quick' : 'waiting on its peer';
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      disposed.on('error', (reason) => {
+        errors.push(reason);
+      });
+
+      const disconnecting = disposed.disconnect({ isQuick });
+
+      await disposed[Symbol.asyncDispose]();
+      expect
+        .soft([disposed.isClosed(), closes, errors], label)
+        .toEqual([true, [[true, isQuick]], []]);
+      await disconnecting;
+      refusals.push(await sendRefusalOf(disposed));
+      // the fake socket holds no timer: its late close is the only source left
+      peer?.fireClose({ code: 1000, reason: '' });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect
+        .soft([disposed.isClosed(), closes, errors], `${label}, at its late Close`)
+        .toEqual([true, [[true, isQuick]], []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -1829,6 +1945,11 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
       ['DisconnectError', undefined, 'the transport client is closing, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
   });

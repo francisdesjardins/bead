@@ -159,6 +159,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
     private readonly Dictionary<string, string?> _heldNames = new(StringComparer.Ordinal);
     // what it knows of each name its server's transports serve, read and written in its turn alone
     private readonly Dictionary<string, NameRecord> _records = new(StringComparer.Ordinal);
+    // * what releases each of its names' operations whose adapter's answer it awaits, all of them
+    // released as it sees their link end, in its turn alone (spec 15.21)
+    private readonly HashSet<TaskCompletionSource> _awaited = [];
     // * the link its names' operations are judged by: moved as a link starts, as one is lost, and
     // as its stop ends one once each let-go it awaits settled (spec 15.21)
     private long _linkEpoch;
@@ -1309,15 +1312,18 @@ public sealed class BrokerParticipant : IAsyncDisposable
         Exception? failure = null;
 
         record.Subscription = asked;
+        _awaited.Add(asked.Released);
 
         try
         {
-            await _adapter.Subscribe(NameOf(name), new BrokerSubscription { Group = record.Group });
+            await Answered(_adapter.Subscribe(NameOf(name), new BrokerSubscription { Group = record.Group }), asked.Released.Task);
         }
         catch (Exception reason)
         {
             failure = reason;
         }
+
+        _awaited.Remove(asked.Released);
 
         if (record.Subscription == asked)
         {
@@ -1325,8 +1331,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         // ! an answer of a link lost, or of one its stop began to end, holds nothing and tells
-        // nothing, whenever it comes
-        var isOnLink = IsOnLink(asked.Link) && !stop.IsMarked;
+        // nothing, whenever it comes; one released as its link ended is read as such, whatever came
+        var isOnLink = !asked.IsReleased && IsOnLink(asked.Link) && !stop.IsMarked;
         var isHeld = false;
 
         if (isOnLink && failure is null)
@@ -1366,23 +1372,46 @@ public sealed class BrokerParticipant : IAsyncDisposable
     {
         Exception? failure = null;
 
+        _awaited.Add(asked.Released);
+
         try
         {
-            await _adapter.Unsubscribe(NameOf(letting.Name));
+            await Answered(_adapter.Unsubscribe(NameOf(letting.Name)), asked.Released.Task);
         }
         catch (Exception reason)
         {
             failure = reason;
         }
 
+        // * released as its link ended: no answer to judge, its name held no more with that link
+        if (asked.IsReleased)
+        {
+            return;
+        }
+
         // ! on its scheduler by name, behind the turn that let it go, wherever this resumed: a stop's
         // CLOSEs, handed in that turn, come first (debugging 13.5)
         await _scheduler.RunBehind(() =>
         {
+            _awaited.Remove(asked.Released);
             LetGoAnswered(letting, (asked, failure));
 
             return Task.CompletedTask;
         });
+    }
+
+    // what its adapter answered, or nothing once the operation that awaits it was released as its
+    // link ended, whichever came first; a failure that comes after that release observed, never thrown
+    private static async Task Answered(Task answer, Task released)
+    {
+        if (await Task.WhenAny(answer, released) == answer)
+        {
+            await answer;
+
+            return;
+        }
+
+        Quietly(answer);
     }
 
     // in its turn: a let-go's answer. Granted, a name held is told let go; refused, reported once and
@@ -1512,8 +1541,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
-    // in its turn: its link lost or ended, as it saw it: each subscription waiting ends, unheld, and
-    // where `isEnded`, what it held and asked on that link is let go of with it, telling nothing
+    // in its turn: its link lost or ended, as it saw it: each subscription waiting ends, unheld; each
+    // subscription and let-go asked on it ends, its callers released, its adapter's answer awaited no
+    // more, since no broker answers a link's operation once that link ended (spec 15.21); and where
+    // `isEnded`, what it held on that link is let go of with it, telling nothing
     private void NamesLost(bool isEnded)
     {
         foreach (var record in _records.Values)
@@ -1524,13 +1555,23 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 waiting.TrySetResult(false);
             }
 
+            record.Subscription = null;
+            record.LetGo = null;
+
             if (isEnded)
             {
                 record.IsResidual = false;
-                record.Subscription = null;
-                record.LetGo = null;
             }
         }
+
+        // ! each released resumes in a later turn, its continuations run asynchronously, and reads
+        // itself released before any answer
+        foreach (var released in _awaited)
+        {
+            released.TrySetResult();
+        }
+
+        _awaited.Clear();
 
         if (isEnded)
         {
@@ -1589,8 +1630,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     }
 
     // a name's subscription asked of its broker: the link it was asked on, whether a let-go met it,
-    // whether that let-go's failure would hold it, whether that let-go failed, and whether its
-    // broker granted it first
+    // whether that let-go's failure would hold it, whether that let-go failed, whether its broker
+    // granted it first, and what releases it once its link ended
     private sealed class NameSubscription
     {
         public long Link { get; init; }
@@ -1602,10 +1643,20 @@ public sealed class BrokerParticipant : IAsyncDisposable
         public bool IsLetGoFailed { get; set; }
 
         public bool IsGranted { get; set; }
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsReleased
+        {
+            get
+            {
+                return Released.Task.IsCompleted;
+            }
+        }
     }
 
     // a name's let-go asked of its broker: the link it was asked on, the subscription it met, whether
-    // its failure is reported, and what each caller awaits
+    // its failure is reported, what each caller awaits, and what releases it once its link ended
     private sealed class NameLetGo
     {
         public long Link { get; init; }
@@ -1615,6 +1666,16 @@ public sealed class BrokerParticipant : IAsyncDisposable
         public bool IsReported { get; set; }
 
         public Task Done { get; set; } = Task.CompletedTask;
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsReleased
+        {
+            get
+            {
+                return Released.Task.IsCompleted;
+            }
+        }
     }
 
     // what its link taken over is reported by, and fails its connects with
@@ -1653,6 +1714,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         _isDownAsItLinks = false;
         _linkEpoch += 1;
+
+        // * what an earlier link asked of its names and left under way ends with it: this link awaits
+        // none of it (spec 15.21)
+        NamesLost(false);
 
         var bytes = new byte[16];
 

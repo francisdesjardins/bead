@@ -77,11 +77,15 @@ export const createWebSocketServer = <Data = unknown>(
   );
   // * what a peer that keeps every rule can be owed at once (spec 15.12): a chunk a call each way, a
   // window a transfer, and two envelopes of the server's own
+  // spec 15.12: the derived bound is at most 2⁵³ − 1
   const maximumUnsentBytes =
     options.transport.maximumUnsentBytes ??
-    2 * maximumAnsweringCalls * chunkBytes +
-      maximumTransfers * windowBytes +
-      2 * maximumEnvelopeBytes;
+    Math.min(
+      2 * maximumAnsweringCalls * chunkBytes +
+        maximumTransfers * windowBytes +
+        2 * maximumEnvelopeBytes,
+      Number.MAX_SAFE_INTEGER
+    );
 
   return createServer<WebSocketTransportServer, Data>(
     {

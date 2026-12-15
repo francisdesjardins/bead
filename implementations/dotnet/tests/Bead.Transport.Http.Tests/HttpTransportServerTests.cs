@@ -4918,66 +4918,225 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal((200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))), (head.Status, Convert.ToHexString(body)));
     }
 
-    // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the open row "An `Expect` other than
-    // `100-continue` alone"
+    // spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
     [Fact]
-    public async Task Ignores_an_Expect_other_than_100_continue_alone_and_sends_100_to_two_lines_only_when_the_first_is_100_continue()
+    public async Task Answers_417_to_an_Expect_other_than_100_continue_alone_after_HTTP_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_HTTP_2_resets_its_stream_NO_ERROR_after_the_417_its_session_kept()
     {
-        // ! a bodyGracePeriod of 5 seconds given here, whatever the default: a body withheld 2
-        // seconds, past Kestrel's one-second heartbeat, stays under it, so no 408 comes first
-        await Start(new HttpTransportServerOptions { BodyGracePeriod = TimeSpan.FromSeconds(5) });
+        await Start();
         AnswersEachRequest();
 
         var (connectionToken, _) = await Connect();
-        var window = TimeSpan.FromSeconds(2);
-        var callId = 1u;
-        var came = new List<(string Expect, bool IsContinued, int Status, string Body)>();
 
-        // another value, its body with its head: served
+        // a token POST of the Expect lines given beside the Host given, its body declared and
+        // withheld: its first answer, its fields that a response on the path carries, its body's
+        // length, and whether its socket then ended
+        async Task<string> Withheld((string Expect, string Host) request)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST /bead HTTP/1.1\r\nHost: {request.Host}\r\nContent-Type: {HttpTransport.MediaType}\r\n{HttpTransport.ConnectionTokenHeader}: {connectionToken}\r\n{request.Expect}\r\nContent-Length: 12\r\n\r\n");
+
+            var (head, body) = await wire.Read();
+            string[] path = ["cache-control", "x-content-type-options", "vary", HttpTransport.RefusalHeader];
+            var stamped = path.Where(head.Headers.ContainsKey);
+
+            return $"{head.Status} connection={head.Headers.GetValueOrDefault("connection")} stamped={string.Join(",", stamped)} refusal={head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)} body={body.Length} ended={await wire.IsClosed()}";
+        }
+
+        // ! each step on a socket of its own at once: a 417 that leaves its body unread reads on
+        // behind it until its client leaves or the linger's 2 seconds pass, then ends its socket
+        string[] expectations =
+        [
+            "Expect: 200-ok",
+            "Expect: 100-continue, foo",
+            "Expect: 100-continue\r\nExpect: foo",
+            "Expect: foo\r\nExpect: 100-continue",
+            "Expect: 100-continue\r\nExpect: 100-continue",
+            "Expect: 100-continue,",
+            "Expect: 100-continue\r\nExpect: ",
+        ];
+        var refused = await Task.WhenAll(expectations.Select((expect) =>
+        {
+            return Withheld((expect, Host));
+        }));
+
+        Assert.All(refused, (answer) =>
+        {
+            Assert.Equal("417 connection=close stamped= refusal= body=0 ended=True", answer);
+        });
+
+        // HTTP's own 400 of its authority before the 417; the 417 before its host's 403, which
+        // the lone token draws with no 100 before it
+        Assert.Equal(
+            [
+                "400 connection=close stamped= refusal= body=0 ended=True",
+                "417 connection=close stamped= refusal= body=0 ended=True",
+                $"403 connection=close stamped=cache-control,x-content-type-options,vary,{HttpTransport.RefusalHeader} refusal={HttpRefusals.Host} body=0 ended=True",
+            ],
+            await Task.WhenAll(Withheld(("Expect: foo", "a@b")), Withheld(("Expect: foo", "elsewhere.test")), Withheld(("Expect: 100-continue", "elsewhere.test"))));
+
+        // one that holds no member, its body with its head: served, as if it carried no Expect
+        var callId = 1u;
+        var served = new List<(string Expect, int Status, string Body)>();
+
+        foreach (var expect in new[] { "Expect:", "Expect: ," })
+        {
+            using var wire = await Wire.Open(_port);
+            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
+
+            await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"{expect}\r\nContent-Length: {envelope.Length}")), .. envelope]);
+
+            var (head, body) = await wire.Read();
+
+            served.Add((expect, head.Status, Convert.ToHexString(body)));
+            callId += 2;
+        }
+
+        // the lone token in any case, its body withheld: 100, then its body, then its answer
         using (var wire = await Wire.Open(_port))
         {
             var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
 
-            await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: 200-ok\r\nContent-Length: {envelope.Length}")), .. envelope]);
+            await wire.Write(PostHead(connectionToken, $"Expect: 100-Continue\r\nContent-Length: {envelope.Length}"));
 
-            var (head, body) = await wire.Read();
-
-            came.Add(("200-ok", false, head.Status, Convert.ToHexString(body)));
-        }
-
-        // its body withheld: a 100 read where one comes, its absence awaited 2 seconds where none does
-        foreach (var (expectation, lines, isContinued) in new[]
-        {
-            ("100-continue, foo", "Expect: 100-continue, foo", false),
-            ("100-continue then foo", "Expect: 100-continue\r\nExpect: foo", true),
-            ("foo then 100-continue", "Expect: foo\r\nExpect: 100-continue", false),
-        })
-        {
-            using var wire = await Wire.Open(_port);
-
-            callId += 2;
-
-            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
-
-            await wire.Write(PostHead(connectionToken, $"{lines}\r\nContent-Length: {envelope.Length}"));
-
-            var isContinuedNow = isContinued ? (await wire.ReadHead()).Status == 100 : !await IsSilentFor(wire, window);
+            var interim = await wire.ReadHead();
 
             await wire.Write(envelope);
 
             var (head, body) = await wire.Read();
 
-            came.Add((expectation, isContinuedNow, head.Status, Convert.ToHexString(body)));
+            served.Add(($"{interim.Status} then", head.Status, Convert.ToHexString(body)));
         }
 
         Assert.Equal(
             [
-                ("200-ok", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
-                ("100-continue, foo", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 3))),
-                ("100-continue then foo", true, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 5))),
-                ("foo then 100-continue", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 7))),
+                ("Expect:", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
+                ("Expect: ,", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 3))),
+                ("100 then", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 5))),
             ],
-            came);
+            served);
+
+        // * over HTTP/2: the 417 whole, then its stream reset NO_ERROR before its client ends it,
+        // within the linger's 2 seconds, and a connect on the same session answered
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var answer = await tls.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!), ("content-length", "8"), ("expect", "foo")]);
+        var ended = await tls.EndOf(ServerBounds.Linger);
+        var next = await tls.AskNext([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)]);
+
+        Assert.Equal((new TlsAnswer(417, null, null), new TlsEnd(true, 0), 201), (answer, ended, next.Status));
+
+        // one refusal told: the 403, marked; HTTP's own and every 417 unmarked
+        Assert.Equal([HttpRefusals.Host], _refusals.Select((refusal) =>
+        {
+            return refusal.Reason;
+        }));
+    }
+
+    // spec 15.12; RFC 9112 §9.6: a server that answers before it read a body reads on behind it
+    [Fact]
+    public async Task Reads_on_behind_a_417_to_an_Expect_whose_request_sends_a_large_body_at_once_its_client_reading_the_417()
+    {
+        await Start();
+
+        var (connectionToken, _) = await Connect();
+        var body = new byte[8_000_000];
+        var came = new List<(int Status, string? Connection, int Length, bool IsEnded)>();
+
+        for (var run = 0; run < 5; run += 1)
+        {
+            using var wire = await Wire.Open(_port);
+
+            // * its head and its whole body in one write, read as it goes: the 417 read whole, then
+            // its socket's end, a FIN or a reset once the server read on
+            var sending = wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: foo\r\nContent-Length: {body.Length}")), .. body]);
+            var (head, answered) = await wire.Read();
+
+            came.Add((head.Status, head.Headers.GetValueOrDefault("connection"), answered.Length, await wire.IsClosed()));
+
+            try
+            {
+                await sending;
+            }
+            catch (IOException)
+            {
+                // its socket ended under the write
+            }
+        }
+
+        Assert.Equal(Enumerable.Repeat((417, (string?)"close", 0, true), 5), came);
+    }
+
+    // spec 15.6, 15.9, 15.12; RFC 9110 §10.1.1
+    [Fact]
+    public async Task Judges_a_stop_under_way_and_a_listen_before_any_100_its_request_expects()
+    {
+        await Start();
+
+        // a request of the lone token by hand, its body declared and withheld: its first answer
+        async Task<(int Status, string? Reason)> ByHand((string Method, string ConnectionToken) request)
+        {
+            using var wire = await Wire.Open(_port);
+            var after = request.Method == "GET" ? $"{HttpTransport.AfterHeader}: 0\r\n" : "";
+
+            await wire.Write($"{request.Method} /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\n{HttpTransport.ConnectionTokenHeader}: {request.ConnectionToken}\r\n{after}Expect: 100-continue\r\nContent-Length: 12\r\n\r\n");
+
+            var head = await wire.ReadHead();
+
+            return (head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader));
+        }
+
+        var listening = await Connect(isListening: true);
+        var silent = await Connect();
+        var listens = new[] { await ByHand(("GET", listening.ConnectionToken)), await ByHand(("GET", silent.ConnectionToken)) };
+        var others = new Dictionary<string, string> { [listening.ConnectionHandle] = silent.ConnectionToken, [silent.ConnectionHandle] = listening.ConnectionToken };
+        (int Status, string? Reason)? stopping = null;
+
+        // the stop under way, one connection's close told: a token POST on the other, which the stop
+        // has not closed yet
+        _server.Close += (_, connectionHandle) =>
+        {
+            stopping ??= ByHand(("POST", others[connectionHandle])).GetAwaiter().GetResult();
+        };
+
+        await Task.Run(_server.Stop, Cancelled).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [(400, HttpRefusals.Malformed), (409, HttpRefusals.ListenUndeclared), (404, HttpRefusals.ConnectionUnknown)],
+            [.. listens, stopping!.Value]);
+        Assert.Empty(_messages);
+    }
+
+    // spec 15.12; RFC 9113 §8.1: an answer written before its request's body ended ends its stream
+    [Fact]
+    public async Task Resets_over_HTTP_2_NO_ERROR_the_stream_of_a_body_refused_408_as_it_stops_after_its_answer_its_session_kept()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var before = _time.Armed.Count;
+
+        // 4 of its 8 octets, then nothing: its rate held once its grace passed since its head
+        await tls.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!), ("content-length", "8")]);
+        await tls.Send([0x01, 0x10, 0x00, 0x00], false);
+        await Until(() =>
+        {
+            return DelaysSince(before).Contains(ServerBounds.BodyGracePeriod);
+        });
+        _time.Advance(ServerBounds.BodyGracePeriod);
+
+        // * the 408 whole, then its stream reset NO_ERROR before its client ends it, and a connect on
+        // the same session answered
+        var answer = await tls.Next();
+        var ended = await tls.EndOf(ServerBounds.Linger);
+        var next = await tls.AskNext([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)]);
+
+        Assert.Equal((new TlsAnswer(408, HttpRefusals.TooSlow, null), new TlsEnd(true, 0), 201), (answer, ended, next.Status));
     }
 
     // createHTTPTransportServer, CORS

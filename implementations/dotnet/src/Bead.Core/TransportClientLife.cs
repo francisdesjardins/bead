@@ -76,7 +76,8 @@ internal sealed class TransportClientLife
     /// <summary>
     /// Marks it disposed, cancels a reconnection under way, then runs <paramref name="disposing"/>:
     /// its clean close of an open connection, then what it lets go of. A later dispose, during the
-    /// first or after it, settles with the first and gives its outcome.
+    /// first or after it, settles with the first and gives its outcome. The transport's own dispose
+    /// runs even when the cancel throws.
     /// </summary>
     public Task Dispose(Func<Task> disposing)
     {
@@ -103,8 +104,14 @@ internal sealed class TransportClientLife
     {
         try
         {
-            await _disposal.CancelAsync();
-            await dispose.Disposing();
+            try
+            {
+                await _disposal.CancelAsync();
+            }
+            finally
+            {
+                await dispose.Disposing();
+            }
             dispose.Disposed.SetResult();
         }
         catch (Exception reason)

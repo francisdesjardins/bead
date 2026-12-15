@@ -2156,6 +2156,134 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         await ConnectRefused(client, listener);
         refusals.Add(await SendRefusals.Of(client));
 
+        // * each dispose on a client of its own, a dispose being final: read as it settles, with
+        // nothing awaited between, it leaves the client closed whatever its state (spec 15.15)
+        foreach (var state in new[] { "never connected", "connecting", "reconnecting" })
+        {
+            using var held = new Listener(IPAddress.Loopback);
+            await using var disposed = new WebSocketTransportClient(new WebSocketTransportClientOptions { CloseTimeout = TimeSpan.FromMilliseconds(200) });
+            var heldTarget = target with { Port = held.Port };
+            var peers = new List<IDisposable>();
+            var closes = 0;
+            var interrupted = Task.CompletedTask;
+
+            if (state == "connecting")
+            {
+                // its handshake unanswered
+                interrupted = disposed.Connect(heldTarget);
+                peers.Add((await held.Next()).Peer);
+            }
+            else if (state == "reconnecting")
+            {
+                // its attempt's handshake unanswered
+                var opening = disposed.Connect(heldTarget);
+                var (openedPeer, openedHead) = await held.Next();
+
+                peers.Add(openedPeer);
+                peers.Add(await Listener.Answer(openedPeer, openedHead));
+                await opening.WaitAsync(Patience, Cancelled);
+                interrupted = disposed.Reconnect();
+                peers.Add((await held.Next()).Peer);
+            }
+
+            disposed.Close += (_, _) =>
+            {
+                Interlocked.Increment(ref closes);
+            };
+            await disposed.DisposeAsync();
+
+            Assert.Equal((state, ReadyState.Closed), (state, disposed.ReadyState));
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // what it cut short ends, failed as disposed or cancelled, and a turn past it moves nothing
+            if (state == "connecting")
+            {
+                Assert.Equal("the transport client was disposed as it connected", (await Assert.ThrowsAsync<WebSocketException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+            else if (state == "reconnecting")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                });
+            }
+
+            await Task.Yield();
+            Assert.Equal((state, ReadyState.Closed, 0), (state, disposed.ReadyState, Volatile.Read(ref closes)));
+
+            foreach (var opened in peers)
+            {
+                opened.Dispose();
+            }
+        }
+
+        // * a dispose during a close still waiting on its server cuts it short: its close told once,
+        // as it asked, before the dispose settles, and the server's late close tells nothing. A
+        // quick close, a send made before it and disposed at once, has told its own close already
+        var closeTimeout = TimeSpan.FromMilliseconds(200);
+
+        foreach (var isQuick in new[] { false, true })
+        {
+            using var held = new Listener(IPAddress.Loopback);
+            await using var disposed = new WebSocketTransportClient(new WebSocketTransportClientOptions { CloseTimeout = closeTimeout });
+            var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
+            var errors = new ConcurrentQueue<Exception>();
+            var opening = disposed.Connect(target with { Port = held.Port });
+            var (heldPeer, heldHead) = await held.Next();
+
+            using var owned = heldPeer;
+            using var server = await Listener.Answer(heldPeer, heldHead);
+
+            await opening.WaitAsync(Patience, Cancelled);
+
+            // a quick one's send, which holds nothing: a WebSocket send waits on no answer
+            if (isQuick)
+            {
+                await disposed.Send(new TransportMessage(new byte[] { 0xa1 }, false)).WaitAsync(Patience, Cancelled);
+            }
+
+            disposed.Close += (isClean, isQuickClose) =>
+            {
+                closes.Enqueue((isClean, isQuickClose));
+            };
+            disposed.Error += (reason) =>
+            {
+                errors.Enqueue(reason);
+            };
+
+            // the server leaves its close unanswered, and a quick one is disposed at once
+            var disconnecting = disposed.CloseConnection(new TransportClientDisconnectOptions { IsQuick = isQuick });
+
+            await disposed.DisposeAsync();
+
+            var settled = (State: disposed.ReadyState, Closes: closes.ToArray(), Errors: errors.Count);
+
+            Assert.Equal((isQuick, ReadyState.Closed, 0), (isQuick, settled.State, settled.Errors));
+            Assert.Equal([(true, isQuick)], settled.Closes);
+
+            // the close cut short settles
+            await disconnecting.WaitAsync(Patience, Cancelled);
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // the server's close, late, then past the released socket's close timeout and a second
+            try
+            {
+                await server.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Cancelled);
+            }
+            catch (Exception reason) when (reason is WebSocketException or IOException)
+            {
+                // the socket dropped already: the late close cannot go out
+            }
+
+            await Task.Delay(closeTimeout + TimeSpan.FromSeconds(1), Cancelled);
+
+            Assert.Equal((isQuick, ReadyState.Closed, 0), (isQuick, disposed.ReadyState, errors.Count));
+            Assert.Equal([(true, isQuick)], closes);
+        }
+
         Assert.Equal(
             [
                 "ReadyStateException Uninitialized: the transport client is uninitialized, not open",
@@ -2164,6 +2292,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 "DisconnectException: the transport client is closing, not open",
                 "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is reconnecting, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is closed, not open",
             ],
             refusals);
@@ -2343,10 +2476,37 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
             // the server's end has read nothing yet: a close that waited for its answer would wait
             // out its close timeout, 5 s
+            var again = new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled };
+            Task? reconnecting = null;
+
+            // a listener of its close connects again, and keeps that connect
+            _client.Close += (_, _) =>
+            {
+                reconnecting ??= _client.Connect(again);
+            };
+
             await _client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(TimeSpan.FromSeconds(2), Cancelled);
 
+            // * its close told last: what its listener started is not undone, and a second connect
+            // is refused by it
+            Assert.True(_client.ReadyState is ReadyState.Connecting or ReadyState.Open, $"{_client.ReadyState}");
+            var refused = (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return _client.Connect(again);
+            })).Message;
+
+            Assert.True(refused is "the transport client is already connecting" or "the transport client is already open", refused);
             Assert.Equal((true, true), await Next(closes));
-            Assert.Equal(ReadyState.Closed, _client.ReadyState);
+            Assert.NotNull(reconnecting);
+
+            // one socket more, which opens
+            var (next, nextHead) = await listener.Next();
+
+            using var nextPeer = next;
+            using var nextServer = await Listener.Answer(next, nextHead);
+
+            await reconnecting.WaitAsync(Patience, Cancelled);
+            Assert.False(listener.IsPending);
 
             // its close went out all the same, going away, which a server does not call clean
             var received = await server.ReceiveAsync(new byte[16], Cancelled).WaitAsync(Patience, Cancelled);
@@ -2358,7 +2518,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
+    public async Task A_dispose_during_a_close_settles_it_its_close_told_once_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
     {
         using var listener = new Listener(IPAddress.Loopback);
         var closeTimeout = TimeSpan.FromMilliseconds(200);
@@ -2386,10 +2546,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await disconnecting.WaitAsync(Patience, Cancelled);
             await disposing.WaitAsync(Patience, Cancelled);
 
-            // past its close timeout, and 1 s: dropped, not closed by a handshake
+            // past its close timeout, and 1 s: cut short by the dispose, which tells its close once
             await Task.Delay(closeTimeout + TimeSpan.FromSeconds(1), Cancelled);
 
-            Assert.Equal((0, ReadyState.Closed), (closes.Reader.Count, client.ReadyState));
+            Assert.Equal((1, ReadyState.Closed), (closes.Reader.Count, client.ReadyState));
+            Assert.Equal((true, false), await Next(closes));
         }
 
         Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
@@ -2400,7 +2561,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_with_no_close()
+    public async Task A_second_disconnect_rejected_leaves_the_first_for_a_drop_to_settle_with_no_close()
     {
         using var listener = new Listener(IPAddress.Loopback);
         var closes = ClosesOf(_client);
@@ -2427,7 +2588,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await first.WaitAsync(TimeSpan.FromSeconds(2), Cancelled);
 
             Assert.Equal(ReadyState.Closed, _client.ReadyState);
-            // dropped, not closed by a handshake: no close says otherwise
+            // dropped without a handshake: a drop tells no close, and a dispose tells it
             Assert.True(closes.Reader.Count == 0);
         }
 
@@ -2465,11 +2626,19 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_dispose_on_a_client_never_connected_does_nothing()
+    public async Task A_dispose_on_a_client_never_connected_leaves_it_closed_refusing_a_send_and_a_connect()
     {
         await _client.DisposeAsync();
 
-        Assert.Equal(ReadyState.Uninitialized, _client.ReadyState);
+        Assert.Equal(ReadyState.Closed, _client.ReadyState);
+        Assert.Equal("the transport client is closed, not open", (await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return _client.Send(new TransportMessage(new byte[] { 1 }, false));
+        })).Message);
+        Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return _client.Connect(Target with { CancellationToken = Cancelled });
+        })).Message);
     }
 
     // spec 15.15
@@ -2493,7 +2662,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    public async Task A_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed()
     {
         var closes = ClosesOf(_client);
 
@@ -2514,7 +2683,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
         await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
 
-        Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, neverCloses.Reader.Count));
+        Assert.Equal((ReadyState.Closed, 0), (never.ReadyState, neverCloses.Reader.Count));
     }
 
     // spec 15.15
@@ -2552,7 +2721,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
         Assert.Equal((0, 0, ReadyState.Closed), (Volatile.Read(ref reconnects), _connections.Reader.Count, _client.ReadyState));
 
-        // never connected: refused as disposed, not as never connected, uninitialized still
+        // never connected: refused as disposed, not as never connected, closed still
         await using var never = new WebSocketTransportClient();
 
         await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
@@ -2565,7 +2734,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             return never.Connect(timed);
         });
-        Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, _connections.Reader.Count));
+        Assert.Equal((ReadyState.Closed, 0), (never.ReadyState, _connections.Reader.Count));
     }
 
     // spec 15.15

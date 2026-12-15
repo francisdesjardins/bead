@@ -2878,6 +2878,16 @@ async fn compares_a_quick_close() {
     let recorder = recorded(&client);
 
     settled(client.connect(&to(server.port))).await.unwrap();
+    let reconnecting = Arc::new(Mutex::new(None));
+    let waiting = Arc::clone(&reconnecting);
+    let owned = client.clone();
+    let port = server.port;
+    let first = AtomicBool::new(true);
+    client.listen(Arc::new(UponClientClose(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            *locked(&waiting) = Some(owned.connect(&to(port)));
+        }
+    })));
     patience(
         PATIENCE,
         client
@@ -2890,8 +2900,27 @@ async fn compares_a_quick_close() {
     .await
     .unwrap();
 
+    assert!(matches!(
+        client.ready_state(),
+        ReadyState::Connecting | ReadyState::Open
+    ));
     assert_eq!(recorder.closes(), [(true, true)], "clean and quick");
-    assert!(is_state(&client, ReadyState::Closed), "closed");
+    let refused = settled(client.connect(&to(server.port)))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        [
+            "the transport client is already connecting",
+            "the transport client is already open"
+        ]
+        .contains(&refused.as_str()),
+        "{refused}"
+    );
+    let connecting = locked(&reconnecting).take().expect("listener connects");
+    settled(connecting).await.unwrap();
+    assert_eq!(server.heard.lock().unwrap().len(), 2);
+    client.inner.drop_all();
 
     // This peer reads nothing until the quick close has settled: it cannot answer it.
     let mut held = raw().await;
@@ -2991,8 +3020,15 @@ async fn compares_disposal_during_a_close(ending: ClientTeardown) {
     // * past its close timeout, and a second beside, so a close its timer would tell is told
     crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
-    // dropped, not closed by a handshake
-    assert!(recorder.closes().is_empty(), "no close");
+    // cut short by the dispose, which tells its close once; a drop tells none
+    assert_eq!(
+        recorder.closes(),
+        if matches!(ending, ClientTeardown::Dispose) {
+            vec![(true, false)]
+        } else {
+            Vec::new()
+        }
+    );
     assert!(is_state(&client, ReadyState::Closed), "closed");
     ending.connects_again(&client, server.port).await;
 }
@@ -3024,10 +3060,25 @@ async fn compares_disposal_before_connecting(ending: ClientTeardown) {
 
     ending.finish(&client).await;
 
-    assert!(
-        is_state(&client, ReadyState::Uninitialized),
-        "uninitialized"
-    );
+    let expected = if matches!(ending, ClientTeardown::Dispose) {
+        ReadyState::Closed
+    } else {
+        ReadyState::Uninitialized
+    };
+    assert_eq!(client.ready_state(), expected);
+    if matches!(ending, ClientTeardown::Dispose) {
+        assert_eq!(
+            sent_in(client.send(binary(&[1]))),
+            "disconnected: the transport client is closed, not open"
+        );
+        assert_eq!(
+            settled(client.connect(&to(1)))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "the transport client is disposed"
+        );
+    }
 }
 
 async fn compares_disposal_while_open(ending: ClientTeardown) {
@@ -3049,7 +3100,7 @@ async fn compares_disposal_while_open(ending: ClientTeardown) {
 }
 
 #[tokio::test]
-async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_with_no_close() {
+async fn a_second_disconnect_rejected_leaves_the_first_for_a_drop_to_settle_with_no_close() {
     let mut server = raw().await;
     let client = client_of(&WebSocketTransportClientOptions {
         close_timeout: Some(CLOSE_WAIT),
@@ -3079,7 +3130,7 @@ async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_wit
     crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
     assert!(is_state(&client, ReadyState::Closed), "closed");
-    // dropped without a handshake, as a dispose does: no close says otherwise
+    // dropped without a handshake: a drop tells no close, and a dispose tells it
     assert!(recorder.closes().is_empty(), "no close");
 
     settled(client.connect(&to(server.port))).await.unwrap();
@@ -4666,6 +4717,8 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     patience(PATIENCE, closing).await.unwrap();
     told.push(("CLOSED", sent_in(client.send(binary(b"x")))));
 
+    told.extend(dispose_state_cases().await);
+
     assert_eq!(
         told,
         [
@@ -4688,6 +4741,26 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
                 "CLOSED",
                 "disconnected: the transport client is closed, not open".to_owned()
             ),
+            (
+                "fresh",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "connecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "reconnecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "closing",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "quick",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
         ],
         "each state's"
     );
@@ -4700,7 +4773,7 @@ async fn a_drop_on_a_client_never_connected_does_nothing() {
 }
 
 #[tokio::test]
-async fn a_dispose_on_a_client_never_connected_does_nothing() {
+async fn a_dispose_on_a_client_never_connected_leaves_it_closed_refusing_a_send_and_a_connect() {
     compares_disposal_before_connecting(ClientTeardown::Dispose).await;
 }
 
@@ -5107,7 +5180,7 @@ async fn a_drop_during_a_close_settles_it_without_a_close_a_second_close_refused
 
 // spec 15.15
 #[tokio::test]
-async fn a_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
+async fn a_dispose_during_a_close_settles_it_its_close_told_once_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
  {
     compares_disposal_during_a_close(ClientTeardown::Dispose).await;
 }
@@ -5465,7 +5538,7 @@ fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
 }
 
 #[tokio::test]
-async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+async fn a_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed() {
     let mut observed = transport_peers().await;
     let client = client();
     let recorder = recorded(&client);
@@ -5502,7 +5575,7 @@ async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
         .expect("disposed");
 
     assert!(at_fresh.closes().is_empty(), "nothing told");
-    assert!(is_state(&fresh, ReadyState::Uninitialized), "dropped");
+    assert!(is_state(&fresh, ReadyState::Closed), "closed");
     patience(PATIENCE, observed.server.stop())
         .await
         .unwrap()
@@ -5577,7 +5650,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
     );
     assert!(is_state(&client, ReadyState::Closed), "closed still");
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     let never = self::client();
 
     patience(PATIENCE, never.dispose())
@@ -5596,7 +5669,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         is_refused_as_disposed(&settled(never.connect(&timed)).await),
         "a connect, never connected"
     );
-    assert!(is_state(&never, ReadyState::Uninitialized), "uninitialized");
+    assert!(is_state(&never, ReadyState::Closed), "closed");
 }
 
 // ! its server refuses each upgrade until the dispose, then takes them: a port held and never
@@ -5703,4 +5776,117 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
         .unwrap()
         .expect("disposed");
     assert_eq!(recorder.closes().len(), 1, "no other close");
+}
+
+async fn dispose_state_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    let mut states = Vec::new();
+    for phase in ["fresh", "connecting", "reconnecting"] {
+        let mut held = holding().await;
+        let client = client();
+        let heard = recorded(&client);
+        let mut peers = Vec::new();
+        if phase == "reconnecting" {
+            let opened = client.connect(&to(held.port));
+            peers.push(
+                tokio_tungstenite::accept_async(held.next().await)
+                    .await
+                    .unwrap(),
+            );
+            settled(opened).await.expect("opened");
+        }
+        let interrupted: Option<BoxFuture<Result<(), TransportError>>> = match phase {
+            "connecting" => Some(Box::pin(client.connect(&to(held.port)))),
+            "reconnecting" => Some(
+                client
+                    .reconnect(&TransportClientReconnectOptions::default())
+                    .expect("reconnecting"),
+            ),
+            _ => None,
+        };
+        let waiting = if interrupted.is_some() {
+            Some(held.next().await)
+        } else {
+            None
+        };
+        patience(PATIENCE, client.dispose())
+            .await
+            .unwrap()
+            .expect("disposed");
+        states.push((phase, client.ready_state()));
+        refusals.push((phase, sent_in(client.send(binary(b"x")))));
+        if let Some(interrupted) = interrupted {
+            let reason = patience(PATIENCE, interrupted)
+                .await
+                .expect("within patience")
+                .expect_err("interrupted")
+                .to_string();
+            assert!(
+                reason.contains(if phase == "connecting" {
+                    "disposed"
+                } else {
+                    "cancelled"
+                }),
+                "{phase}: {reason}"
+            );
+        }
+        yield_now().await;
+        states.push((phase, client.ready_state()));
+        assert!(heard.closes().is_empty(), "no close after dispose");
+        drop(waiting);
+        drop(peers);
+    }
+    assert!(
+        states.iter().all(|(_, state)| *state == ReadyState::Closed),
+        "{states:?}"
+    );
+    refusals.extend(dispose_disconnect_cases().await);
+    refusals
+}
+
+async fn dispose_disconnect_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    for quick in [false, true] {
+        let mut server = raw().await;
+        let client = client_of(&WebSocketTransportClientOptions {
+            close_timeout: Some(CLOSE_WAIT),
+            ..WebSocketTransportClientOptions::default()
+        });
+        let heard = recorded(&client);
+        settled(client.connect(&to(server.port)))
+            .await
+            .expect("opened");
+        let mut peer = server.next().await;
+        if quick {
+            // a send is no exchange here: nothing waits on its answer
+            assert_eq!(sent_in(client.send(binary(b"x"))), "sent");
+        }
+        let disconnecting = client
+            .disconnect(&TransportClientDisconnectOptions {
+                is_quick: Some(quick),
+                ..TransportClientDisconnectOptions::default()
+            })
+            .unwrap();
+        patience(PATIENCE, client.dispose())
+            .await
+            .unwrap()
+            .expect("disposed");
+        let state_at_settle = client.ready_state();
+        let closes_at_settle = heard.closes();
+        let errors_at_settle = heard.errors();
+        patience(PATIENCE, disconnecting).await.unwrap();
+        refusals.push((
+            if quick { "quick" } else { "closing" },
+            sent_in(client.send(binary(b"x"))),
+        ));
+        peer.write_all(&[0x88, 0x02, 0x03, 0xe8]).await.ok();
+        crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
+        assert_eq!(state_at_settle, ReadyState::Closed);
+        assert_eq!(closes_at_settle, [(true, quick)]);
+        assert_eq!(errors_at_settle, Vec::<String>::new());
+        assert_eq!(client.ready_state(), ReadyState::Closed);
+        assert_eq!(heard.closes(), closes_at_settle);
+        assert_eq!(heard.errors(), Vec::<String>::new());
+    }
+    refusals
 }

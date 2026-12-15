@@ -228,9 +228,10 @@ procedures, each under a version of its own. Beside them:
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`vectors.json`](spec/vectors.json)                             | 491 named vectors in 19 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, an MQTT 5 CONNECT's flags and properties present, and an AMQP 1.0 message written and counted to its every byte |
 | [`conversations.json`](spec/conversations.json)                 | The conversations: envelopes in and out of a server, step by step, over one connection or several, under the limits and pacing each one sets                                                                                                                                                                                                                                                                                                                                                     |
-| [`transports.json`](spec/transports.json)                       | 337 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                                                                        |
+| [`transports.json`](spec/transports.json)                       | 340 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                                                                        |
 | [`clocks.json`](spec/clocks.json)                               | 9 clock cases: what every side's test clock does when a case advances it                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | [`durations.json`](spec/durations.json)                         | 36 places that take a duration an application gives a side, by 58 ways, and what each makes of each of 19 inputs: held, at once, never, its default, or refused and why                                                                                                                                                                                                                                                                                                                          |
+| [`limits.json`](spec/limits.json)                               | 9 limits and 59 cases of their ranges, refusal order and whole-envelope builds                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | [`identities.json`](spec/identities.json)                       | 31 procedure names, 28 ids and revisions and 6 procedure kinds, each declared the six ways a side declares, and 8 pairs of names: what a router takes, or refuses and why, as a procedure is declared                                                                                                                                                                                                                                                                                            |
 | [`codecs.json`](spec/codecs.json)                               | Payloads read and values written, in `raw`, `text`, `json` and `proto`: the bytes written back, a JSON value in its canonical form, the fields a `proto` payload reads, or refused and why                                                                                                                                                                                                                                                                                                       |
 | [`codecs.proto`](spec/codecs.proto)                             | `Probe`, the fixed message the `proto` rows of `codecs.json` read and write, which each side's tests generate with their stock protobuf generator                                                                                                                                                                                                                                                                                                                                                |
@@ -238,7 +239,7 @@ procedures, each under a version of its own. Beside them:
 | [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                                                                           |
 | [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                                                                               |
 | [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                                                                  |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 197 readings, 78 writings, 66 bindings, 45 failures, 10 events and 111 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                                                                     |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 197 readings, 78 writings, 66 bindings, 45 failures, 10 events and 112 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                                                                     |
 | [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                                                                        |
 | [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                                                                                 |
 | [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                                                                               |
@@ -325,7 +326,7 @@ compare with its line in `SHA256SUMS`; the `gh attestation verify` command is th
 
 ### TypeScript, from a tarball
 
-Node 24.24 or later. Install the checked tarball by path from the application's folder:
+Node 24.9 or later. Install the checked tarball by path from the application's folder:
 
 ```sh
 npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
@@ -397,7 +398,7 @@ edition 2024 are required; no Rust archive is attached to the release.
 
 ## TypeScript
 
-In `implementations/typescript`. Node 24.24 or later. Yarn 4 is vendored under `.yarn/releases/`, and
+In `implementations/typescript`. Node 24.9 or later. Yarn 4 is vendored under `.yarn/releases/`, and
 `.yarnrc.yml` points every `yarn` there; where no `yarn` is installed,
 `node .yarn/releases/yarn-4.18.1.cjs` stands for it.
 
@@ -494,7 +495,7 @@ In `builder/`, `beadc`: it compiles a `.proto` with buf, resolves it into a blue
 release, `beadc breaking`, and generates a typed server and client, in TypeScript, in C# and in
 Rust: each side's interop is its output
 ([0022](docs/decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)).
-Node 24.24 or later, and a toolchain of its own, as the TypeScript side's: Yarn 4 vendored under
+Node 24.9 or later, and a toolchain of its own, as the TypeScript side's: Yarn 4 vendored under
 `.yarn/releases/`, buf from its lockfile, and protoc, which writes the C# messages, by its pin,
 `protoc.json`, whose archive `tools/fetch-protoc.mjs` fetches and checks by its sha256.
 protoc-gen-buffa writes the Rust messages by its pin, `protoc-gen-buffa.json`, whose binary
@@ -599,7 +600,8 @@ node layout.mjs --chromium <chrome>
 
 `render.mjs` renders the diagrams whose SVG is stale, `--all` every one, and fails on a colour left
 that is no token. CI's `commits` job runs `check.mjs`, and the tests of `deploy.mjs`; its `site`
-job runs `layout.mjs`.
+job runs `layout.mjs`, then `check.mjs` and the tests of `deploy.mjs` on Node 24.9, the floor
+`engines.node` declares.
 
 `tools/check-a11y.mjs` holds the page, the privacy policy, the not-found page and the demo's scenes
 to WCAG 2.2 AA, at
@@ -928,7 +930,7 @@ inside its start/stop interval:
 `allocated = usedEnd - usedStart + sum(beforeGC.heapStatistics.usedHeapSize - afterGC.heapStatistics.usedHeapSize)`.
 The sum counts bytes reclaimed by every collection, so transient allocations count too. The
 profiler's camelCase fields and the heap reading's snake_case field carry those names on Node
-24.24. `--expose-gc` is optional: it allows a full GC before profiling, reducing garbage carried
+24.9. `--expose-gc` is optional: it allows a full GC before profiling, reducing garbage carried
 into the interval. The calculation requires no explicit GC. A negative or non-finite allocation
 value fails the run. Both counters include client and server in `local`, and only the client
 process in `interop`. Neither counts the remote server or native allocations; V8 also excludes
@@ -1436,7 +1438,7 @@ release or a hotfix branch, and a run by hand, run every job. The jobs run on pi
 `ubuntu-26.04`, and `windows-2025` and `ubuntu-26.04-arm` for the builder's: `spec`
 (regenerate, then diff, then `spec/check.py`); `playwright` (the exact version of `@playwright/test`
 the TypeScript side pins, which names Microsoft's image of it, the one the `typescript` and `dotnet`
-jobs run in, its Chromium already there); `typescript` on Node 26 and on the floor, 24.24 (install,
+jobs run in, its Chromium already there); `typescript` on Node 26 and on the floor, 24.9 (install,
 the builder's packages too, which the type-check reaches, check, the public surface held to its
 list among it, the demo's static build and the DevTools extension built, then the tests, in two
 shards by Playwright's `--shard`, each under c8 on Node 26), with `typescript-apps` beside it on
@@ -1477,17 +1479,17 @@ over the interop's blueprint, its rules and its form, `beadc generate --check` o
 `beadc.yaml`, each side's interop, and over the demo's, and `tools/check-validations.mjs` and
 `tools/check-transcoding.mjs`, every side's validators of `spec/validations.proto` and every
 side's route table and document of `spec/transcoding.proto` held to what beadc
-writes, on Node 26 on Linux and Windows and on 24.24 on Linux; then `beadc breaking` over the interop's blueprint and
+writes, on Node 26 on Linux and Windows and on 24.9 on Linux; then `beadc breaking` over the interop's blueprint and
 `examples/hello`, against the last release, which carries both, on Linux; its types, the goldens'
 among them, lint and format, buf's among them, on Linux; and on the image's legs, Linux on Node 26,
 amd64 and arm64, each natively: beadc's image built, each wrapper run against it with
 `BEADC_IMAGE_REQUIRED=1`, over the repository and `examples/hello`, and the wrappers' lint, each
 linter at its pin), with `builder-image` beside it on both architectures (the image's test stage
-run on the image itself); `examples` on Node 26 and on 24.24, the floor the
+run on the image itself); `examples` on Node 26 and on 24.9, the floor the
 TypeScript half declares (what each example copies, or takes from beadc's wrapper and init, held to
 its source; beadc on Node holding `examples/hello`'s generated files; buf's lint and layout over its
 `.proto`; each half's gates and both its builds; then each client against each server, both modes of
-each half, thirty-six pairs on Node 26 and the TypeScript and C# halves' sixteen on 24.24, each
+each half, thirty-six pairs on Node 26 and the TypeScript and C# halves' sixteen on 24.9, each
 server's gateway asked after its client);
 `protobuf-conformance`
 (protobuf's conformance suite, its runner by its pin's sha512, through each side's generated `proto`

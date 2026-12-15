@@ -1455,6 +1455,18 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
+        // * an Expect other than 100-continue alone, the last of what HTTP refuses of its own, before
+        // its host (spec 15.6, 15.12): 417, unmarked, nothing told, before any 100, since Kestrel
+        // sends its own only as a body is first read; over HTTP/1 its socket closed in stages behind
+        // a body declared, over HTTP/2 its stream ended and reset NO_ERROR by Kestrel, its session
+        // kept (RFC 9113 §8.1), never reset PROTOCOL_ERROR
+        if (RequestFields.IsExpectationFailed(request.Protocol, request.Headers.Expect))
+        {
+            await HttpServerFields.RefuseAsHttp(context, StatusCodes.Status417ExpectationFailed);
+
+            return;
+        }
+
         var authority = HostsAndOrigins.AuthorityOf(request.Headers.Host, targetAuthority);
 
         if (!HostsAndOrigins.IsTakenHost(authority, _options.Hosts))
@@ -1491,9 +1503,15 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             context.Response.Headers.AccessControlExposeHeaders = "*";
         }
 
-        // a preflight is no refusal, so EndWith, never Finish: nothing told, no connection drawn
+        // a preflight is no refusal, so EndWith, never Finish: nothing told, no connection drawn; a
+        // body it declares is left unread, its socket closed in stages behind it over HTTP/1 (spec 15.12)
         if (isListed && IsMethod(request, "OPTIONS") && request.Headers.ContainsKey(HeaderNames.AccessControlRequestMethod))
         {
+            if (HttpServerFields.HasBody(context))
+            {
+                HttpServerFields.CloseBehind(context);
+            }
+
             await HttpServerFields.EndWith(context, HttpServerFields.PreflightOf(request));
 
             return;

@@ -1465,6 +1465,182 @@ async fn sends_no_100_over_http_2_hyper_s_server_having_no_interim_response_and_
     started.stop().await;
 }
 
+// a stream's reset by its server before its client ends it, within LINGER of its answer: its
+// reason, or none
+async fn reset_of(sending: &mut h2::SendStream<Bytes>) -> Option<h2::Reason> {
+    patience(
+        crate::net::bounds::LINGER,
+        poll_fn(|context| sending.poll_reset(context)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+}
+
+// a session's connection drawn: its token
+async fn drawn_over_http_2(session: &h2::client::SendRequest<Bytes>, port: u16) -> String {
+    let (drew, fields, _) = exchanged(
+        session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(drew, 201, "drawn");
+
+    fields[CONNECTION_TOKEN_HEADER].clone()
+}
+
+// a cancel on `token` over `session`: its status
+async fn cancelled_over_http_2(
+    session: &h2::client::SendRequest<Bytes>,
+    (port, token): (u16, &str),
+) -> u16 {
+    let cancel = envelope_of(CANCEL, (9, 0));
+    let length = cancel.len().to_string();
+    let (status, _, _) = exchanged(
+        session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token),
+                    ("content-length", length.as_str()),
+                ],
+            ),
+            Some(cancel),
+        ),
+    )
+    .await;
+
+    status
+}
+
+/// The half over HTTP/2 of the test of HTTP's own 417 in `tests.rs`: `foo` with a length of 8 and
+/// its stream left open is answered 417 whole, its stream then reset `NO_ERROR` before its client
+/// ends it, and its session serves on (spec 15.12; RFC 9113 §8.1).
+pub(super) async fn answers_417_over_http_2_then_resets_its_stream_no_error() {
+    let started = started_secure(&waiting_for_bodies()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let token = drawn_over_http_2(&session, port).await;
+    let (response, mut sending) = sent(
+        &session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token.as_str()),
+                    ("content-length", "8"),
+                    ("expect", "foo"),
+                ],
+            ),
+            false,
+        ),
+    )
+    .await;
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("its answer within patience")
+        .unwrap();
+    let fields = fields_of(&response);
+
+    assert_eq!(response.status().as_u16(), 417, "HTTP/2: its 417");
+
+    for name in [
+        "cache-control",
+        "x-content-type-options",
+        "vary",
+        REFUSAL_HEADER,
+    ] {
+        assert!(!fields.contains_key(name), "HTTP/2: no {name}, {fields:?}");
+    }
+
+    // * its body read to its END_STREAM: a reset before it would fail the read
+    assert!(
+        body_of(response.into_body()).await.is_empty(),
+        "HTTP/2: its body empty, its stream ended"
+    );
+    assert_eq!(
+        reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "HTTP/2: its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        cancelled_over_http_2(&session, (port, &token)).await,
+        204,
+        "HTTP/2: its session kept"
+    );
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9113 §8.1
+#[tokio::test]
+async fn resets_over_http_2_no_error_the_stream_of_a_body_refused_408_as_it_stops_after_its_answer_its_session_kept()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        body_grace_period: Some(Duration::from_millis(100)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let token = drawn_over_http_2(&session, port).await;
+    let (response, mut sending) = sent(
+        &session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token.as_str()),
+                    ("content-length", "8"),
+                ],
+            ),
+            false,
+        ),
+    )
+    .await;
+
+    // half its body, then nothing
+    sending
+        .send_data(
+            Bytes::copy_from_slice(&envelope_of(CANCEL, (1, 0))[..4]),
+            false,
+        )
+        .unwrap();
+
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("its answer within patience")
+        .unwrap();
+
+    assert_eq!(
+        (
+            response.status().as_u16(),
+            fields_of(&response).get(REFUSAL_HEADER).cloned()
+        ),
+        (408, Some(HTTP_REFUSALS.too_slow.to_owned())),
+        "too slow"
+    );
+    body_of(response.into_body()).await;
+    assert_eq!(
+        reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        cancelled_over_http_2(&session, (port, &token)).await,
+        204,
+        "its session kept"
+    );
+    started.stop().await;
+}
+
 #[tokio::test]
 async fn is_secure_under_tls_whatever_it_listens_on_or_on_a_loopback_host_alone_and_carries_no_credential_toward_a_connection()
  {

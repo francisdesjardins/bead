@@ -502,6 +502,69 @@ export const postHeadOf = (connectionToken: string, length: number): string => {
   );
 };
 
+/** The part of a request a route of the application's own reads, over HTTP/1 or HTTP/2. */
+export interface IRoutedRequestLike {
+  readonly url?: string | undefined;
+  on(event: 'data', listener: (chunk: Buffer) => void): unknown;
+  on(event: 'end', listener: () => void): unknown;
+  resume(): unknown;
+}
+
+/** The part of a response a route of the application's own writes. */
+export interface IRoutedResponseLike {
+  end(body: Uint8Array): unknown;
+  writeHead(status: number, headers: Record<string, string>): unknown;
+}
+
+/**
+ * A route of the application's own, beside a transport or a gateway on the server its
+ * `createServer` builds: `/app/read` reads its body and gives it back in a 200; any other answers
+ * 200 from its head, then reads its body.
+ */
+export const routeOfTheApplication = (
+  request: IRoutedRequestLike,
+  response: IRoutedResponseLike
+): void => {
+  if (request.url === '/app/read') {
+    const chunks: Buffer[] = [];
+
+    request.on('data', (chunk) => {
+      chunks.push(chunk);
+    });
+    request.on('end', () => {
+      const body = Buffer.concat(chunks);
+
+      response.writeHead(200, {
+        'content-length': String(body.length),
+        'content-type': 'text/plain',
+      });
+      response.end(body);
+    });
+
+    return;
+  }
+
+  response.writeHead(200, { 'content-length': '0' });
+  response.end(new Uint8Array(0));
+  request.resume();
+};
+
+/**
+ * The head of a `POST` to `path` of a route of the application's own, which expects 100 and
+ * declares a body of 2 bytes, its connection closed when `isClosing` says so.
+ */
+export const routedHeadOf = (path: string, { isClosing }: { isClosing: boolean }): string => {
+  return [
+    `POST ${path} HTTP/1.1`,
+    `Host: ${host}`,
+    'Expect: 100-continue',
+    'Content-Length: 2',
+    ...(isClosing ? ['Connection: close'] : []),
+    '',
+    '',
+  ].join('\r\n');
+};
+
 // how long a client waits for a 100 owed, or for its socket's close after it: past it, it fails
 const CONTINUE_PATIENCE = 10_000;
 

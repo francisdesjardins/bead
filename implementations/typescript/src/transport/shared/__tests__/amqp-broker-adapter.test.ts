@@ -2430,6 +2430,37 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
+  test('fails the let-go of a name whose subscription is under way once its link is lost (spec 15.34)', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    script.policy.attach = ({ address }) => {
+      return address === NAME_QUEUE ? 'hold' : 'take';
+    };
+
+    const begun = link.sessions.length;
+    const subscribed = settledOf(adapter.subscribe(NAME));
+
+    await link.until(() => {
+      return link.sessions.length === begun + 1 && link.heldAttaches === 1;
+    });
+
+    // * met before its ATTACH is answered, then its link lost: both fail with that loss
+    const letGo = settledOf(adapter.unsubscribe(NAME));
+
+    link.cut();
+
+    const [subscription, leaving] = await Promise.all([subscribed, letGo]);
+
+    expect(subscription).toBeInstanceOf(GenericError);
+    expect(leaving).toBeInstanceOf(GenericError);
+    expect((subscription as Error).message).toContain('the link of ada went down');
+    expect((leaving as Error).message).toBe((subscription as Error).message);
+    await adapter.stop();
+    expect([downs, adapter.isLinked]).toEqual([[{ isTakenOver: false }], false]);
+  });
+
   test('hands on and credits what comes to its inbox while its deletion is under way, and keeps its inbox where its deletion is refused or not answered within connectTimeout (spec 15.34, 15.37)', async () => {
     const adapter = adapterOf(script, { connectTimeout: 300, linkCredit: 2 });
     const { downs, messages } = heardOf(adapter);

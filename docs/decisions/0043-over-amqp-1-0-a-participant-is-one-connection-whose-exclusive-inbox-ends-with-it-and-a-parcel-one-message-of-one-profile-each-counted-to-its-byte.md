@@ -205,8 +205,8 @@ on after it is asked, all within one `connectTimeout`, past which the link is lo
 that answers heartbeats and not a DETACH is broken: RabbitMQ requeues a message detached unsettled,
 and an OPEN whose connection its server took and has since closed would be answered anew, its pair
 gone. A name whose subscription is under way as it is let go is never held: that subscription fails
-once its ATTACH is answered, and the name is let go then. An inbox, a test's peer's or its own at a
-stop, is let go once the management deleted it, answered within `connectTimeout`, what comes
+once its ATTACH is answered, and the name is let go then. A link lost before that ATTACH is
+answered fails that let-go with it. An inbox, a test's peer's or its own at a stop, is let go once the management deleted it, answered within `connectTimeout`, what comes
 meanwhile handed on and credited, since its messages end with it. No departure is subscribed: the
 adapter offers no will.
 

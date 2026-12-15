@@ -2,17 +2,18 @@
 //! second start its server refuses, each through the in-memory transport.
 
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Ends, FIRST, OnConnection, locked, never_started, reconnecting, taken};
+use super::{Ends, FIRST, OnConnection, OnReconnect, locked, never_started, reconnecting, taken};
 use crate::errors::TransportError;
 use crate::memory::{MemoryTransportClient, MemoryTransportClientConnectOptions};
 use crate::router::types::{ConnectionHandle, RouterError};
 use crate::transport::{
     ClientTransport, ReadyState, RouterClientTransport, ServerTransport,
-    TransportClientReconnectDelay, TransportClientReconnectOptions,
+    TransportClientDisconnectOptions, TransportClientReconnectDelay,
+    TransportClientReconnectOptions,
 };
 
 // the connects a client made, its reconnection's attempts among them
@@ -178,7 +179,7 @@ fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
 }
 
 #[tokio::test]
-async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+async fn a_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed() {
     let ends = Ends::started().await;
     let (client, at_client) = ends.connected((None, None)).await;
 
@@ -200,7 +201,7 @@ async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
     ends.clock.settle().await;
 
     assert!(taken(&at_fresh).is_empty(), "nothing told");
-    assert_eq!(fresh.ready_state(), ReadyState::Uninitialized, "dropped");
+    assert_eq!(fresh.ready_state(), ReadyState::Closed, "closed");
     ends.server.stop().await.expect("stopped");
 }
 
@@ -252,7 +253,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
     assert!(ends.server.clients().is_empty(), "none held");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     let (fresh, _) = ends.client();
 
     fresh.dispose().await.expect("disposed");
@@ -268,11 +269,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         is_refused_as_disposed(&fresh.connect(&timed).await),
         "a connect, never connected"
     );
-    assert_eq!(
-        fresh.ready_state(),
-        ReadyState::Uninitialized,
-        "uninitialized"
-    );
+    assert_eq!(fresh.ready_state(), ReadyState::Closed, "closed");
     ends.server.stop().await.expect("stopped");
 }
 
@@ -360,4 +357,60 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
     ends.clock.settle().await;
     assert!(taken(&at_client).is_empty(), "no other close");
     ends.server.stop().await.expect("stopped");
+}
+
+// ! two threads, so the reconnection's own step can race the dispose its listener made: on one
+// thread the race never shows (spec 15.15)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+ {
+    for was_open in [true, false] {
+        for _ in 0..50 {
+            let ends = Ends::started().await;
+            let (client, heard) = ends.connected((None, None)).await;
+            if !was_open {
+                drop(
+                    client
+                        .disconnect(&TransportClientDisconnectOptions::default())
+                        .expect("open"),
+                );
+            }
+            locked(&heard).clear();
+            let disposal = Arc::new(Mutex::new(None));
+            let disposing = Arc::clone(&disposal);
+            let owned = client.clone();
+            client.listen(Arc::new(OnReconnect(move || {
+                *locked(&disposing) = Some(owned.dispose());
+            })));
+            let reconnecting = client.reconnect(&TransportClientReconnectOptions::default());
+            let disposed = locked(&disposal).take().expect("listener disposes");
+            disposed.await.expect("disposed");
+            let at_settle = client.ready_state();
+            let outcome = match reconnecting {
+                Ok(reconnecting) => crate::testing::patience(Duration::from_secs(10), reconnecting)
+                    .await
+                    .expect("within patience"),
+                Err(reason) => Err(reason),
+            };
+            let reason = outcome.expect_err("cancelled").to_string();
+            assert!(reason.contains("cancelled"), "{reason}");
+            crate::testing::yield_now().await;
+            assert_eq!(at_settle, ReadyState::Closed, "was open: {was_open}");
+            assert_eq!(client.ready_state(), ReadyState::Closed);
+            let closes = locked(&heard)
+                .iter()
+                .filter(|event| event.starts_with("closed "))
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                closes,
+                if was_open {
+                    vec!["closed true false".to_owned()]
+                } else {
+                    Vec::new()
+                }
+            );
+            ends.server.stop().await.expect("stopped");
+        }
+    }
 }

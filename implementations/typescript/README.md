@@ -16,7 +16,7 @@ side plays are in [`spec/`](../../spec/).
 Install this release's tarball, `francisdesjardins-bead-X.Y.Z.tgz`, by path, once its sum and its
 attestation are checked. It contains JavaScript and declarations for the `@francisdesjardins/bead`
 subpaths. See the root's [Install](../../README.md#install) for the commands, optional peers, sums
-and attestation checks. Node 24.24 or later is required.
+and attestation checks. Node 24.9 or later is required.
 
 ## Use
 
@@ -41,7 +41,7 @@ close and send on the wire. WebSocket, HTTP, a Web Worker, memory and a broker e
 see [HTTP](#http), [In memory](#in-memory-and-a-servers-transports-joined) and
 [Over a broker](#over-a-broker); another transport supplies its own.
 
-The client runs on the global `WebSocket` — every browser, and Node 24.24, the package's floor — or
+The client runs on the global `WebSocket` — every browser, and Node 24.9, the package's floor — or
 on any constructor passed as `WebSocket`, which is how `ws` plugs in; its suite runs on both. The
 server has no global to fall back on, so it always takes `ws`'s `WebSocketServer`, and its suite
 talks to it through the client, on both.
@@ -883,9 +883,9 @@ that opens a subscription always go in one envelope.
 
 The limits are options of each router and each facade — `createClient(layers, { limits })`,
 `createWebSocketClient({ limits })`, `createServer(layers, { limits })`, `createWebSocketServer({ limits })` — and
-must hold together, or the router is a `ProgrammerError`: an envelope of 64 bytes at least, a chunk
-from 64 bytes to an envelope, a window of two chunks, a payload within the budget, a call at once at
-least, a timeout a timer holds; and, on a side that takes or presents a `JWT`, a chunk and an
+must each be a whole number in its range (spec 12.2) and hold together, or the router is a
+`ProgrammerError`: a chunk within an envelope, a window of two chunks, a payload within the
+budget, a timeout a timer holds; and, on a side that takes or presents a `JWT`, a chunk and an
 envelope of 1,024 bytes at least, since its header holds 1,020. Nothing announces them: both ends of
 a connection are set alike. A transport that carries transfers delimits its messages, knows the
 envelope's size at both ends, delivers every chunk and credit — in any order, a copy tolerated — and

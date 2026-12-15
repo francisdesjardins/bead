@@ -36,6 +36,14 @@ env:
   # ! the shards the TypeScript side's tests run in: the `typescript` job's matrix lists one entry a
   # shard, and typescript-coverage waits for the coverage of each
   TYPESCRIPT_SHARDS: 2
+  # Rust's builds without incremental state and with line tables for debuginfo: each checkout
+  # rebuilds the workspace, so incremental state only fills target/ and its cache. A cold build of
+  # the workspace's tests takes 186 s and 2.8 GB of target/ so, 257 s and 13 GB with the defaults.
+  # ! the caches holding a target/ name this profile by `lines` in their keys: a change here
+  # renames them, or a run restores targets of another profile for nothing
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # ── Scope ────────────────────────────────────────────────────────────────────
@@ -95,6 +103,7 @@ jobs:
       - run: python spec/generators/make_transports.py
       - run: python spec/generators/make_clocks.py
       - run: python spec/generators/make_durations.py
+          python spec/generators/make_limits.py
       - run: python spec/generators/make_debug_filters.py
       - run: python spec/generators/make_metrics.py
       - run: python spec/generators/make_codecs.py
@@ -160,7 +169,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['26', '24.24']
+        node: ['26', '24.9']
         # ! one entry a shard: TYPESCRIPT_SHARDS is its length
         shard: [1, 2]
     defaults:
@@ -453,10 +462,10 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-build-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-build-ubuntu-26.04-
+          key: rust-build-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-build-ubuntu-26.04-lines-
       # cargo-deny's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all -- --check
@@ -486,7 +495,7 @@ jobs:
       # ! a cargo update moves errno, rustix and their kin back onto ring's windows-sys 0.52, a
       # duplicate cargo-deny refuses: every lock is checked first, failing with the command that
       # realigns it
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: node ../../tools/cargo-lock-align.mjs --check
@@ -520,8 +529,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-windows-2025-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-windows-2025-
+          key: rust-windows-2025-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-windows-2025-lines-
       - run: cargo test --workspace --all-features --locked
 
   # The Rust side's lints, by its workspace's `[lints]` table: clippy over every member and target
@@ -552,8 +561,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-lints-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-lints-ubuntu-26.04-
+          key: rust-lints-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-lints-ubuntu-26.04-lines-
       - run: cargo clippy --workspace --all-targets --all-features --locked
       # each member on its default features too, where what a feature alone builds is left out
       - run: cargo clippy --workspace --all-targets --locked
@@ -598,10 +607,10 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-coverage-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-coverage-ubuntu-26.04-
+          key: rust-coverage-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-coverage-ubuntu-26.04-lines-
       # cargo-llvm-cov's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-llvm-cov@0.9.1
       # the unit tests, a module's tests.rs and its tests/ folder, the test kit, the code beadc
@@ -843,8 +852,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: mqtt-rust-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: mqtt-rust-ubuntu-26.04-
+          key: mqtt-rust-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: mqtt-rust-ubuntu-26.04-lines-
       # its cases over MQTT 5 and its vectors, then its adapter's twins, the fixture's among them
       - run: cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports --test vectors
         working-directory: implementations/rust
@@ -973,7 +982,7 @@ jobs:
         node: ['26']
         include:
           - os: ubuntu-26.04
-            node: '24.24'
+            node: '24.9'
           # the image, on each architecture natively: the first include marks the Linux Node 26
           # leg, which GitHub merges, adding no leg
           - os: ubuntu-26.04
@@ -1160,7 +1169,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['26', '24.24']
+        node: ['26', '24.9']
         include:
           - node: '26'
             rust: true
@@ -1243,8 +1252,8 @@ jobs:
           path: |
             ~/.cargo/registry
             examples/hello/rust/target
-          key: examples-rust-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
-          restore-keys: examples-rust-
+          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
+          restore-keys: examples-rust-lines-
       - if: matrix.rust
         run: cargo fmt --check
         working-directory: examples/hello/rust
@@ -1280,7 +1289,7 @@ jobs:
   # a NuGet folder of the run's own, and the Rust crates by the release's tag on a local repository
   # of the commit. On Linux and Node 26, the rows themselves first, a 2-way covering set, then every
   # row landed, the rows over a broker among them; on Windows rows 1 to 3, where the harness ends a
-  # server's process and no broker runs; on Node 24.24, the floor engines.node declares, row 1. The
+  # server's process and no broker runs; on Node 24.9, the floor engines.node declares, row 1. The
   # C# SDK without its NuGet cache, so no package of the release's version stands in for the
   # commit's.
   init:
@@ -1305,7 +1314,7 @@ jobs:
             rows: '1 2 3'
             sides: true
           - os: ubuntu-26.04
-            node: '24.24'
+            node: '24.9'
             rows: '1'
     defaults:
       run:
@@ -1453,8 +1462,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protobuf-conformance/target
-          key: protobuf-conformance-rust-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protobuf-conformance-rust-
+          key: protobuf-conformance-rust-lines-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protobuf-conformance-rust-lines-
       - name: The suite through the Rust side's codec
         run: node tools/protobuf-conformance.mjs rust
       # the Rust testee lies outside the side's workspace, so its format is held here
@@ -1537,8 +1546,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protovalidate-differential/target
-          key: protovalidate-differential-rust-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protovalidate-differential-rust-
+          key: protovalidate-differential-rust-lines-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protovalidate-differential-rust-lines-
       # assigned first: a failed fetch fails the step
       - name: protoc-gen-buffa, by its pin's sha256
         working-directory: builder
@@ -1727,7 +1736,8 @@ jobs:
   # site/layout.mjs: the top bar on one line at every width, in both languages and both themes, no
   # page wider than a phone, a finger's targets, the code's size, the menu and the theme. The image
   # of the site's own `playwright-core` holds the Chromium it drives, so a pull request that moves
-  # one folder's Playwright alone still finds its browser.
+  # one folder's Playwright alone still finds its browser. Then the page's check and its deploy's
+  # tests on Node 24.9, the floor `engines.node` declares.
   site:
     name: Site
     needs: [scope, playwright]
@@ -1748,6 +1758,15 @@ jobs:
       - run: $YARN install --immutable
       - name: The page's layout
         run: node layout.mjs
+      # the page's check and its deploy's tests again on the floor engines.node declares, as the
+      # TypeScript job runs the side on it (decision 0005)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.9'
+      - name: The page's check, on Node 24.9
+        run: node check.mjs
+      - name: The page's deploy tests, on Node 24.9
+        run: node --test "__tests__/*.test.mjs"
 
   # ── CI ok ────────────────────────────────────────────────────────────────────
   # The one check that stands for every job: green when the scope passed, every job in it passed and

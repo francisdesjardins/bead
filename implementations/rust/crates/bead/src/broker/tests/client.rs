@@ -21,7 +21,7 @@ use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions}
 use crate::clock::SharedClock;
 use crate::duration::{DurationRefusal, NEVER};
 use crate::errors::{ProgrammerError, Refusal, TransportError};
-use crate::router::types::{RouterError, TransportMessage};
+use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerTransport,
@@ -679,6 +679,8 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     );
     told.push(("CLOSED", sent_in(client.send(data(&[0xA1])))));
 
+    told.extend(dispose_state_cases().await);
+
     assert_eq!(
         told,
         [
@@ -695,6 +697,18 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
             ("OPEN", "sent".to_owned()),
             (
                 "CLOSED",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "fresh",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "connecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "reconnecting",
                 "disconnected: the transport client is closed, not open".to_owned()
             ),
         ],
@@ -1525,7 +1539,7 @@ fn to_interop() -> BrokerTransportClientConnectOptions {
 }
 
 #[tokio::test]
-async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+async fn a_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed() {
     let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
     let connected = pair.connect().await;
     let told = Arc::new(ClientTold::default());
@@ -1553,7 +1567,7 @@ async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
     fresh.dispose().await.expect("disposed");
 
     assert!(locked(&fresh_told.closes).is_empty(), "nothing told");
-    assert_eq!(fresh.ready_state(), ReadyState::Uninitialized, "dropped");
+    assert_eq!(fresh.ready_state(), ReadyState::Closed, "closed");
     pair.stop().await;
 }
 
@@ -1607,7 +1621,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
     assert_eq!(locked(&pair.told.opened).len(), opened, "no connection");
     assert_eq!(connected.ready_state(), ReadyState::Closed, "closed still");
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     let never = pair
         .client_participant
         .client(&BrokerTransportClientOptions::default())
@@ -1622,11 +1636,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         is_refused_as_disposed(&never.connect(&to_interop()).await),
         "a connect, never connected"
     );
-    assert_eq!(
-        never.ready_state(),
-        ReadyState::Uninitialized,
-        "uninitialized"
-    );
+    assert_eq!(never.ready_state(), ReadyState::Closed, "closed");
     pair.stop().await;
 }
 
@@ -1831,4 +1841,72 @@ async fn a_dispose_between_the_open_and_the_end_of_connect_is_not_undone() {
     }
 
     ada.stop().await;
+}
+
+async fn dispose_state_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    let mut states = Vec::new();
+    for phase in ["fresh", "connecting", "reconnecting"] {
+        let broker = broker();
+        let ada = participant_of(
+            &adapter_of(&broker, "ada"),
+            &BrokerParticipantOptions::default(),
+        );
+        let (peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+        let client = ada
+            .client(&BrokerTransportClientOptions::default())
+            .expect("client");
+        let observed = Arc::new(ClientTold::default());
+        client.listen(Arc::new(AtClient(Arc::clone(&observed))));
+        if phase == "reconnecting" {
+            let opened = client.connect(&BrokerTransportClientConnectOptions::new("interop"));
+            publish_to(&peer, (INBOX, accept_of(opener_of(&heard).await))).await;
+            opened.await.expect("opened");
+            locked(&heard.messages).clear();
+        }
+        let interrupted: Option<BoxFuture<Result<(), TransportError>>> = match phase {
+            "connecting" => Some(Box::pin(
+                client.connect(&BrokerTransportClientConnectOptions::new("interop")),
+            )),
+            "reconnecting" => Some(
+                client
+                    .reconnect(&TransportClientReconnectOptions::default())
+                    .expect("reconnecting"),
+            ),
+            _ => None,
+        };
+        if interrupted.is_some() {
+            opener_of(&heard).await;
+        }
+        client.dispose().await.expect("disposed");
+        states.push((phase, client.ready_state()));
+        refusals.push((phase, sent_in(client.send(data(&[0xA1])))));
+        if let Some(interrupted) = interrupted {
+            let reason = crate::testing::patience(PATIENCE, interrupted)
+                .await
+                .expect("within patience")
+                .expect_err("interrupted")
+                .to_string();
+            assert!(
+                reason.contains(if phase == "connecting" {
+                    "disposed"
+                } else {
+                    "cancelled"
+                }),
+                "{phase}: {reason}"
+            );
+        }
+        crate::testing::yield_now().await;
+        states.push((phase, client.ready_state()));
+        assert!(
+            locked(&observed.closes).is_empty(),
+            "no close after dispose"
+        );
+        ada.stop().await;
+    }
+    assert!(
+        states.iter().all(|(_, state)| *state == ReadyState::Closed),
+        "{states:?}"
+    );
+    refusals
 }

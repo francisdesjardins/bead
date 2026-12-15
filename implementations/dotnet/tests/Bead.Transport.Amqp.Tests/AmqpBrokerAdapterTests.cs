@@ -3119,6 +3119,45 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Fails_the_let_go_of_a_name_whose_subscription_is_under_way_once_its_link_is_lost()
+    {
+        await using var adapter = AdapterOf();
+        var (_, downs) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+
+        // * its ATTACH withheld: the subscription under way as it is let go
+        _script.Holding = (frame) =>
+        {
+            return IsAttachOf(frame, NameQueue);
+        };
+
+        var mark = connection.Mark;
+        var subscribing = adapter.Subscribe(Name);
+
+        await connection.Next(
+            (frame) =>
+            {
+                return IsAttachOf(frame, NameQueue);
+            },
+            from: mark);
+
+        var unsubscribing = adapter.Unsubscribe(Name);
+
+        // * its link lost before that ATTACH is answered: the let-go fails with it, as the
+        // subscription does, and its loss is told once
+        connection.Cut();
+        Assert.StartsWith("the link of ada ", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return unsubscribing.WaitAsync(Patience, Cancelled);
+        })).Message, StringComparison.Ordinal);
+        Assert.StartsWith("the link of ada ", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return subscribing.WaitAsync(Patience, Cancelled);
+        })).Message, StringComparison.Ordinal);
+        Assert.Equal((1, false), (downs.Count, adapter.IsLinked));
+    }
+
+    [Fact]
     public async Task Hands_on_and_credits_what_comes_to_its_inbox_while_its_deletion_is_under_way_and_keeps_its_inbox_where_its_deletion_is_refused_or_not_answered_within_connectTimeout_spec_15_34_15_37()
     {
         await using var adapter = AdapterOf((options) =>

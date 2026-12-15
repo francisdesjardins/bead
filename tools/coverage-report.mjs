@@ -17,8 +17,8 @@
  * `--under` keeps the files below a path, relative to the repository; given several times, below
  * any of them. `--floor` fails, exit 1, when a measure the side's floor in
  * `tools/coverage-floors.json` names — its lines, and its branches or its regions — falls under it,
- * or when no report measured it. `--raise` writes the side's floor up to what was measured, less the
- * margin, never down. `--summary` appends the totals, the floor and the files not wholly run to a
+ * or when no report measured it, and warns when one holds it by less than {@link NEAR}. `--raise`
+ * writes the side's floor up to what was measured, less the margin, never down. `--summary` appends the totals, the floor and the files not wholly run to a
  * Markdown file, CI's `$GITHUB_STEP_SUMMARY`.
  */
 
@@ -33,6 +33,10 @@ export const FLOORS = resolve(ROOT, 'tools/coverage-floors.json');
 // ! a floor sits this far under what was measured: an async path a run may or may not take moves
 // the measure by a tenth or two, which must not fail a push
 export const MARGIN = 0.5;
+
+// ! a measure this close over its floor has its margin nearly spent: a run that takes one async
+// path fewer fails it, so it is told before a push fails on it
+export const NEAR = 0.2;
 
 // the measures a floor may name, each with its words, and the order they are held and printed in
 const MEASURES = Object.freeze({
@@ -318,6 +322,27 @@ export const judge = (totals, floor) => {
   return problems;
 };
 
+/** The measures that hold their floor by less than {@link NEAR}, each in words. */
+export const nearOf = (totals, floor) => {
+  const near = [];
+
+  for (const measure of measuresOf(floor)) {
+    if (totals[measure] === 0) {
+      continue;
+    }
+
+    const share = percentOf(totals[`${measure}Run`], totals[measure]);
+
+    if (share >= floor[measure] && share < floor[measure] + NEAR) {
+      near.push(
+        `${share.toFixed(2)}% of the ${measure} run, within ${String(NEAR)} of the floor of ${floor[measure]}%`
+      );
+    }
+  }
+
+  return near;
+};
+
 /** What was measured, less the margin, to a tenth, rounded down. */
 const flooredOf = (percent) => {
   // a hair over, so 99.6 less 0.5 is 99.1, never the 99.0 a float's 990.9999 would floor to
@@ -402,7 +427,7 @@ export const textOf = ({ rows, totals }) => {
 };
 
 /** A side's totals against its floor, then the files not wholly run, in Markdown. */
-export const summaryOf = ({ floor, measured, problems }) => {
+export const summaryOf = ({ floor, measured, near = [], problems }) => {
   const { rows, totals } = measured;
   const measures = measuresOf(floor);
   const beside =
@@ -423,6 +448,12 @@ export const summaryOf = ({ floor, measured, problems }) => {
     '',
     problems.length === 0 ? 'Every floor holds.' : `**Under its floor:** ${problems.join('; ')}.`,
     '',
+    ...(near.length === 0
+      ? []
+      : [
+          `**Near its floor:** ${near.join('; ')}: tests for what is left unrun keep its margin.`,
+          '',
+        ]),
     '|          | Run | Of | Floor |',
     '| -------- | --: | -: | ----: |',
     ...measures.map((measure) => {
@@ -519,9 +550,19 @@ if (import.meta.main) {
   }
 
   const problems = judge(measured.totals, floor);
+  const near = nearOf(measured.totals, floor);
 
   if (options.summary !== undefined) {
-    appendFileSync(options.summary, summaryOf({ floor, measured, problems }));
+    appendFileSync(options.summary, summaryOf({ floor, measured, near, problems }));
+  }
+
+  // * an annotation of the run in CI, a line of its output elsewhere
+  for (const warning of near) {
+    console.log(
+      process.env.GITHUB_ACTIONS === 'true'
+        ? `::warning title=coverage::${side}: ${warning}`
+        : `coverage-report: ${side}: ${warning}`
+    );
   }
 
   if (options.raise !== undefined && measured.totals.lines > 0) {
