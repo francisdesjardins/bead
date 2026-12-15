@@ -796,10 +796,11 @@ transport runs, and `HostsAndOrigins.TargetAuthorityOf` reads it alike, a row of
 [`docs/support.md`](../../docs/support.md#differences),
 `A target in absolute-form, its scheme's case`. An authority is a host and an optional port of
 15.12's grammar, RFC 3986's narrowed: no userinfo, no percent-encoded octet, no `*`, `+`, `,`, `;`
-or `=` in a name, no `IPvFuture` literal, no colon without a port. Kestrel answers an HTTP/1.1
-request without a `Host`, or with two, or with an authority that is none, 400 before the
-application runs, unmarked, and resets the stream of such an HTTP/2 request, `PROTOCOL_ERROR`,
-nothing written; the transport answers alike what Kestrel reads past.
+or `=` in a name, no `IPvFuture` literal, no empty name before a port, no colon without a port.
+Kestrel answers an HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request with
+two, or with an authority that is none, 400 before the application runs, unmarked, and resets the
+stream of such an HTTP/2 request, `PROTOCOL_ERROR`, nothing written; the transport answers alike
+what Kestrel reads past.
 
 Every server takes `localhost`, a name under `.localhost`, an IPv6 address in brackets and an IPv4
 address, by the request's host, its port aside: no name a browser fetches is written as an IP

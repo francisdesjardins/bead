@@ -3057,6 +3057,76 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
   }
 });
 
+test('resets over HTTP/2 at a gateway the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
+  for (const hosts of [['bead.test'], ['*']]) {
+    await using fixture = await startTranscoding();
+    await using gateway = createHTTPGateway({
+      createServer: (listener) => {
+        return createHTTP2Server((request, response) => {
+          listener(request, response);
+        });
+      },
+      hosts,
+      routes: HTTP_ROUTES,
+      transport: fixture.memory,
+    });
+    const { port } = await gateway.start({ address: '127.0.0.1' });
+    const session = connectHTTP2(`http://127.0.0.1:${String(port)}`);
+    let drawn = 0;
+
+    fixture.memory.on('connection', () => {
+      drawn += 1;
+    });
+    session.on('error', () => {});
+
+    // its status and body, or the code its stream was reset with when none came
+    const answerOf = (authority: string) => {
+      return new Promise<[number, string] | number>((resolve) => {
+        const stream = session.request({
+          ':authority': authority,
+          ':method': 'GET',
+          ':path': '/v1/books/2',
+        });
+        let status: number | undefined;
+        const body: Buffer[] = [];
+
+        stream.once('response', (response) => {
+          status = response[':status'];
+        });
+        stream.on('data', (bytes: Buffer) => {
+          body.push(bytes);
+        });
+        stream.on('error', () => {});
+        stream.once('close', () => {
+          resolve(
+            status === undefined ? stream.rstCode : [status, Buffer.concat(body).toString('utf8')]
+          );
+        });
+        stream.end();
+      });
+    };
+
+    try {
+      // an empty name before a port, with a port and with 0, and a space, each reset before its
+      // hosts are read
+      expect(await Promise.all([':8080', ':0', 'bad host'].map(answerOf)), String(hosts)).toEqual(
+        Array.from({ length: 3 }, () => {
+          return http2Constants.NGHTTP2_PROTOCOL_ERROR;
+        })
+      );
+      expect(drawn).toBe(0);
+      // its own authority, an IP literal every hosts takes
+      expect(await answerOf(`127.0.0.1:${String(port)}`)).toEqual([
+        200,
+        '{"name":"2","title":"A tale"}',
+      ]);
+      expect(drawn).toBe(1);
+    } finally {
+      session.close();
+    }
+  }
+});
+
 // spec 15.12
 test('resets over HTTP/2 the stream of a request carrying a connection-specific field, a transfer-encoding with a content-length beside it or none, a keep-alive, a proxy-connection or an upgrade', async () => {
   await using fixture = await startSecureTranscoding();

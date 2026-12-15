@@ -331,14 +331,14 @@ export const originOf = (lines: readonly string[]): string | undefined => {
 };
 
 /**
- * Whether `value` is an authority of spec 15.12's grammar: a host, then an optional `:` and a port
- * of one digit at least. A percent-encoded octet, `*`, `+`, `,`, `;` or `=` in a name, an
- * `IPvFuture` literal, a zone, and a colon with no port are none.
+ * Whether `value` is an authority of spec 15.12's grammar: empty, or a host, then an optional `:`
+ * and a port of one digit at least. A percent-encoded octet, `*`, `+`, `,`, `;` or `=` in a name,
+ * an `IPvFuture` literal, a zone, an empty name before a port and a colon with no port are none.
  */
 export const isAuthority = (value: string): boolean => {
   const { host, port } = partsOf(value);
 
-  return isHost(host) && (port === undefined || PORT.test(port));
+  return isHost(host) && (port === undefined || (host !== '' && PORT.test(port)));
 };
 
 /**
@@ -354,7 +354,8 @@ export const hostPartOf = (authority: string): string => {
  * `http` or `https`, in any case (RFC 3986 §3.1), then `://` and an authority as it came (RFC 9112
  * §3.2.2), then its path, `/` when it names none; otherwise its path whole, `/` when there is none.
  * `undefined` for a target HTTP refuses: another scheme's absolute-form, or an authority that is no
- * host, a userinfo, a colon with no port and an empty one among them (RFC 9110 §4.2.1, §4.2.4).
+ * host, a userinfo, an empty name before a port, a colon with no port and an empty one among them
+ * (RFC 9110 §4.2.1, §4.2.4).
  * Read by hand, never by a URL parser, so no target throws: one that holds a `#` is read as it came,
  * and {@link isVisibleTarget} refuses it.
  */

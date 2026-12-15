@@ -30,26 +30,6 @@ namespace Bead.Transport.Http.Tests;
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
     [Fact]
-    public async Task Judges_an_HTTP_authority_whose_host_name_is_empty_before_its_port()
-    {
-        foreach (var hosts in new[] { new[] { "*" }, new[] { "localhost" } })
-        {
-            await Start(new HttpTransportServerOptions { Hosts = hosts });
-            foreach (var target in new[] { "/bead", "http://:8080/bead" })
-            {
-                using var wire = await Wire.Open(_port);
-                await wire.Write($"POST {target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
-                var head = await wire.ReadHead();
-
-                Assert.Equal(400, head.Status);
-                Assert.False(head.Headers.ContainsKey(HttpTransport.RefusalHeader));
-            }
-            await Start(new HttpTransportServerOptions { Hosts = hosts, Certificate = Certificate.Value });
-            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of((":authority", ":8080"), ("content-type", HttpTransport.MediaType)));
-        }
-    }
-
-    [Fact]
     public async Task Compares_a_configured_pathname_with_the_raw_request_path()
     {
         (string Pathname, string Target, int Status)[] cases =
@@ -3020,44 +3000,52 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_authority_is_no_host_PROTOCOL_ERROR_nothing_written()
     {
-        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["*"] });
-
         var bead = ("content-type", HttpTransport.MediaType);
-        var answers = new List<(string Authority, TlsAnswer Answer)>();
-        await using var sameSession = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
-        var first = true;
+        var drawn = 0;
 
-        Task<TlsAnswer> Answer(params (string Name, string Value)[] fields)
+        // whatever its hosts, * among them, a fresh server and session each
+        foreach (var hosts in new[] { new[] { "*" }, new[] { "localhost" } })
         {
-            if (first)
-            {
-                first = false;
+            await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = hosts });
 
-                return sameSession.Ask(fields);
+            var answers = new List<(string Authority, TlsAnswer Answer)>();
+            await using var sameSession = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+            var first = true;
+
+            Task<TlsAnswer> Answer(params (string Name, string Value)[] fields)
+            {
+                if (first)
+                {
+                    first = false;
+
+                    return sameSession.Ask(fields);
+                }
+
+                return sameSession.AskNext(fields);
             }
 
-            return sameSession.AskNext(fields);
+            foreach (var authority in new[] { "a*b.test", "a%41.test", "a;b=c", "a+b.test", "[v1.bead]", "localhost:", "[::1]:", "bad host", ":8080", ":0" })
+            {
+                answers.Add((authority, await Answer((":authority", authority), bead)));
+            }
+
+            // a host alone, where :authority is absent, judged as it would be
+            answers.Add(("host a*b.test", await Answer(("host", "a*b.test"), bead)));
+
+            answers.Add(("no authority or host", await Answer(bead)));
+
+            // PROTOCOL_ERROR (RFC 9113 §7)
+            Assert.All(answers, (answer) =>
+            {
+                Assert.Equal((answer.Authority, new TlsAnswer(null, null, 0x1)), answer);
+            });
+            Assert.Equal(drawn, _connections.Count);
+
+            Assert.Equal(new TlsAnswer(201, null, null), await Answer((":authority", "localhost"), bead));
+            drawn += 1;
+            Assert.Equal(drawn, _connections.Count);
+            Assert.Empty(_refusals);
         }
-
-        foreach (var authority in new[] { "a*b.test", "a%41.test", "a;b=c", "a+b.test", "[v1.bead]", "localhost:", "[::1]:", "bad host" })
-        {
-            answers.Add((authority, await Answer((":authority", authority), bead)));
-        }
-
-        // a host alone, where :authority is absent, judged as it would be
-        answers.Add(("host a*b.test", await Answer(("host", "a*b.test"), bead)));
-
-        answers.Add(("no authority or host", await Answer(bead)));
-
-        // PROTOCOL_ERROR (RFC 9113 §7)
-        Assert.All(answers, (answer) =>
-        {
-            Assert.Equal((answer.Authority, new TlsAnswer(null, null, 0x1)), answer);
-        });
-        Assert.Empty(_connections);
-
-        Assert.Equal(new TlsAnswer(201, null, null), await Answer((":authority", "localhost"), bead));
-        Assert.Single(_connections);
     }
 
     // one request over HTTP/2, written by hand on a socket of its own: its answer, or its reset

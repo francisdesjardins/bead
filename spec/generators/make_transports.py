@@ -584,6 +584,26 @@ cases = [
          connect('parameter', host='a;b=c'), unmarked('parameter'),
          connect('future', host='[v1.bead]'), unmarked('future'),
          connect('portless', host='localhost:'), unmarked('portless')]),
+    # 15.12: an empty name before a port is no host (RFC 9110 §4.2.1): in a Host of HTTP/1.1 or
+    # HTTP/1.0, or in a target in absolute-form beside a Host the server takes, each on its socket
+    ('an empty name before a port, in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form, is no host, answered 400 as HTTP answers it, unmarked, before its host is judged',
+     ['15.12'], {'hosts': ['bead.test']}, [
+         step
+         for on, target, host, http in (('nameless', '/bead', ':8080', 'HTTP/1.1'), ('zero', '/bead', ':0', 'HTTP/1.1'),
+                                        ('old', '/bead', ':8080', 'HTTP/1.0'),
+                                        ('target', 'http://:8080/bead', '{host}', 'HTTP/1.1'))
+         for step in (send(on, 'POST', target, host=host, http=http, fields={'content-type': BEAD}),
+                      unmarked(on))]),
+    # 15.12: an empty name before a port is no host (RFC 9110 §4.2.1): in a Host of HTTP/1.1 or
+    # HTTP/1.0, or in a target in absolute-form beside a Host the server takes, each on its socket
+    ('hosts * takes no empty name before a port: one in a Host of HTTP/1.1 or HTTP/1.0 or in a target in absolute-form is no host, answered 400 as HTTP answers it, unmarked',
+     ['15.12'], {'hosts': ['*']}, [
+         step
+         for on, target, host, http in (('nameless', '/bead', ':8080', 'HTTP/1.1'), ('zero', '/bead', ':0', 'HTTP/1.1'),
+                                        ('old', '/bead', ':8080', 'HTTP/1.0'),
+                                        ('target', 'http://:8080/bead', '{host}', 'HTTP/1.1'))
+         for step in (send(on, 'POST', target, host=host, http=http, fields={'content-type': BEAD}),
+                      unmarked(on))]),
     # 15.12: a body framed as HTTP frames it (RFC 9112 §6.3), a Content-Length digits alone (RFC 9110
     # §8.6) in one line, answered as HTTP answers it, before hosts is read, and its connection closed
     # once answered, on a socket that asks no close
@@ -1854,6 +1874,24 @@ websocket = [
          asked('parameter', host='a;b=c'), unmarked('parameter'),
          asked('future', host='[v1.bead]'), unmarked('future'),
          asked('portless', host='localhost:'), unmarked('portless')]),
+    # 15.12: an empty name before a port is no host (RFC 9110 §4.2.1), at a WebSocket's address too,
+    # before its version is judged
+    ("a request at a WebSocket's address naming an empty name before a port, by a Host of HTTP/1.1 or HTTP/1.0 or by a target in absolute-form, is answered 400 as HTTP answers it, unmarked, before its host is judged",
+     ['15.2', '15.2.1', '15.12'], {'options': {'hosts': ['bead.test']}}, [
+         step
+         for on, target, host, http in (('nameless', '/', ':8080', 'HTTP/1.1'), ('zero', '/', ':0', 'HTTP/1.1'),
+                                        ('old', '/', ':8080', 'HTTP/1.0'),
+                                        ('target', 'http://:8080/', '{host}', 'HTTP/1.1'))
+         for step in (asked(on, target=target, host=host, http=http), unmarked(on))]),
+    # 15.12: an empty name before a port is no host (RFC 9110 §4.2.1), at a WebSocket's address too,
+    # before its version is judged
+    ("a WebSocket server whose hosts is * takes no empty name before a port: a request naming one, by a Host of HTTP/1.1 or HTTP/1.0 or by a target in absolute-form, is answered 400 as HTTP answers it, unmarked",
+     ['15.2', '15.2.1', '15.12'], {'options': {'hosts': ['*']}}, [
+         step
+         for on, target, host, http in (('nameless', '/', ':8080', 'HTTP/1.1'), ('zero', '/', ':0', 'HTTP/1.1'),
+                                        ('old', '/', ':8080', 'HTTP/1.0'),
+                                        ('target', 'http://:8080/', '{host}', 'HTTP/1.1'))
+         for step in (asked(on, target=target, host=host, http=http), unmarked(on))]),
     # * 15.2, step 1, and 15.12: what HTTP refuses of a request's framing at a WebSocket's address, each
     # refusal followed by its socket's end, its connection closed once answered. A step that carries a
     # Transfer-Encoding sends its last chunk, so that Kestrel ends the socket at the refusal's close,
