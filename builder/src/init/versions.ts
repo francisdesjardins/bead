@@ -28,7 +28,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's peer `rhea`, for AMQP 1.0. */
   rhea: '^3.0.5',
   /** The side's `engines.node`. */
-  node: '>=24.9',
+  node: '>=24.24',
 });
 
 /** The C# side's floors. */
