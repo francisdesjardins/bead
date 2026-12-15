@@ -167,8 +167,10 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
    * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
    * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
    * listener hands on the response it is given, the same object: the 100 owed is kept against it.
-   * A request the listener keeps for a route of the application's own gets no 100 from Node: the
-   * route writes it, by `response.writeContinue()`, before it reads the body.
+   * A request the listener keeps for a route of the application's own is handed on with its
+   * `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body, once,
+   * whether the read or the route's own `response.writeContinue()` writes it. A route that set its
+   * head before that read has its head sent then, and no 100; none comes once its answer ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)

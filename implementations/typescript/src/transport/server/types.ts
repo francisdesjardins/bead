@@ -900,8 +900,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * itself answers `Expect` itself, the transport leaving it each event; otherwise the transport
    * takes both, and hands each request to `listener` once. A request listener hands on the response
    * it is given, the same object: the 100 owed is kept against it. A request the listener keeps for
-   * a route of the application's own gets no 100 from Node: the route writes it, by
-   * `response.writeContinue()`, before it reads the body.
+   * a route of the application's own is handed on with its `Expect` as it came. A `100-continue`
+   * alone gets its 100 as the route first reads the body, once, whether the read or the route's own
+   * `response.writeContinue()` writes it. A route that set its head before that read has its head
+   * sent then, and no 100; none comes once its answer ended.
    */
   createServer: (listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike;
   /**

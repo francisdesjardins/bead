@@ -46,6 +46,8 @@ import {
   MOST_TAKEN,
   rawAnswerOf,
   rawSocketOn,
+  routedHeadOf,
+  routeOfTheApplication,
   settled,
   statusesOf,
   takenUntilStalled,
@@ -6160,4 +6162,97 @@ test('resets over HTTP/2 NO_ERROR the stream of a body refused 413 as it is read
     status: 413,
   });
   expect(await bookOn(raw, 3)).toBe(200);
+});
+
+// spec 15.12; RFC 9110 §10.1.1
+test('sends 100 as an application route first reads its body and none after a final response', async () => {
+  // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll
+  test.setTimeout(30_000);
+
+  // over HTTP/1.1: a 100 as the route reads, then its answer; the answer alone from its head,
+  // then the socket's end
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createNodeServer((request, response) => {
+        if (request.url?.startsWith('/app/') === true) {
+          return (routeOfTheApplication(request, response), undefined);
+        }
+
+        listener(request, response);
+
+        return undefined;
+      });
+    },
+  });
+  const read = await continuedOn(fixture.port, {
+    body: 'hi',
+    head: routedHeadOf('/app/read', { isClosing: true }),
+  });
+
+  expect([statusesOf(read), read.endsWith('\r\n\r\nhi')]).toEqual([['100', '200'], true]);
+  expect(
+    statusesOf(await closedTextOn(fixture.port, routedHeadOf('/app/head', { isClosing: false })))
+  ).toEqual(['200']);
+
+  // over HTTP/2, by order alone: a stream that answers from its head is never ended
+  await using secure = await startTranscoding({
+    createServer: (listener) => {
+      return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
+        if (request.url.startsWith('/app/')) {
+          return (routeOfTheApplication(request, response), undefined);
+        }
+
+        listener(request, response);
+
+        return undefined;
+      });
+    },
+  });
+  const session = connectHTTP2(`https://127.0.0.1:${String(secure.port)}`, {
+    ca: TLS_FIXTURE.cert,
+  });
+
+  session.on('error', () => {});
+
+  try {
+    const heardOn = (path: string) => {
+      const heard: string[] = [];
+      const stream = session.request({
+        ':method': 'POST',
+        ':path': path,
+        'content-length': '2',
+        expect: '100-continue',
+      });
+
+      stream.on('continue', () => {
+        heard.push('100');
+      });
+      stream.on('response', (fields) => {
+        heard.push(String(fields[':status']));
+      });
+      stream.on('data', () => {});
+      stream.on('error', () => {});
+
+      return { heard, stream };
+    };
+    const reading = heardOn('/app/read');
+
+    reading.stream.once('continue', () => {
+      reading.stream.end('hi');
+    });
+    await until(() => {
+      return reading.heard.length >= 2;
+    }, 10_000);
+    expect(reading.heard).toEqual(['100', '200']);
+
+    const heading = heardOn('/app/head');
+
+    await until(() => {
+      return heading.heard.length >= 1;
+    }, 10_000);
+    expect(heading.heard).toEqual(['200']);
+    heading.stream.close();
+  } finally {
+    session.close();
+  }
 });

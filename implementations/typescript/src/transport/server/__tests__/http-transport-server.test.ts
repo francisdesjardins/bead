@@ -110,6 +110,8 @@ import {
   postHeadOf,
   rawSocketOn,
   refusalsOf,
+  routedHeadOf,
+  routeOfTheApplication,
   settled,
   startScripted,
   startTransport,
@@ -6733,5 +6735,63 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
       })
     ).toEqual([`408 ${HTTP_REFUSALS.TOO_SLOW}`]);
     expect(await connectedOn(raw, 3)).toBe(201);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('sends 100 as a route of the application’s own beside the transport first reads its body and none after a final response', async () => {
+    // over HTTP/1.1: a 100 as the route reads, then its answer; the answer alone from its head,
+    // then the socket's end
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          if (request.url?.startsWith('/app/') === true) {
+            return (routeOfTheApplication(request, response), undefined);
+          }
+
+          listener(request, response);
+
+          return undefined;
+        });
+      },
+    });
+    const port = portOf(started.url);
+    const read = await continuedOn(port, {
+      body: 'hi',
+      head: routedHeadOf('/app/read', { isClosing: true }),
+    });
+
+    expect([statusesOf(read), read.endsWith('\r\n\r\nhi')]).toEqual([['100', '200'], true]);
+    expect(
+      statusesOf(await closedTextOf(port, routedHeadOf('/app/head', { isClosing: false })))
+    ).toEqual(['200']);
+
+    // over HTTP/2, by order alone: a stream that answers from its head is never ended
+    await using over = await startOverHTTP2({
+      createServer: (listener) => {
+        return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
+          if (request.url.startsWith('/app/')) {
+            return (routeOfTheApplication(request, response), undefined);
+          }
+
+          listener(request, response);
+
+          return undefined;
+        });
+      },
+    });
+    const routed = { 'content-length': '2', expect: '100-continue' };
+    const reading = expectingOverHTTP2(over.session, { ...routed, ':path': '/app/read' });
+
+    reading.stream.once('continue', () => {
+      reading.stream.end('hi');
+    });
+    await reading.until(2);
+    expect(reading.heard).toEqual(['100', '200']);
+
+    const heading = expectingOverHTTP2(over.session, { ...routed, ':path': '/app/head' });
+
+    await heading.until(1);
+    expect(heading.heard).toEqual(['200']);
+    heading.stream.close();
   });
 });

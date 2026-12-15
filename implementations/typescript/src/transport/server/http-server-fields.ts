@@ -45,11 +45,17 @@ interface IHTTP2RequestLike extends IHTTPRequestLike {
   readonly stream?: { readonly endAfterHeaders?: boolean | undefined } | undefined;
 }
 
-// a response Node hands to `checkContinue` or `checkExpectation`: its status, and over HTTP/1 the
-// field that says a 100 is still owed
+// a response Node hands to `checkContinue` or `checkExpectation`: its status, whether its answer
+// ended, and over HTTP/1 the field that says a 100 is still owed
 interface IExpectedResponseLike extends IHTTPResponseLike {
   _expect_continue?: boolean | undefined;
   statusCode: number;
+  readonly writableEnded?: boolean | undefined;
+}
+
+// a request Node hands on: its stream's own read, which a route's first read of its body calls
+interface IReadableRequestLike extends IHTTPRequestLike {
+  _read?: ((size: number) => void) | undefined;
 }
 
 // the part of a server its `Expect` events reach: Node's `EventEmitter`, which a server of a test's
@@ -289,8 +295,50 @@ export const isExpectationFailed = (request: IHTTPRequestLike): boolean => {
  * own listener answered.
  */
 export const continueBody = ({ response }: IExchangeIn): void => {
-  if (expectingContinue.delete(response)) {
+  if (expectingContinue.delete(response) && !continued.has(response)) {
+    // * the response's own, or the one `routeExpectations` wraps, which adds it to `continued`
     response.writeContinue?.();
+    continued.add(response);
+  }
+};
+
+// a request owed a 100 gets it at its body's first read, whoever reads it, and once, whichever of
+// that read and its route's own `writeContinue` comes first; a head set before that read goes then
+const continueOnRead = (request: IReadableRequestLike, response: IExpectedResponseLike): void => {
+  // ! `_read` is Node's stream method, which every read of the body calls first: the tests of an
+  // application route's 100 fail if Node stops calling it. Over HTTP/1, `writeInformation` throws
+  // once headers went, so no 100 follows them
+  const read = request._read;
+  const writeContinue = response.writeContinue?.bind(response);
+
+  if (typeof read === 'function') {
+    request._read = (size) => {
+      request._read = read;
+
+      if (response.headersSent) {
+        expectingContinue.delete(response);
+
+        // * Node's own `_read`, as it drops a body unread once the answer finished, sends nothing
+        if (response.writableEnded !== true) {
+          response.flushHeaders?.();
+        }
+      } else {
+        continueBody({ request, response });
+      }
+
+      read.call(request, size);
+    };
+  }
+
+  if (typeof writeContinue === 'function') {
+    response.writeContinue = () => {
+      expectingContinue.delete(response);
+
+      if (!continued.has(response)) {
+        continued.add(response);
+        writeContinue();
+      }
+    };
   }
 };
 
@@ -298,8 +346,9 @@ export const continueBody = ({ response }: IExchangeIn): void => {
  * Takes a server's `checkContinue` and `checkExpectation` (spec 15.12), once per server, so that
  * no 100 goes before the transport or the gateway judged the request's head, and hands every
  * request on as any request: `isExpectationFailed` says which they answer 417. A request whose
- * `Expect` is `100-continue` alone and that declares a body is marked as owed a 100. An event that
- * another listener of the application's own hears is left to it.
+ * `Expect` is `100-continue` alone and that declares a body is owed a 100, sent as its body is
+ * first read, whoever reads it. An event that another listener of the application's own hears is
+ * left to it.
  */
 export const routeExpectations = (instance: IHTTPServerLike): void => {
   // * its `on` overloads name none of the events taken here, which Node's servers emit all the same
@@ -322,6 +371,7 @@ export const routeExpectations = (instance: IHTTPServerLike): void => {
 
     if (isLoneContinue(request) && declaresBody(request)) {
       expectingContinue.add(response);
+      continueOnRead(request, response);
     } else if (request.httpVersionMajor === 1 && !declaresBody(request)) {
       // ! Node's own and undocumented: set before `checkContinue`, it closes the socket of a final
       // status no 100 went before. A request that declares no body keeps its socket (RFC 9112
@@ -603,6 +653,9 @@ export const refuseMalformed = ({ request, response }: IExchangeIn): void => {
 
 // the responses owed a 100, each until it is written, so that one goes out at most
 const expectingContinue = new WeakSet<object>();
+
+// the responses a 100 went to, by `continueBody` or by a `writeContinue` of a route's own
+const continued = new WeakSet<object>();
 
 // the requests `routeExpectations` handed on, whose `Expect` the transport and the gateway judge
 const routedRequests = new WeakSet<object>();
