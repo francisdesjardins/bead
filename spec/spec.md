@@ -2478,7 +2478,8 @@ A participant's stop ends its link in place, and with it what is under way as it
 lets go of each name its broker holds or was asked to hold on the link, each kept wanted for its
 next link, and closes each of its connections with a CLOSE of 1001, its names' unsubscriptions
 handed first. It then awaits its broker's word on each name, within its adapter's bound (section
-15.24), refusing 503 `busy` an OPEN its broker hands it meanwhile (section 15.18), then stops its
+15.24), or until it hears its link lost, refusing 503 `busy` an OPEN its broker hands it meanwhile
+(section 15.18), then stops its
 adapter, which sends what it was handed, those CLOSEs among it, then has its broker let go of each
 subscription of the link, before it ends the link so that its broker publishes no will (section
 15.24), its incarnation ending with the link. Once its broker let a name go, an OPEN to it reaches
@@ -2488,7 +2489,12 @@ lost meanwhile, and stays held until the link ends. A name it lets go while its 
 its answer is never held, and that subscription's refusal is not reported: a server's start that
 asked it settles started, the name kept wanted for its next link. A name whose let-go a server's
 transport has under way, as it stops or at `maximumConnections`, is not asked again: the stop awaits
-that let-go. A participant that stops as its link
+that let-go. Once its adapter's stop settled, nothing that link was asked is awaited any more, its
+session having ended with it (sections 15.26, 15.33;
+[MQTT 5.0 §3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
+[AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections)):
+a server's start whose subscription had no answer settles started, its name kept wanted for its
+next link, and a server's stop settles. A participant that stops as its link
 connects, at its start or at an attempt of its reconnection, fails that link, stopped as it
 started: it gives up its adapter's start under way and ends its link once that start settled, never
 while it runs, so that nothing that start linked or subscribed outlives the stop, nor meets its id's
@@ -2525,9 +2531,17 @@ names, never another. A server's transport that stops takes no OPEN, a REFUSE 50
 comes, lets go of each name its broker holds or was asked to hold for it, and closes each connection
 with a CLOSE of 1001, its names' unsubscriptions handed to its adapter first, never behind a
 subscription's answer. It settles once its broker's word on each name came, within its adapter's
-bound (section 15.24); its participant's link is kept. Two stops letting a name go ask its broker
-once, and each awaits that answer. An answer from a link its participant heard lost changes no names
-and is not reported, whenever it comes, and nothing of that link holds back the next. A name let go
+bound (section 15.24), or once its participant heard the link that asked it lost; its participant's
+link is kept. Two stops letting a name go ask its broker once, and each awaits that answer. A link
+its participant heard lost, whether linked, linking or stopping, answers nothing more on any link:
+its session ends with it, and nothing of it is sent again
+([MQTT 5.0 §3.1.2.11.2, §4.1, §4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
+[AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
+What its names' operations asked of it settles as its participant hears it lost, and nothing of it
+fails: a server's start, a rejoin or a relink's subscription settles as one that did not hold, the
+name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then. An
+answer from that link changes no names and is not reported, whenever it comes, and nothing of that
+link holds back the next. A name let go
 while its subscription awaits its answer is never held, and that subscription's refusal is not
 reported; until its let-go failed it is not among the names held, though its broker may hand it an
 OPEN before it reads the let-go
@@ -2948,7 +2962,8 @@ would be answered anew, its pair gone. A name whose receiver is attached again i
 (section 15.33). A name whose subscription is under way as it is let go is never held: that
 subscription fails once its ATTACH is answered, and the name is let go then, its receiver given no
 credit, so that its broker sends it nothing
-before its DETACH. An inbox is let go once its broker's management deleted it, answered within
+before its DETACH. A link that ends before that ATTACH is answered, lost or stopped, fails that
+let-go with it. An inbox is let go once its broker's management deleted it, answered within
 `connectTimeout`, what comes to it meanwhile handed on and credited.
 
 15.35. A participant publishes each parcel as one message of format 0, unsettled where its adapter
