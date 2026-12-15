@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- On the TypeScript side, `ITransportClientDefineOptions.dropped`, which a transport's
+  `[dispose]` calls for a disconnect it drops while that disconnect waits on its server, so that
+  the client's dispose tells its close (spec 15.15). A `[dispose]` that never calls it gets no
+  close from the shared half.
 - `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
   holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
@@ -70,6 +74,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
   TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
   space or a tab at either end, as the URL Standard does.
+- On the TypeScript side, the WebSocket client transport's quick disconnect tells its close
+  within its call, so a dispose made right after it no longer settles before that close (spec
+  15.15).
 
 ### Security
 

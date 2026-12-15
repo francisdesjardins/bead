@@ -588,6 +588,49 @@ test.describe('createBrokerTransportClient', () => {
     await expect(client.connect({ server: 'nobody' })).rejects.toBeInstanceOf(ConnectError);
     refusals.push(await sendRefusalOf(client));
 
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      const disposed = ada.transportClient();
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        const opened = disposed.connect({ server: 'interop' });
+        await turn();
+        await peer.adapter.publish({
+          payload: acceptOf(peer.heard.at(-1)?.opener ?? new Uint8Array(8)),
+          topic: INBOX,
+        });
+        await opened;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+        await turn();
+      } else if (phase === 'connecting') {
+        interrupted = disposed.connect({ server: 'interop' }).catch((reason: unknown) => {
+          return reason;
+        });
+        await turn();
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+      await turn();
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -598,6 +641,9 @@ test.describe('createBrokerTransportClient', () => {
       'sent',
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
 
