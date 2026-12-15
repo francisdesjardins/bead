@@ -22,8 +22,8 @@ contributor learns between each language and its native commands.
 linter, formatter and test runner, and runs from its own folder.** Within it, one configuration
 judges every file, and a version is held once.
 
-- **TypeScript**, in `implementations/typescript`: Node 24.9 or later, as `engines` declares, and CI
-  runs it on the current line and on that floor, 24.9; Yarn, vendored under `.yarn/releases/`
+- **TypeScript**, in `implementations/typescript`: Node 24.24 or later, as `engines` declares, and CI
+  runs it on the current line and on that floor, 24.24; Yarn, vendored under `.yarn/releases/`
   and pointed at by `yarnPath`, so every `yarn` there runs that file whatever the machine has; one
   `yarn.lock`, installed `--immutable` in CI; `enableScripts: false` in `.yarnrc.yml`, so no
   dependency runs a script as it installs but those `package.json` names in `dependenciesMeta`,

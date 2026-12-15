@@ -16,7 +16,7 @@ side plays are in [`spec/`](../../spec/).
 Install this release's tarball, `francisdesjardins-bead-X.Y.Z.tgz`, by path, once its sum and its
 attestation are checked. It contains JavaScript and declarations for the `@francisdesjardins/bead`
 subpaths. See the root's [Install](../../README.md#install) for the commands, optional peers, sums
-and attestation checks. Node 24.9 or later is required.
+and attestation checks. Node 24.24 or later is required.
 
 ## Use
 
@@ -41,7 +41,7 @@ close and send on the wire. WebSocket, HTTP, a Web Worker, memory and a broker e
 see [HTTP](#http), [In memory](#in-memory-and-a-servers-transports-joined) and
 [Over a broker](#over-a-broker); another transport supplies its own.
 
-The client runs on the global `WebSocket` — every browser, and Node 24.9, the package's floor — or
+The client runs on the global `WebSocket` — every browser, and Node 24.24, the package's floor — or
 on any constructor passed as `WebSocket`, which is how `ws` plugs in; its suite runs on both. The
 server has no global to fall back on, so it always takes `ws`'s `WebSocketServer`, and its suite
 talks to it through the client, on both.

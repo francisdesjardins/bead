@@ -119,7 +119,7 @@ Run `generate` once in a fresh clone before an external build.
 
 ## Building and running
 
-The TypeScript half, on Node 24.9 or later:
+The TypeScript half, on Node 24.24 or later:
 
 ```sh
 cd typescript
@@ -163,7 +163,7 @@ gateway: a pair passes when its client exits 0 and what it writes, then the gate
 to its standard error, and the server only the line of its nameless gateway call. The
 Rust binaries are read from `rust/target/debug/`, or from `CARGO_TARGET_DIR`'s `debug/` where it is
 set; `HELLO_RUST`, set to anything but `built`, leaves their pairs out. CI's `examples` job runs all
-of it on Node 26, and on 24.9, the floor the TypeScript half declares, the TypeScript and C# halves
+of it on Node 26, and on 24.24, the floor the TypeScript half declares, the TypeScript and C# halves
 alone, sixteen pairs.
 
 ## Calling with the generated HTTP client
