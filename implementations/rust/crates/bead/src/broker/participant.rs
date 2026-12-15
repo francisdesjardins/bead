@@ -45,7 +45,10 @@ use crate::broker::parcel::{
     write_parcel,
 };
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
-use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions, ServerInner};
+use crate::broker::server::{
+    BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
+    unhold_names,
+};
 use crate::clock::{SharedClock, SystemClock};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
@@ -478,8 +481,10 @@ struct Status {
     is_taken_over: bool,
     // its link went down as it connected: that attempt fails, rather than call it linked
     is_down_as_it_links: bool,
-    // its link went down as it stopped: a let-go that fails then is that loss, never reported
-    is_down_as_it_stops: bool,
+    // ! its link's identity, moved by each loss it hears, whether or not a stop is under way, and
+    // by each start, never by a stop: what was asked on one link changes nothing once it moved
+    // (spec 15.21)
+    link: u64,
     starting: Option<Arc<Starting>>,
     // what gives up the reconnection under way, as its link is taken over or it stops; let go by
     // that reconnection alone while it holds it
@@ -520,6 +525,8 @@ pub(crate) struct Config {
     listeners: Listeners<dyn Fn(&RouterError) + Send + Sync>,
     debug_listeners: Listeners<dyn Fn(&ParticipantDebugEvent) + Send + Sync>,
     held_names: Mutex<BTreeSet<String>>,
+    // the record of each name its server transports serve, read and written in its turn alone
+    pub(crate) records: Mutex<NameRecords>,
 }
 
 impl Config {
@@ -535,6 +542,24 @@ impl Config {
             |listener: &(dyn Fn(&ParticipantDebugEvent) + Send + Sync + 'static)| listener(&event),
             |error| self.tell_error(&error),
         ));
+    }
+
+    /// Its link's identity: the one an operation is asked on, which a heard loss or a start moves
+    /// (spec 15.21).
+    pub(crate) fn link(&self) -> u64 {
+        locked(&self.status).link
+    }
+
+    /// Each name held no more, telling nothing: a link keeps no session (spec 15.24).
+    pub(crate) fn unhold_names(&self) {
+        locked(&self.held_names).clear();
+    }
+
+    /// How many of `names` its broker holds, by its word: a server's `names` gauge.
+    pub(crate) fn held_of(&self, names: &[String]) -> usize {
+        let held = locked(&self.held_names);
+
+        names.iter().filter(|name| held.contains(*name)).count()
     }
 
     /// A name held by its broker's word, after its acknowledgement (debugging 13.5).
@@ -638,12 +663,6 @@ impl Config {
         locked(&self.status).incarnation
     }
 
-    /// Whether its link went down as it connects, so that what failed then is its loss, not a
-    /// refusal.
-    pub(crate) fn is_down_as_it_links(&self) -> bool {
-        locked(&self.status).is_down_as_it_links
-    }
-
     /// Whether its link is up: started, and not lost since, or connected again.
     pub(crate) fn is_linked(&self) -> bool {
         *self.live.borrow()
@@ -653,33 +672,6 @@ impl Config {
     /// then is refused 503 `busy`.
     pub(crate) fn is_stopping(&self) -> bool {
         locked(&self.status).is_stopping()
-    }
-
-    /// Whether a let-go that failed, `left`, is reported (spec 15.21): a refusal of its broker's,
-    /// unless its link was lost meanwhile — read as its stop runs by the down it noted, since its
-    /// link reads down from its stop's turn — and never an adapter's refusal of a misuse.
-    pub(crate) fn is_let_go_reported(&self, left: &BrokerError) -> bool {
-        if matches!(left, BrokerError::Refused(_)) {
-            return false;
-        }
-
-        let status = locked(&self.status);
-
-        if status.is_stopping() {
-            return !status.is_down_as_it_stops;
-        }
-
-        drop(status);
-
-        self.is_linked() && !self.is_down_as_it_links()
-    }
-
-    /// Whether its link was lost as its stop runs (spec 15.21): a name its broker let go since is
-    /// told nothing, its link having let it go of its own, and held until its stop settles.
-    pub(crate) fn is_lost_as_it_stops(&self) -> bool {
-        let status = locked(&self.status);
-
-        status.is_stopping() && status.is_down_as_it_stops
     }
 
     /// The current stop's record, which an operation captures at its call.
@@ -891,8 +883,6 @@ impl Drop for Ended {
     fn drop(&mut self) {
         {
             let mut status = locked(&self.config.status);
-
-            status.is_down_as_it_stops = false;
 
             if status.phase == Phase::Stopping {
                 status.phase = Phase::Running;
@@ -2057,10 +2047,15 @@ impl ParticipantState {
         let record = {
             let mut status = locked(&config.status);
 
-            // * a stop under way ends the link itself: its loss noted, so that what it lets go of
-            // and fails then is told apart from a refusal (spec 15.21)
+            // * a heard loss moves its link: what was asked on it changes nothing from now on, and
+            // holds back nothing of the next (spec 15.21)
+            status.link = status.link.wrapping_add(1);
+
+            // * a stop under way ends the link itself: what it lets go of is ended, and its names
+            // held until it settles (spec 15.21)
             if status.phase != Phase::Running {
-                status.is_down_as_it_stops = true;
+                drop(status);
+                end_names(&config, false);
 
                 return;
             }
@@ -2072,10 +2067,10 @@ impl ParticipantState {
             if !*config.live.borrow() {
                 // * down as it connects: the attempt under way fails; taken over, none follows it
                 status.is_down_as_it_links = true;
+                drop(status);
+                end_names(&config, down.is_taken_over);
 
                 if down.is_taken_over {
-                    drop(status);
-                    locked(&config.held_names).clear();
                     self.fence(ended);
                 }
 
@@ -2114,12 +2109,7 @@ impl ParticipantState {
 
         self.departures.clear();
         config.departures.store(0, Ordering::SeqCst);
-
-        for server in config.servers() {
-            server.unlinked();
-        }
-
-        locked(&config.held_names).clear();
+        end_names(&config, true);
 
         // * taken over: it connects no more, its server's transports taking no OPEN and its
         // clients' connects failing, until its application starts it again (spec 15.21)
@@ -2360,6 +2350,8 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
 
         status.is_down_as_it_links = false;
         status.incarnation = incarnation;
+        // * a start moves its link: what its stop or its loss asked before belongs to the last one
+        status.link = status.link.wrapping_add(1);
     }
 
     // * its stop's signal to its start alone: a SUBSCRIBE given up by a signal retires its link with
@@ -2396,12 +2388,13 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
 
     started?;
 
-    // * a link keeps no session: what a former link held, its stop's or its loss's, is held no more
-    locked(&config.held_names).clear();
-
-    for server in config.servers() {
-        server.unlinked();
-    }
+    // * a link keeps no session: what a former link held, its stop's or its loss's, is held no
+    // more, and what was under way of it ended
+    inner
+        .owner
+        .run(|state| end_names(&state.config, true))
+        .await
+        .map_err(|_gone| BrokerError::failed("the participant is gone"))?;
 
     let subscribed = config
         .adapter
@@ -2661,7 +2654,7 @@ impl BrokerParticipant {
                 disposed: None,
                 is_taken_over: false,
                 is_down_as_it_links: false,
-                is_down_as_it_stops: false,
+                link: 0,
                 starting: None,
                 relinking: None,
             }),
@@ -2674,6 +2667,7 @@ impl BrokerParticipant {
             listeners: Listeners::default(),
             debug_listeners: Listeners::default(),
             held_names: Mutex::default(),
+            records: Mutex::default(),
         });
         let held_config = Arc::clone(&config);
         let owner = Owner::spawn((&runtime, &clock), move |owner| ParticipantState {
@@ -3145,7 +3139,8 @@ impl BrokerParticipant {
             inner
                 .owner
                 .run(move |state| {
-                    locked(&state.config.held_names).clear();
+                    // * its server transports kept, their names wanted and held no more
+                    unhold_names(&state.config);
 
                     // ! an OPEN its link took as it ended, after its CLOSEs went, holds a connection
                     // on a link ended: dropped, unclean, a half-open one telling nothing
@@ -3153,11 +3148,6 @@ impl BrokerParticipant {
 
                     for pair in held {
                         state.drop_connection(pair, None);
-                    }
-
-                    // * its server transports kept, their names wanted and held no more
-                    for server in state.config.servers() {
-                        server.unlinked();
                     }
 
                     state.unreset.extend(unreset);

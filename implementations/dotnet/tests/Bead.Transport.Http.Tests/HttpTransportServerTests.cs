@@ -29,6 +29,65 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
+    [Fact]
+    public async Task Judges_an_HTTP_authority_whose_host_name_is_empty_before_its_port()
+    {
+        foreach (var hosts in new[] { new[] { "*" }, new[] { "localhost" } })
+        {
+            await Start(new HttpTransportServerOptions { Hosts = hosts });
+            foreach (var target in new[] { "/bead", "http://:8080/bead" })
+            {
+                using var wire = await Wire.Open(_port);
+                await wire.Write($"POST {target} HTTP/1.1\r\nHost: :8080\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+                var head = await wire.ReadHead();
+
+                Assert.Equal(400, head.Status);
+                Assert.False(head.Headers.ContainsKey(HttpTransport.RefusalHeader));
+            }
+            await Start(new HttpTransportServerOptions { Hosts = hosts, Certificate = Certificate.Value });
+            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of((":authority", ":8080"), ("content-type", HttpTransport.MediaType)));
+        }
+    }
+
+    [Fact]
+    public async Task Compares_a_configured_pathname_with_the_raw_request_path()
+    {
+        (string Pathname, string Target, int Status)[] cases =
+        [
+            ("/bead path", "/bead%20path", 404),
+            ("/bead%20path", "/bead%20path", 201),
+            ("/a\tb", "/a%09b", 404),
+            ("/a\nb", "/a%0Ab", 404),
+            ("/a\rb", "/a%0Db", 404),
+            ("/a\u0001b", "/a%01b", 404),
+            ("/a\u007fb", "/a%7Fb", 404),
+            ("/a<>`b", "/a%3C%3E%60b", 404),
+            ("/a\"{}^b", "/a%22%7B%7D%5Eb", 404),
+            ("/aéb", "/a%C3%A9b", 404),
+            ("/a|b", "/a|b", 201),
+            ("/a\\b", "/a\\b", 201),
+            ("/a/../b", "/a/../b", 201),
+            ("/a/%2e%2e/b", "/a/%2e%2e/b", 201),
+            ("/%41/%7e/%zz", "/%41/%7e/%zz", 201),
+            ("/a", "/a?b=1", 201),
+            ("/a?b=1", "/a?b=1", 404),
+            ("/a#b", "/a#b", 400),
+            ("/a\0b", "/a%00b", 400),
+            ("/a%00b", "/a%00b", 400),
+        ];
+
+        var observed = new List<(string Pathname, string Target, int Status)>();
+        foreach (var (pathname, target, _) in cases)
+        {
+            await Start(new HttpTransportServerOptions { Pathname = pathname });
+            using var wire = await Wire.Open(_port);
+            await wire.Write($"POST {target} HTTP/1.1\r\nHost: {Host}:{_port}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            observed.Add((pathname, target, (await wire.ReadHead()).Status));
+        }
+        Assert.Equal(cases, observed);
+    }
+
     // constants
 
     private const string Host = "127.0.0.1";

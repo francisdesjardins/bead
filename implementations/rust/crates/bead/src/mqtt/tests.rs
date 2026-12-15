@@ -48,6 +48,67 @@ const ID: &str = "ada";
 const PASSWORD: &str = "secret";
 const PATIENCE: Duration = Duration::from_secs(5);
 
+#[tokio::test]
+async fn finishes_a_publication_at_most_once_asked_in_the_turn_of_its_stop() {
+    let script = script().await;
+    let mut options = options_of(&script);
+    options.delivery = Some(BrokerDelivery::AtMostOnce);
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let pending: Vec<_> = (1..=4_u8)
+        .map(|index| adapter.publish(publication(inbox(), &[index])))
+        .collect();
+    let stopping = adapter.stop();
+    stopping.await;
+
+    for publishing in pending {
+        assert_eq!(publishing.await.unwrap(), BrokerPublished::Taken);
+    }
+    assert_eq!(
+        link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
+        Scripted::Disconnect { reason: 0 }
+    );
+    assert_eq!(payloads_of(&sent_of(&link)), vec![1, 2, 3, 4]);
+    assert_eq!(
+        link.kinds(),
+        vec![
+            Kind::Connect,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Disconnect
+        ]
+    );
+    assert!(
+        sent_of(&link)
+            .iter()
+            .all(|packet| packet.publish().unwrap().qos == 0)
+    );
+    assert!(!adapter.is_linked());
+    assert_eq!(heard.downs(), vec![]);
+}
+
+#[tokio::test]
+async fn handles_a_broker_disconnect_while_its_network_connection_stays_open() {
+    for reason in [0x00, 0x8e, 0x95] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        link.send(disconnect(reason));
+        until(|| !heard.downs().is_empty()).await;
+
+        assert!(!adapter.is_linked());
+        assert_eq!(heard.downs(), vec![down(reason == 0x8e)]);
+        assert!(heard.messages().is_empty());
+        adapter.stop().await;
+    }
+}
+
 fn topic(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|token| (*token).to_owned()).collect()
 }
@@ -2854,6 +2915,53 @@ async fn lets_go_at_its_stop_of_a_filter_whose_subscribe_went_with_no_suback_yet
         link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
         Scripted::Disconnect { reason: 0 },
         "its DISCONNECT"
+    );
+}
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn sends_an_unsubscribe_asked_while_its_filter_s_suback_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_unsuback()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let subscribing = spawn(adapter.subscribe(&name(), group("interop")));
+    let subscribe = link.next(None, PATIENCE).await.unwrap();
+
+    // * its UNSUBSCRIBE goes at once, never behind that SUBACK, and what is asked after it behind it
+    let leaving = spawn(adapter.unsubscribe(&name()));
+    let publishing = spawn(adapter.publish(publication(topic(&["bead", "i", "bob"]), &[1])));
+    let unsubscribe = link.next(None, PATIENCE).await.unwrap();
+    let published = link.next(None, PATIENCE).await.unwrap();
+
+    assert_eq!(
+        [subscribe.kind(), unsubscribe.kind(), published.kind()],
+        [Kind::Subscribe, Kind::Unsubscribe, Kind::Publish],
+        "its SUBSCRIBE, its UNSUBSCRIBE, then its PUBLISH, before any answer"
+    );
+    assert_eq!(
+        unsubscribe.filters(),
+        vec!["$share/interop/bead/s/interop".to_owned()],
+        "the filter its SUBSCRIBE named"
+    );
+    assert!(
+        !subscribing.is_finished() && !leaving.is_finished(),
+        "neither answered yet"
+    );
+
+    // * its SUBACK resolves the subscription, its UNSUBACK the unsubscription
+    link.send(suback(subscribe.identifier(), 1));
+    subscribing.await.unwrap().unwrap();
+    link.send(unsuback(unsubscribe.identifier(), 0));
+    leaving.await.unwrap().unwrap();
+    link.send(puback(published.identifier(), 0));
+    publishing.await.unwrap().unwrap();
+
+    // * let go: its stop has no filter of it left to let go
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        Vec::<String>::new(),
+        "the filter let go on its UNSUBACK"
     );
 }
 

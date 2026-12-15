@@ -204,10 +204,11 @@ is let go once each message its receiver handed on was settled and then its DETA
 on after it is asked, all within one `connectTimeout`, past which the link is lost, since a broker
 that answers heartbeats and not a DETACH is broken: RabbitMQ requeues a message detached unsettled,
 and an OPEN whose connection its server took and has since closed would be answered anew, its pair
-gone. A name whose subscription is under way as it is let go is let go once its ATTACH is answered,
-never held. An inbox, a test's peer's or its own at a stop, is let go once the management deleted
-it, answered within `connectTimeout`, what comes meanwhile handed on and credited, since its
-messages end with it. No departure is subscribed: the adapter offers no will.
+gone. A name whose subscription is under way as it is let go is never held: that subscription fails
+once its ATTACH is answered, and the name is let go then. An inbox, a test's peer's or its own at a
+stop, is let go once the management deleted it, answered within `connectTimeout`, what comes
+meanwhile handed on and credited, since its messages end with it. No departure is subscribed: the
+adapter offers no will.
 
 **A publication is one message of format 0, of one profile** (spec 15.35): a header only where the
 core asks a life, its `ttl` alone, in whole milliseconds rounded up, 1 at least; properties whose

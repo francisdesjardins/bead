@@ -191,8 +191,8 @@ pub(super) async fn peer_of(
 /// each start after its first `starts` refused as it returns, when given; each start after its
 /// first `holds` held, heeding no signal, until a test releases it, when given; when `grants` is,
 /// the subscription to its inbox held until a test grants it; when `holds_names` is, each
-/// subscription to a server's name made at once, its broker's word held until a test grants it;
-/// when `holds_unsubscribes` is, each unsubscription of a server's name held, unmade, until a test
+/// subscription to a server's name made at once, its broker's word held until a test grants or
+/// refuses it; when `holds_unsubscribes` is, each unsubscription of a server's name held, unmade, until a test
 /// settles it, made then or failed as it says; when `holds_stops` is, each stop held until a test
 /// releases it; the CLOSE of the opener `drops_close` names, when it names one, answered no
 /// subscriber and never handed on, as its broker would leave one it did not take; the CLOSE of the
@@ -242,7 +242,7 @@ pub(super) struct Calling {
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
     pub(super) inbox: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
     pub(super) stops: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
-    pub(super) names: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
+    pub(super) names: Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), BrokerError>>>>,
     pub(super) unsubscribing: Mutex<Vec<tokio::sync::oneshot::Sender<Result<(), BrokerError>>>>,
     pub(super) listening: AtomicUsize,
 }
@@ -356,7 +356,19 @@ impl Calling {
             (!names.is_empty()).then(|| names.remove(0))
         };
 
-        grant.is_some_and(|grant| grant.send(()).is_ok())
+        grant.is_some_and(|grant| grant.send(Ok(())).is_ok())
+    }
+
+    /// Refuses the subscription to a server's name its participant asked first, as `refusal`
+    /// says: its broker's word, the subscription it made let go again.
+    pub(super) fn refuse_name(&self, refusal: BrokerError) -> bool {
+        let refuse = {
+            let mut names = locked(&self.names);
+
+            (!names.is_empty()).then(|| names.remove(0))
+        };
+
+        refuse.is_some_and(|refuse| refuse.send(Err(refusal)).is_ok())
     }
 
     /// The subscriptions to a server's name it holds, ungranted.
@@ -540,12 +552,21 @@ impl BrokerAdapter for Calling {
         if self.holds_names && topic.get(1).is_some_and(|place| place == "s") {
             let (grant, granted) = tokio::sync::oneshot::channel();
             let subscribing = self.inner.subscribe(topic, options);
+            let inner = self.inner.clone();
+            let topic = topic.to_vec();
 
             locked(&self.names).push(grant);
 
-            // * made as it is asked: its broker's word held until the test grants it
+            // * made as it is asked: its broker's word held until the test grants it, or refuses
+            // it, the subscription let go again
             return Box::pin(async move {
-                granted.await.ok();
+                if let Ok(Err(refusal)) = granted.await {
+                    subscribing.await.ok();
+                    inner.unsubscribe(&topic).await.ok();
+
+                    return Err(refusal);
+                }
+
                 subscribing.await
             });
         }

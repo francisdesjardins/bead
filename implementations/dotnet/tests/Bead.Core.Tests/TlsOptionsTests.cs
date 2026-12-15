@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bead.Tests;
@@ -10,6 +14,91 @@ namespace Bead.Core.Tests;
 /// </summary>
 public sealed class TlsOptionsTests
 {
+    // ada.example.test by its common name alone, with no subjectAltName
+    private const string CommonNameAlone = """
+-----BEGIN CERTIFICATE-----
+MIIBmzCCAUGgAwIBAgIEALjL0TAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA0MDFaFw0zNjEyMTExMDA0MDFaMBsxGTAX
+BgNVBAMMEGFkYS5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6po2OB+eNK
+OIMHU/dl+2VPsrs/KbvPRe9To3UwczAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQE
+AwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQUl+g00YrLBfMD1IxY
+QVDLZB12VVIwHwYDVR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZI
+zj0EAwIDSAAwRQIgIpJL6vBRFX6RJmGEnFAnBlIFDRFzNOTr9I0f2HWdzRoCIQDX
+arGIO7cP9LNke8HNQMXUqMWl80YEy2h8infWeRi1LA==
+-----END CERTIFICATE-----
+""";
+
+    // unrelated.example.test by its common name, a*.example.test its one dNSName
+    private const string WildcardInsideALabel = """
+-----BEGIN CERTIFICATE-----
+MIIBwDCCAWWgAwIBAgIEALjL0jAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA4MTJaFw0zNjEyMTExMDA4MTJaMCExHzAd
+BgNVBAMMFnVucmVsYXRlZC5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6p
+o2OB+eNKOIMHU/dl+2VPsrs/KbvPRe9To4GSMIGPMAwGA1UdEwEB/wQCMAAwDgYD
+VR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMBoGA1UdEQQTMBGCD2Eq
+LmV4YW1wbGUudGVzdDAdBgNVHQ4EFgQUl+g00YrLBfMD1IxYQVDLZB12VVIwHwYD
+VR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZIzj0EAwIDSQAwRgIh
+AIlc8TstdqeJehGqr76Ul79e6+211ZX64lBNZ5lOAN97AiEA3UHkisTqoCQCOdR0
+eOg1Q62YKE2ryVG1aE6CEx/i7ts=
+-----END CERTIFICATE-----
+""";
+
+    [Fact]
+    public async Task Takes_a_server_name_from_its_common_name()
+    {
+        Assert.Equal(SslPolicyErrors.None, await NameErrors(CommonNameAlone));
+    }
+
+    [Fact]
+    public async Task Takes_a_wildcard_inside_a_label_on_Windows_and_refuses_it_on_Linux()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), "SChannel's and OpenSSL's name checks alone are known");
+        // SChannel takes a*.example.test for ada.example.test, and OpenSSL refuses it
+        var expected = OperatingSystem.IsWindows() ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateNameMismatch;
+        Assert.Equal(expected, await NameErrors(WildcardInsideALabel));
+    }
+
+    // What the platform's own check of ada.example.test finds wrong in a certificate's names
+    private static async Task<SslPolicyErrors> NameErrors(string pem)
+    {
+        using var ephemeral = X509Certificate2.CreateFromPem(pem, Pki.Read("server.key"));
+        using var certificate = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), null);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        async Task Serve()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+            using var stream = new SslStream(peer.GetStream());
+            await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            }, TestContext.Current.CancellationToken);
+        }
+
+        var serving = Serve();
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, TestContext.Current.CancellationToken);
+        using var secure = new SslStream(client.GetStream());
+        SslPolicyErrors? observed = null;
+        await secure.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = "ada.example.test",
+            RemoteCertificateValidationCallback = (_, peerCertificate, _, errors) =>
+            {
+                observed = errors;
+                return peerCertificate is not null
+                    && peerCertificate.GetCertHashString() == certificate.GetCertHashString();
+            },
+        }, TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await serving.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.NotNull(observed);
+        return observed.Value & SslPolicyErrors.RemoteCertificateNameMismatch;
+    }
+
     [Fact]
     public void Refuses_a_TLS_private_key_whose_PEM_label_is_valid_and_whose_DER_is_not()
     {

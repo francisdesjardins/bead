@@ -285,6 +285,11 @@ const conditionOf = (error: unknown): string => {
     : condition;
 };
 
+// what a subscription fails with once an unsubscription met it as it attached (spec 15.34)
+const metOf = (key: string): GenericError => {
+  return new GenericError(`the subscription to ${key} was let go as it attached`);
+};
+
 // a life in whole milliseconds, rounded up, 1 at least and the largest uint at most (spec 15.35)
 const ttlOf = (milliseconds: number): number => {
   return Math.min(LARGEST_UINT, Math.max(1, Math.ceil(milliseconds)));
@@ -1374,7 +1379,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           pending.attached
             .then(
               () => {
-                return isMet ? again() : undefined;
+                if (isMet) {
+                  return again();
+                }
+
+                // * its outcome this one's: met as it attached, it fails
+                if (pending.receiving.isLeaving) {
+                  throw metOf(key);
+                }
+
+                return undefined;
               },
               (reason: unknown) => {
                 if (isMet || pending.isGivenUp) {
@@ -1457,7 +1471,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       incarnation.pending.set(key, entry);
     }
 
-    return attached;
+    // * one an unsubscription met as it attached fails, never held; its let-go awaits `attached`
+    // itself, which DETACHes it (spec 15.34)
+    return attached.then(() => {
+      if (receiving.isLeaving) {
+        throw metOf(key);
+      }
+    });
   };
 
   // * a name let go within one connectTimeout: its DETACH once what its receiver handed on was

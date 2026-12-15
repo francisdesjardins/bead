@@ -2929,7 +2929,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Waits_subscribing_a_name_under_way_for_its_ATTACH_to_name_its_source_and_lets_a_name_whose_subscription_an_unsubscription_met_go_once_it_attached_given_no_credit_and_never_held_spec_15_34()
+    public async Task Waits_subscribing_a_name_under_way_for_its_ATTACH_to_name_its_source_and_fails_a_subscription_an_unsubscription_met_once_it_attached_given_no_credit_and_never_held_spec_15_34()
     {
         await using var adapter = AdapterOf();
         var (messages, downs) = HeardOf(adapter);
@@ -2970,8 +2970,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((2, 1), (held.Count, AttachesFrom(mark)));
         await adapter.Unsubscribe(Name).WaitAsync(Patience, Cancelled);
 
-        // * an unsubscription meets one under way: it is let go once attached, given no credit, so
-        // that its broker sends it nothing before its DETACH, and never held
+        // * an unsubscription meets one under way: it fails once attached, given no credit, so that
+        // its broker sends it nothing before its DETACH, and is never held
         _script.Holding = (frame) =>
         {
             return IsAttachOf(frame, NameQueue) || frame.Performative is global::Amqp.Framing.Detach;
@@ -2990,6 +2990,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await Task.Delay(100, Cancelled);
         Assert.False(unsubscribing.IsCompleted);
         await connection.AnswerAttach(met);
+        Assert.Contains("let go as it attached", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return subscribed.WaitAsync(Patience, Cancelled);
+        })).Message, StringComparison.Ordinal);
 
         var metLink = connection.LinkOf(NameQueue);
         var detaching = await connection.Next(
@@ -3006,7 +3010,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         });
         Assert.Equal((false, 0, 0L), (unsubscribing.IsCompleted, messages.Count, metLink.Credit));
         await connection.Send(detaching.Channel, new global::Amqp.Framing.Detach { Handle = metLink.Handle, Closed = true });
-        await Task.WhenAll(subscribed, unsubscribing).WaitAsync(Patience, Cancelled);
+        await unsubscribing.WaitAsync(Patience, Cancelled);
         Assert.Empty(messages);
 
         // * one asked once an unsubscription met the one under way subscribes anew, once that is let go
@@ -3028,7 +3032,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
         mark = connection.Mark;
         await connection.AnswerAttach(first);
-        await Task.WhenAll(letGoFirst, leaving).WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return letGoFirst.WaitAsync(Patience, Cancelled);
+        });
+        await leaving.WaitAsync(Patience, Cancelled);
         await connection.AnswerAttach(await connection.Next(
             (frame) =>
             {

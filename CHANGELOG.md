@@ -30,6 +30,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
   carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
   `]` in its path and query, as RFC 3986 asks.
+- A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
+  alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
+  link tells and reports nothing, whenever it comes, and the next link waits for none. Two stops ask
+  a name's let-go once and tell it once. A name let go before its broker held it is never told. A
+  name whose let-go fails stays held: an OPEN its stopped or full server refuses asks that let-go
+  again, the server's next start asks its subscription again, and a later stop or the link's end
+  lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
+  AMQP, a subscription its unsubscription met fails (spec 15.34). The spec and its debugging
+  companion each owe a minor.
 
 ### Fixed
 

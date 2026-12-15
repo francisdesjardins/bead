@@ -178,6 +178,31 @@ public sealed class ServerTests : IAsyncLifetime
     // definition
 
     [Fact]
+    public async Task Takes_the_sessions_defaults_through_its_server_options()
+    {
+        Start(new ServerOptions
+        {
+            Sessions = new SessionManagerOptions
+            {
+                ConnectionInactivityTimeout = TimeSpan.FromMilliseconds(33),
+                SessionInactivityTimeout = TimeSpan.FromMilliseconds(47),
+            },
+        });
+        _transport.Open(Handle);
+        await _scheduler.WhenIdle();
+
+        var stored = Server.Sessions.Set(Server.Sessions.Create(Handle) with
+        {
+            ConnectionInactivityTimeout = null,
+            SessionInactivityTimeout = null,
+        });
+
+        Assert.Equal(TimeSpan.FromMilliseconds(33), stored.ConnectionInactivityTimeout);
+        Assert.Equal(TimeSpan.FromMilliseconds(47), stored.SessionInactivityTimeout);
+        Assert.Equal(stored, Server.Sessions.Get(Handle));
+    }
+
+    [Fact]
     public async Task Keeps_a_session_per_connection_its_token_drawn_as_it_is_first_stored()
     {
         await using var server = new Server<JsonElement>(_transport, new ServerOptions

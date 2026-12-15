@@ -307,6 +307,28 @@ public sealed class ValidatorsTests
     }
 
     [Fact]
+    public void Keeps_a_violation_value_for_a_message_and_for_lists_and_maps_of_messages()
+    {
+        var pair = new Pair { Left = "one", Right = "two" };
+        var generated = JudgedBy(ValidationsProcedures.JudgeNested, (new Nested { Pair = pair }, new ValidateOptions()));
+        var violation = Assert.Single(generated.Violations, (held) => { return held.RuleId == "message.oneof"; });
+
+        Assert.Equal("pair", violation.FieldPath);
+        Assert.Null(violation.Value);
+
+        foreach (var value in new object[] { pair, new[] { pair }, new Dictionary<string, Pair> { ["ada"] = pair } })
+        {
+            var validate = Validators.Of<object>((message, sink) =>
+            {
+                return sink.Add(Empty, message);
+            });
+            var judged = validate(value, new ValidateOptions());
+
+            Assert.Same(value, Assert.Single(judged.Violations).Value);
+        }
+    }
+
+    [Fact]
     public void Holds_every_violation_without_a_bound_and_stops_where_its_rules_say_so_under_FailFast()
     {
         bool Rules(object request, IViolationSink sink)

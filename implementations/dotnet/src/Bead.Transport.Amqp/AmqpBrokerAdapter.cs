@@ -487,9 +487,11 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             // ! one an unsubscription met before this came, or one given up, is never held: the name
             // is then subscribed anew; any other's outcome is this one's
+            Receiving joined;
+
             try
             {
-                await Asked((link, token), pending);
+                joined = await Asked((link, token), pending);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !link.IsEnded)
             {
@@ -502,9 +504,17 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             if (!isMet)
             {
+                // * the one it joined an unsubscription met as it attached: so is this one
+                if (joined.IsLetGo)
+                {
+                    throw new IOException($"the name {key} was let go as it attached");
+                }
+
                 return;
             }
         }
+
+        bool isLetGo;
 
         try
         {
@@ -521,7 +531,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
                 // ! one an unsubscription met as it attached is never held: that unsubscription lets it
                 // go. Nor is one its broker ended as it attached: its reattachment holds the name
-                if (link.LetGo.Contains(key))
+                isLetGo = link.LetGo.Contains(key);
+
+                if (isLetGo)
                 {
                     receiving.IsLetGo = true;
                 }
@@ -531,6 +543,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 }
             }
 
+            // * its receiver to the unsubscription that met it, which lets it go
             attached.TrySetResult(receiving);
         }
         catch (Exception reason)
@@ -543,6 +556,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             attached.TrySetException(reason);
 
             throw;
+        }
+
+        // * the subscription an unsubscription met fails once its ATTACH is answered (spec 15.34)
+        if (isLetGo)
+        {
+            throw new IOException($"the name {key} was let go as it attached");
         }
     }
 
