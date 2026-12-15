@@ -95,6 +95,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
   others, a token in its query among it. The C# and Rust options print their URL without its user
   information, query or fragment.
+- `semver` 7.8.6 in the TypeScript side and beadc, and 6.3.2 with 7.8.6 in their fuzz harnesses,
+  past advisory GHSA-rfgr-cjwv-66j6.
 
 ## [0.18.3] - 2026-12-14
 
