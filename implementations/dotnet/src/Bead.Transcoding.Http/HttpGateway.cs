@@ -405,6 +405,16 @@ public sealed class HttpGateway : IAsyncDisposable
             return;
         }
 
+        // * last of them, an Expect other than 100-continue alone (spec 15.12): 417, unmarked, before
+        // any 100, on its own server as mounted; over HTTP/2 its stream ended and reset NO_ERROR by
+        // Kestrel, its session kept (RFC 9113 §8.1), never reset PROTOCOL_ERROR
+        if (RequestFields.IsExpectationFailed(request.Protocol, request.Headers.Expect))
+        {
+            await RefuseAsHttp(context, StatusCodes.Status417ExpectationFailed);
+
+            return;
+        }
+
         var authority = HostsAndOrigins.AuthorityOf(request.Headers.Host, TargetAuthorityOf(context));
 
         // 2. a host it does not take
