@@ -204,7 +204,18 @@ def answered(on, envelope):
 
 
 ECHO = request(1, 'echo', '"x"')
-EXPECT_CASE = 'an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it'
+EXPECT_CASE = 'an Expect is 100-continue alone, judged by its head before any 100, or is answered 417'
+OLD_EXPECT_CASE = "an HTTP/1.0 request's Expect is ignored, its body withheld: no 1xx and no 417 before its answer"
+# a lone 100-continue, and an expectation other than it, which every side answers 417 (spec 15.12)
+CONTINUE = ('expect', '100-continue')
+FOO = ('expect', 'foo')
+# the heads that hold an expectation other than 100-continue alone, by their exchanges: a token, a
+# list, two lines in either order, the token twice, beside an empty element or an empty line, in
+# either order (RFC 9110 §5.3, §5.6.1.2)
+NOT_ALONE = [('token', [('expect', '200-ok')]), ('list', [('expect', '100-continue, foo')]),
+             ('before', [CONTINUE, FOO]), ('after', [FOO, CONTINUE]), ('twice', [CONTINUE, CONTINUE]),
+             ('trailing', [('expect', '100-continue,')]), ('bare', [CONTINUE, ('expect', '')]),
+             ('barefirst', [('expect', ''), CONTINUE])]
 # the envelope a request that expects 100 sends once its 100 is read
 ADMITTED = request(5, 'echo', '"w"')
 # a request of 100 bytes, whose POST declares them all and sends its 12-byte header alone
@@ -495,8 +506,11 @@ cases = [
     # 15.12: a request whose Expect is 100-continue alone meets every gate before any 100. Each step
     # that must see no 100 reads its final response first, so a stray 100 fails its expect. A request
     # that declares no body, a connect, an empty envelope, no length or 00, gets none and keeps its
-    # socket; HTTP/1.0's Expect is ignored; an admitted body is sent once its 100 is read
-    (EXPECT_CASE, ['15.12'], None, [
+    # socket; an admitted body is sent once its 100 is read. An Expect of OWS and commas holds no
+    # member and is served as if absent; any other is answered 417 as HTTP refuses of its own, the
+    # last of those refusals, before the host, and its connection closed. Every head below the
+    # admitted one declares its body and withholds it, unless it says otherwise
+    (EXPECT_CASE, ['15.6', '15.12'], {'origins': [PAGE]}, [
         send('refused', 'POST', fields={'content-type': BEAD, 'expect': '100-continue'}, length=99999999),
         refused('refused', 400, 'malformed'),
         *drawn(),
@@ -517,14 +531,97 @@ cases = [
         send('zeros', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
                                       ('expect', '100-continue')], length='00'),
         refused('zeros', 400, 'malformed'),
-        send('old', 'POST', http='HTTP/1.0', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
-                                                     ('expect', '100-continue')], body=request(3, 'echo', '"z"')),
-        answered('old', result(3, '"z"')),
         send('admitted', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
                                          ('expect', '100-continue')], length=length_of(ADMITTED)),
         expect('admitted', 100, fields={'bead-refusal': None}, body=''),
         rest('admitted', ADMITTED),
-        answered('admitted', result(5, '"w"'))]),
+        answered('admitted', result(5, '"w"')),
+        # an Expect that holds no member, its body sent whole: served
+        post('blank', request(7, 'echo', '"b"'), fields=[('expect', '')]), answered('blank', result(7, '"b"')),
+        post('comma', request(9, 'echo', '"c"'), fields=[('expect', ',')]), answered('comma', result(9, '"c"')),
+        # any other: 417, unmarked, before any 100, its connection closed; a connect with no body too
+        *[step
+          for on, lines in NOT_ALONE
+          for step in (send(on, 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), *lines],
+                            length=length_of(ADMITTED)),
+                       unmarked_as(on, 417), {'expect': {'end': True}, 'on': on})],
+        connect('bodiless', fields={'expect': 'foo'}), unmarked_as('bodiless', 417), {'expect': {'end': True}, 'on': 'bodiless'},
+        # 100-continue in any case
+        send('cased', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                      ('expect', '100-Continue')], length=length_of(request(11, 'echo', '"d"'))),
+        expect('cased', 100, fields={'bead-refusal': None}, body=''),
+        rest('cased', request(11, 'echo', '"d"')),
+        answered('cased', result(11, '"d"')),
+        # the 417's place: after HTTP's own 400, before the host
+        send('authority', 'POST', host='a@b', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), FOO],
+             length=length_of(ADMITTED)),
+        unmarked('authority'),
+        send('elsewhere', 'POST', host='elsewhere.test',
+             fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), FOO], length=length_of(ADMITTED)),
+        unmarked_as('elsewhere', 417), {'expect': {'end': True}, 'on': 'elsewhere'},
+        send('elsewherealone', 'POST', host='elsewhere.test',
+             fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), CONTINUE], length=length_of(ADMITTED)),
+        refused('elsewherealone', 403, 'host-refused'),
+        # every gate before the body, each refusal read first, with no 100 before it
+        *[step
+          for on, method, target, fields, status, reason, more in (
+              ('path', 'POST', '/elsewhere', [('bead-connection-token', '{token}'), ('content-type', BEAD)], 404,
+               'path-unknown', None),
+              ('origin', 'POST', '/bead', [('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                           ('origin', 'https://evil.example')], 403, 'origin-refused', None),
+              ('method', 'PUT', '/bead', [('bead-connection-token', '{token}')], 405, 'method-refused', ALLOWED),
+              ('form', 'POST', '/bead', [('bead-connection-token', 'x'), ('content-type', BEAD)], 400, 'malformed',
+               None),
+              ('undrawn', 'POST', '/bead', [('bead-connection-token', 'AAAAAAAAAAAAAAAAAAAAAA'), ('content-type', BEAD)],
+               404, 'connection-unknown', None),
+              ('typed', 'POST', '/bead', [('bead-connection-token', '{token}'), ('content-type', 'text/plain')], 415,
+               'type-refused', None),
+              ('authorized', 'POST', '/bead', [('bead-connection-token', '{token}'), ('content-type', BEAD),
+                                               ('authorization', BEARER), ('authorization', BEARER)], 400, 'malformed',
+               None),
+              ('large', 'POST', '/bead', [('bead-connection-token', '{token}'), ('content-type', BEAD)], 413,
+               'too-large', None))
+          for step in (send(on, method, target, fields=[*fields, CONTINUE],
+                            length=99999999 if on == 'large' else length_of(ADMITTED)),
+                       refused(on, status, reason, more))],
+        # a preflight that declares a body, its socket left open by its client: 204, then its close
+        send('preflight', 'OPTIONS', fields=[('origin', PAGE), ('access-control-request-method', 'POST'), CONTINUE],
+             length=2, close=False),
+        expect('preflight', 204, fields={**preflighted(), 'connection': 'close'}, body=''),
+        {'expect': {'end': True}, 'on': 'preflight'}]),
+    # 15.12: HTTP/1.0's Expect is ignored, no 1xx sent to it; a wait past every platform's one-second
+    # granularity, its body withheld, shows nothing comes before the body, then its answer; then an
+    # HTTP/1.1 control, sent its 100
+    (OLD_EXPECT_CASE, ['15.12'], None, [
+        *drawn(),
+        *[step
+          for on, line, call_id in (('old', CONTINUE, 3), ('oldfoo', FOO, 7))
+          for step in (send(on, 'POST', http='HTTP/1.0', fields=[('bead-connection-token', '{token}'),
+                                                                 ('content-type', BEAD), line],
+                            length=length_of(request(call_id, 'echo', '"z"'))),
+                       {'wait': 2000}, rest(on, request(call_id, 'echo', '"z"')),
+                       answered(on, result(call_id, '"z"')))],
+        send('control', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), CONTINUE],
+             length=length_of(ADMITTED)),
+        expect('control', 100, fields={'bead-refusal': None}, body=''),
+        rest('control', ADMITTED),
+        answered('control', result(5, '"w"'))]),
+    # 15.12: a request that expects 100 meets the bound of the requests waiting on its connection
+    # before any 100; the two waiting read theirs, and are answered once their bodies come, each a
+    # cancel, which no call holds waiting
+    ('a request that expects 100 past what its connection has under way is refused 429 before any 100',
+     ['15.12'], {'maximumWaitingExchanges': 1}, [
+         *drawn(),
+         *[step
+           for on in ('first', 'second')
+           for step in (send(on, 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), CONTINUE],
+                             length=length_of(cancel(3))),
+                        expect(on, 100, fields={'bead-refusal': None}, body=''))],
+         send('third', 'POST', fields=[('bead-connection-token', '{token}'), ('content-type', BEAD), CONTINUE],
+              length=length_of(cancel(3))),
+         refused('third', 429, 'busy', BUSY),
+         rest('first', cancel(3)), rest('second', cancel(7)),
+         expect('first', 204, body=''), expect('second', 204, body='')]),
     ('a host the server does not take is refused 403, marked', ['15.6.5', '15.12'], {'hosts': ['bead.test']}, [
         connect(host='elsewhere.test'), refused('connect', 403, 'host-refused'),
         connect('taken', host='bead.test'), expect('taken', 201)]),
@@ -735,6 +832,9 @@ cases = [
               ('word', [('content-type', BEAD), ('transfer-encoding', 'chunked'), ('content-length', 'abc')],
                LAST_CHUNK),
               ('gzipped', [('content-type', BEAD), ('transfer-encoding', 'gzip, chunked'), ('content-length', '0')],
+               LAST_CHUNK),
+              # before an Expect HTTP answers 417
+              ('expected', [('content-type', BEAD), FOO, ('transfer-encoding', 'chunked'), ('content-length', '0')],
                LAST_CHUNK))
           for step in (send(on, 'POST', host='elsewhere.test' if on == 'word' else '{host}', fields=fields, length=[],
                             body=body, close=False),
@@ -865,6 +965,8 @@ cases = [
                                   ('path', '/a#%00?x', '{host}'), ('query', '/bead?x#y', '{host}'),
                                   ('absolute', 'http://{host}/bead#x', '{host}'), ('elsewhere', '/bead#x', 'elsewhere.test'))
          for step in (send(on, 'POST', target, host=host, fields={'content-type': BEAD}), unmarked(on))] + [
+         # before an Expect HTTP answers 417
+         send('expected', 'POST', '/bead#', fields=[('content-type', BEAD), FOO]), unmarked('expected'),
          connect('encoded', target='/bead?a%23b'), expect('encoded', 201),
          send('pathencoded', 'POST', '/bead%23', fields={'content-type': BEAD}),
          refused('pathencoded', 404, 'path-unknown')]),
@@ -1402,6 +1504,8 @@ VERSION_REFUSED = {**UPGRADE_REQUIRED, 'sec-websocket-version': '13'}
 METHOD_REFUSED = {**UPGRADE_REFUSED, 'allow': 'GET, HEAD'}
 # a key of 4 bytes, "test", where an opening handshake's is 16
 SHORT_KEY = 'dGVzdA=='
+# a key of 15 bytes, one short of an opening handshake's
+FIFTEEN_BYTE_KEY = 'MDEyMzQ1Njc4OWFiY2Rl'
 
 
 def message(on, **sent):
@@ -2187,6 +2291,35 @@ websocket = [
          asked('plainhead', method='HEAD', **PLAIN),
          refused('plainhead', 426, 'upgrade-required', UPGRADE_REQUIRED),
          asked('old', http='HTTP/1.0'), refused('old', 426, 'upgrade-required', UPGRADE_REQUIRED)]),
+    # 15.2: Expect is ignored at a WebSocket's address, every answer there given from its head: each
+    # request is judged as it would be without it, its refusal marked and told, with no 100 and no 417
+    # before it. A request that declares a body withholds it
+    ('Expect is ignored at a WebSocket\'s address, each request judged before its answer, with no 100 and no 417',
+     ['15.2'], {}, [
+         *[step
+           for value, suffix in (('foo', 'foo'), ('100-continue', 'continue'))
+           for step in (
+               handshake(f'host{suffix}', {'expect': value}, host='rebind.example'),
+               refused(f'host{suffix}', 403, 'host-refused', UPGRADE_REFUSED),
+               handshake(f'origin{suffix}', {'origin': 'https://elsewhere.test', 'expect': value}),
+               refused(f'origin{suffix}', 403, 'origin-refused', UPGRADE_REFUSED),
+               asked(f'post{suffix}', {'expect': value}, method='POST'),
+               refused(f'post{suffix}', 405, 'method-refused', METHOD_REFUSED),
+               asked(f'plain{suffix}', {'expect': value}, **PLAIN),
+               refused(f'plain{suffix}', 426, 'upgrade-required', UPGRADE_REQUIRED),
+               handshake(f'twelfth{suffix}', {'expect': value}, version=12),
+               refused(f'twelfth{suffix}', 426, 'version-refused', VERSION_REFUSED),
+               asked(f'short{suffix}', {'expect': value}, key=FIFTEEN_BYTE_KEY),
+               refused(f'short{suffix}', 400, 'malformed', UPGRADE_REFUSED),
+               asked(f'content{suffix}', {'expect': value, 'content-length': '2'}),
+               refused(f'content{suffix}', 400, 'malformed', UPGRADE_REFUSED),
+               handshake(f'taken{suffix}', {'expect': value}), taken(f'taken{suffix}'))],
+         *[step
+           for on, lines in (('list', [('expect', '100-continue, foo')]),
+                             ('lines', [('expect', '100-continue'), ('expect', 'foo')]),
+                             ('empty', [('expect', '')]))
+           for step in (handshake(on, lines, host='rebind.example'), refused(on, 403, 'host-refused', UPGRADE_REFUSED))],
+         asked('authority', {'expect': 'foo'}, host='a@b'), unmarked('authority')]),
     # 15.2: an upgrade is judged by its Origin, the field an exchange is, so one of another version,
     # which may carry its origin elsewhere, is never taken, and is told the version before its form
     ('an upgrade of a version but 13, or of none, is refused 426, marked, naming 13 and websocket, whatever its Origin or its key',
@@ -3744,7 +3877,8 @@ def amqp_broker():
 
 
 # the cases over HTTP played on the real clock, as what no clock given reaches is
-HTTP_REAL_TIME = {'a request whose head does not come whole within headersTimeout is answered 408, unmarked, and told by none',
+HTTP_REAL_TIME = {OLD_EXPECT_CASE,
+                  'a request whose head does not come whole within headersTimeout is answered 408, unmarked, and told by none',
                   'an HTTP socket kept alive with no head and no answer under way closes past headersTimeout, nothing written'}
 assert HTTP_REAL_TIME <= {name for name, *_ in cases}
 # the cases over HTTP a row of docs/support.md excuses a side from, by their names

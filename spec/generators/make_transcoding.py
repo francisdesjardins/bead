@@ -3683,6 +3683,26 @@ BOOK_2 = {'name': 'shelves/1/books/2', 'title': 'A tale', 'pages': 3}
 # behind take on a loaded runner
 PIPELINED_TIMEOUT = 1_000
 
+# an Expect other than 100-continue alone, which spec 15.12 has every side answer 417, and HTTP/1.0's,
+# which it ignores
+EXPECT_EXCHANGE = 'an Expect is 100-continue alone, judged by its head before any 100, or is answered 417'
+OLD_EXPECT_EXCHANGE = "an HTTP/1.0 request's Expect is ignored, its body withheld: no 1xx and no 417 before its answer"
+# the heads that hold an expectation other than 100-continue alone: a token, a list, two lines in
+# either order, the token twice, beside an empty element or an empty line, in either order (RFC 9110
+# §5.3, §5.6.1.2)
+NOT_ALONE = [['expect: 200-ok'], ['expect: 100-continue, foo'], ['expect: 100-continue', 'expect: foo'],
+             ['expect: foo', 'expect: 100-continue'], ['expect: 100-continue', 'expect: 100-continue'],
+             ['expect: 100-continue,'], ['expect: 100-continue', 'expect: '], ['expect: ', 'expect: 100-continue']]
+
+
+def expectation_failed(on):
+    """HTTP's own 417 (spec 15.12): unmarked, its body empty, with none of the fields a call's response
+    carries."""
+    return {'expect': {'status': 417, 'fields': {'bead-refusal': None, 'content-type': None, 'cache-control': None,
+                                                 'x-content-type-options': None, 'vary': None}, 'body': ''},
+            'on': on}
+
+
 EXCHANGES = [
     exchange('a default POST answers its result, 200, in Bead\'s proto JSON form', ['2.1', '2.2', '3.2', '5.1', '5.1.1',
                                                                                    '5.6', '6.1', '6.2', '10.1',
@@ -3961,21 +3981,96 @@ EXCHANGES = [
     exchange("an EventSource's GET of a procedure marked NO_SIDE_EFFECTS", ['3.2', '8.1'],
              [send('GET', '/api/Transcoding/ticks?from=1', [EVENT_STREAM]), stream_answer(counted(1))]),
     # * step 10 and spec 15.12: a request whose Expect is 100-continue alone meets every gate before
-    # any 100, so a length past maximumBodyBytes reads its 413 first; HTTP/1.0's Expect is ignored, its
-    # answer read first; an admitted head reads its 100, then sends its body and reads its answer
-    exchange("an Expect of 100-continue alone is judged by its head before any 100, and an admitted body is answered after it",
-             ['10.1', '10.1.10', '7.7', 'spec:15.12'],
+    # any 100, so a length past maximumBodyBytes reads its 413 first, and each gate's refusal below is
+    # read first; an admitted head reads its 100, then sends its body and reads its answer. An Expect
+    # of OWS and commas holds no member and is served as if absent; any other is answered 417, the
+    # last of HTTP's own refusals (step 1), before the host. Every head below the admitted one
+    # declares its body and withholds it, unless it says otherwise
+    exchange(EXPECT_EXCHANGE,
+             ['10.1', '10.1.1', '10.1.2', '10.1.3', '10.1.4', '10.1.6', '10.1.7', '10.1.8', '10.1.9', '10.1.10', '7.7',
+              'spec:15.12'],
              [send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-continue',
                                                    'content-length: 5000']),
               refused_own(413, 'too-large', 'a body declared past maximumBodyBytes 16'),
-              framed_by([('expect', '100-continue'), '2'], on='b', http='HTTP/1.0'),
-              answered('{}', on='b'),
+              send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-continue',
+                                                   'content-length: 2'], on='c'),
+              {'expect': {'status': 100, 'fields': {'bead-refusal': None}, 'body': ''}, 'on': 'c'},
+              {'send': {'body': hexadecimal(b'{}')}, 'on': 'c'},
+              answered('{}', on='c'),
+              # an Expect that holds no member, its body sent whole: served
+              json_post('/api/Transcoding/echo', '{}', ['expect: '], on='b'), answered('{}', on='b'),
+              json_post('/api/Transcoding/echo', '{}', ['expect: ,'], on='d'), answered('{}', on='d'),
+              # any other: 417, unmarked, before any 100, its connection closed
+              *[step
+                for on, lines in zip('efghijkl', NOT_ALONE)
+                for step in (send('POST', '/api/Transcoding/echo',
+                                  ['content-type: application/json', *lines, 'content-length: 2'], on=on),
+                             expectation_failed(on), {'expect': {'end': True}, 'on': on})],
+              # 100-continue in any case
+              send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-Continue',
+                                                   'content-length: 2'], on='m'),
+              {'expect': {'status': 100, 'fields': {'bead-refusal': None}, 'body': ''}, 'on': 'm'},
+              {'send': {'body': hexadecimal(b'{}')}, 'on': 'm'},
+              answered('{}', on='m'),
+              # the 417's place: after HTTP's own 400, before the host
+              send('POST', '/api/Transcoding/echo', ['host: a@b', 'content-type: application/json', 'expect: foo',
+                                                   'content-length: 2'], on='n'),
+              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
+               'on': 'n'},
+              send('POST', '/api/Transcoding/echo', ['host: evil.example', 'content-type: application/json',
+                                                   'expect: foo', 'content-length: 2'], on='o'),
+              expectation_failed('o'), {'expect': {'end': True}, 'on': 'o'},
+              send('POST', '/api/Transcoding/echo', ['host: evil.example', 'content-type: application/json',
+                                                   'expect: 100-continue', 'content-length: 2'], on='p'),
+              refused_own(403, 'host-refused', 'a host it does not take', on='p'),
+              # every gate before the body, each refusal read first, with no 100 before it
+              *[step
+                for on, method, target, fields, refusal in (
+                    ('q', 'POST', '/elsewhere', ['content-type: application/json'],
+                     refused_own(404, 'path-unknown', 'a path no route matches', on='q')),
+                    ('r', 'POST', '/api/Transcoding/echo', ['content-type: application/json',
+                                                            'origin: https://other.example'],
+                     refused_own(403, 'origin-refused', 'an origin neither its own nor listed', on='r')),
+                    ('s', 'PUT', '/api/Transcoding/echo', ['content-type: application/json'],
+                     refused_own(405, 'method-refused', METHOD_WORDS, fields={'allow': 'POST'}, on='s')),
+                    ('t', 'POST', '/api/Transcoding/echo', ['content-type: text/plain'],
+                     refused_own(415, 'type-refused', TYPE_WORDS, on='t')),
+                    ('u', 'GET', '/v1/books/probe', [],
+                     refused_own(400, 'malformed', 'content to a route that takes none', on='u')),
+                    ('v', 'POST', '/api/Transcoding/echo', ['content-type: application/json',
+                                                            'authorization: Bearer good', 'authorization: Bearer good'],
+                     refused_own(400, 'malformed', 'two authorization fields', fields={'www-authenticate': None},
+                                 on='v')),
+                    ('w', 'POST', '/api/Transcoding/ticks', ['content-type: application/json', EVENT_STREAM,
+                                                             'last-event-id: 3'],
+                     {'expect': {'status': 204, 'fields': {**CALL_FIELDS, 'bead-refusal': None}, 'body': ''},
+                      'on': 'w'}))
+                for step in (send(method, target, [*fields, 'expect: 100-continue', 'content-length: 2'], on=on),
+                             refusal)],
+              # a preflight that declares a body, its socket left open by its client: 204, then its close
+              send('OPTIONS', '/api/Transcoding/echo', [f'origin: {ORIGIN}', 'access-control-request-method: POST',
+                                                      'expect: 100-continue', 'content-length: 2'], on='x',
+                   close=False),
+              {'expect': {'status': 204, 'fields': {**CALL_FIELDS, 'access-control-allow-origin': ORIGIN,
+                                                    'bead-refusal': None}, 'body': ''}, 'on': 'x'},
+              {'expect': {'end': True}, 'on': 'x'}],
+             options={'maximumBodyBytes': 16}),
+    # * spec 15.12: HTTP/1.0's Expect is ignored, no 1xx sent to it; a wait past every platform's
+    # one-second granularity, its body withheld, shows nothing comes before the body, then its
+    # answer; then an HTTP/1.1 control, sent its 100
+    exchange(OLD_EXPECT_EXCHANGE, ['10.1', '10.1.10', 'spec:15.12'],
+             [*[step
+                for on, expectation in (('a', 'expect: 100-continue'), ('b', 'expect: foo'))
+                for step in (send('POST', '/api/Transcoding/echo', ['content-type: application/json', expectation,
+                                                                  'content-length: 2'], on=on, http='HTTP/1.0'),
+                             {'wait': 2000}, {'send': {'body': hexadecimal(b'{}')}, 'on': on},
+                             answered('{}', on=on))],
               send('POST', '/api/Transcoding/echo', ['content-type: application/json', 'expect: 100-continue',
                                                    'content-length: 2'], on='c'),
               {'expect': {'status': 100, 'fields': {'bead-refusal': None}, 'body': ''}, 'on': 'c'},
               {'send': {'body': hexadecimal(b'{}')}, 'on': 'c'},
               answered('{}', on='c')],
-             options={'maximumBodyBytes': 16}),
+             real_time=True),
     exchange("a host it does not take, 403", ['10.1', '10.1.2', '7.7'],
              [send('GET', '/v1/books/2', ['host: evil.example']),
               refused_own(403, 'host-refused', 'a host it does not take')]),
@@ -4187,7 +4282,9 @@ EXCHANGES = [
              "refuses it, unmarked, its body empty",
              ['10.1', '10.1.1', 'spec:15.12'],
              [step for on, fields in (('a', [('transfer-encoding', 'chunked'), '2']),
-                                      ('b', ['2', ('transfer-encoding', 'chunked')]))
+                                      ('b', ['2', ('transfer-encoding', 'chunked')]),
+                                      # before an Expect HTTP answers 417
+                                      ('c', [('expect', 'foo'), ('transfer-encoding', 'chunked'), '2']))
               for step in (framed_by(fields, on=on),
                            {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None},
                                        'body': ''}, 'on': on})],
@@ -4267,7 +4364,11 @@ EXCHANGES = [
              ['3.6', '10.1', '10.1.1', 'spec:15.12'],
              [send('GET', '/v1/books/a#b'),
               {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
-               'on': 'a'}],
+               'on': 'a'},
+              # before an Expect HTTP answers 417
+              send('GET', '/v1/books/a#b', ['expect: foo'], on='b'),
+              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
+               'on': 'b'}],
              differs=[{'row': 'A # in a target', 'language': 'Rust'}]),
     exchange("%23 in a target is a path's, decoded into its variable as any other octet it encodes",
              ['3.6', 'spec:15.12'],
@@ -4410,7 +4511,7 @@ DOCUMENT_JSON = {
         "bindings are requests bound by section 4: procedure, its procedure; route, its method, its template and its body as its rule gives them; target, the request's target, raw; body, its body's text where it has one; then payload, the request's message as its binary payload, compared as a reading's is, or refused, the reason, which a gateway answers 400 PAYLOAD_UNDECODABLE, and pointer or parameter, where the request carried it, as 7.4 places it, none for its text or its query whole.",
         "failures are a call's failure as a gateway answers it (section 7). failure is its code; its scope, protocol where none is given; its detail as the gateway's client read it; where it arose, arose: server, its server answered it of the request; client, its client raised it before the call went; answer, its client raised it of a result or a notification; gateway, the gateway's own reading of the request; encoding, of a request its server could not read, proto where none is given; credential, true where its call presented one of its challenge's auth-scheme; challenge, where the gateway is given one, Bearer otherwise; pointer or parameter, where the gateway's reading met what it refuses. Or own, a failure of the gateway's own — timeout, closed, unwritable, jwt or failed — with its detail, its words, empty for none. procedure and route, for PAYLOAD_INVALID, its procedure and the route its request came by; problemTypes, the problem types its definitions give, https://example.com/problems/ where none is given, null for none. status, fields beside it, and problem, the body's text, byte for byte.",
         "events are a stream's call as a gateway writes it (section 8): steps, what its call gives, in their order — result and notification, each its data: a JSON text, a text, as text, or bytes in hexadecimal, as raw, which 8.4 writes as JSON strings; heartbeat, its heartbeat's timer firing; failure, a problem's status and its text — then status, contentType and body, the response's, byte for byte.",
-        "exchanges are HTTP exchanges with a gateway of the Transcoding service, in process, its server joined, over a real socket, each step as spec/transports.json plays one. send writes a request on a socket of its own, opened for the exchange it names with on: head, its octets as text, each character one octet, as ISO-8859-1 writes it, in which {host} is the gateway's host and port, an IP literal, and {etag}, or any other name a field captured, the value captured under it; body, its octets in hexadecimal. Over HTTP, a send of body alone, on an exchange a send opened whose head declared a content-length, writes exactly the rest of that body on its socket, awaited, before the next step; it opens no socket, and a write refused fails the step. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the exchange it names, which a send opened, as spec/transports.json's behind does: never awaited, each head whole, of no HEAD and no CONNECT and with no upgrade or expect, 65,536 octets at most. expect reads the next response on that exchange, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {\"shape\": \"etag\"} for a strong entity tag of 64 lower-case hexadecimal digits, the sha256 of the document, {\"capture\"} keeping it under that name; its body, its text exactly, or bodyBytes, in hexadecimal, read by its content-length or de-chunked to its end; or stream, the octets a body that does not end begins with. An expect of 100 reads an interim response, which answers no request: the request's answer is the next expect on its exchange, on the same socket. A 101 is the answer to an upgrade. An expect of end reads that its socket ended, its server's FIN read, nothing come on it past the responses read, as spec/transports.json's end does. In a body, {document} stands for the document beadc wrote of spec/transcoding.proto, byte for byte; a refusal's words are the companion's (7.7), each in its body as it is. close drops a socket; until waits, on the real clock and within a patience, for a count the service keeps to reach its value. Each item of differs names a row of docs/support.md an exchange crosses, which names this file and the exchange, and the language it excuses: what that language's platform does otherwise before its gateway reads the request. A harness plays every exchange but those a differs excuses its language from.",
+        "exchanges are HTTP exchanges with a gateway of the Transcoding service, in process, its server joined, over a real socket, each step as spec/transports.json plays one. send writes a request on a socket of its own, opened for the exchange it names with on: head, its octets as text, each character one octet, as ISO-8859-1 writes it, in which {host} is the gateway's host and port, an IP literal, and {etag}, or any other name a field captured, the value captured under it; body, its octets in hexadecimal. Over HTTP, a send of body alone, on an exchange a send opened whose head declared a content-length, writes exactly the rest of that body on its socket, awaited, before the next step; it opens no socket, and a write refused fails the step. behind writes requests, each a head and its body as a send writes them, in their order and in one write, on the socket of the exchange it names, which a send opened, as spec/transports.json's behind does: never awaited, each head whole, of no HEAD and no CONNECT and with no upgrade or expect, 65,536 octets at most. expect reads the next response on that exchange, in the order of the requests written on its socket, so that one exchange carries several responses where a behind wrote on it: its status; its fields, by name in any case, each its value, null for one absent, {\"shape\": \"etag\"} for a strong entity tag of 64 lower-case hexadecimal digits, the sha256 of the document, {\"capture\"} keeping it under that name; its body, its text exactly, or bodyBytes, in hexadecimal, read by its content-length or de-chunked to its end; or stream, the octets a body that does not end begins with. An expect of 100 reads an interim response, which answers no request: the request's answer is the next expect on its exchange, on the same socket. A 101 is the answer to an upgrade. An expect of end reads that its socket ended, its server's FIN read, nothing come on it past the responses read, as spec/transports.json's end does. In a body, {document} stands for the document beadc wrote of spec/transcoding.proto, byte for byte; a refusal's words are the companion's (7.7), each in its body as it is. close drops a socket; until waits, on the real clock and within a patience, for a count the service keeps to reach its value; wait waits that many milliseconds on the real clock, in an exchange marked realTime. Each item of differs names a row of docs/support.md an exchange crosses, which names this file and the exchange, and the language it excuses: what that language's platform does otherwise before its gateway reads the request. A harness plays every exchange but those a differs excuses its language from.",
         "defaults are the gateway's options where a case gives none, by the names of transcoding 2.4, 7.6, 8.7, 8.8, 9.2, 10.3 and 11.1, and of spec 15.12, in milliseconds for a time; options, where given, are a case's beside them. service is what each procedure's resolver does, by its name, what its server verifies, and the counts an exchange waits on. A case marked realTime plays on the real clock.",
         "clauses are the units of transcoding.md an entry checks: a clause, 5.2; an item of its numbered list, 5.2.1; a row of its table, counted from 1, 7.6.8; and a unit of spec.md behind spec:, spec:9.2.5, after them.",
     ],
