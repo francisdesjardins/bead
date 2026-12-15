@@ -396,10 +396,9 @@ test.describe('createHTTPTransportServer', () => {
       }
     };
 
-    const ends = await Promise.all([
-      idleEndOf(await rawSocketOn(portOf(clear.url))),
-      idleEndOf(await tlsSocketOn(secure.port, 'http/1.1')),
-    ]);
+    const clearEnd = idleEndOf(await rawSocketOn(portOf(clear.url)));
+    const secureEnd = idleEndOf(await tlsSocketOn(secure.port, 'http/1.1'));
+    const ends = await Promise.all([clearEnd, secureEnd]);
 
     for (const { elapsed, isAnswerAlone } of ends) {
       expectIdleEnd(elapsed);
