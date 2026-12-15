@@ -1280,18 +1280,24 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       // debugging 9.7
       test('refuses a close before it connects and once closed', async () => {
         // a lifecycle operation, refused by its ready state in every state but open
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.UNINITIALIZED,
-          message: 'the transport client is uninitialized, not open',
-          name: 'ReadyStateError',
-        });
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.UNINITIALIZED,
+            message: 'the transport client is uninitialized, not open',
+            name: 'ReadyStateError',
+          });
+        }
+
         await client.connect({ host, port });
         await client.disconnect();
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.CLOSED,
-          message: 'the transport client is closed, not open',
-          name: 'ReadyStateError',
-        });
+
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.CLOSED,
+            message: 'the transport client is closed, not open',
+            name: 'ReadyStateError',
+          });
+        }
       });
 
       test('emits "close" with wasClean=true and wasQuick=false when the client disconnects', async () => {
