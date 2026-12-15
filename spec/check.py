@@ -198,6 +198,7 @@ WHOLE = {
     'conversations': ('conversations',),
     'transports': ('transports',),
     'clocks': ('clocks',),
+    'limits': ('limits',),
     'debug-filters': ('filters', 'sources'),
     'metrics': ('expositions', 'exits'),
     'codecs': ('payloads', 'values'),
@@ -261,6 +262,13 @@ DURATIONS_HARNESSES = {
            'implementations/dotnet/tests/Shared/Durations.cs'),
     'Rust': ('implementations/rust/crates/bead/tests/durations.rs',
              'implementations/rust/crates/bead/src/testing/durations.rs'),
+}
+
+# the harness each side plays spec/limits.json in
+LIMITS_HARNESSES = {
+    'TypeScript': 'implementations/typescript/src/router/shared/__tests__/router-limits.test.ts',
+    'C#': 'implementations/dotnet/tests/Bead.Core.Tests/RouterLimitsTests.cs',
+    'Rust': 'implementations/rust/crates/bead/tests/limits.rs',
 }
 
 # the matrix whose rows a case that crosses a platform's difference names
@@ -652,6 +660,7 @@ named = {group: vectors[group] for group in groups}
 named['conversations'] = documents['conversations']['conversations']
 named['transports'] = documents['transports']['cases']
 named['clocks'] = documents['clocks']['cases']
+named['limits'] = documents['limits']['cases']
 named['filters'] = documents['debug-filters']['filters']
 named['sources'] = documents['debug-filters']['sources']
 named['expositions'] = documents['metrics']['expositions']
@@ -750,6 +759,23 @@ for whole in ('codecs', 'identities'):
 for entry in named['transcoding/exchanges']:
     check_crossing(f'transcoding: exchanges, {entry["name"]!r},', entry.get('differs', []), 'spec/transcoding.json',
                    entry['name'])
+
+# the limits name every platform crossing, just as the durations do
+limits = documents['limits']
+limit_names = [entry['limit'] for entry in limits['ranges']]
+expected_limits = ['bufferedBytesBudget', 'chunkBytes', 'maximumAnsweringCalls', 'maximumChunkRuns',
+                   'maximumDetailBytes', 'maximumEnvelopeBytes', 'maximumPayloadBytes',
+                   'maximumTransfers', 'windowBytes']
+if limit_names != expected_limits:
+    problems.append('limits: the ranges are not the nine limits in their validation order')
+if limits['rules'] != ['chunkWithinEnvelope', 'windowOfTwoChunks', 'payloadWithinBudget']:
+    problems.append('limits: the rules are not the three relations in their order')
+for case in named['limits']:
+    if 'names' in case and case['names'] not in limit_names:
+        problems.append(f'limits: {case["name"]!r} names no limit')
+    if 'rule' in case and case['rule'] not in limits['rules']:
+        problems.append(f'limits: {case["name"]!r} names no rule')
+    check_crossing(f'limits: {case["name"]!r}', case.get('differs', []), 'spec/limits.json', case['name'])
 
 # ── The durations ───────────────────────────────────────────────────────────────────────────────
 
@@ -1028,8 +1054,8 @@ for line in re.findall(r'^_Vectors:.*$', text, re.MULTILINE):
         elif part != 'every refusal':
             problems.append(f'spec.md: "{line}" names {part!r}, no group')
 
-for line in re.findall(r'^_(?:Conversations|Transports|Durations|Identities|Codecs|Validations):.*$', text, re.MULTILINE):
-    found = re.fullmatch(r'_(?:Conversations|Transports|Durations|Identities|Codecs|Validations): `spec/(\S+)\.json`\._', line)
+for line in re.findall(r'^_(?:Conversations|Transports|Durations|Limits|Identities|Codecs|Validations):.*$', text, re.MULTILINE):
+    found = re.fullmatch(r'_(?:Conversations|Transports|Durations|Limits|Identities|Codecs|Validations): `spec/(\S+)\.json`\._', line)
 
     if found is None or found.group(1) not in documents:
         problems.append(f'spec.md: {line!r} names no file of spec/')
@@ -1633,6 +1659,16 @@ def table_of(document, clause):
     return rows
 
 
+# each range is the Range column of its row of spec 12.2
+limit_rows = table_of(text, '12.2')
+for entry in limits['ranges']:
+    index = int(entry['row'].rsplit('.', 1)[1]) - 1
+    row = limit_rows[index] if index < len(limit_rows) else []
+    expected = f"{entry['minimum']} to {entry['maximum']}"
+    if len(row) != 4 or row[0].strip('`') != entry['limit'] or row[2].replace(',', '') != expected:
+        problems.append(f"limits: {entry['limit']} differs from {entry['row']}'s range")
+
+
 def canonical(microseconds):
     """OpenMetrics' canonical number for a bound in microseconds, as seconds: Go's %g of the float's
     shortest digits, with an exponent below 1e-4 or from 1e6, then .0 where it holds no point and no
@@ -2128,6 +2164,15 @@ for side, (folder, language, tests, group_pattern, file_pattern) in SIDES.items(
     for group in sorted(unread):
         problems.append(f'{side}: its tests read no {group}')
 
+    limit_harness = LIMITS_HARNESSES[side]
+    limit_path = os.path.join(ROOT, limit_harness)
+    if not os.path.isfile(limit_path):
+        problems.append(f'{side}: its limits harness, {limit_harness}, is missing')
+    else:
+        with open(limit_path, encoding='utf-8') as file:
+            if not re.search(file_pattern.format('limits'), file.read()):
+                problems.append(f'{side}: {limit_harness} does not read limits.json')
+
     # the durations, read by one helper alone and played by one harness, which names every place
     harness, helper = DURATIONS_HARNESSES[side]
     pattern = file_pattern.format('durations')
@@ -2462,6 +2507,12 @@ COUNTS = {
             (1, r'^{n} clock cases', len(named['clocks']), 'clock cases'),
             *played_by_each(len(named['clocks']), 'spec/clocks.json'),
         ],
+        'spec/limits.json': [
+            (1, r'^{n} limits', len(limits['ranges']), 'limit ranges'),
+            (1, r'\b{n} cases', len(named['limits']), 'limit cases'),
+            *[(column, r'^{n} of [\d,]+ cases', sum(not is_excused(side, entry) for entry in named['limits']), f'limit cases played by {side}') for column, side in enumerate(SIDES, 2)],
+            *[(column, r'^[\d,]+ of {n} cases', len(named['limits']), f'limit cases available to {side}') for column, side in enumerate(SIDES, 2)],
+        ],
         'spec/durations.json': [
             (1, r'^{n} places', len(places), 'places of durations'),
             (1, r'\bby {n} ways', ways_total, "the places' ways"),
@@ -2509,6 +2560,10 @@ COUNTS = {
         ],
         'spec/transports.json': [(1, r'^{n} cases', len(named['transports']), "transports' cases")],
         'spec/clocks.json': [(1, r'^{n} clock cases', len(named['clocks']), 'clock cases')],
+        'spec/limits.json': [
+            (1, r'^{n} limits', len(limits['ranges']), 'limit ranges'),
+            (1, r'\b{n} cases', len(named['limits']), 'limit cases'),
+        ],
         'spec/durations.json': [
             (1, r'^{n} places', len(places), 'places of durations'),
             (1, r'\bby {n} ways', ways_total, "the places' ways"),

@@ -199,3 +199,24 @@ async fn at_rest(server: &WebSocketServer) {
         "its health"
     );
 }
+
+// spec 15.12
+#[tokio::test]
+async fn builds_a_websocket_server_whose_limits_sum_passes_2_53_1() {
+    let limits = crate::router::types::RouterLimitsOptions {
+        maximum_answering_calls: Some(1 << 23),
+        chunk_bytes: Some(1_073_741_823),
+        maximum_envelope_bytes: Some(1_073_741_823),
+        window_bytes: Some(2_147_483_646),
+        ..crate::router::types::RouterLimitsOptions::default()
+    };
+    let options = WebSocketServerOptions {
+        server: Some(ServerOptions {
+            limits: Some(limits),
+            ..ServerOptions::default()
+        }),
+        ..WebSocketServerOptions::default()
+    };
+    let server = WebSocketServer::new(&options).expect("the capped default builds");
+    server.dispose().await.expect("dispose");
+}

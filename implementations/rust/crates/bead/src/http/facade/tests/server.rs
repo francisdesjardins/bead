@@ -28,8 +28,8 @@ use crate::testing::wire::{Exchange, ExchangeOptions};
 use crate::transport::{ClientListener, RouterClientTransport, ServerTransport};
 
 #[tokio::test]
-async fn judges_an_http_transport_with_a_router_envelope_limit_of_2_30() {
-    let server = HttpServer::new(&HttpServerOptions {
+async fn refuses_an_http_transport_with_a_router_envelope_limit_of_2_30_by_its_range() {
+    let refused = HttpServer::new(&HttpServerOptions {
         server: Some(ServerOptions {
             limits: Some(RouterLimitsOptions {
                 maximum_envelope_bytes: Some(1 << 30),
@@ -39,11 +39,13 @@ async fn judges_an_http_transport_with_a_router_envelope_limit_of_2_30() {
         }),
         ..HttpServerOptions::default()
     })
-    .expect("the large envelope limit builds");
+    .expect_err("refused");
 
-    assert_eq!(server.router().limits().maximum_envelope_bytes, 1 << 30);
-    assert_eq!(server.router().limits().window_bytes, 1 << 31);
-    server.dispose().await.expect("disposed");
+    assert_eq!(
+        refused.to_string(),
+        "maximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824",
+        "refused by its range before its chunk and window are set from it (spec 15.11)"
+    );
 }
 
 #[tokio::test]
