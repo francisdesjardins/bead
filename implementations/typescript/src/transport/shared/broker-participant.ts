@@ -396,8 +396,15 @@ export interface IBrokerParticipantPort {
   ): Promise<void>;
 }
 
+// a name's operation under way, released as its participant hears its link end: its caller
+// settled then, and its adapter's answer, whenever it comes, judged by none (spec 15.21)
+interface INameReleasing {
+  isReleased: boolean;
+  readonly released: PromiseWithResolvers<void>;
+}
+
 // a name's subscription under way: the link it was asked on, and the let-go that met it, if any
-interface INameSubscribing {
+interface INameSubscribing extends INameReleasing {
   /** Its broker granted it while the let-go that met it was under way. */
   isGranted: boolean;
   readonly link: number;
@@ -407,7 +414,7 @@ interface INameSubscribing {
 
 // a name's let-go under way: the link it was asked on, what it met, and its end, which a second
 // let-go of the name awaits
-interface INameLeaving {
+interface INameLeaving extends INameReleasing {
   /** Its failure is not reported: an OPEN asked it again of a name a let-go left held. */
   isQuiet: boolean;
   /** Its participant's stop asked it or joined it. */
@@ -789,16 +796,26 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // * a name held by its broker's word: from its SUBACK, on the link that asked it, unless a let-go
   // met it; asked as it is called, so that a stop before its SUBACK lets it go
   const subscribe = async (name: string, entry: INameEntry): Promise<void> => {
-    const subscribing: INameSubscribing = { isGranted: false, link: nameLink, met: undefined };
+    const subscribing: INameSubscribing = {
+      isGranted: false,
+      isReleased: false,
+      link: nameLink,
+      met: undefined,
+      released: Promise.withResolvers<void>(),
+    };
     let refusal: Error | undefined;
 
     entry.subscribing = subscribing;
 
     try {
-      await adapter.subscribe(
-        topicOf('s', name),
-        entry.group === undefined ? {} : { group: entry.group }
-      );
+      // * its broker's word, or its release as its link ends: a refusal after it is the race's
+      await Promise.race([
+        adapter.subscribe(
+          topicOf('s', name),
+          entry.group === undefined ? {} : { group: entry.group }
+        ),
+        subscribing.released.promise,
+      ]);
     } catch (reason) {
       refusal = toError(reason);
     }
@@ -807,9 +824,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       entry.subscribing = undefined;
     }
 
-    // ! a lost link's word, whenever it comes: nothing of it, and nothing of it holds back the next
-    // (spec 15.21)
-    if (subscribing.link !== nameLink) {
+    // ! released, or a lost link's word, whenever it comes: nothing of it, and nothing of it holds
+    // back the next (spec 15.21)
+    if (subscribing.isReleased || subscribing.link !== nameLink) {
       return;
     }
 
@@ -897,14 +914,21 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     const own: INameLeaving = {
       isQuiet,
+      isReleased: false,
       isStop,
       left: Promise.resolve(),
       link: nameLink,
       met: meets ? subscribing : undefined,
+      released: Promise.withResolvers<void>(),
     };
 
-    own.left = asking.then(
+    const answered = asking.then(
       () => {
+        // ! released: its answer is judged by none
+        if (own.isReleased) {
+          return;
+        }
+
         if (entry.leaving === own) {
           entry.leaving = undefined;
         }
@@ -918,6 +942,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         drain(name, entry);
       },
       (reason: unknown) => {
+        if (own.isReleased) {
+          return;
+        }
+
         if (entry.leaving === own) {
           entry.leaving = undefined;
         }
@@ -945,6 +973,18 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         drain(name, entry);
       }
     );
+
+    // * its broker's word, or its release as its link ends, which judges nothing
+    own.left = Promise.race([
+      answered,
+      own.released.promise.then(() => {
+        if (entry.leaving === own) {
+          entry.leaving = undefined;
+        }
+
+        drain(name, entry);
+      }),
+    ]);
     entry.leaving = own;
 
     return own.left;
@@ -984,15 +1024,24 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     return subscribe(name, entry);
   };
 
-  // * what its names' operations of a link left ended as its participant sees them: nothing of
-  // that link holds back the next, and a subscription that waited settles (spec 15.21)
+  // * what its names' operations of a link left ended as its participant sees them: each released,
+  // its caller settled in this turn, nothing of that link holds back the next, and a subscription
+  // that waited settles (spec 15.21)
   const forgetOperations = (): void => {
     for (const entry of names.values()) {
-      const { waiting } = entry;
+      const { leaving, subscribing, waiting } = entry;
 
       entry.leaving = undefined;
       entry.subscribing = undefined;
       entry.waiting = undefined;
+
+      for (const operation of [leaving, subscribing]) {
+        if (operation !== undefined) {
+          operation.isReleased = true;
+          operation.released.resolve();
+        }
+      }
+
       waiting?.resolve();
     }
   };
@@ -2081,6 +2130,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     nameLink += 1;
 
     if (!isLinked) {
+      // * linking or stopping: what that link was asked settles now, each name's held mark left to
+      // its stop's end
+      forgetOperations();
+
       // * down as it connects: the attempt under way fails; taken over, none follows it
       if (isLinking) {
         downsAsItLinks += 1;
@@ -2212,8 +2265,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
       try {
         await starting?.catch(noop);
-        // * its adapter up while its broker lets each name go: an OPEN it hands meanwhile is
-        // refused 503, that REFUSE among what its adapter's stop sends
+        // * its adapter up while its broker lets each name go, or until it hears its link lost: an
+        // OPEN it hands meanwhile is refused 503, that REFUSE among what its adapter's stop sends
         await Promise.all(letting);
         await adapter.stop();
       } finally {

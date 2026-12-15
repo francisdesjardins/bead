@@ -892,6 +892,13 @@ const openFrom = (
   });
 };
 
+/** Gives every answer `control` holds, so that nothing its participant asked is left waiting. */
+const answerAll = (control: INameControl): void => {
+  for (const held of [...control.subscribes, ...control.unsubscribes]) {
+    held.answer();
+  }
+};
+
 /** What a let-go past its adapter's bound fails with: its adapter's own words for it. */
 const PAST_BOUND = new GenericError(
   'the broker of server answered the unsubscription of bead/s/interop within no 300 ms, its connectTimeout'
@@ -5050,6 +5057,248 @@ test.describe('broker participant', () => {
       await second.adapter.stop();
       await first?.participant.stop();
       await third?.participant.stop();
+      await controlled.participant.stop();
+    }
+  });
+
+  // ── what a link was asked, settled as its participant hears it end (spec 15.21) ──
+
+  test('settles its server’s transport’s stop once its participant hears the link that asked its let-go lost, and starts it again before that answer comes (spec 15.21)', async () => {
+    const control = createNameControl();
+    const controlled = await controlledOf(control);
+
+    try {
+      const from = controlled.told.length;
+
+      control.isHoldingUnsubscribes = true;
+
+      const stopping = controlled.server.stop();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+      controlled.adapter.lose();
+      await untilHolds(() => {
+        return controlled.told.slice(from).includes('link up');
+      });
+
+      // * settled by the loss, its let-go's answer still held
+      await stopping;
+      control.isHoldingUnsubscribes = false;
+      await controlled.server.start();
+      expect(holdingOf(controlled), 'held on its next link').toEqual({
+        gauge: 1,
+        names: ['interop'],
+      });
+
+      // ! the lost link's word: it holds, tells and reports nothing
+      control.unsubscribes[0]?.answer();
+      await settled();
+      expect(wordsOf(controlled.reported), 'nothing reported').toEqual([]);
+      expect(controlled.told.slice(from), 'told').toEqual(['link down', 'link up', 'interop held']);
+      expect(holdingOf(controlled), 'held still').toEqual({ gauge: 1, names: ['interop'] });
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await controlled.participant.stop();
+    }
+  });
+
+  test('settles started its server’s transport’s start once its participant hears the link that asked its subscription lost, and stops it before that answer comes (spec 15.21)', async () => {
+    // * a late grant: the start settled started by the loss, its name held on the next link
+    {
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+
+      try {
+        await controlled.server.stop();
+
+        const from = controlled.told.length;
+
+        control.isHoldingSubscribes = true;
+
+        const starting = controlled.server.start();
+
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+        control.isHoldingSubscribes = false;
+        controlled.adapter.lose();
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        await starting;
+        expect(holdingOf(controlled), 'a late grant: held on its next link').toEqual({
+          gauge: 1,
+          names: ['interop'],
+        });
+        await controlled.server.stop();
+
+        // ! the lost link's word: it holds, tells and reports nothing
+        control.subscribes[0]?.grant();
+        await settled();
+        expect(wordsOf(controlled.reported), 'a late grant: nothing reported').toEqual([]);
+        expect(controlled.told.slice(from), 'a late grant: told').toEqual([
+          'link down',
+          'interop held',
+          'link up',
+          'interop let go',
+        ]);
+        expect(holdingOf(controlled), 'a late grant: let go').toEqual({ gauge: 0, names: [] });
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+
+    // * the loss's own failure, as an adapter gives it once it told its link down
+    {
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+
+      try {
+        await controlled.server.stop();
+
+        const from = controlled.told.length;
+
+        control.isHoldingSubscribes = true;
+
+        const starting = controlled.server.start();
+
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+        control.isHoldingSubscribes = false;
+        controlled.adapter.lose();
+        control.subscribes[0]?.refuse(new GenericError('the link of server went down'));
+        await starting;
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        await settled();
+        expect(wordsOf(controlled.reported), 'its loss: nothing reported').toEqual([]);
+        expect(controlled.told.slice(from), 'its loss: told').toEqual([
+          'link down',
+          'interop held',
+          'link up',
+        ]);
+        expect(holdingOf(controlled), 'its loss: held on its next link').toEqual({
+          gauge: 1,
+          names: ['interop'],
+        });
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+
+    // * linking: its relink's subscription held, and its link lost again before up
+    {
+      const control = createNameControl();
+      const controlled = await controlledOf(control);
+
+      try {
+        const from = controlled.told.length;
+
+        control.isHoldingSubscribes = true;
+        controlled.adapter.lose();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+        control.isHoldingSubscribes = false;
+        controlled.adapter.lose();
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        await controlled.server.stop();
+
+        // ! the lost link's word: it holds, tells and reports nothing
+        control.subscribes[0]?.grant();
+        await settled();
+        expect(wordsOf(controlled.reported), 'linking: nothing reported').toEqual([]);
+        expect(controlled.told.slice(from), 'linking: told').toEqual([
+          'link down',
+          'link down',
+          'interop held',
+          'link up',
+          'interop let go',
+        ]);
+        expect(holdingOf(controlled), 'linking: let go').toEqual({ gauge: 0, names: [] });
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('settles its stop once it hears its link lost as it awaits its broker’s word on a name (spec 15.21)', async () => {
+    const control = createNameControl();
+    const controlled = await controlledOf(control);
+
+    try {
+      const from = controlled.told.length;
+
+      control.isHoldingUnsubscribes = true;
+
+      const stopping = controlled.participant.stop();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+      controlled.adapter.lose();
+
+      // * settled by the loss, its let-go's answer still held
+      await stopping;
+      expect(controlled.told.slice(from), 'stopped').toEqual(['link stopped']);
+
+      // ! the lost link's word: it holds, tells and reports nothing
+      control.unsubscribes[0]?.answer();
+      await settled();
+      expect(wordsOf(controlled.reported), 'nothing reported').toEqual([]);
+      expect(controlled.told.slice(from), 'told').toEqual(['link stopped']);
+      expect([...controlled.participant.names], 'none held').toEqual([]);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await controlled.participant.stop();
+    }
+  });
+
+  test('settles started a server’s start whose subscription its stop met once that stop ended its link, though its adapter never answered (spec 15.21)', async () => {
+    const control = createNameControl();
+    const controlled = await controlledOf(control);
+
+    try {
+      await controlled.server.stop();
+
+      const from = controlled.told.length;
+
+      control.isHoldingSubscribes = true;
+
+      const starting = controlled.server.start();
+
+      await untilHolds(() => {
+        return control.subscribes.length === 1;
+      });
+
+      // * its let-go answers: its stop ends its link, its subscription's answer still held
+      await controlled.participant.stop();
+      await starting;
+      expect(wordsOf(controlled.reported), 'nothing reported').toEqual([]);
+      expect(controlled.told.slice(from), 'stopped').toEqual(['link stopped']);
+
+      // ! the ended link's word: it holds, tells and reports nothing
+      control.subscribes[0]?.grant();
+      await settled();
+      expect(wordsOf(controlled.reported), 'nothing reported once answered').toEqual([]);
+      expect(controlled.told.slice(from), 'told').toEqual(['link stopped']);
+      expect([...controlled.participant.names], 'none held').toEqual([]);
+    } finally {
+      answerAll(control);
+      passAll(control);
       await controlled.participant.stop();
     }
   });
