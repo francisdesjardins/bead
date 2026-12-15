@@ -35,6 +35,15 @@ judges every file, and a version is held once.
   TypeScript half buf's and esbuild's, and each fuzz project's, the TypeScript side's and the
   builder's under their `tools/fuzz/`, none; no tool fails when the line goes, so review holds it
   ([0006](0006-a-rule-has-its-gate.md)).
+- **One Node floor**: beadc, the services `beadc init` writes, each example's TypeScript half
+  and the page declare the TypeScript side's floor, so the repository runs on one Node.
+  `tools/check-versions.mjs` holds each manifest's `engines.node` to the side's, and
+  `tools/check-examples.mjs` holds init's, in `builder/src/init/versions.ts`. CI runs the side,
+  beadc, the examples and init's row 1 on that floor, and the page's check and its deploy's tests.
+  The floor names the oldest Node they run on; npm only warns below it unless `engine-strict` is
+  set. A behaviour that llhttp, Node's HTTP/1 parser, gives by its own version is a row of the
+  support matrix, and its test follows the version llhttp reports, `process.versions.llhttp`,
+  since a Node may be built on its system's llhttp.
 - **C#**, in `implementations/dotnet`: `net10.0`; `global.json` pins the SDK and the test runner,
   Microsoft.Testing.Platform; `Directory.Build.props` holds every project to one set of rules
   ([0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)); `Directory.Packages.props`

@@ -318,9 +318,9 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
-    why: "the page's deploy tests, the commits job's",
+    why: "the page's deploy tests, the commits job's, and the site job's on the floor",
     patterns: ['site/__tests__/**'],
-    areas: ['commits'],
+    areas: ['commits', 'site'],
   },
   {
     why: 'the page: its layout, and its accessibility in typescript-apps, which serves it',

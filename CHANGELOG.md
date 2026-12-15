@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
   as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
   that fixes the locks.
+- `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
+  `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
+  tests on that floor, Node 24.9, too.
 
 ### Changed
 

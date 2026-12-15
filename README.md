@@ -600,7 +600,8 @@ node layout.mjs --chromium <chrome>
 
 `render.mjs` renders the diagrams whose SVG is stale, `--all` every one, and fails on a colour left
 that is no token. CI's `commits` job runs `check.mjs`, and the tests of `deploy.mjs`; its `site`
-job runs `layout.mjs`.
+job runs `layout.mjs`, then `check.mjs` and the tests of `deploy.mjs` on Node 24.9, the floor
+`engines.node` declares.
 
 `tools/check-a11y.mjs` holds the page, the privacy policy, the not-found page and the demo's scenes
 to WCAG 2.2 AA, at
