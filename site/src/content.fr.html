@@ -62,9 +62,9 @@
     Bead est un protocole binaire pour les appels entre un client et un serveur. Une requête
     reçoit son résultat ou son échec, un abonnement ses notifications, et le serveur peut appeler
     son client à son tour. Une grosse charge part en morceaux, et un appel s’annule en cours de
-    route. Chaque enveloppe s’ouvre sur le même préfixe de 8 octets et n’a pas de longueur
-    propre, si bien que tout transport qui délimite ses messages peut la porter. Voici une
-    requête entière, octet par octet.
+    route. Chaque enveloppe s’ouvre sur le même préfixe de 8 octets. Le préfixe donne la longueur
+    de l’en-tête, jamais celle de l’enveloppe, si bien que tout transport qui délimite ses messages
+    peut la porter. Voici une requête entière, octet par octet.
   </p>
   {{bytes of="request" hero="true"}}
   <ul class="legend" aria-label="Légende des octets">
@@ -159,7 +159,8 @@
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
     les résolveurs, les admissions et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
     compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
-    qui répond par le texte de sa requête. Un résolveur pas encore écrit fait échouer son appel
+    qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d’un contrat que
+    l’équipe nomme avec <code>--contract</code>, il écrit un résolveur qui fait échouer son appel
     tant que l’équipe ne l’a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
     typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
     écrit aussi la table des routes, le document OpenAPI et le client HTTP.
@@ -262,7 +263,7 @@
       elle n’en pose aucun, comme le veut AIP-134.
     </p>
     <p>
-      <code>beadc</code> écrit la table des routes de chaque côté. <code>beadc</code> écrit aussi un
+      <code>beadc</code> écrit la table des routes de chaque côté. Il écrit aussi un
       document OpenAPI 3.1.1 : des procédures que choisit la <code>gateway</code> d’une sortie, ou
       de tout le blueprint par défaut. Un blueprint donne les mêmes octets, quel que soit ce qui
       l’écrit. La passerelle le sert à
@@ -349,8 +350,9 @@
     précédente doit en plus encore compiler et vouloir dire la même chose.
   </p>
   <p>
-    Les identifiants sont pour la vie. Celui d’un service et celui d’une procédure ne changent
-    jamais, et le fil porte l’identifiant, pas le nom.
+    Les identifiants sont pour la vie. Une version garde l’identifiant d’un service et celui d’une
+    procédure, ou réserve celui d’un service ou d’une procédure qu’elle retire, et ne le donne
+    jamais à un autre. Le fil porte l’identifiant, pas le nom.
   </p>
   <h3 id="versions-fil">Le fil</h3>
   <p>
@@ -415,9 +417,9 @@
 <section id="implantations" data-toc="Le même comportement de chaque côté">
   <h2 id="implantations-h">Le même comportement de chaque côté</h2>
   <p class="gist">
-    Les trois côtés répondent à une même spécification, et aux fichiers de conformance qui en sont
-    la forme exécutable : chaque unité de la spécification est citée par un fichier, ou porte la
-    raison pour laquelle aucun ne la cite. Chaque côté joue ces fichiers depuis <code>spec/</code>,
+    Les trois côtés répondent à une même spécification et à ses fichiers de conformance. Chaque
+    unité de la spécification est citée par un fichier, ou porte la raison pour laquelle aucun ne
+    la cite. Chaque côté joue ces fichiers depuis <code>spec/</code>,
     et les trois s’appellent les uns les autres dans la CI. La liaison AMQP 1.0 du côté Rust est
     à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers. Là où les côtés diffèrent encore,
     chaque écart est une ligne de la matrice de support, qui nomme le test qui le montre là où il
@@ -461,15 +463,22 @@
         transcodage, chacune tenue par l’empreinte sha256 de son texte.</li>
       <li><strong>Les vecteurs</strong> : {{fact of="vectors"}}, en {{fact of="vectorGroups"}}
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu’un
-        lecteur en refuse ; les verdicts d’un JWT et les justificatifs refusés ; les parcelles d’un
-        courtier ; la PUBLISH de MQTT 5 et le message d’AMQP 1.0 qui portent une parcelle, comptés
-        à l’octet ; et les Reason Codes que nomme chaque accusé de MQTT 5.</li>
+        lecteur en refuse ; le détail d’un échec tel que chaque côté l’échappe dans le message de
+        son erreur ; le chemin qu’un transport écrit d’un <code>pathname</code>, et chaque
+        <code>pathname</code> qu’il refuse ; les verdicts d’un JWT et les justificatifs refusés ;
+        les parcelles d’un courtier ; la PUBLISH de MQTT 5 et le message d’AMQP 1.0 qui portent une
+        parcelle, comptés à l’octet ; les drapeaux et les propriétés d’un CONNECT de MQTT 5 ; et les
+        Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : {{fact of="conversations"}}, chacune un script entre
         des clients et le serveur d’interop, relais compris.</li>
       <li><strong>Les cas des transports</strong> : {{fact of="transportCases"}}, chacun au bord
         d’un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
       <li><strong>Les durées</strong> : {{fact of="durationPlaces"}} endroits qui prennent une
         durée, et ce que chacun fait de {{fact of="durationInputs"}} entrées.</li>
+      <li><strong>Les limites</strong> : {{fact of="limits"}} cas des {{fact of="limitRanges"}}
+        bornes d’octets et compteurs avec lesquels un routeur se construit : la plage de chacun,
+        l’ordre dans lequel un routeur les vérifie, les règles qui les font tenir ensemble, et les
+        limites que pose un côté HTTP, où une charge est ce que tient une seule enveloppe.</li>
       <li><strong>Les charges</strong> : {{fact of="payloads"}} charges lues et
         {{fact of="values"}} valeurs écrites, en <code>raw</code>, <code>text</code>,
         <code>json</code> et <code>proto</code>.</li>
@@ -513,8 +522,8 @@
     <p>
       Chaque côté prend le délai d’un appel, et presque tout ce que la spécification chronomètre,
       d’une horloge qu’on lui donne. Un battement de cœur tourne plutôt sur l’horloge de la
-      plateforme, comme les bornes d’une fermeture et celles que la spécification impose au socket et
-      à l’analyseur d’une plateforme. <code>spec/clocks.json</code> tient ce que
+      plateforme. Les bornes d’une fermeture aussi, et celles que la spécification impose au socket
+      et à l’analyseur d’une plateforme. <code>spec/clocks.json</code> tient ce que
       fait l’horloge de test de chaque côté. L’horloge du côté TypeScript est la part des globales
       qu’il appelle, si bien qu’un test lui donne une horloge qu’il avance à la main, et qu’un délai
       expire quand le test le dit :
@@ -745,7 +754,7 @@
     </table>
   </div>
   <figure class="figure">
-    <figcaption>Les portes d’un serveur, de l’adresse à la procédure</figcaption>
+    <figcaption>Le chemin d’une requête dans un serveur : les six portes, et les deux vérifications du routeur avant le justificatif</figcaption>
     {{diagram of="guards"}}
     <p class="note">
       Les trois premières portes sont celles des transports HTTP et WebSocket : le refus de
@@ -921,9 +930,11 @@
     <summary>Ce qu’un pair tient d’un serveur</summary>
     <p>
       Un pair qui retient un serveur lui coûte de la mémoire, des sockets et du temps. Chaque côté
-      borne donc ce qu’un pair tient de lui. Les appels à la fois suivent la limite de HTTP/2 sur ses
-      flux, et le rythme le plus lent auquel un client peut lire suit celui de Kestrel. Chaque borne
-      se règle.
+      borne donc ce qu’un pair tient de lui. Un appel au-delà des appels à la fois est refusé, comme
+      un point de terminaison HTTP/2 refuse un flux au-delà de ceux qu’il laisse ouvrir à son pair.
+      Leur nombre, 64, est propre à Bead. Le rythme le plus lent auquel un client peut lire est
+      celui de Kestrel : 240 octets par seconde, après un délai de grâce de 5 s. Chaque borne se
+      règle.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -1029,7 +1040,7 @@
         <tr>
           <th scope="row">La longueur</th>
           <td>L’enveloppe n’en porte aucune : son transport la délimite</td>
-          <td>Aucun plafond fixé par un champ de longueur ; une grosse charge part en transfert, dans les limites que règlent les deux bouts, 16 Mio par défaut. Le total d’un transfert tient jusqu’à 2<sup>53</sup> − 1 octets sur le fil.</td>
+          <td>Aucun plafond fixé par un champ de longueur. Une grosse charge part en transfert, jusqu’à la limite que règlent les deux bouts : 16 Mio par défaut, 1 Gio moins un octet au plus.</td>
         </tr>
         <tr>
           <th scope="row">Les champs</th>
@@ -1059,8 +1070,7 @@
   </div>
   <p class="space">
     Bead reprend des idées de protocoles publics. Le transport délimite les messages, comme
-    WebSocket. Un callId impair ou pair dit qui a ouvert l’appel, comme les flux de HTTP/2. Les
-    codes d’échec vont par blocs, comme les classes de statut de HTTP.
+    WebSocket. Une grosse charge part en morceaux, comme HTTP/2 découpe un flux en trames.
   </p>
 </section>
 
@@ -1525,11 +1535,11 @@
     <summary>Un jeu de clés, en plus des clés</summary>
     <p>
       Une application peut donner un jeu de clés pour certains émetteurs. Bead le demande quand
-      aucune clé connue ne porte le <code>kid</code> du jeton, au plus une fois par minute et par
-      émetteur, si bien qu’aucun pair ne le fait interroger à sa guise. Les clés reçues valent dix
-      minutes. Par défaut, au plus 64 appels d’un émetteur attendent sa prochaine demande, puis l’appel
-      suivant reçoit <code>CAPACITY_EXCEEDED</code> ; un appel qui attend une demande en cours
-      n’est jamais compté. Bead ne va rien chercher de lui-même : la fonction qui
+      aucune clé connue ne porte le <code>kid</code> du jeton. Il le demande au plus une fois par
+      minute et par émetteur, si bien qu’aucun pair ne peut le faire interroger à sa guise. Les clés
+      reçues valent dix minutes. Par défaut, au plus 64 appels d’un émetteur attendent sa prochaine
+      demande, et l’appel suivant reçoit <code>CAPACITY_EXCEEDED</code>. Un appel qui attend une
+      demande en cours n’est jamais compté. Bead ne va rien chercher de lui-même : la fonction qui
       rapporte les clés appartient à l’application (§13.9).
     </p>
   </details>
@@ -1565,17 +1575,20 @@
   <p>
     Un justificatif porteur ne quitte la machine que sous TLS (RFC 6750 §5.3) : <code>wss</code>,
     <code>https</code>, ou un courtier que chaque pair joint sous TLS. Sur la machine, la boucle
-    locale, un Web Worker ou un routeur du même processus suffisent. Le client juge la boucle locale à
-    l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom se résout. Il connecte un nom
-    <code>localhost</code> à la boucle locale elle-même, sans rien demander à un résolveur, et joint un
-    hôte de la boucle locale sans passer par un mandataire. Dans une page, c’est le navigateur qui
-    établit cette connexion. Dans Node sans undici, les clients WebSocket et HTTP du côté TypeScript
-    laissent cette connexion à Node. Node demande alors un nom <code>localhost</code> au résolveur
-    de la plateforme et, sous <code>NODE_USE_ENV_PROXY</code>, envoie chaque hôte au mandataire de
-    l’environnement, alors que le client juge toujours l’hôte à son nom. Un appel qui présente un justificatif porteur
-    sur un transport qui quitte la machine en clair échoue avant de partir, avec
-    <code>DESTINATION_UNREACHABLE</code>, et son justificatif reste. Un serveur derrière un mandataire
-    TLS se déclare sûr par l’option <code>secure</code>.
+    locale, un Web Worker ou un routeur du même processus suffisent. Un appel qui présente un
+    justificatif porteur sur un transport qui quitte la machine en clair échoue avant de partir,
+    avec <code>DESTINATION_UNREACHABLE</code>, et son justificatif reste. Un serveur derrière un
+    mandataire TLS se déclare sûr par l’option <code>secure</code>.
+  </p>
+  <p>
+    Le client juge la boucle locale à l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom
+    se résout. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
+    demander à un résolveur, et joint un hôte de la boucle locale sans passer par un mandataire.
+    Dans une page, c’est le navigateur qui établit cette connexion. Dans Node sans undici, les
+    clients WebSocket et HTTP du côté TypeScript laissent cette connexion à Node. Node demande
+    alors un nom <code>localhost</code> au résolveur de la plateforme. Sous
+    <code>NODE_USE_ENV_PROXY</code>, il envoie chaque hôte au mandataire de l’environnement. Le
+    client juge toujours l’hôte à son nom.
   </p>
 </section>
 
@@ -1852,7 +1865,7 @@
   <p>
     Une notification, une commande ou une requête relayée n’ont pas d’échange où aller. Elles
     attendent, numérotées, dans la boîte d’envoi de la connexion. Le client écoute par un
-    <code>GET /bead</code> que le serveur tient jusqu’à ce que quelque chose arrive, 30 s au plus.
+    <code>GET /bead</code> que le serveur tient jusqu’à ce que quelque chose arrive, 30 s au plus par défaut.
     Le serveur rapporte alors un lot, chaque enveloppe précédée de sa longueur sur 4 octets.
     L’écoute suivante accuse ce qui a été entendu par son champ <code>bead-after</code>, et le
     reste revient.
@@ -1930,9 +1943,9 @@
   <h2 id="courtier-h">Sur un courtier</h2>
   <p class="gist">
     Un courtier de publication-abonnement à sujets est un transport de plus, et Bead n’y devient
-    jamais un réseau à lui. Chaque côté en tient le cœur, un courtier en mémoire pour les tests, et
-    ses liaisons : MQTT 5 de tous les côtés, et AMQP 1.0 sur RabbitMQ 4 des côtés TypeScript et C#
-    (§15.16 à §15.38).
+    jamais un réseau à lui. Chaque côté tient le cœur de ce transport et un courtier en mémoire
+    pour les tests. Les liaisons sont MQTT 5 de tous les côtés, et AMQP 1.0 sur RabbitMQ 4 des
+    côtés TypeScript et C# (§15.16 à §15.38).
   </p>
   <p>
     Un participant est le lien d’un côté vers son courtier. Son identifiant est l’identité que le

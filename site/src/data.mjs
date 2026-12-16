@@ -103,7 +103,7 @@ export const EXAMPLES = Object.freeze({
       ['00 15', ['code 21', 'code 21'], 'record'],
       ['00', ['0 relays', '0 relais'], 'record'],
       ['01', ['APPLICATION', 'APPLICATION'], 'record'],
-      ['65 6D 70 74 79', ['detail: “empty”', 'détail : « empty »'], 'payload'],
+      ['6E 6F 74 68 …', ['detail: “nothing to echo”', 'détail : « nothing to echo »'], 'payload'],
     ],
   },
   invalid: {
@@ -842,8 +842,8 @@ export const PARTS = Object.freeze([
         sides: ['TypeScript'],
         ahead: [],
         says: [
-          'On <code>node:http</code>, or mounted into a server',
-          'Sur <code>node:http</code> ou montée dans un serveur',
+          'On <code>node:http</code> or <code>node:http2</code>, or mounted into a server',
+          'Sur <code>node:http</code> ou <code>node:http2</code>, ou montée dans un serveur',
         ],
       },
       {

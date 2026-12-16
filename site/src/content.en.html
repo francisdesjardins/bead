@@ -60,8 +60,9 @@
     Bead is a binary protocol for calls between a client and a server. A request receives its
     result or its failure, a subscription its notifications, and the server can call its client
     in turn. A large payload goes in chunks, and a call can be cancelled on the way. Every
-    envelope opens with the same 8-byte prefix and has no length of its own, so any transport
-    that delimits its messages can carry it. Here is a whole request, byte by byte.
+    envelope opens with the same 8-byte prefix. The prefix gives the header’s length, never the
+    envelope’s, so any transport that delimits its messages can carry it. Here is a whole request,
+    byte by byte.
   </p>
   {{bytes of="request" hero="true"}}
   <ul class="legend" aria-label="What each colour of bytes is">
@@ -147,7 +148,8 @@
   <p>
     A team writes the <code>.proto</code> with Bead’s options, a <code>beadc.yaml</code>, the resolvers, the admissions and the calls. To start, <code>beadc init</code> writes a service that compiles,
     starts and answers. The contract it writes has one procedure, <code>Echo</code>, which answers
-    with its request’s text. A resolver not written yet fails its call until the team writes it.
+    with its request’s text. For any other procedure, such as those of a contract the team names
+    with <code>--contract</code>, it writes a resolver that fails its call until the team writes it.
     <code>beadc</code> writes
     the rest, in each language: the messages, the typed server and client, the validators and the
     wiring that joins them to their transports. For a gateway, it also writes the route table, the
@@ -336,8 +338,8 @@
     written against the earlier generated API must also still compile and mean the same.
   </p>
   <p>
-    Ids are for life. A service’s id and a procedure’s never change, and the wire carries the id,
-    not the name.
+    Ids are for life. A release keeps a service’s id and a procedure’s, or reserves the id of one
+    it retires, and never gives it to another. The wire carries the id, not the name.
   </p>
   <h3 id="versions-fil">The wire</h3>
   <p>
@@ -400,8 +402,8 @@
 <section id="implantations" data-toc="The same behaviour on every side">
   <h2 id="implantations-h">The same behaviour on every side</h2>
   <p class="gist">
-    The three sides answer to one specification, and to the conformance files that are its
-    executable form: every unit of the spec is cited by a file, or carries the reason none does.
+    The three sides answer to one specification and to its conformance files. Every unit of the
+    specification is cited by a file, or carries the reason none does.
     Each side plays those files from <code>spec/</code>, and the three call each other in CI. The
     Rust side has the files’ AMQP 1.0 cases ahead, with its binding. Where the sides still differ,
     each difference is a row of the support matrix, which names the test that shows it where one
@@ -443,15 +445,21 @@
         transcoding, each held by the sha256 fingerprint of its text.</li>
       <li><strong>The vectors</strong>: {{fact of="vectors"}}, in {{fact of="vectorGroups"}}
         groups. They hold the bytes of headers, envelopes and failures, and what a reader refuses
-        of them; a JWT’s verdicts and the credentials refused; a broker’s parcels; the MQTT 5
-        PUBLISH and the AMQP 1.0 message that carry a parcel, counted to the byte; and the Reason
-        Codes each MQTT 5 acknowledgement names.</li>
+        of them; a failure’s detail as each side escapes it into its error’s message; the path a
+        transport writes of a <code>pathname</code>, and each <code>pathname</code> it refuses; a
+        JWT’s verdicts and the credentials refused; a broker’s parcels; the MQTT 5 PUBLISH and the
+        AMQP 1.0 message that carry a parcel, counted to the byte; an MQTT 5 CONNECT’s flags and
+        properties; and the Reason Codes each MQTT 5 acknowledgement names.</li>
       <li><strong>The conversations</strong>: {{fact of="conversations"}}, each a script between
         clients and the interop server, relays included.</li>
       <li><strong>The transports’ cases</strong>: {{fact of="transportCases"}}, each at a
         transport’s edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
       <li><strong>The durations</strong>: {{fact of="durationPlaces"}} places that take a duration,
         and what each makes of {{fact of="durationInputs"}} inputs.</li>
+      <li><strong>The limits</strong>: {{fact of="limits"}} cases of the {{fact of="limitRanges"}}
+        byte bounds and counts a router is built with: each one’s range, the order a router checks
+        them in, the rules that hold them together, and the limits an HTTP side sets, where a
+        payload is what one envelope holds.</li>
       <li><strong>The payloads</strong>: {{fact of="payloads"}} payloads read and
         {{fact of="values"}} values written, in <code>raw</code>, <code>text</code>,
         <code>json</code> and <code>proto</code>.</li>
@@ -490,8 +498,8 @@
     <summary>Time passed in</summary>
     <p>
       Each side takes a call’s timeout, and most of what the specification times, from a clock it is
-      given. A heartbeat runs on the platform’s clock instead, as do the bounds on a close and those
-      the specification holds a platform’s socket and parser to. <code>spec/clocks.json</code> holds what every side’s test clock does. The
+      given. A heartbeat runs on the platform’s clock instead. So do the bounds on a close, and the
+      bounds the specification sets on a platform’s socket and parser. <code>spec/clocks.json</code> holds what every side’s test clock does. The
       TypeScript side’s clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
     </p>
@@ -708,7 +716,7 @@
     </table>
   </div>
   <figure class="figure">
-    <figcaption>A server’s gates, from the address to the procedure</figcaption>
+    <figcaption>A request’s way through a server: the six gates, and the router’s two checks before the credential</figcaption>
     {{diagram of="guards"}}
     <p class="note">
       The first three gates are the HTTP and WebSocket transports’: the address’s refusal is the
@@ -880,8 +888,10 @@
     <summary>What a peer holds of a server</summary>
     <p>
       A peer that holds on to a server costs it memory, sockets and time. Each side therefore bounds
-      what a peer holds of it. The calls at once follow HTTP/2’s limit on streams, and the slowest
-      pace a client may read at follows Kestrel’s. Each bound can be set.
+      what a peer holds of it. A call past the calls at once is refused, as an HTTP/2 endpoint
+      refuses a stream past those it lets its peer open. Their number, 64, is Bead’s own. The
+      slowest pace a client may read at is Kestrel’s: 240 bytes a second, after a grace of 5 s.
+      Each bound can be set.
     </p>
     <div class="table-wrap" tabindex="0">
       <table>
@@ -987,7 +997,7 @@
         <tr>
           <th scope="row">The length</th>
           <td>The envelope carries none of its own: its transport delimits it</td>
-          <td>No ceiling set by a length field; a large payload goes as a transfer, within the limits both ends set, 16 MiB by default. A transfer’s total holds up to 2<sup>53</sup> − 1 bytes on the wire.</td>
+          <td>No ceiling set by a length field. A large payload goes as a transfer, up to the limit both ends set: 16 MiB by default, 1 GiB less one byte at most.</td>
         </tr>
         <tr>
           <th scope="row">The fields</th>
@@ -1016,8 +1026,7 @@
   </div>
   <p class="space">
     Bead takes its ideas from public protocols. The transport delimits the messages, as WebSocket
-    does. An odd or an even callId says who opened the call, as HTTP/2’s streams do. Failure codes
-    go in blocks, as HTTP’s status classes do.
+    does. A large payload goes in chunks, as HTTP/2 splits a stream into frames.
   </p>
 </section>
 
@@ -1472,11 +1481,11 @@
     <summary>A key set, besides the keys</summary>
     <p>
       An application can give a key set for some issuers. Bead asks for it when no known key carries
-      the token’s <code>kid</code>, at most once a minute per issuer, so that no peer has it queried
-      at will. The keys received hold for ten minutes. By default, at most 64 calls of one issuer wait for its
-      next ask, then the next call receives <code>CAPACITY_EXCEEDED</code>; a call that waits on an
-      ask under way is never counted. Bead fetches nothing by itself: the function
-      that brings the keys belongs to the application (§13.9).
+      the token’s <code>kid</code>. It asks at most once a minute per issuer, so no peer can have it
+      queried at will. The keys received hold for ten minutes. By default, at most 64 calls of one
+      issuer wait for its next ask, and the next call receives <code>CAPACITY_EXCEEDED</code>. A
+      call that waits on an ask under way is never counted. Bead fetches nothing by itself: the
+      function that brings the keys belongs to the application (§13.9).
     </p>
   </details>
 
@@ -1510,16 +1519,19 @@
   <p>
     A bearer credential leaves the machine only under TLS (RFC 6750 §5.3): <code>wss</code>,
     <code>https</code>, or a broker that each peer reaches under TLS. On the machine, the loopback, a
-    Web Worker or a router of the same process is enough. The client judges the loopback by the host
-    it names, never by the address that name resolves to. It connects a <code>localhost</code> name to
-    the loopback itself, asking no resolver, and reaches a host on the loopback through no proxy. In a
-    page, the browser makes that connection. In Node without undici, the TypeScript side’s WebSocket
-    and HTTP clients leave that connection to Node. Node then asks the platform’s resolver for a
-    <code>localhost</code> name and, under <code>NODE_USE_ENV_PROXY</code>, sends every host to the
-    environment’s proxy, while the client still judges the host by its name. A call that presents a bearer credential over a
-    transport that leaves the machine in the clear fails before it goes, with
-    <code>DESTINATION_UNREACHABLE</code>, and its credential stays. A server behind a TLS proxy declares
-    itself secure with the <code>secure</code> option.
+    Web Worker or a router of the same process is enough. A call that presents a bearer credential
+    over a transport that leaves the machine in the clear fails before it goes, with
+    <code>DESTINATION_UNREACHABLE</code>, and its credential stays. A server behind a TLS proxy
+    declares itself secure with the <code>secure</code> option.
+  </p>
+  <p>
+    The client judges the loopback by the host it names, never by the address that name resolves
+    to. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
+    reaches a host on the loopback through no proxy. In a page, the browser makes that connection.
+    In Node without undici, the TypeScript side’s WebSocket and HTTP clients leave that connection
+    to Node. Node then asks the platform’s resolver for a <code>localhost</code> name. Under
+    <code>NODE_USE_ENV_PROXY</code>, it sends every host to the environment’s proxy. The client
+    still judges the host by its name.
   </p>
 </section>
 
@@ -1784,7 +1796,7 @@
   <p>
     A notification, a command or a relayed request has no exchange to go to. They wait, numbered,
     in the connection’s outbox. The client listens with a <code>GET /bead</code> the server holds
-    until something arrives, 30 s at most. The server then brings back a batch, each envelope preceded
+    until something arrives, 30 s at most by default. The server then brings back a batch, each envelope preceded
     by its length on 4 bytes. The next listen acknowledges what was heard by its
     <code>bead-after</code> field, and the rest comes again.
   </p>
@@ -1855,9 +1867,9 @@
   <h2 id="courtier-h">Over a broker</h2>
   <p class="gist">
     A topic-based publish/subscribe broker is one more transport, and Bead never becomes a network
-    of its own there. Each side holds its core, an in-memory broker for tests, and its bindings:
-    MQTT 5 on every side, and AMQP 1.0 on RabbitMQ 4 for the TypeScript and C# sides (§15.16 to
-    §15.38).
+    of its own there. Each side holds the broker transport’s core and an in-memory broker for
+    tests. The bindings are MQTT 5 on every side, and AMQP 1.0 on RabbitMQ 4 for the TypeScript and
+    C# sides (§15.16 to §15.38).
   </p>
   <p>
     A participant is a side’s link to its broker. Its identifier is the identity the broker
