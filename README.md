@@ -1519,11 +1519,11 @@ days, three for a patch, a week for a minor and two for a major; each Yarn proje
 
 ## How Bead is made
 
-The ideas, the protocol's design and the TypeScript side are mine. TypeScript is where my expertise
-has been these last years; the other languages are less familiar to me, and I am not an expert in
-every RFC the spec cites. Much of the rest is written by AI agents working under this repository's
-rules: the other implementations, the generator, and many of the spec's readings of RFCs and other
-standards.
+The ideas, the protocol's design and the TypeScript side's first versions are mine. TypeScript is
+where my expertise has been these last years; the other languages are less familiar to me, and I am
+not an expert in every RFC the spec cites. Much of the rest is written by AI agents working under
+this repository's rules: the other implementations, the generator, much of what has changed on the
+TypeScript side since, and many of the spec's readings of RFCs and other standards.
 
 Those rules keep every language to one behaviour. They hold each one to the same conformance files,
 to the interop between sides, and to a strict linter and analyzer set, and they put every change
