@@ -853,11 +853,12 @@ public sealed class HttpTransportClient : IClientTransport
     // ! whether a handler followed a redirect all the same: the request its answer names went
     // elsewhere than `sent`, the URI the exchange was sent to, since a following handler moves the
     // request's own in place. A handler that builds its own answer leaves RequestMessage null, the
-    // tests' among them, and reads as not followed. `sent` keeps its path as written, so it equals
-    // only a Uri built the same way: one a handler rebuilds reads as followed
+    // tests' among them, and reads as not followed. `sent` keeps its path as written, and a Uri
+    // equals only one built the same way, so the two are held by their text: one a handler rebuilds
+    // from that text reads as not followed, unless its own build rewrites the path (`%7e`, say)
     private static bool IsFollowed((HttpResponseMessage Response, Uri Sent) answered)
     {
-        return answered.Response.RequestMessage?.RequestUri is { } went && went != answered.Sent;
+        return answered.Response.RequestMessage?.RequestUri is { } went && !string.Equals(went.AbsoluteUri, answered.Sent.AbsoluteUri, StringComparison.Ordinal);
     }
 
     // how long to wait before listening again after `losses` listens lost in a row, drawn apart so

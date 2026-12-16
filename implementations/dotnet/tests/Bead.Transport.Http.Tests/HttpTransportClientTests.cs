@@ -1331,6 +1331,31 @@ public sealed partial class HttpTransportClientTests
     }
 
     /// <summary>
+    /// A handler of the tests' own that builds each request's URI anew from its text, as a handler
+    /// that rewrites its request can, then sends it on.
+    /// </summary>
+    private sealed class Rebuilding(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private int _rebuilt;
+
+        public int Rebuilt
+        {
+            get
+            {
+                return Volatile.Read(ref _rebuilt);
+            }
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.RequestUri = new Uri(request.RequestUri!.AbsoluteUri);
+            Interlocked.Increment(ref _rebuilt);
+
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// The test's clock, whose timers end a millisecond before their due time, as a timer can against
     /// a clock read on a loaded machine; one never due stays so.
     /// </summary>
@@ -2740,6 +2765,21 @@ public sealed partial class HttpTransportClientTests
         }
 
         Assert.Empty(target.Asked);
+    }
+
+    // spec 15.40: its URI keeps the path as written, and a handler that builds the same URI anew
+    // followed nothing
+    [Fact]
+    public async Task Reads_a_handler_that_rebuilds_the_same_URI_as_following_no_redirect()
+    {
+        await using var started = await Started.Start();
+        using var rebuilding = new Rebuilding(new SocketsHttpHandler { AllowAutoRedirect = false });
+        await using var client = new HttpTransportClient(NotListening with { Handler = rebuilding });
+
+        await client.Connect(started.Target() with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+        Assert.True(rebuilding.Rebuilt > 0);
     }
 
     [Fact]
