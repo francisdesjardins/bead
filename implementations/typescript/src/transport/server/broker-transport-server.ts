@@ -14,6 +14,7 @@ import {
 import {
   type IBrokerConnection,
   type IBrokerParticipant,
+  type IBrokerServing,
   portOf,
 } from '../shared/broker-participant';
 import { assertHeldFinite, type TimeoutId } from '../shared/clock';
@@ -40,12 +41,15 @@ export type { BrokerTransportServer, IBrokerTransportServerOptions } from './typ
 
 // interfaces
 
-// a connection this transport holds, half-open until its third leg draws its handle, and the name
-// its OPEN reached
+// a connection this transport holds, half-open until its third leg draws its handle, or an OPEN it
+// holds unanswered until its participant's link is up, and the name its OPEN reached
 interface IHeld {
   connection?: IBrokerConnection | undefined;
   handle?: TransportServerConnectionHandle | undefined;
+  readonly key: string;
   readonly name: string;
+  /** Its OPEN, held unanswered while its participant's link is not up. */
+  readonly open?: IParcel | undefined;
   readonly peer: IBrokerPeer;
   timer?: TimeoutId | undefined;
 }
@@ -70,6 +74,16 @@ const hexOf = (bytes: Uint8Array): string => {
   return Array.from(bytes, (byte) => {
     return byte.toString(16).padStart(2, '0');
   }).join('');
+};
+
+// the peer an OPEN names
+const openerOf = (open: IParcel): IBrokerPeer => {
+  return Object.freeze({
+    bound: open.bound ?? LEAST_RECEIVE_BOUND,
+    id: open.id ?? '',
+    incarnation: open.incarnation ?? new Uint8Array(),
+    isSecure: ((open.flags ?? 0) & ParcelFlag.SECURE) !== 0,
+  });
 };
 
 /** The first name `names` gives a second time, if any. */
@@ -131,7 +145,12 @@ const takenByNameOf = (
  * until the opener's first parcel naming both halves, which draws its handle, its adapter's type
  * first, `type=MQTT;participant=<id>;ordinal=n`, and tells its router. A half-open connection whose
  * third leg does not come within `acceptTimeout`, or whose place an OPEN takes, is forgotten,
- * telling nothing, the second with a RESET to its peer before that OPEN's ACCEPT. In a group, it
+ * telling nothing, the second with a RESET to its peer before that OPEN's ACCEPT. While its
+ * participant's link is not up, an OPEN it would answer is held unanswered, a half-open connection
+ * in those bounds, one whose place an OPEN takes refused 503 `busy`; each is answered once that link
+ * is up, in the order it came, its `acceptTimeout` running from that ACCEPT. Its stop or its
+ * participant's refuses each 503 `busy` while its participant's adapter is up and forgets it
+ * otherwise; a takeover, or the end of its participant's reconnection, forgets each. In a group, it
  * lets its names go while it holds `maximumConnections` open connections, never counting a
  * half-open one. It carries no credential toward its client, and a connection is secure
  * while its own leg and its peer's are, its own as `secure` says where given, its ACCEPT marked so.
@@ -299,15 +318,11 @@ export const createBrokerTransportServer = (
         ]);
       };
 
+      // ! one held until its participant's link was up keeps its place in their order
       const accept = (open: IParcel, { key, name }: { key: string; name: string }): void => {
-        const id = open.id ?? '';
-        const peer: IBrokerPeer = Object.freeze({
-          bound: open.bound ?? LEAST_RECEIVE_BOUND,
-          id,
-          incarnation: open.incarnation ?? new Uint8Array(),
-          isSecure: ((open.flags ?? 0) & ParcelFlag.SECURE) !== 0,
-        });
-        const entry: IHeld = { name, peer };
+        const peer = openerOf(open);
+        const { id } = peer;
+        const entry: IHeld = { key, name, peer };
 
         held.set(key, entry);
         entry.connection = port.connect(
@@ -388,21 +403,28 @@ export const createBrokerTransportServer = (
         (entry.timer as { unref?: () => unknown }).unref?.();
       };
 
-      // the oldest half-open connection it holds, of `id` where given: the first its order of
-      // ACCEPTs meets
+      // whether it waits for its third leg, or its participant's link's up
+      const isHalfOpen = ({ connection, open }: IHeld): boolean => {
+        return open !== undefined || connection?.isHalfOpen === true;
+      };
+
+      // the oldest half-open connection it holds, an OPEN it holds among them, of `id` where given:
+      // the first its order of OPENs meets
       const oldestHalfOpenOf = (id: string | undefined): IHeld | undefined => {
         return held.values().find((entry) => {
-          return (
-            entry.connection?.isHalfOpen === true && (id === undefined || entry.peer.id === id)
-          );
+          return isHalfOpen(entry) && (id === undefined || entry.peer.id === id);
         });
       };
 
       // * a place taken: the half-open connection forgotten, telling nothing, then a RESET of its
       // pair to the inbox its OPEN named, before the ACCEPT of the OPEN that takes it, so that its
       // client learns at once (spec 15.18, after RFC 4987 §3.4)
-      const takePlaceOf = ({ connection }: IHeld): void => {
-        if (connection !== undefined) {
+      const takePlaceOf = ({ connection, key, open }: IHeld): void => {
+        // * an OPEN held is refused 503 `busy`, which asks no let-go
+        if (open !== undefined) {
+          held.delete(key);
+          refuse(open, 503);
+        } else if (connection !== undefined) {
           connection.forget();
           port.reset(connection);
         }
@@ -443,7 +465,8 @@ export const createBrokerTransportServer = (
       };
 
       // * an OPEN to `name` judged in its order (spec 15.18): its layout, its bound, a copy, its
-      // stop, then its place; its id a token, since one that is no token does not read (15.17)
+      // stop, then its place; its id a token, since one that is no token does not read (15.17);
+      // then held unanswered while its participant's link is not up (15.21)
       const offer = (open: IParcel, name: string): void => {
         if (open.layout !== PARCEL_LAYOUT) {
           refuse(open, 426);
@@ -460,6 +483,7 @@ export const createBrokerTransportServer = (
         const id = open.id ?? '';
         const key = `${id}\n${hexOf(open.opener)}`;
 
+        // * a copy of a connection it holds, or of an OPEN it holds, dropped in silence
         if (held.has(key)) {
           return undefined;
         }
@@ -474,10 +498,42 @@ export const createBrokerTransportServer = (
           return;
         }
 
+        if (!participant.isLinked) {
+          held.set(key, { key, name, open, peer: openerOf(open) });
+
+          return;
+        }
+
         accept(open, { key, name });
 
         return;
       };
+
+      // * each OPEN it holds answered in the order it came, as its participant's link tells up; its
+      // ACCEPT sets its key again, which keeps its place in the map read as it goes
+      const answerHeld = (): void => {
+        for (const { key, name, open } of held.values()) {
+          if (open !== undefined) {
+            accept(open, { key, name });
+          }
+        }
+      };
+
+      // * each OPEN it holds refused 503 `busy`, which asks no let-go, or forgotten, telling
+      // nothing (spec 15.18, 15.21)
+      const endHeld = ({ isRefused }: { isRefused: boolean }): void => {
+        for (const { key, open } of held.values()) {
+          if (open !== undefined) {
+            held.delete(key);
+
+            if (isRefused) {
+              refuse(open, 503);
+            }
+          }
+        }
+      };
+
+      const serving: IBrokerServing = { answerHeld, endHeld, offer };
 
       const entryOf = (handle: TransportServerConnectionHandle): IHeld | undefined => {
         return held.values().find((entry) => {
@@ -535,8 +591,10 @@ export const createBrokerTransportServer = (
           let largestPartsBytes = 0;
           let largestUnsentBytes = 0;
 
-          for (const { connection } of held.values()) {
-            halfOpen += connection?.isHalfOpen === true ? 1 : 0;
+          for (const entry of held.values()) {
+            const { connection } = entry;
+
+            halfOpen += isHalfOpen(entry) ? 1 : 0;
             unsentBytes += connection?.unsentBytes ?? 0;
             largestPartsBytes = Math.max(largestPartsBytes, connection?.partsBytes ?? 0);
             largestUnsentBytes = Math.max(largestUnsentBytes, connection?.unsentBytes ?? 0);
@@ -583,11 +641,7 @@ export const createBrokerTransportServer = (
           await port.linked({ isStart: true, signal });
 
           for (const name of served) {
-            port.serve(name, {
-              offer: (open) => {
-                offer(open, name);
-              },
-            });
+            port.serve(name, serving);
           }
 
           isServing = true;
@@ -601,6 +655,9 @@ export const createBrokerTransportServer = (
         // kept (spec 15.21)
         stop: async () => {
           isServing = false;
+          // * each OPEN it holds for its participant's up: refused 503 while its participant's
+          // adapter is up, forgotten otherwise (spec 15.18)
+          endHeld({ isRefused: port.isAdapterUp });
 
           const letGo = place();
 
