@@ -78,7 +78,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `%00` is refused: by a client at its connect, and by a server as it is built.
 - **Breaking:** a connect refused for its host or its `pathname` leaves the client as it was, on
   every side: its state, its security and the target a reconnection replays. The TypeScript and
-  Rust sides ended it closed.
+  Rust sides ended it closed. The TypeScript HTTP client reads its port as it dials, so a caller's
+  `fetch` is called with a port no URL can hold, and the connect still ends closed with a
+  `ConnectError`.
 - A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
   alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
   link tells and reports nothing, whenever it comes, and the next link waits for none. A start, a
