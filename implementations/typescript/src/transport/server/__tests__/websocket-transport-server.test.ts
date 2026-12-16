@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { Server } from 'node:http';
 import { connect as connectTcp, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,6 +21,7 @@ import {
 import * as constants from '../../shared/constants';
 import { LONGEST_TIMER, PLATFORM, PLATFORM_CLOCK } from '../../shared/clock';
 import { CancelError, ConnectError } from '../../shared/errors';
+import { noop } from '../../shared/noop';
 import {
   allClosed,
   createTestClock,
@@ -223,6 +224,9 @@ test('settles a send after its connection ends without writing or holding bytes'
   const socket = createFakeSocket();
   const handle = fake.connect(socket, { server });
   (socket as { readyState: number }).readyState = 3;
+
+  // * its socket closed, its close not yet heard: the connection is still held
+  await server.send({ data: Uint8Array.of(1, 2, 3) }, handle);
   socket.hear('close', 1006);
 
   await server.send({ data: Uint8Array.of(1, 2, 3) }, handle);
@@ -2319,6 +2323,20 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     expect(fake.instances[0]?.closeCount).toBe(1);
     expect(server.isClosed()).toBe(true);
 
+    // * its HTTP server, still binding, is closed again once it listens
+    const { server: http } = (fake.instances[0] as { options: { server: Server } }).options;
+    const close = http.close.bind(http);
+    let closes = 0;
+
+    http.close = (callback) => {
+      closes += 1;
+
+      return close(callback);
+    };
+    http.emit('listening');
+
+    expect(closes).toBe(1);
+
     const again = server.start(SCRIPTED);
 
     fake.instances[1]?.emit('listening');
@@ -2503,6 +2521,202 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
       })
     ).toEqual([handle]);
     expect(connections).toHaveLength(1);
+
+    await server.stop();
+  });
+
+  test('terminates a connection whose upgraded socket is read by more than ws’s own listener, reporting it with an empty handle', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const told: unknown[][] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('connection', (...params) => {
+      told.push(['connection', ...params]);
+    });
+    server.on('error', (error, connectionHandle) => {
+      told.push(['error', error, connectionHandle]);
+    });
+
+    const socket = createFakeSocket();
+    const raw = {
+      listeners: () => {
+        return [noop, noop];
+      },
+      remoteAddress: '10.0.0.1',
+      remotePort: 40_000,
+    };
+
+    fake.instances[0]?.emit('connection', socket, fake.requestOf(raw));
+
+    expect(socket.wasTerminated).toBe(true);
+    expect(told).toEqual([
+      [
+        'error',
+        new ProgrammerError("an upgraded socket is read by ws's own listener alone, not by 2"),
+        '',
+      ],
+    ]);
+    expect(server.clients).toEqual([]);
+
+    await server.stop();
+  });
+
+  test('counts each read of an upgraded socket given without ws’s own listener as heard, its heartbeat’s silence restarted', async () => {
+    const platform = createTestClock();
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
+      heartbeat: 20,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+
+    const socket = createFakeSocket({ onPing: 'answer' });
+    // * a socket that reads, and names none of its listeners
+    const reads = new EventEmitter();
+
+    fake.connect(socket, { raw: { on: reads.on.bind(reads) }, server });
+
+    // * read 15 ms in: silent 15 ms of 20 at 30, then pinged at 35
+    await platform.tickAsync(15);
+    reads.emit('data', Uint8Array.of(1));
+    await platform.tickAsync(15);
+
+    expect(socket.pings).toBe(0);
+
+    await platform.tickAsync(5);
+
+    expect(socket.pings).toBe(1);
+
+    await server.stop();
+  });
+
+  test('tells ws’s own error of a message past maxPayload as one past maximumMessageBytes, naming its bound, then an unclean close', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      maxPayload: 64,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const told: unknown[][] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('error', (error, connectionHandle) => {
+      told.push(['error', error.message, error.cause, connectionHandle]);
+    });
+    server.on('close', (wasClean, connectionHandle) => {
+      told.push(['close', wasClean, connectionHandle]);
+    });
+
+    const socket = createFakeSocket();
+    const handle = fake.connect(socket, { server });
+    const tooBig = Object.assign(new RangeError('Max payload size exceeded'), {
+      code: constants.WS_TOO_BIG_CODE,
+    });
+
+    // * as `ws` fails it: its 1009 sent, then its error, then its close
+    socket.hear('error', tooBig);
+    socket.hear('close', 1009);
+
+    expect(told).toEqual([
+      [
+        'error',
+        `${handle} is closed with 1009: a message past its maximumMessageBytes, 64 bytes`,
+        tooBig,
+        handle,
+      ],
+      ['close', false, handle],
+    ]);
+
+    await server.stop();
+  });
+
+  test('refuses 400 malformed an upgrade its WebSocketServer could not read, its answer written raw and its socket destroyed once it went or failed, told with port 0 for a socket that names none', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const refusals: unknown[] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('refusal', (refusal) => {
+      refusals.push(refusal);
+    });
+
+    // an upgrade's socket, as `ws` hands it to `wsClientError`: what it is written, its destroys
+    const upgradeSocketOf = () => {
+      const state = { destroys: 0, written: [] as string[] };
+      const socket = Object.assign(new EventEmitter(), {
+        destroy: () => {
+          state.destroys += 1;
+        },
+        end: (data: string) => {
+          state.written.push(data);
+        },
+      });
+
+      return { socket, state };
+    };
+    const finished = upgradeSocketOf();
+    const failed = upgradeSocketOf();
+
+    for (const { socket } of [finished, failed]) {
+      fake.instances[0]?.emit(
+        'wsClientError',
+        new Error('Invalid Sec-WebSocket-Key header'),
+        socket,
+        fake.requestOf({ remoteAddress: '10.0.0.1' })
+      );
+    }
+
+    finished.socket.emit('finish');
+    failed.socket.emit('error', new Error('write EPIPE'));
+
+    expect(
+      [finished, failed].map(({ state: { destroys, written } }) => {
+        return [
+          destroys,
+          written.map((answer) => {
+            return /^[^\r]*/u.exec(answer)?.[0];
+          }),
+        ];
+      })
+    ).toEqual([
+      [1, ['HTTP/1.1 400 Bad Request']],
+      [1, ['HTTP/1.1 400 Bad Request']],
+    ]);
+    expect(refusals).toEqual([
+      {
+        address: '10.0.0.1',
+        authority: undefined,
+        origin: undefined,
+        port: 0,
+        reason: 'malformed',
+        status: 400,
+      },
+      {
+        address: '10.0.0.1',
+        authority: undefined,
+        origin: undefined,
+        port: 0,
+        reason: 'malformed',
+        status: 400,
+      },
+    ]);
 
     await server.stop();
   });

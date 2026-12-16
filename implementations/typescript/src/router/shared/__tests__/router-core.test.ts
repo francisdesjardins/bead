@@ -1725,13 +1725,25 @@ test.describe('createRouterCore', () => {
         )
       );
 
+      // * one that gives no promise fails as a rejection does
+      core.registerResolver(
+        Object.assign(
+          () => {
+            return 42;
+          },
+          { ...echo, procedureId: 3 }
+        ) as unknown as Parameters<typeof core.registerResolver>[0]
+      );
+
       core.receive(requestOf(1), 'a');
       core.receive(requestOf(3, { procedure: { ...echo, procedureId: 2 } }), 'b');
+      core.receive(requestOf(5, { procedure: { ...echo, procedureId: 3 } }), 'a');
       await sleep(0);
 
       expect(codesOf(reported)).toEqual([
         ['thrown', 'a'],
         ['rejected', 'b'],
+        ['a resolver gives a promise, not number', 'a'],
       ]);
     });
 

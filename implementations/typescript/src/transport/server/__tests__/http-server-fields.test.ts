@@ -27,6 +27,7 @@ import {
   countOf,
   hasBody,
   headerOf,
+  ignoreExpectations,
   inTurn,
   MAXIMUM_UNSERVED_REQUESTS,
   UNSERVED_REQUESTS_BUDGET,
@@ -36,6 +37,7 @@ import {
   linesOf,
   listeningOf,
   routeExpectations,
+  targetOf,
 } from '../http-server-fields';
 import type {
   IHTTPRequestLike,
@@ -363,6 +365,12 @@ test.describe('createHTTPTransportServer, its edges', () => {
       [404, HTTP_REFUSALS.PATH],
       [201, undefined],
     ]);
+    // a target HTTP refuses names no path, read alone as it is never read past that refusal
+    expect(
+      ['ftp://bead.example/bead', '/bead?after=1'].map((url) => {
+        return targetOf({ ...requestLikeOf([]), url });
+      })
+    ).toEqual([undefined, { path: '/bead' }]);
 
     // HTTP/2's authority that is no host resets its stream, nothing written
     const reset = fake.exchange({
@@ -1040,6 +1048,10 @@ test.describe('the fields a request carries', () => {
     ]);
 
     expect(headerOf(twice, 'authorization')).toBe(BEARER);
+    // a field Node keeps as an array, `set-cookie`'s, by its first line too
+    expect(headerOf({ ...twice, headers: { 'set-cookie': ['a=1', 'b=2'] } }, 'set-cookie')).toBe(
+      'a=1'
+    );
     expect(linesOf(twice, 'authorization')).toEqual([BEARER, 'Basic']);
     expect([
       joinedOf(twice, 'authorization'),
@@ -1099,6 +1111,7 @@ test.describe('the fields a request carries', () => {
     routeExpectations(server as unknown as IHTTPServerLike);
     // a server with no emit of its own, which a test's fake may be, is left as it is
     routeExpectations({ on: server.on.bind(server) } as unknown as IHTTPServerLike);
+    ignoreExpectations({ on: server.on.bind(server) });
     expect(
       [server.listenerCount('checkContinue'), server.listenerCount('checkExpectation')],
       'its listeners, a second call and a server with no emit registering none'
@@ -1219,6 +1232,33 @@ test.describe('the fields a request carries', () => {
       written: [],
     });
     expect(own).toHaveLength(1);
+
+    // a server that counts no listeners, as a test's fake may not, is taken as heard by this one
+    // alone; a response with no writeContinue of its own is owed a 100 that writes nothing, and a
+    // request handed on with no Expect is never judged failed
+    const bare = new EventEmitter();
+    const bareHanded: object[] = [];
+
+    bare.on('request', (request: object) => {
+      bareHanded.push(request);
+    });
+    routeExpectations({
+      emit: bare.emit.bind(bare),
+      on: bare.on.bind(bare),
+    } as unknown as IHTTPServerLike);
+
+    const silent = requestLikeOf([continuing, ['Content-Length', '8']]);
+    const unexpecting = requestLikeOf([]);
+    const silentResponse = { _expect_continue: true, statusCode: 200 };
+
+    bare.emit('checkContinue', silent, silentResponse);
+    continueBody({
+      request: silent,
+      response: silentResponse as unknown as IHTTPResponseLike,
+    });
+    bare.emit('checkExpectation', unexpecting, { _expect_continue: true, statusCode: 200 });
+    expect([bareHanded, silentResponse._expect_continue]).toEqual([[silent, unexpecting], true]);
+    expect([isExpectationFailed(silent), isExpectationFailed(unexpecting)]).toEqual([false, false]);
   });
 
   // spec 15.12; RFC 9110 §10.1.1
@@ -1512,6 +1552,8 @@ test.describe('an exchange in its turn', () => {
   test('destroys the socket whose request would take the requests unserved across sockets past UNSERVED_REQUESTS_BUDGET, and releases the count of a socket that closes', () => {
     const sockets: ReturnType<typeof pausableOf>[] = [];
     const served: number[] = [];
+    // the answers held on the first socket, which a fake hands their socket after it closed
+    const firstHeld: EventEmitter[] = [];
     let held = 0;
 
     try {
@@ -1523,7 +1565,12 @@ test.describe('an exchange in its turn', () => {
         sockets.push(each);
 
         for (let index = 0; index < MAXIMUM_UNSERVED_REQUESTS && !isRefused; index += 1) {
-          unservedOn(each.socket, noop);
+          const response = unservedOn(each.socket, noop);
+
+          if (sockets.length === 1) {
+            firstHeld.push(response);
+          }
+
           isRefused = each.state.destroys > 0;
           held += isRefused ? 0 : 1;
         }
@@ -1536,6 +1583,11 @@ test.describe('an exchange in its turn', () => {
 
       // a socket that closes releases its whole count: as many places, and none more
       sockets[0]?.socket.emit('close');
+
+      // its requests' answers that come after count nothing more off
+      for (const response of firstHeld) {
+        response.emit('socket');
+      }
 
       const next = pausableOf();
 
