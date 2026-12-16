@@ -819,24 +819,164 @@ async fn http_client_diagnostics_name_its_state_without_its_tls_or_connection() 
     );
 }
 
+// what each pathname writes, and the target it gives (spec 15.40)
+const WRITTEN: [(&str, &str); 8] = [
+    ("bead path ", "/bead%20path%20"),
+    ("bead%41path", "/bead%41path"),
+    ("bead|path", "/bead%7Cpath"),
+    ("bead%zzpath", "/bead%zzpath"),
+    ("//bead", "//bead"),
+    ("beadé\"path", "/bead%C3%A9%22path"),
+    ("a/../bead\\x", "/bead/x"),
+    ("bead?x#y", "/bead%3Fx%23y"),
+];
+
+// the pathnames whose path holds %00, and the words that refuse each
+const HOLDING_00: [(&str, &str); 2] = [
+    (
+        "bead\u{0}path",
+        "the pathname \"bead\\u0000path\" writes a path that holds %00, which no Bead server takes",
+    ),
+    (
+        "bead%00path",
+        "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes",
+    ),
+];
+
+// how long a socket that must not come is waited on: past a loopback accept's milliseconds
+const NO_ACCEPT: Duration = Duration::from_secs(1);
+
+// spec 15.40
 #[tokio::test]
-async fn refuses_a_connect_whose_path_contains_a_space_before_opening_a_socket() {
-    let client =
-        HttpTransportClient::new(&HttpTransportClientOptions::default()).expect("a client");
-    let mut options = HttpTransportClientConnectOptions::new("127.0.0.1", 80);
-    options.pathname = Some("bead path".to_owned());
-    let refused = client
-        .connect(&options)
-        .await
-        .expect_err("the URI refuses a space");
-    assert!(matches!(&refused, TransportError::Connect(_)));
+async fn sends_the_path_its_pathname_writes_octet_for_octet_in_its_post_and_its_delete() {
+    for (pathname, target) in WRITTEN {
+        let fake = fake().await;
+        let client = client_of(&not_listening());
+        let connecting = client.connect(&HttpTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(fake.port)
+        });
+        let post = fake.call_of(0).await;
+
+        post.answer(&drawn(false));
+        settled(connecting).await.unwrap();
+        within(client.dispose()).await.unwrap();
+
+        let delete = fake.call_of(1).await;
+
+        assert_eq!(
+            [
+                (post.method.as_str(), post.target.as_str()),
+                (delete.method.as_str(), delete.target.as_str())
+            ],
+            [("POST", target), ("DELETE", target)],
+            "{pathname:?}"
+        );
+    }
+}
+
+// spec 15.40
+#[tokio::test]
+async fn connects_to_a_server_given_the_same_pathname_however_it_is_written() {
+    for pathname in [
+        "/bead path ",
+        "bead%41path",
+        "bead|path",
+        "a/../bead",
+        "bead?x",
+        "//bead",
+        "beadé{path}",
+    ] {
+        let server = started(&HttpTransportServerOptions {
+            pathname: Some(pathname.to_owned()),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let client = client_of(&not_listening());
+        let connected = settled(client.connect(&HttpTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(server.port)
+        }))
+        .await;
+
+        assert!(connected.is_ok(), "{pathname:?}: {connected:?}");
+        assert_eq!(client.ready_state(), ReadyState::Open, "{pathname:?}");
+        disconnected(&client, &TransportClientDisconnectOptions::default()).await;
+        server.stop().await;
+    }
+}
+
+// spec 15.40 and 13.4: the listener waited on once, past every input, for a socket none opens
+#[tokio::test]
+async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+ {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for (pathname, words) in HOLDING_00 {
+        let client = client_of(&not_listening());
+        let refused = settled(client.connect(&HttpTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(port)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == words),
+            "{pathname:?}: {refused:?}"
+        );
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Uninitialized,
+            "{pathname:?}: as it was"
+        );
+        assert!(!client.is_secure(), "{pathname:?}: not secure");
+        client.inner.drop_all();
+    }
+
+    // * its host refused first
+    let client = client_of(&not_listening());
+    let refused = settled(client.connect(&HttpTransportClientConnectOptions {
+        pathname: Some("bead%00path".to_owned()),
+        ..HttpTransportClientConnectOptions::new("foo.123", port)
+    }))
+    .await;
+
     assert!(
-        refused
-            .to_string()
-            .contains("127.0.0.1 and /bead path make no URL")
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "foo.123 is no host a URL can name"),
+        "{refused:?}"
     );
-    assert_eq!(client.ready_state(), ReadyState::Closed);
-    client.dispose().await.expect("disposed");
+    assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
+    client.inner.drop_all();
+    assert!(
+        patience(NO_ACCEPT, listener.accept()).await.is_err(),
+        "no socket opened"
+    );
+}
+
+// http::Uri's length bound, 65,534 octets
+#[tokio::test]
+async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = client_of(&not_listening());
+    let refused = settled(client.connect(&HttpTransportClientConnectOptions {
+        pathname: Some(core::iter::repeat_n('a', 65_600).collect()),
+        ..to(port)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "127.0.0.1 and a path of 65601 octets make no URL"),
+        "{refused:?}"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
+    assert!(!client.is_secure(), "not secure");
+    client.inner.drop_all();
+    assert!(
+        patience(NO_ACCEPT, listener.accept()).await.is_err(),
+        "no socket opened"
+    );
 }
 
 #[tokio::test]

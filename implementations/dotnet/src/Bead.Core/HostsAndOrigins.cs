@@ -264,10 +264,13 @@ internal static class HostsAndOrigins
     /// percent-encodes where it stands — <c>"</c>, <c>&lt;</c> or <c>&gt;</c> in a path or a
     /// query, <c>^</c>, <c>`</c>, <c>{</c> or <c>}</c> in a path, by the URL Standard's path and
     /// query percent-encode sets, which hold <c>#</c> too — make the request-line invalid (RFC 9112
-    /// §3). The other visible characters a URI leaves out, <c>\</c> and <c>|</c>, and <c>^</c>,
-    /// <c>`</c>, <c>{</c> and <c>}</c> in a query, are taken as they came, as a page's browser sends
-    /// them unencoded. A request that holds another is answered 400 unmarked, or over HTTP/2 its
-    /// stream reset, before anything else of it is judged.
+    /// §3). The other visible characters a URI leaves out, <c>\</c> and <c>|</c> in a path or a
+    /// query, and <c>^</c>, <c>`</c>, <c>{</c> and <c>}</c> in a query, are taken as they came. A
+    /// page's browser sends each of them unencoded in a query. In a path no page sends <c>\</c>,
+    /// which the URL Standard reads as <c>/</c>, and a Chromium page sends <c>|</c> as <c>%7C</c>, as
+    /// every Bead client writes it (spec 15.40). A server takes both as they came all the same. A
+    /// request that holds another is answered 400 unmarked, or over HTTP/2 its stream reset, before
+    /// anything else of it is judged.
     /// </summary>
     public static bool IsVisibleTarget(string? target)
     {

@@ -29,43 +29,52 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
+    // spec 15.40; RFC 3986 §6.2.1
     [Fact]
-    public async Task Compares_a_configured_pathname_with_the_raw_request_path()
+    public async Task Answers_at_the_path_its_pathname_writes_octet_for_octet()
     {
-        (string Pathname, string Target, int Status)[] cases =
+        (string Pathname, string Target, int Status, string? Refusal)[] cases =
         [
-            ("/bead path", "/bead%20path", 404),
-            ("/bead%20path", "/bead%20path", 201),
-            ("/a\tb", "/a%09b", 404),
-            ("/a\nb", "/a%0Ab", 404),
-            ("/a\rb", "/a%0Db", 404),
-            ("/a\u0001b", "/a%01b", 404),
-            ("/a\u007fb", "/a%7Fb", 404),
-            ("/a<>`b", "/a%3C%3E%60b", 404),
-            ("/a\"{}^b", "/a%22%7B%7D%5Eb", 404),
-            ("/aéb", "/a%C3%A9b", 404),
-            ("/a|b", "/a|b", 201),
-            ("/a\\b", "/a\\b", 201),
-            ("/a/../b", "/a/../b", 201),
-            ("/a/%2e%2e/b", "/a/%2e%2e/b", 201),
-            ("/%41/%7e/%zz", "/%41/%7e/%zz", 201),
-            ("/a", "/a?b=1", 201),
-            ("/a?b=1", "/a?b=1", 404),
-            ("/a#b", "/a#b", 400),
-            ("/a\0b", "/a%00b", 400),
-            ("/a%00b", "/a%00b", 400),
+            ("/bead path", "/bead%20path", 201, null),
+            ("a/../bead", "/bead", 201, null),
+            ("/bead%41path", "/bead%41path", 201, null),
+            ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
+            ("bead|path", "/bead%7Cpath", 201, null),
+            ("bead|path", "/bead|path", 404, HttpRefusals.Path),
         ];
+        var observed = new List<(string Pathname, string Target, int Status, string? Refusal)>();
 
-        var observed = new List<(string Pathname, string Target, int Status)>();
-        foreach (var (pathname, target, _) in cases)
+        foreach (var (pathname, target, _, _) in cases)
         {
             await Start(new HttpTransportServerOptions { Pathname = pathname });
             using var wire = await Wire.Open(_port);
+
             await wire.Write($"POST {target} HTTP/1.1\r\nHost: {Host}:{_port}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
 
-            observed.Add((pathname, target, (await wire.ReadHead()).Status));
+            var head = await wire.ReadHead();
+
+            observed.Add((pathname, target, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
         }
+
         Assert.Equal(cases, observed);
+    }
+
+    // spec 15.40, 7.7
+    [Fact]
+    public void Refuses_as_it_is_built_a_pathname_whose_path_holds_00_naming_it_escaped()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
+        {
+            var refused = Assert.Throws<ArgumentException>(() =>
+            {
+                return new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            });
+
+            Assert.Equal("Pathname", refused.ParamName);
+            Assert.StartsWith($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message, StringComparison.Ordinal);
+        }
     }
 
     // constants

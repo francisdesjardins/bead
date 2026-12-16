@@ -98,7 +98,12 @@ public sealed record HttpTransportClientConnectOptions
     /// <summary>Whether the connection is over TLS.</summary>
     public bool Secured { get; init; }
 
-    /// <summary>The path the server answers on, prefixed with a single leading slash.</summary>
+    /// <summary>
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <c>/bead</c> by default. One whose written
+    /// path holds <c>%00</c> is a <see cref="ConnectException"/> at its connect, before anything
+    /// moves.
+    /// </summary>
     public string Pathname { get; init; } = HttpTransport.Pathname;
 
     /// <summary>
@@ -333,9 +338,10 @@ public sealed class HttpTransportClient : IClientTransport
     /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
     /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with a
-    /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, before any
-    /// socket opens, each of which leaves the state, and the target a reconnection replays, as they
-    /// were; with an <see cref="InvalidOperationException"/> unless
+    /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, then for a
+    /// pathname whose written path holds <c>%00</c> (spec 15.40), before any socket opens, each of
+    /// which leaves the state, its security, and the target a reconnection replays, as they were;
+    /// with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
     /// changed, when its token is cancelled already.
     /// Then it throws a <see cref="TimeoutException"/> past its timeout, an
@@ -798,8 +804,9 @@ public sealed class HttpTransportClient : IClientTransport
     }
 
     // http://host:port/pathname, or https://, its host read once as the URL Standard reads it, an
-    // IPv6 literal bracketed (spec 13.4): one that parser fails on is a ConnectException, before any
-    // socket opens
+    // IPv6 literal bracketed (spec 13.4), and its path as its pathname writes it (spec 15.40): a
+    // host that parser fails on, then a path that holds %00, is a ConnectException, before anything
+    // moves
     private static Uri UriOf(HttpTransportClientConnectOptions options)
     {
         string host;
@@ -813,9 +820,10 @@ public sealed class HttpTransportClient : IClientTransport
             throw new ConnectException(reason.Message, reason);
         }
 
-        var path = options.Pathname.StartsWith('/') ? options.Pathname : $"/{options.Pathname}";
+        var path = UrlPath.PathnameOf(options.Pathname) ?? throw new ConnectException(UrlPath.PathnameRefusalOf(options.Pathname));
 
-        return new Uri($"{(options.Secured ? "https" : "http")}://{host}:{options.Port}{path}");
+        // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
+        return new Uri($"{(options.Secured ? "https" : "http")}://{host}:{options.Port}{path}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
     }
 
     // the media type of a response, parameters aside
@@ -845,8 +853,8 @@ public sealed class HttpTransportClient : IClientTransport
     // ! whether a handler followed a redirect all the same: the request its answer names went
     // elsewhere than `sent`, the URI the exchange was sent to, since a following handler moves the
     // request's own in place. A handler that builds its own answer leaves RequestMessage null, the
-    // tests' among them, and reads as not followed; Uri's equality ignores a default port and the
-    // host's case
+    // tests' among them, and reads as not followed. `sent` keeps its path as written, so it equals
+    // only a Uri built the same way: one a handler rebuilds reads as followed
     private static bool IsFollowed((HttpResponseMessage Response, Uri Sent) answered)
     {
         return answered.Response.RequestMessage?.RequestUri is { } went && went != answered.Sent;

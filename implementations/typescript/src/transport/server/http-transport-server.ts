@@ -30,6 +30,7 @@ import { byteCountOf, GenericError, ProgrammerError } from '../shared/errors';
 import { gaugesOf } from '../shared/gauges';
 import { createHold, type IHold } from '../shared/hold';
 import type { Data } from '../shared/types';
+import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   assertHosts,
   assertListeningAddress,
@@ -382,7 +383,7 @@ export const createHTTPTransportServer = (
     minimumBodyBytesPerSecond = MINIMUM_BODY_BYTES_PER_SECOND,
     minimumSendBytesPerSecond = MINIMUM_SEND_BYTES_PER_SECOND,
     origins = [],
-    pathname = PATHNAME,
+    pathname: givenPathname = PATHNAME,
     procedures,
     secure,
     sendGracePeriod: givenSendGracePeriod = SEND_GRACE_PERIOD,
@@ -414,6 +415,13 @@ export const createHTTPTransportServer = (
   };
   assertHosts(hosts);
   assertOrigins(origins);
+  // * the path it answers on, written as its clients write theirs (spec 15.40)
+  const pathname = pathnameOf(givenPathname);
+
+  if (pathname === undefined) {
+    throw new ProgrammerError(pathnameRefusalOf(givenPathname));
+  }
+
   const proxies = trustedProxiesOf(trustedProxies, { unnamedProxies });
   const taking = takingOf(procedures, 'an HTTP transport server');
 

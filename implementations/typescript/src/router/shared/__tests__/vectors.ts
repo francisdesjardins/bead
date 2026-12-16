@@ -203,6 +203,10 @@ export interface IVectors {
   mqttPublishBounds: IMqttPublishBoundVector[];
   parcelRefusals: IParcelRefusalVector[];
   parcels: IParcelVector[];
+  /** A transport's `pathname` whose written path holds `%00`, which its connect or its build refuses. */
+  pathnameRefusals: { clauses: string[]; name: string; pathname: string }[];
+  /** A transport's `pathname`, and the path it writes (spec 15.40). */
+  pathnames: { clauses: string[]; name: string; path: string; pathname: string }[];
   prefixRefusals: IRefusalVector[];
   prefixes: (INamed & { prefix: { callId: number; kind: number; layout: number } })[];
   reads: (INamed & { header: EnvelopeHeader | null; side: RouterSide })[];

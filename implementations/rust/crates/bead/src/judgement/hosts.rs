@@ -277,9 +277,11 @@ fn path_and_query(read: &str) -> (&str, &str) {
 /// path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and query
 /// percent-encode sets, which hold `#` too. Any percent-encoded octet is otherwise taken, `%01`,
 /// `%7F` and `%23` among them, and `%00` in a query; and so are the other visible characters a URI
-/// leaves out, `\` and `|`, and `^`, `` ` ``, `{` and `}` in a query, as a page's browser sends them
-/// unencoded. A request that holds another is answered 400 unmarked, or over HTTP/2 its stream
-/// reset, before anything else of it is judged (RFC 9112 §3).
+/// leaves out, `\` and `|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, as they
+/// came. A page's browser sends each of them unencoded in a query. In a path no page sends `\`,
+/// which the URL Standard reads as `/`, and a Chromium page sends `|` as `%7C`, as every Bead
+/// client writes it (spec 15.40). A request that holds another is answered 400 unmarked, or over
+/// HTTP/2 its stream reset, before anything else of it is judged (RFC 9112 §3).
 #[must_use]
 pub fn is_visible_target(target: Option<&str>) -> bool {
     let Some(target) = target else {

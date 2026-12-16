@@ -16,4 +16,6 @@ pub(crate) mod listening;
 #[cfg(any(feature = "websocket", feature = "http"))]
 pub(crate) mod loopbacks;
 pub(crate) mod racing;
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) mod target;
 pub(crate) mod tls;

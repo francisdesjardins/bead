@@ -43,7 +43,8 @@ use crate::judgement::items::{BareItem, parse_item};
 use crate::judgement::security::is_secure;
 use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
-use crate::net::racing::{RacingOptions, Resolve, connect_racing, host_of};
+use crate::net::racing::{RacingOptions, Resolve, connect_racing};
+use crate::net::target::target_of;
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, connect_tls, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -149,7 +150,9 @@ pub struct HttpTransportClientConnectOptions {
     pub host: String,
     /// The server's port.
     pub port: u16,
-    /// The path the server answers on, given a single leading slash: `/bead` when none.
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// `pathname` setter, `|` as `%7C`. `/bead` when none. One whose path holds `%00` is refused
+    /// at the connect.
     pub pathname: Option<String>,
     /// Whether its exchanges go over TLS, `https`: `false` when none.
     pub secured: Option<bool>,
@@ -657,11 +660,13 @@ struct Settings {
 // a timer armed, and its wait
 type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
-// a connect under way: given up once its client is disposed; its timeout, armed as it was asked
+// a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
+// the URL its connect named, written before anything moved
 struct Attempt {
     given_up: CancellationToken,
     timeout: Duration,
     timer: Mutex<Option<Armed>>,
+    url: Uri,
 }
 
 // a connection its server drew: where its exchanges go, its token, and what ends them
@@ -1270,24 +1275,8 @@ impl ClientInner {
         }
     }
 
-    // the connection drawn by a connect to `options`
-    async fn drawing(
-        &self,
-        options: &HttpTransportClientConnectOptions,
-    ) -> Result<Arc<Drawn>, TransportError> {
-        let (host, _) = host_of(&options.host)?;
-        let is_secured = options.secured.unwrap_or(false);
-        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
-        let path = format!("/{}", pathname.trim_start_matches('/'));
-        let scheme = if is_secured { "https" } else { "http" };
-        let url = format!("{scheme}://{host}:{}{path}", options.port)
-            .parse::<Uri>()
-            .map_err(|refused| {
-                TransportError::Connect(ConnectError::caused(
-                    format!("{host} and {path} make no URL"),
-                    Arc::new(refused),
-                ))
-            })?;
+    // the connection drawn at `url`, which its connect wrote
+    async fn drawing(&self, url: Uri) -> Result<Arc<Drawn>, TransportError> {
         let mut request = Request::builder()
             .method(Method::POST)
             .uri(url.clone())
@@ -1352,9 +1341,9 @@ impl ClientInner {
         let signal = options.signal.clone().unwrap_or_default();
         let mut drawing: BoxFuture<Result<Arc<Drawn>, TransportError>> = {
             let inner = Arc::clone(&self);
-            let options = options.clone();
+            let url = attempt.url.clone();
 
-            Box::pin(async move { inner.drawing(&options).await })
+            Box::pin(async move { inner.drawing(url).await })
         };
         let mut is_settled = false;
         let outcome = {
@@ -1648,6 +1637,10 @@ impl HttpTransportClient {
 
     /// Connects to its server, started as it is called: open once its server drew a connection,
     /// answering 201 with its token.
+    ///
+    /// It refuses a host no URL can name (spec 13.4), then a `pathname` whose path holds `%00`
+    /// (spec 15.40), before anything moves. No socket opens, and its state, its security
+    /// and the target a reconnection replays stay as they were.
     pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {
             Ok(outcome) => Connect::of(outcome),
@@ -1667,6 +1660,15 @@ impl HttpTransportClient {
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
+        // * its host, then its path, refused before anything moves: its state, its security and
+        // the target a reconnection replays stay as they were (spec 13.4 and 15.40)
+        let scheme = if options.secured.unwrap_or(false) {
+            "https"
+        } else {
+            "http"
+        };
+        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
+        let url = target_of((scheme, &options.host), (options.port, pathname))?.url;
         let attempt = {
             let mut state = locked(&inner.state);
 
@@ -1709,6 +1711,7 @@ impl HttpTransportClient {
                 given_up: CancellationToken::new(),
                 timeout,
                 timer: Mutex::new(timer_of(&inner.clock, timeout)),
+                url,
             });
 
             state.attempt = Some(Arc::clone(&attempt));

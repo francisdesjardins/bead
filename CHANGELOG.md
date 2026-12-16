@@ -68,6 +68,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
   carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
   `]` in its path and query, as RFC 3986 asks.
+- **Breaking:** a transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP
+  transport server's are written as the URL Standard's `pathname` setter writes them, on every
+  side, but for `|`, which is written `%7C` as a Chromium page writes it (spec 15.40). The space
+  and every other character of the path percent-encode set are percent-encoded as UTF-8, a
+  trailing space among them. `?` and `#` are path data. Tabs and newlines are removed, `\` reads
+  as `/`, dot segments are resolved, and a percent escape is kept as given. A server serves the
+  path its `pathname` writes, so `/bead path` serves `/bead%20path`. A `pathname` whose path holds
+  `%00` is refused: by a client at its connect, and by a server as it is built.
+- **Breaking:** a connect refused for its host or its `pathname` leaves the client as it was, on
+  every side: its state, its security and the target a reconnection replays. The TypeScript and
+  Rust sides ended it closed.
 - A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
   alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
   link tells and reports nothing, whenever it comes, and the next link waits for none. A start, a

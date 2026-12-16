@@ -24,72 +24,6 @@ mod opened;
 mod reconnection;
 mod tls;
 
-#[tokio::test]
-async fn writes_path_data_through_a_websocket_connect() {
-    for (pathname, expected) in [
-        ("/a\"{}^b", "/a\"{}^b"),
-        ("/aéb", "/aéb"),
-        ("/a|b", "/a|b"),
-        ("/a?b=1", "/a?b=1"),
-        ("/a#b", "/a"),
-        ("/a\\b", "/a\\b"),
-        ("/a/../b", "/a/../b"),
-        ("/a/%2e%2e/b", "/a/%2e%2e/b"),
-        ("/%41/%7e/%zz", "/%41/%7e/%zz"),
-        ("/a%00b", "/a%00b"),
-        ("///rpc", "///rpc"),
-    ] {
-        let server = hearing(None).await;
-        let client = client();
-        settled(client.connect(&WebSocketTransportClientConnectOptions {
-            pathname: Some(pathname.to_owned()),
-            ..to(server.port)
-        }))
-        .await
-        .unwrap();
-        assert_eq!(
-            server
-                .heard
-                .lock()
-                .unwrap()
-                .last()
-                .unwrap()
-                .uri()
-                .path_and_query()
-                .unwrap()
-                .as_str(),
-            expected,
-            "{pathname:?}"
-        );
-        client.inner.drop_all();
-    }
-    let mut refused = vec![
-        "/a b".to_owned(),
-        "/a b ".to_owned(),
-        "/a<>`b".to_owned(),
-        "/a\u{7f}b".to_owned(),
-    ];
-    for code in 0_u8..32 {
-        refused.push(format!("/a{}b", char::from(code)));
-        refused.push(format!("/ab{}", char::from(code)));
-    }
-    for pathname in refused {
-        let server = hearing(None).await;
-        let client = client();
-        assert!(
-            settled(client.connect(&WebSocketTransportClientConnectOptions {
-                pathname: Some(pathname.clone()),
-                ..to(server.port)
-            }))
-            .await
-            .is_err(),
-            "{pathname:?}"
-        );
-        assert!(server.heard.lock().unwrap().is_empty(), "{pathname:?}");
-        client.inner.drop_all();
-    }
-}
-
 const PATIENCE: Duration = Duration::from_secs(10);
 
 // a bearer credential, as RFC 6750 §2.1 writes one
@@ -561,6 +495,134 @@ fn ending_target(port: u16, signal: &CancellationToken) -> WebSocketTransportCli
 }
 
 // ── Its connect ──────────────────────────────────────────────────────────────────────────────
+
+// a provider that counts each time it is asked, and hands a bearer credential
+fn counting(asked: &Arc<AtomicUsize>) -> CredentialProvider {
+    let asked = Arc::clone(asked);
+
+    Arc::new(move |_signal| {
+        asked.fetch_add(1, Ordering::SeqCst);
+
+        Box::pin(async { Ok(BEARER.to_owned()) })
+    })
+}
+
+// spec 15.40: the request line of each upgrade, as it came, with no server judging its path
+#[tokio::test]
+async fn sends_the_path_its_pathname_writes_octet_for_octet_in_its_upgrade() {
+    let written = [
+        ("bead path ", "/bead%20path%20"),
+        ("bead%41path", "/bead%41path"),
+        ("bead|path", "/bead%7Cpath"),
+        ("bead%zzpath", "/bead%zzpath"),
+        ("//bead", "//bead"),
+        ("beadé\"path", "/bead%C3%A9%22path"),
+        ("a/../bead\\x", "/bead/x"),
+        ("bead?x#y", "/bead%3Fx%23y"),
+    ];
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for (pathname, target) in written {
+        let client = client();
+        let connecting = client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(port)
+        });
+        let (mut socket, _) = patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let head = head_of(&mut socket).await;
+        let line = String::from_utf8_lossy(&head)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+
+        drop(socket);
+        drop(settled(connecting).await);
+        assert_eq!(line, format!("GET {target} HTTP/1.1"), "{pathname:?}");
+        client.inner.drop_all();
+    }
+}
+
+// spec 15.40 and 13.4: its credential provider, which its attempt asks first, never asked
+#[tokio::test]
+async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+ {
+    let server = hearing(None).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+
+    for (pathname, words) in [
+        (
+            "bead\u{0}path",
+            "the pathname \"bead\\u0000path\" writes a path that holds %00, which no Bead server takes",
+        ),
+        (
+            "bead%00path",
+            "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes",
+        ),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            credential_provider: Some(counting(&asked)),
+            ..to(server.port)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == words),
+            "{pathname:?}: {refused:?}"
+        );
+        assert!(
+            is_state(&client, ReadyState::Uninitialized),
+            "{pathname:?}: as it was"
+        );
+        assert!(!client.is_secure(), "{pathname:?}: not secure");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{pathname:?}: none asked");
+        client.inner.drop_all();
+    }
+
+    // * its host refused first; with no provider, which a host off the loopback would refuse
+    let client = client();
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        pathname: Some("bead%00path".to_owned()),
+        ..WebSocketTransportClientConnectOptions::new("foo.123", server.port)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "foo.123 is no host a URL can name"),
+        "{refused:?}"
+    );
+    assert!(is_state(&client, ReadyState::Uninitialized), "as it was");
+    client.inner.drop_all();
+}
+
+// http::Uri's length bound, 65,534 octets: its credential provider never asked
+#[tokio::test]
+async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
+    let server = hearing(None).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let client = client();
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        pathname: Some(core::iter::repeat_n('a', 65_600).collect()),
+        credential_provider: Some(counting(&asked)),
+        ..to(server.port)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "127.0.0.1 and a path of 65601 octets make no URL"),
+        "{refused:?}"
+    );
+    assert!(is_state(&client, ReadyState::Uninitialized), "as it was");
+    assert!(!client.is_secure(), "not secure");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
+    client.inner.drop_all();
+}
 
 // spec 15.15
 #[tokio::test]
@@ -2266,6 +2328,11 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
             Vec::<String>::new(),
             "{host}: none asked"
         );
+        assert!(
+            is_state(&client, ReadyState::Uninitialized),
+            "{host}: as it was"
+        );
+        assert!(!client.is_secure(), "{host}: not secure");
     }
 
     crate::testing::rest(Duration::from_millis(50)).await;

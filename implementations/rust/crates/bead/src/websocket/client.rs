@@ -33,7 +33,8 @@ use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
-use crate::net::racing::{RacingOptions, Resolve, host_of};
+use crate::net::racing::{RacingOptions, Resolve};
+use crate::net::target::{Target, target_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -124,7 +125,9 @@ pub struct WebSocketTransportClientConnectOptions {
     pub host: String,
     /// The server's port.
     pub port: u16,
-    /// The path the server listens on, given a single leading slash: `/` when none.
+    /// The path the server listens on, written as spec 15.40 writes it: the URL Standard's
+    /// `pathname` setter, `|` as `%7C`. `/` when none. One whose path holds `%00` is refused at
+    /// the connect.
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,
@@ -218,11 +221,13 @@ struct Settings {
 // a timer armed, and its wait
 type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
-// a connect under way: given up once its client is disposed; its timeout, armed as it was asked
+// a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
+// the target its connect named, written before anything moved
 struct Attempt {
     given_up: CancellationToken,
     timeout: Duration,
     timer: Mutex<Option<Armed>>,
+    target: Target,
 }
 
 // the open connection: what it is asked by, its heartbeat, and the credential its upgrade carried
@@ -569,23 +574,16 @@ impl ClientInner {
         }
     }
 
-    // an attempt's connection: its credential, its socket raced, TLS under `wss`, and its upgrade
+    // an attempt's connection at `target`: its credential, its socket raced, TLS under `wss`, and
+    // its upgrade
     async fn opening(
         &self,
         (options, signal): (&WebSocketTransportClientConnectOptions, &CancellationToken),
+        Target { url, bare }: &Target,
     ) -> Result<Opened, TransportError> {
         let credential = self.credential_of((options, signal)).await?;
-        let (host, bare) = host_of(&options.host)?;
         let is_secured = options.secured.unwrap_or(false);
-        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
-        let path = if pathname.starts_with('/') {
-            pathname.to_owned()
-        } else {
-            format!("/{pathname}")
-        };
-        let scheme = if is_secured { "wss" } else { "ws" };
-        let url = format!("{scheme}://{host}:{}{path}", options.port);
-        let mut request = url.as_str().into_client_request().map_err(upgrade_error)?;
+        let mut request = url.into_client_request().map_err(upgrade_error)?;
         let headers = request.headers_mut();
 
         if let Some(credential) = &credential {
@@ -615,7 +613,7 @@ impl ClientInner {
         } else {
             None
         };
-        let socket = dial((&bare, options.port), (&self.racing, tls.as_ref()))
+        let socket = dial((bare.as_str(), options.port), (&self.racing, tls.as_ref()))
             .await
             .map_err(connect_error)?;
         // each read of its socket stamped, what its heartbeat counts its silence from (spec 15.3)
@@ -690,7 +688,7 @@ impl ClientInner {
             timer.map_or((None, None), |(timer, wait)| (Some(timer), Some(wait)));
         let signal = options.signal.clone().unwrap_or_default();
         let outcome = {
-            let mut opening = pin!(self.opening((&options, &provider_signal)));
+            let mut opening = pin!(self.opening((&options, &provider_signal), &attempt.target));
             let mut cancelled = pin!(signal.cancelled());
             let mut given_up = pin!(attempt.given_up.cancelled());
             let mut timed_out = timed_out;
@@ -1054,6 +1052,10 @@ impl WebSocketTransportClient {
     }
 
     /// Connects to its server, started as it is called: open once its upgrade was answered 101.
+    ///
+    /// It refuses a host no URL can name (spec 13.4), then a `pathname` whose path holds `%00`
+    /// (spec 15.40), before anything moves. No socket opens, no credential provider is
+    /// asked, and its state, its security and the target a reconnection replays stay as they were.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {
             Ok(outcome) => Connect::of(outcome),
@@ -1077,6 +1079,15 @@ impl WebSocketTransportClient {
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
+        // * its host, then its path, refused before anything moves: its state, its security and
+        // the target a reconnection replays stay as they were (spec 13.4 and 15.40)
+        let scheme = if options.secured.unwrap_or(false) {
+            "wss"
+        } else {
+            "ws"
+        };
+        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
+        let target = target_of((scheme, &options.host), (options.port, pathname))?;
         let attempt = {
             let mut state = locked(&inner.state);
 
@@ -1117,6 +1128,7 @@ impl WebSocketTransportClient {
                 given_up: CancellationToken::new(),
                 timeout,
                 timer: Mutex::new(timer_of(&inner.clock, timeout)),
+                target,
             });
 
             state.attempt = Some(Arc::clone(&attempt));

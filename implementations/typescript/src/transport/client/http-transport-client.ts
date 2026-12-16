@@ -46,6 +46,7 @@ import {
 import { isLoopbackUrl, isSecureUrl, urlHostOf } from '../shared/secure';
 import { BARE_ITEM_TYPES, parseItem } from '../shared/structured-fields';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
+import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   getReadyState,
   ReadyState,
@@ -347,6 +348,24 @@ const retryDelayOf = (losses: number): number => {
   const delay = Math.min(RETRY_DELAYS.ceiling, RETRY_DELAYS.first * 2 ** (losses - 2));
 
   return Math.floor(delay / 2 + (Math.random() * delay) / 2);
+};
+
+/**
+ * A host as a URL's authority names it, an IPv6 literal bracketed, or its colons would read as the
+ * port's.
+ */
+const authorityOf = (host: string): string => {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+};
+
+/** The URL a connect reaches at `path`. */
+const urlOf = ({
+  host,
+  path,
+  port,
+  secured = CONNECT_DEFAULTS.secured,
+}: IHTTPTransportClientConnectOptions & { path: string }): string => {
+  return `${secured ? 'https' : 'http'}://${authorityOf(host)}:${String(port)}${path}`;
 };
 
 // definition
@@ -841,10 +860,22 @@ export const createHTTPTransportClient = (
       };
 
       return {
-        assertConnect: ({ host, port }) => {
+        assertConnect: (connectOptions) => {
+          const { host, pathname = CONNECT_DEFAULTS.pathname, port } = connectOptions;
+
           // what its type requires, and a caller in JavaScript may still leave out
           if (typeof host !== 'string' || typeof port !== 'number') {
             throw new ProgrammerError('a connect names the host and the port it reaches');
+          }
+
+          // * before anything moves, a host the URL Standard's parser fails on, then a path that
+          // holds %00, opens no socket (spec 13.4, 15.40); the port is read as the connect dials
+          if (urlHostOf(`http://${authorityOf(host)}/`) === undefined) {
+            throw new ConnectError(`${host} is no host a URL can name`);
+          }
+
+          if (pathnameOf(pathname) === undefined) {
+            throw new ConnectError(pathnameRefusalOf(pathname));
           }
         },
         // * any field value, in each `POST`'s `Authorization`
@@ -864,9 +895,8 @@ export const createHTTPTransportClient = (
             timeout = CONNECT_DEFAULTS.timeout,
           } = { ...CONNECT_DEFAULTS, ...connectOptions };
 
-          // an IPv6 literal is bracketed, or its colons would read as the port's
-          const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-          const url = `${secured ? 'https' : 'http'}://${authority}:${String(port)}${pathname.replace(/^\/?(.*)/u, '/$1')}`;
+          // none only for a pathname its connect refuses
+          const url = urlOf({ host, path: pathnameOf(pathname) ?? '/', port, secured });
 
           isSecure = isSecureUrl(url);
           const attempt = { controller: new AbortController(), isDisposed: false };
@@ -884,13 +914,6 @@ export const createHTTPTransportClient = (
                   attempt.isDisposed = true;
                   reject(reason);
                 };
-
-                // * read once as the URL Standard reads it: a host it fails on opens no socket
-                if (urlHostOf(url) === undefined) {
-                  reject(new ConnectError(`${host} is no host a URL can name`));
-
-                  return undefined;
-                }
 
                 fetchImpl(url, {
                   headers: {

@@ -142,7 +142,8 @@ condition on which Secure Contexts trusts such a name holds on every dialer Bead
 
 The host is read once, by the side's URL host parser, a broker's URL's host as a special scheme's;
 the address read is connected and named, and a host the parser fails on is refused before any
-socket opens.
+socket opens, and before anything moves: a transport client's state, its security and the target a
+reconnection replays stay as they were.
 
 The judgement does not change (0010): `localhost.` and a name that ends in `.localhost.` stay off
 the loopback, the two departures from Secure Contexts named in 13.4, since a server compares a host

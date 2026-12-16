@@ -280,7 +280,9 @@ pub mod internal {
         read_envelope, read_failure, read_header, read_prefix, write_envelope, write_header,
     };
     pub use crate::identity::{are_one_name, is_procedure_name};
-    pub use crate::judgement::{handshake, head, hosts, items, proxies, security, url_host};
+    pub use crate::judgement::{
+        handshake, head, hosts, items, proxies, security, url_host, url_path,
+    };
     pub use crate::jwt_verifier::{ReadJwt, read_jwt, verify_jwt};
     #[cfg(feature = "mqtt")]
     pub use crate::mqtt::packets::{

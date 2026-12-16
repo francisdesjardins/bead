@@ -169,8 +169,10 @@ since Kestrel refuses it before an application runs and RFC 3986 §2.1 allows it
 Kestrel's, a row of `docs/support.md`'s "Leveled down"; `%00` in a query, and every other octet
 percent-encoded, are taken. Of the visible characters a URI leaves out, what a page's browser always
 percent-encodes where it stands, `"`, `<` and `>` in a path or a query, and `^`, `` ` ``, `{` and
-`}` in a path, is answered 400 unmarked, and a target that holds a `#` anywhere is answered alike;
-`\`, `|`, and `^`, `` ` ``, `{` and `}` in a query are taken as they came, as a page sends them
+`}` in a path, is answered 400 unmarked, and a target that holds a `#` anywhere is answered alike.
+`\` and `|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came.
+A page sends each of them unencoded in a query; in a path it sends no `\`, and a Chromium page
+sends `|` as `%7C`, as every Bead client writes it
 ([0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)).
 The Rust side's HTTP address and its gateway serve a target that holds a `#` cut at it, hyper's
 `http::Uri` cutting it before the transport or the gateway reads it: a platform row of

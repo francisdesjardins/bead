@@ -724,7 +724,7 @@ test.describe('hosts and origins', () => {
         .join('');
     };
 
-    // * the characters a browser sends unencoded are taken as they came, and %23 is no #
+    // * the other visible characters a URI leaves out are taken as they came, and %23 is no #
     expect(isVisibleTarget(`/${without(encodedInPath)}`)).toBe(true);
     expect(isVisibleTarget(`/bead?${without(encodedInQuery)}`)).toBe(true);
     expect(
