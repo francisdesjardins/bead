@@ -141,6 +141,26 @@ public sealed class ClientTests
         });
     }
 
+    // spec 15.15, decision 0059
+    [Fact]
+    public async Task A_dispose_ends_a_reconnection_under_way_as_it_is_made()
+    {
+        var transport = new EchoTransport();
+        var client = new Client<EchoTransport>(transport);
+        var reconnecting = client.Reconnect();
+        var handed = Assert.IsType<TransportClientReconnectOptions>(Assert.Single(transport.Calls).Options).CancellationToken;
+
+        var disposing = client.DisposeAsync();
+
+        // * its token cancelled before the dispose returns, so its transport starts no attempt after it
+        Assert.True(handed.IsCancellationRequested);
+        await disposing;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return reconnecting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
     [Fact]
     public async Task A_dispose_takes_the_layers_apart_in_reverse_the_router_lets_go_then_the_transport_closes()
     {

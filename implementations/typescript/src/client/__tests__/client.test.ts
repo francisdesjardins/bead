@@ -440,4 +440,19 @@ test.describe('createClient', () => {
     await expect(byDispose).rejects.toBeInstanceOf(DisconnectError);
     await expect(bySignal).rejects.toThrow('given signal');
   });
+
+  // spec 15.15, decision 0059
+  test('a dispose ends a reconnection under way as it is made', async () => {
+    const { calls, transport } = createEchoTransport();
+    const client = createClient({ transport });
+    const reconnecting = client.reconnect();
+    const [[, options]] = calls as [[string, { signal: AbortSignal }]];
+
+    const disposing = client[Symbol.asyncDispose]();
+
+    // * its signal aborted before the dispose settles, so its transport starts no attempt after it
+    expect(options.signal.aborted).toBe(true);
+    await disposing;
+    await expect(reconnecting).rejects.toBeInstanceOf(DisconnectError);
+  });
 });

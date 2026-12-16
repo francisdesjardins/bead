@@ -708,6 +708,38 @@ async fn a_dispose_cancels_a_reconnection_under_way_and_a_token_given_still_canc
     other.dispose().await.expect("disposed");
 }
 
+// spec 15.15, decision 0059
+#[tokio::test]
+async fn a_dispose_ends_a_reconnection_under_way_as_it_is_made() {
+    let (_clock, transport, client) = scripted();
+
+    transport.hold_reconnections(true);
+
+    let reconnecting = client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .expect("reconnecting");
+    let handed = transport
+        .reconnections()
+        .pop()
+        .and_then(|reconnection| reconnection.signal)
+        .expect("the signal handed to its transport");
+
+    let disposing = client.dispose();
+
+    // * its signal cancelled before the dispose settles, so its transport starts no attempt after it
+    assert!(handed.is_cancelled(), "cancelled as the dispose is made");
+    disposing.await.expect("disposed");
+
+    let reconnected = crate::testing::patience(core::time::Duration::from_secs(10), reconnecting)
+        .await
+        .expect("settled in time");
+
+    assert!(
+        matches!(reconnected, Err(TransportError::Cancelled { .. })),
+        "cancelled by its dispose: {reconnected:?}"
+    );
+}
+
 #[tokio::test]
 async fn client_diagnostics_name_its_limits_without_its_credentials_or_transport() {
     let mut options = ClientOptions {
