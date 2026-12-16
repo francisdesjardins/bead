@@ -95,22 +95,25 @@ Subscription Available 0, or whose SUBACK says 0x9E, offers no group, and a name
 by one participant alone. Its handles' type is `MQTT`.
 
 **A link is one network connection that keeps no session** (spec 15.26): Clean Start 1, Session
-Expiry 0, the participant's id its Client Identifier, authenticated by a User Name and a Password,
-given or asked of its provider anew at each link's start, its password crossing off the machine
-under TLS or over a leg its application says is secured elsewhere, and its URL holding no user
-information
+Expiry Interval 0, the participant's id its Client Identifier whatever its URL's query names,
+authenticated by a User Name and a Password, given or asked of its provider anew at each link's
+start, its password crossing off the machine under TLS or over a leg its application says is
+secured elsewhere, and its URL holding no user information
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 or by a TLS client certificate its broker ties to the id, its `tls` of
-[0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s type, never both, a User Name alone where it is
-given neither; Receive Maximum 65,535; Topic Alias Maximum 0; Maximum Packet Size its
-`maximumPacketSize`, 16,777,216 by default and never without end (0033); Keep Alive its `keepAlive`,
-30 s by default and never 0, so that, where its CONNACK names no Server Keep Alive, its will comes
-at 45 s, inside the 60 s a connection's heartbeat takes. Its Keep Alive in force is the shorter of
-its CONNECT's and its CONNACK's Server Keep Alive, its CONNECT's under a Server Keep Alive of 0, on
-every side: a client may send a PINGREQ at any time (MQTT 5.0 §3.1.2.10). A PINGREQ whose PINGRESP
-has not come within half the Keep Alive in force loses its link, the wait MQTT.js and MQTTnet both
-keep. Its broker counts by the Server Keep Alive its CONNACK names, and not at all under 0, its will
-then going on no silence. A start waits `connectTimeout`, 30 s by default, for
+[0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s
+type, never both, a User Name alone where it is given neither; Receive Maximum 65,535; Topic Alias
+Maximum 0; Maximum Packet Size its `maximumPacketSize`, 16,777,216 by default and never without end
+(0033); Keep Alive its `keepAlive`, 30 s by default and never 0, so that, where its CONNACK names no
+Server Keep Alive, its will comes at 45 s, inside the 60 s a connection's heartbeat takes. Its
+CONNECT leaves out its Session Expiry Interval, its Topic Alias Maximum and its will's Will Delay
+Interval, each 0 as its default. The group `mqttConnect` of `spec/vectors.json` holds what that
+CONNECT carries for one fixture. Its Keep Alive in force is the shorter of its CONNECT's and its
+CONNACK's Server Keep Alive, its CONNECT's under a Server Keep Alive of 0, on every side: a client
+may send a PINGREQ at any time (MQTT 5.0 §3.1.2.10). A PINGREQ whose PINGRESP has not come
+within half the Keep Alive in force loses its link, the wait MQTT.js and MQTTnet both keep. Its
+broker counts by the Server Keep Alive its CONNACK names, and not at all under 0, its will then
+going on no silence. A start waits `connectTimeout`, 30 s by default, for
 its password, where it asks its provider, and its CONNACK, which fails it on a reason but 0x00, on a
 Session Present of 1, which its broker gives no Clean Start 1 ([MQTT-3.2.2-2]), and on a Maximum QoS
 of 0. A link is up as that CONNACK is read, in its packets' order (MQTT 5.0 §4.2, RFC 9293 §3.7):
@@ -347,8 +350,8 @@ stop that settled is what the broker its link reached acknowledged, never what e
 **Ahead**: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and EMQX played
 beside Mosquitto; Mosquitto under TLS played, a client certificate among it, where the matrix holds
 its row of MQTT 5 over TLS "not tested", since the fixture's Mosquitto listens in clear on the
-loopback; the DISCONNECT of 0x82 at a start a CONNACK of Session Present 1 fails; an OPEN sent again where its broker lost it; and `beadc init`'s
-servers serving each name in a group.
+loopback; the DISCONNECT of 0x82 at a start a CONNACK of Session Present 1 fails; an OPEN sent
+again where its broker lost it; and `beadc init`'s servers serving each name in a group.
 
 **Its gates**: the cases over `mqtt` and the broker cases 37 to 44 of `spec/transports.json`, a
 participant's stop among them, its inbox and its name finding no subscriber once it settled;
@@ -599,7 +602,7 @@ filter matching refuses wildcard filters, so init and the fixture write no `allo
 | No live check holds the fixture's refusal of wildcard filters, since no player can ask one; `awaitReady` should run the fixture's stranger over check-init's five filters.                                                                                                                                                                                                                                                       | **In part.** Verified: TypeScript `mqtt-broker-adapter.ts:1575-1577`, C# `BrokerParcel.cs:217-218`, 15.24 (`spec/spec.md:2530-2532`). Held: `awaitReady` runs `subackOf` over `nameFiltersOf('interop-both')` once the broker answers, on both start paths, and a filter granted fails the start at once. Refused: the fixture's stranger as the user. `awaitReady` takes no broker and `strangers` may be empty (`tools/mqtt-broker.mjs:333`). `READINESS_USER`, a participant granted no name, is refused the same filters.                                                                                                                                                                                                                                                                                                                                                                           |
 | The design calls the case's title its twin key on all three sides, but `tools/check-twins.mjs` reads no conformance file.                                                                                                                                                                                                                                                                                                        | **Accepted.** Verified: `check-twins.mjs` holds no `transports.json`, `cases` or `spec/`. The sentence is gone. Each side plays the case by its name through its one parameterized test.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-Judged: round 1's revision (`design.md`, `rationale.md`, `probes/revised/`), against `spec/spec.md`
+Judged: round 1's revision (its design, rationale and revised probes), against `spec/spec.md`
 (15.24, 15.27, 15.31, the version rule), `spec/generators/make_transports.py`,
 `tools/check-init.mjs`, `tools/mqtt-broker.mjs`, `tools/check-twins.mjs`, `tools/release.mjs`,
 `builder/src/init/broker.ts`, the TypeScript, C# and Rust players and adapters, and records 0008 and
@@ -646,7 +649,7 @@ start's missing DISCONNECT of 0x82 as a departure from MQTT 5.0 §4.13.1.
 | Round 1 read §4.13.1's "and a Reason Code is given in the specification" as excluding Session Present 1, where the support matrix's "Leveled down" row reads it as covering every Protocol Error. The section's last sentence supplies 0x81 or 0x82.                                                                                   | **Accepted.** Revises round 1's answer on an unnamed departure, and the reading of §4.13.1 its refusal of a DISCONNECT of 0x82 cited. Verified against MQTT 5.0 §4.13.1 and `docs/support.md:1119`. 15.26 and this record name the departure: a start failed on Session Present 1 under Clean Start 1, a Protocol Error ([MQTT-3.2.2-2]), sends no DISCONNECT, though §4.13.1 asks one of 0x82. The refusal rests on this record's rule that every side ends a failed start alike, sending nothing, and on this change's scope, which leaves out a change of the wire on every side. No platform is shown unable to send it, so no "Leveled down" row follows. A DISCONNECT of 0x82 there on every side is ahead.                                                       |
 | The design places `RefusalOf` beside `ConnAckNameOf`, while the probe diff a stage may copy stacks `ConnAckNameOf`'s comment above `RefusalOf`.                                                                                                                                                                                        | **Accepted.** `RefusalOf` goes right before `ConnAckNameOf` under its own comment, and `ConnAckNameOf` keeps its own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
-Judged: round 1's revision (`design.md`, `rationale.md`, its TypeScript and C# probe diffs) against
+Judged: round 1's revision (its design and rationale, its TypeScript and C# probe diffs) against
 `spec/spec.md` (15.26, 15.29), `CHANGELOG.md`, `docs/support.md` (the "Leveled down" row on §4.13.1,
 the Differences row on a CONNACK's read), record 0041, MQTT.js 5.16.1's handlers, MQTTnet's
 `MqttClient.cs`, and the MQTT 5 adapters and their suites (`mqtt-broker-adapter.ts`,

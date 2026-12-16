@@ -155,6 +155,12 @@ the participant connects again by its own reconnection, another incarnation, its
 subscribed anew before anything goes, then sends a RESET to each peer it held a connection with. A
 library's own reconnection, resubscription and offline queue are off. So no broker resends into a
 session that was not kept, nothing of a former incarnation reaches a new one, and a will is prompt.
+A link connects until its participant tells `up`, once its inbox and the names asked before `up`
+are subscribed, and holds no connection until then (spec 15.21). A server's transport holds an OPEN
+handed it meanwhile and answers it at `up` (15.18). A held OPEN counts as a half-open connection in
+`maximumConnections` and `maximumConnectionsPerAddress`. A loss heard before `up` fails that
+attempt, which counts among its reconnection's attempts. A client's connect that waits for `up`
+fails at once on a takeover or at the end of that reconnection (15.21).
 
 **A participant's reconnection is its application's to bound**, by its attempts, by a signal, or not
 at all, and a stop ends it at once, in a wait or once its attempt under way failed, the stop its
@@ -245,7 +251,10 @@ who read the acceptor's half can send one. A parcel of a pair its receiver does 
 in silence, as a cancel for no call is (10.2), but an ACCEPT, which is reset. A server's transport
 that stops unsubscribes its names, refuses 503 an OPEN that comes, and closes each connection with
 1001, its unsubscriptions handed first, never behind a subscription's answer, and settles once its
-broker's word on each name came; its participant's link is kept.
+broker's word on each name came, or once its participant heard the link that asked it lost; its
+participant's link is kept. A name whose let-go fails stays held. An OPEN its stopped or full
+server refuses asks that let-go again, and a later stop or the link's end lets the name go (spec
+15.21).
 
 ## Consequences
 
@@ -330,7 +339,10 @@ and
 state. Sixteen objections, each claim checked against MQTT 5.0's text, the code and the probes
 before it was answered: thirteen accepted, three in part, none refused. Two choices no standard
 settles went to the user, who took both: placement at the open, and no connection outliving its
-participant's link. The objections, with the answers that hold:
+participant's link. Record [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md) keeps the
+rounds on a stop's `names` event, on the stop divergences, on when a participant settles its
+callers and on a link up once its names are subscribed. Those rounds decide rules of 15.18 and
+15.21, and of debugging 13.5. The objections, with the answers that hold:
 
 ### On the broker's core
 

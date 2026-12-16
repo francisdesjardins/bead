@@ -96,7 +96,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   again, the server's next start asks its subscription again, and a later stop or the link's end
   lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
   AMQP, a subscription its unsubscription met fails, and so does that unsubscription when the link
-  is lost first (spec 15.34). The spec and its debugging companion each owe a minor.
+  is lost first (spec 15.34).
 - A broker participant's link connects until `up`, once its inbox and the names it asks before
   `up` are subscribed, and `isLinked` reads true only then. A loss heard before `up` tells nothing
   and fails that attempt, which counts against `maximumAttempts` and waits its `delay` before the
@@ -124,6 +124,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   alone was answered 417.
 - Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
   request's body ended, read or not, and keeps its session (spec 15.12).
+- The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
+  carries as what holds, and the index keeps ahead what this release leaves.
 
 ### Fixed
 

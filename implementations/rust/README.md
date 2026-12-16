@@ -82,7 +82,9 @@ alone reaches is left out. `cargo deny` holds the dependencies to RustSec's advi
 `deny.toml` allows, crates.io alone, and one version of each, in the workspace and in the projects
 outside it, each by its own lock: the fuzz targets, the conformance player, the protovalidate
 differential's testee and `examples/hello`'s Rust half, every one from this folder, so that the
-workspace's `deny.toml` is theirs.
+workspace's `deny.toml` is theirs. `node ../../tools/cargo-lock-align.mjs --check`, which CI runs
+before cargo-deny, fails a lock that holds a dependency twice where one version serves. Run without
+`--check`, it writes the locks that fix it.
 
 `bead-protobuf`'s tests read and write messages Buffa generates in its build script from
 `crates/bead-protobuf/proto/tests.binpb`, the set protoc writes of their `.proto` files at

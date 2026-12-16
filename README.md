@@ -247,7 +247,7 @@ procedures, each under a version of its own. Beside them:
 
 Every implementation reads these files from `spec/` in its tests; none keeps a copy, nor of
 `spec/pki/`, the test PKI its TLS tests read, whose keys `spec/check.py` holds to `spec/` and the
-tests. Eleven generators write the files, and regenerating must give the same bytes:
+tests. Twelve generators write the files, and regenerating must give the same bytes:
 
 ```sh
 python spec/generators/make_vectors.py
@@ -255,6 +255,7 @@ python spec/generators/make_conversations.py
 python spec/generators/make_transports.py
 python spec/generators/make_clocks.py
 python spec/generators/make_durations.py
+python spec/generators/make_limits.py
 python spec/generators/make_debug_filters.py
 python spec/generators/make_metrics.py
 python spec/generators/make_codecs.py
@@ -1464,7 +1465,8 @@ its digest, its heartbeat lowered, and a password and TLS certificates drawn for
 C# sides, each adapter against it over TCP and over TLS with SASL EXTERNAL, and the interop over
 AMQP 1.0 both ways, with no page leg, since no page reaches an AMQP 1.0 broker); `rust` (on Linux,
 the toolchain its file pins, format, a build on the default features alone, the interop's server
-and its trials' test binary built and handed on, and cargo-deny), with four jobs beside it:
+and its trials' test binary built and handed on, the locks' alignment checked by
+`tools/cargo-lock-align.mjs --check`, and cargo-deny), with four jobs beside it:
 `rust-windows` (the tests on Windows), `rust-lints` (clippy, the core's library linted
 with no feature and with `websocket`, `http`, `mqtt`, `transcoding` and `gateway` each alone,
 `bead-protobuf`'s with `transcoding`, the core's clippy for the browser's target with
