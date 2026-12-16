@@ -737,9 +737,11 @@ The last two start the Rust server from `BEAD_INTEROP_RUST_SERVER`, as above.
 
 A page of another origin calls each HTTP server in Chromium: `yarn test:browser`, in a Playwright
 config of its own, serves a page on `localhost` whose bundled HTTP client calls each side's interop
-server on `127.0.0.1`, which names the page's origin as `BEAD_INTEROP_ORIGINS` lists it. Its C#
-half starts `Bead.Interop.Server` with `dotnet run`, its Rust half the binary
-`BEAD_INTEROP_RUST_SERVER` names, and each skips or fails as the interop does. Over
+server on `127.0.0.1`, which names the page's origin as `BEAD_INTEROP_ORIGINS` lists it. One of its
+cases starts each server at a pathname that needs encoding, which an interop server reads from
+`BEAD_INTEROP_PATHNAME`, `/bead` when unset. Its C# half starts `Bead.Interop.Server` with
+`dotnet run`, its Rust half the binary `BEAD_INTEROP_RUST_SERVER` names, and each skips or fails
+as the interop does. Over
 MQTT 5, a page's client links to the broker's WebSocket, `BEAD_MQTT_WS_URL`, and calls each side's
 interop server through its name, as CI's job `mqtt` runs it (`yarn test:browser --grep "MQTT 5"`);
 where no broker is given, it skips, saying so.

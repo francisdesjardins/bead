@@ -29,9 +29,11 @@ export interface ICrossOriginReport {
   whoami?: unknown;
 }
 
-/** Where the page calls: the server's host and its HTTP port. */
+/** Where the page calls: the server's host, its HTTP port, and the `pathname` its client is given. */
 export interface ICrossOriginTarget {
   host: string;
+  /** `/bead` when none. */
+  pathname?: string | undefined;
   port: number;
 }
 
@@ -127,6 +129,26 @@ const listenAcrossOrigins = async (
 };
 
 /**
+ * Connects to the server at `target`, at the path its `pathname` writes, calls `echo`, and
+ * disconnects: what `echo` answered, or why its connect failed.
+ */
+const echoAcrossOrigins = async (target: ICrossOriginTarget): Promise<ICrossOriginReport> => {
+  const client = createHTTPClient();
+
+  try {
+    await client.connect(target);
+  } catch (error) {
+    return { connectFailure: String(error) };
+  }
+
+  const echoed = await new InteropClient(client).echo({ at: target.pathname })();
+
+  await client.transport.disconnect();
+
+  return { disconnected: true, echoed };
+};
+
+/**
  * Connects to the server of the page's own origin, at the page's host and port, and disconnects:
  * why its connect failed, or that it disconnected.
  */
@@ -144,4 +166,9 @@ const connectToOwnOrigin = async (): Promise<ICrossOriginReport> => {
   return { disconnected: true };
 };
 
-Object.assign(globalThis, { callAcrossOrigins, connectToOwnOrigin, listenAcrossOrigins });
+Object.assign(globalThis, {
+  callAcrossOrigins,
+  connectToOwnOrigin,
+  echoAcrossOrigins,
+  listenAcrossOrigins,
+});

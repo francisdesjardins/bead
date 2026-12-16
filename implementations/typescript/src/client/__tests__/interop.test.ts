@@ -130,6 +130,11 @@ const interopTokenOf = (sub: string): string => {
 /** How long a stream waits for its place, in milliseconds: the gateway keeps one stream an address. */
 const PATIENCE = 10_000;
 
+// the server's pathname, and the client's, which writes the same path, `/bead%20path/%C3%A9%7Cx`
+// (spec 15.40)
+const SERVED_PATHNAME = '/bead path/é|x';
+const CONNECTED_PATHNAME = 'bead path/é|x';
+
 /** Whether the interop must run: a path to the other side gone wrong then fails, not skips. */
 const REQUIRED = process.env['BEAD_INTEROP_REQUIRED'] === '1';
 
@@ -1064,6 +1069,41 @@ const gatewayTrials = (gateway: () => string): void => {
   });
 };
 
+/**
+ * The TypeScript HTTP client against the other side's HTTP server, started anew by `spawned` at
+ * `SERVED_PATHNAME`, last in its describe.
+ */
+const pathnameTrial = (
+  spawned: (env: NodeJS.ProcessEnv) => ChildProcessWithoutNullStreams
+): void => {
+  test('connects at a pathname that needs encoding', async () => {
+    test.setTimeout(60_000);
+
+    // ! given no broker: a second link of its participant's id would take its side's server over
+    const { ports, server } = await startServer(
+      spawned({
+        ...process.env,
+        BEAD_AMQP_URL: undefined,
+        BEAD_INTEROP_PATHNAME: SERVED_PATHNAME,
+        BEAD_MQTT_URL: undefined,
+      })
+    );
+    const exited = once(server, 'exit');
+    const client = createHTTPClient();
+
+    try {
+      await client.connect({ host: HOST, pathname: CONNECTED_PATHNAME, port: ports.httpPort });
+      await expect(new InteropClient(client).echo({ at: CONNECTED_PATHNAME })()).resolves.toEqual({
+        at: CONNECTED_PATHNAME,
+      });
+    } finally {
+      await client[Symbol.asyncDispose]();
+      server.stdin.end();
+      await exited;
+    }
+  });
+};
+
 // ! one worker plays the file in order: each server's describe over MQTT 5 links the broker's
 // `ts-client` and `ts-server`, which a second link of the same id at once takes over (MQTT 5.0
 // §3.1.4, 0x8E)
@@ -1119,6 +1159,15 @@ test.describe('the C# server of the interop service', () => {
       },
     });
   }
+
+  // the describe's server built it
+  pathnameTrial((env) => {
+    return spawn('dotnet', ['run', '--no-build', '--project', 'interop/Bead.Interop.Server'], {
+      cwd: DOTNET,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  });
 });
 
 test.describe('the Rust server of the interop service', () => {
@@ -1160,4 +1209,8 @@ test.describe('the Rust server of the interop service', () => {
       });
     }
   }
+
+  pathnameTrial((env) => {
+    return spawn(RUST_SERVER ?? '', [], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  });
 });

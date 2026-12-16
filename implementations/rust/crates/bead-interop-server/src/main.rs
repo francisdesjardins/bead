@@ -8,11 +8,12 @@
 //! (decision 0052). Its first line on the standard output says their ports and those names, as
 //! `{"port":n,"httpPort":m,"gatewayPort":g,"mqtt":[…]}`; it serves until its standard input
 //! closes. A port given as its one argument is the WebSocket server's; none, any free one. The
-//! HTTP server and the gateway take any free one. Each names the origins `BEAD_INTEROP_ORIGINS`
-//! lists, separated by spaces, none when it is not set: a page of another origin calls them so. A
-//! router's error goes to its standard error. The TypeScript and C# sides' interop servers do the
-//! same, so each side's client calls the others' server and gateway; AMQP 1.0, which they serve
-//! beside, is ahead on this side.
+//! HTTP server and the gateway take any free one. The HTTP server's `pathname` is
+//! `BEAD_INTEROP_PATHNAME`, `/bead` when it is not set. Each names the origins
+//! `BEAD_INTEROP_ORIGINS` lists, separated by spaces, none when it is not set: a page of another
+//! origin calls them so. A router's error goes to its standard error. The TypeScript and C# sides'
+//! interop servers do the same, so each side's client calls the others' server and gateway; AMQP
+//! 1.0, which they serve beside, is ahead on this side.
 //!
 //! `cargo run --locked -p francisdesjardins-bead-interop-server -- [port]`
 
@@ -138,6 +139,11 @@ fn origins_of_environment() -> Vec<String> {
         .collect()
 }
 
+// the HTTP server's pathname, `BEAD_INTEROP_PATHNAME`, its transport's default when it is not set
+fn pathname_of_environment() -> Option<String> {
+    std::env::var("BEAD_INTEROP_PATHNAME").ok()
+}
+
 // the gateway of the `Transcoding` service, beadc's table and document, naming `origins`, on any free
 // port of the loopback, in front of a server of its own
 async fn transcoding_of(origins: Vec<String>) -> Result<TranscodingFixture, String> {
@@ -179,6 +185,7 @@ async fn served(port: u16) -> Result<Served, String> {
     let mut http_transport = HttpTransportServerOptions::default();
 
     http_transport.origins = Some(origins.clone());
+    http_transport.pathname = pathname_of_environment();
 
     let mut http_options = HttpServerOptions::default();
 
