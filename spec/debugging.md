@@ -637,29 +637,34 @@ An incoming message is told once, with its judgment, never as a preliminary read
 event after it.
 
 13.5. A `link` event tells a transition once complete: `state` is `up`, `down`, `taken-over`
-(`spec.md` 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn on `up`, and on a
-`down`, `taken-over` or `stopped` the ordinals of the connections it ends, `ended`, read as it is
-called. Its names are cleared and those connections dropped first. Before it, and once its CLOSEs
-were handed, a stop has told one `names` event for each held name its broker or its adapter let go,
-unless it heard its link lost before telling that name, and its `stopped` clears each name it told
-nothing of (`spec.md` 15.21, 15.24). A server's transport that stops tells no `link` event of its
-own. Once its CLOSEs were handed, it tells one `names` event for each held name its broker or its
-adapter let go, unless its participant heard the link that asked it lost (`spec.md` 15.21). A name
-two stops let go together is told once. A takeover tells no later
-transition until the application starts the participant again. A stop tells none after its
-`stopped` until the participant's next link, told `up`; a link the stop met as it connected is never
-told `up`, a stop after a stop with no link between tells nothing, and a dispose tells none after
-it. A `names` event gives `name`, `isHeld` and `group` when any. It tells a name held or let go only
-when its adapter says so: once its broker acknowledged it, or at once where its adapter holds or
-lets it go at once (`spec.md` 15.24, 15.33, 15.34). It is never told on a refusal, nor on an answer
-from a link its participant heard lost, whenever that answer comes. A name is told let go only once
-it was told held, and a subscription asked again of a name held tells nothing. A name let go while
-its subscription awaits its answer is never held, and neither transition is told of it. If that
-let-go fails, at a server's transport's stop or at `maximumConnections`, and its adapter says the
-subscription held, the name is told held once, as the later of the two answers comes and after that
-failure's report (`spec.md` 15.21). It covers a name let go at `maximumConnections` while its
-participant stays linked, and taken again below it (`spec.md` 15.18), and each name a stop lets go,
-as said above (`spec.md` 15.21).
+(`spec.md` 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn as its link started,
+whether that link told `up` or not, and on a `down`, `taken-over` or `stopped` the ordinals of the
+connections it ends, `ended`, read as it is called. Its names are cleared and those connections
+dropped first. Before it, and once its CLOSEs were handed, a stop has told one `names` event for
+each held name its broker or its adapter let go, unless it heard its link lost before telling that
+name, and its `stopped` clears each name it told nothing of (`spec.md` 15.21, 15.24). A server's
+transport that stops tells no `link` event of its own. Once its CLOSEs were handed, it tells one
+`names` event for each held name its broker or its adapter let go, unless its participant heard the
+link that asked it lost (`spec.md` 15.21). A name two stops let go together is told once. A loss
+heard as the link connects, before its `up` (`spec.md` 15.21), tells nothing. A takeover heard then
+tells `taken-over`, unless a stop is under way: that stop tells `stopped`. A takeover tells no later
+transition until the application starts the participant again. A stop tells none after its `stopped`
+until the participant's next link starts; a link the stop met as it connected is never told `up`, a
+stop after a stop with no link started between tells nothing, and a dispose tells none after it. A
+`names` event gives `name`, `isHeld` and `group` when any. It tells a name held or let go only when
+its adapter says so: once its broker acknowledged it, or at once where its adapter holds or lets it
+go at once (`spec.md` 15.24, 15.33, 15.34). A name held as the link connects is told as that link
+tells `up`, just before it, in the order its broker acknowledged them: a link lost, taken over or
+stopped before its `up` tells none of its names, and a name let go before it is told nothing. Read
+by pull (13.8), the names held include it from its broker's acknowledgement. It is never told on a
+refusal, nor on an answer from a link its participant heard lost, whenever that answer comes. A name
+is told let go only once it was told held, and a subscription asked again of a name held tells
+nothing. A name let go while its subscription awaits its answer is never held, and neither
+transition is told of it. If that let-go fails, at a server's transport's stop or at
+`maximumConnections`, and its adapter says the subscription held, the name is told held once, as the
+later of the two answers comes and after that failure's report (`spec.md` 15.21). It covers a name
+let go at `maximumConnections` while its participant stays linked, and taken again below it
+(`spec.md` 15.18), and each name a stop lets go, as said above (`spec.md` 15.21).
 
 13.6. A `report` event tells what the participant or one of its transports reports through its error
 event while watched, in its own words, `report` (`spec.md` 15.1, 15.19 to 15.23). It names the
@@ -675,10 +680,11 @@ participant's will alone, guarded by its authenticated id (`spec.md` 15.22).
 
 13.8. Levels are read by pull, each in its platform's form: `gauges`, with their bounds,
 `incarnation`, `isLinked`, the inbox and the names held. The gauges give connections, half-open
-connections, parts held against `heldBytesBudget`, the largest parts against
-`maximumEnvelopePartsBytes`, bytes unsent and the largest unsent against `maximumUnsentBytes`, and
-departures (`spec.md` 15.20, 15.23). Transitions are pushed: a pull can miss a down and an up, or a
-name let go and held again, between two reads. A pull costs nothing while nobody reads.
+connections, an OPEN held before its participant's `up` among them (`spec.md` 15.18), parts held
+against `heldBytesBudget`, the largest parts against `maximumEnvelopePartsBytes`, bytes unsent and
+the largest unsent against `maximumUnsentBytes`, and departures (`spec.md` 15.20, 15.23).
+Transitions are pushed: a pull can miss a down and an up, or a name let go and held again, between
+two reads. A pull costs nothing while nobody reads.
 
 13.9. While nobody listens, one check a parcel is the whole cost: no event is built, no clock read,
 no byte copied or decoded for the trace, and no topic joined. Each event is told synchronously at
