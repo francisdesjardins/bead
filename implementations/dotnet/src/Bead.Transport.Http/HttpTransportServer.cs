@@ -317,7 +317,12 @@ public sealed record HttpTransportServerOptions
         }
     }
 
-    /// <summary>The path the transport answers on.</summary>
+    /// <summary>
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <see cref="HttpTransport.Pathname"/> by
+    /// default. A request at any other path is 404, and a pathname whose written path holds
+    /// <c>%00</c> is an <see cref="ArgumentException"/> as the server is built.
+    /// </summary>
     public string Pathname { get; init; } = HttpTransport.Pathname;
 
     private readonly IReadOnlyList<string>? _trustedProxies;
@@ -534,6 +539,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // the networks of the proxies it believes X-Forwarded-For from
     private readonly ProxyTrust _proxyTrust;
 
+    // the path it answers on, as its pathname writes it (spec 15.40)
+    private readonly string _pathname;
+
     // the procedures each of its connections takes; none, every one
     private readonly FrozenSet<ProcedureAddress>? _procedures;
 
@@ -567,8 +575,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// A transport server, not yet listening, its durations held. A bound not above 0, or a timeout
     /// that is not from 1 to <see cref="Clocks.LongestTimer"/> milliseconds — infinite aside, but for
     /// the longest wait — is an <see cref="ArgumentOutOfRangeException"/> naming it; an entry of its
-    /// hosts, origins or trusted proxies none takes, an <see cref="ArgumentException"/> naming it;
-    /// procedures it takes out of their range, an <see cref="ArgumentException"/> (spec 9.12).
+    /// hosts, origins or trusted proxies none takes, and a pathname whose written path holds
+    /// <c>%00</c> (spec 15.40), an <see cref="ArgumentException"/> naming it; procedures it takes out
+    /// of their range, an <see cref="ArgumentException"/> (spec 9.12).
     /// </summary>
     public HttpTransportServer(HttpTransportServerOptions? options = null)
     {
@@ -577,6 +586,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         _procedures = ProceduresTaken.Of(given.Procedures, ("an HTTP transport server", nameof(options)));
         HostsAndOrigins.AssertHosts(given.Hosts, nameof(HttpTransportServerOptions.Hosts));
         HostsAndOrigins.AssertOrigins(given.Origins, nameof(HttpTransportServerOptions.Origins));
+        _pathname = WrittenPathOf((nameof(HttpTransportServerOptions.Pathname), given.Pathname));
         _proxyTrust = Bead.TrustedProxies.TrustOf(
             (given.TrustedProxies, nameof(HttpTransportServerOptions.TrustedProxies)),
             (given.UnnamedProxies, nameof(HttpTransportServerOptions.UnnamedProxies)));
@@ -1130,6 +1140,12 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         ServerBounds.AssertCount(bound);
     }
 
+    // the path a pathname writes (spec 15.40): one that holds %00 is an ArgumentException naming it
+    private static string WrittenPathOf((string Name, string Pathname) option)
+    {
+        return UrlPath.PathnameOf(option.Pathname) ?? throw new ArgumentException(UrlPath.PathnameRefusalOf(option.Pathname), option.Name);
+    }
+
     // a token as the server draws it: 22 characters of base64url
     private static bool IsToken(string token)
     {
@@ -1476,8 +1492,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
-        // ! the path as it came (spec 15.12): Kestrel's Request.Path decodes it
-        if (HttpServerFields.PathOf(context) != _options.Pathname)
+        // ! the path as it came (spec 15.12), octet for octet against the one its pathname writes
+        // (spec 15.40): Kestrel's Request.Path decodes it
+        if (HttpServerFields.PathOf(context) != _pathname)
         {
             await Finish(context, new End(StatusCodes.Status404NotFound, HttpRefusals.Path));
 

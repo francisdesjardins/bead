@@ -1331,6 +1331,33 @@ public sealed partial class HttpTransportClientTests
     }
 
     /// <summary>
+    /// A handler of the tests' own that sends each request on, then builds its URI anew from its
+    /// text, as a handler that rewrites its request can: a plain <c>Uri</c>, which normalizes it.
+    /// </summary>
+    private sealed class Rebuilding(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private int _rebuilt;
+
+        public int Rebuilt
+        {
+            get
+            {
+                return Volatile.Read(ref _rebuilt);
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+
+            request.RequestUri = new Uri(request.RequestUri!.AbsoluteUri);
+            Interlocked.Increment(ref _rebuilt);
+
+            return response;
+        }
+    }
+
+    /// <summary>
     /// The test's clock, whose timers end a millisecond before their due time, as a timer can against
     /// a clock read on a loaded machine; one never due stays so.
     /// </summary>
@@ -2742,6 +2769,25 @@ public sealed partial class HttpTransportClientTests
         Assert.Empty(target.Asked);
     }
 
+    // spec 15.40; RFC 3986 §6.2.2: its URI keeps the path as written, and a handler that builds the
+    // same URI anew, or one its build normalizes, followed nothing
+    [Fact]
+    public async Task Reads_a_handler_that_rebuilds_the_same_URI_as_following_no_redirect()
+    {
+        foreach (var pathname in new[] { "/", "bead%7epath", "A/./bead%2fpath" })
+        {
+            await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+            using var rebuilding = new Rebuilding(new SocketsHttpHandler { AllowAutoRedirect = false });
+            await using var client = new HttpTransportClient(NotListening with { Handler = rebuilding });
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
+            Assert.True(rebuilding.Rebuilt > 0);
+        }
+    }
+
     [Fact]
     public async Task Catches_a_redirect_followed_all_the_same_its_connect_fails_and_a_send_or_a_listen_loses_its_connection()
     {
@@ -3833,112 +3879,119 @@ public sealed partial class HttpTransportClientTests
         Assert.True(started.Connections.Reader.Count == 0);
     }
 
+    // spec 15.40
     [Fact]
-    public async Task Sends_a_pathname_holding_a_space_percent_encoded_and_connects()
+    public async Task Sends_the_path_its_pathname_writes_octet_for_octet_in_its_POST_and_its_DELETE()
     {
-        // * the platform encodes the space as the request goes: a server on the loopback reads it
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        (string Pathname, string Target)[] cases =
+        [
+            ("bead path ", "/bead%20path%20"),
+            ("bead%41path", "/bead%41path"),
+            ("bead|path", "/bead%7Cpath"),
+            ("bead%zzpath", "/bead%zzpath"),
+            ("//bead", "//bead"),
+            ("beadé\"path", "/bead%C3%A9%22path"),
+            ("a/../bead\\x", "/bead/x"),
+            ("bead?x#y", "/bead%3Fx%23y"),
+        ];
 
-        listener.Start();
-
-        var targets = new ConcurrentQueue<string>();
-        var serving = Task.Run(async () =>
+        foreach (var (pathname, target) in cases)
         {
-            for (var index = 0; index < 2; index += 1)
-            {
-                using var socket = await listener.AcceptTcpClientAsync(Cancelled);
-                using var stream = socket.GetStream();
-                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-                var line = await reader.ReadLineAsync(Cancelled) ?? "";
-
-                targets.Enqueue(line);
-                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
-                {
-                }
-
-                var answer = line.StartsWith("POST", StringComparison.Ordinal)
-                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
-            }
-        }, Cancelled);
-
-        try
-        {
-            await using var client = new HttpTransportClient(NotListening);
-
-            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = "bead path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-            Assert.Equal(("POST /bead%20path HTTP/1.1", ReadyState.Open), (Assert.Single(targets), client.ReadyState));
-            await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
-            await serving.WaitAsync(Patience, Cancelled);
-        }
-        finally
-        {
-            listener.Stop();
-        }
-    }
-
-    [Fact]
-    public async Task Writes_path_data_through_an_HTTP_connect()
-    {
-        var cases = new List<(string Pathname, string Target)>
-        {
-            ("/a b", "/a%20b"), ("/a ", "/a"),
-            ("/a<>`b", "/a%3C%3E%60b"), ("/a\u007fb", "/a%7Fb"),
-            ("/a\"{}^b", "/a%22%7B%7D%5Eb"), ("/aéb", "/a%C3%A9b"),
-            ("/a|b", "/a%7Cb"), ("/a?b=1", "/a?b=1"), ("/a#b", "/a"),
-            ("/a\\b", "/a/b"), ("/a/../b", "/b"), ("/a/%2e%2e/b", "/b"),
-            ("/%41/%7e/%zz", "/A/~/%25zz"), ("///rpc", "///rpc"),
-        };
-
-        for (var code = 0; code < 32; code += 1)
-        {
-            var escaped = $"%{code:X2}";
-            cases.Add(($"/a{(char)code}b", $"/a{escaped}b"));
-            cases.Add(($"/a{(char)code}", code is 9 or 10 or 13 ? "/a" : $"/a{escaped}"));
-        }
-
-        foreach (var (pathname, expected) in cases)
-        {
+            // * a peer that writes down each request line, and draws a connection on its POST
             var listener = new TcpListener(IPAddress.Loopback, 0);
+
             listener.Start();
+
             var serving = Task.Run(async () =>
             {
-                var targets = new List<string>();
+                var lines = new List<string>();
+
                 for (var index = 0; index < 2; index += 1)
                 {
                     using var socket = await listener.AcceptTcpClientAsync(Cancelled);
                     using var stream = socket.GetStream();
-                    using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                    using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
                     var line = await reader.ReadLineAsync(Cancelled) ?? "";
-                    targets.Add(line);
+
+                    lines.Add(line);
+
                     while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
                     {
                     }
 
-                    var answer = index == 0
+                    var answer = line.StartsWith("POST", StringComparison.Ordinal)
                         ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
                 }
 
-                return targets;
+                return lines;
             }, Cancelled);
 
             try
             {
                 await using var client = new HttpTransportClient(NotListening);
+
                 await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-                Assert.Equal(ReadyState.Open, client.ReadyState);
+                Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
                 await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
-                Assert.Equal(new[] { $"POST {expected} HTTP/1.1", $"DELETE {expected} HTTP/1.1" }, await serving.WaitAsync(Patience, Cancelled));
+                Assert.Equal([$"POST {target} HTTP/1.1", $"DELETE {target} HTTP/1.1"], await serving.WaitAsync(Patience, Cancelled));
             }
             finally
             {
                 listener.Stop();
             }
         }
+    }
+
+    // spec 15.40; RFC 3986 §6.2.1
+    [Fact]
+    public async Task Connects_to_a_server_given_the_same_pathname_however_it_is_written()
+    {
+        foreach (var pathname in new[] { "/bead path ", "bead%41path", "bead|path", "a/../bead", "bead?x", "//bead", "beadé{path}" })
+        {
+            await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+            await using var client = new HttpTransportClient(NotListening);
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
+            await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    // spec 15.40, 13.4, 7.7
+    [Fact]
+    public async Task Refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
+        {
+            using var fetch = new Fetch();
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message);
+
+            // * as it was, and not secure, though the loopback it names is: no exchange was made
+            Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, fetch.Count));
+        }
+
+        // * the host is refused first
+        using var spy = new Fetch();
+        await using var named = new HttpTransportClient(NotListening with { Handler = spy });
+        var host = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return named.Connect(new HttpTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("foo.123 is no host a URL can name", host.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Count));
     }
 
     // a socket here is a POST, which draws a connection

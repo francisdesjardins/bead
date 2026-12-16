@@ -17,13 +17,15 @@ using Bead.Transport.WebSockets;
 // the system's clock, which is theirs: its first line on the standard output says their ports and
 // those names, as {"port":n,"httpPort":m,"gatewayPort":g,"mqtt":[…],"amqp":[…]};
 // it serves until its standard input closes. A port given as its one argument is the WebSocket
-// server's; none, any free one. The HTTP server takes any free one. Each names the origins
+// server's; none, any free one. The HTTP server takes any free one, and its `Pathname` is
+// `BEAD_INTEROP_PATHNAME`, `/bead` when it is not set. Each names the origins
 // `BEAD_INTEROP_ORIGINS` lists, separated by spaces, none when it is not set: a page of another
 // origin calls them so. The TypeScript side's interop server does the same. The gateway serves the
 // Transcoding fixture and its document.
 
 var port = args.Length > 0 ? int.Parse(args[0], CultureInfo.InvariantCulture) : 0;
 var origins = (Environment.GetEnvironmentVariable("BEAD_INTEROP_ORIGINS") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+var pathname = Environment.GetEnvironmentVariable("BEAD_INTEROP_PATHNAME") ?? HttpTransport.Pathname;
 var credentials = InteropCredentials.Of(TimeProvider.System);
 
 await using var server = new WebSocketServer<string>(new WebSocketServerOptions
@@ -34,7 +36,7 @@ await using var server = new WebSocketServer<string>(new WebSocketServerOptions
 await using var httpServer = new HttpServer<string>(new HttpServerOptions
 {
     Server = new ServerOptions { Credentials = credentials },
-    Transport = new HttpTransportServerOptions { Origins = origins },
+    Transport = new HttpTransportServerOptions { Origins = origins, Pathname = pathname },
 });
 
 void Report(Exception reason, string? connectionHandle)

@@ -1,15 +1,17 @@
-//! Bead's Rust client against each side's server of the interop service, the TypeScript one, the
-//! C# one and the Rust one, over WebSocket, over HTTP and over MQTT 5: the same procedures, failures
+//! Bead's Rust client against each side's server of the interop service, the TypeScript one, the C#
+//! one and the Rust one, over WebSocket, over HTTP and over MQTT 5: the same procedures, failures
 //! and cancel, a command the server asks, subscriptions, sessions and credentials, and what a
 //! broker alone has. A trial a case, a transport and a server, named by the TypeScript side's
 //! sentence in snake case; beside them, its HTTP caller against the TypeScript and the C# servers'
 //! HTTP/JSON gateways, through the `TranscodingHttpClient` beadc writes, a trial a case and a
-//! gateway, `<side>::gateway::<sentence>`. HTTP carries no transfer, so the case of a transfer is
-//! WebSocket's and MQTT 5's. Over MQTT 5, where `BEAD_MQTT_URL` names a broker (`node
-//! tools/mqtt-broker.mjs start`), its participant `rs-client`, through a relay of its own, calls
-//! each side's name, `interop-ts`, `interop-cs` or `interop-rs`, and the name every side serves in
-//! a group, `interop-both`; each server links as its own participant, given that broker; skipped,
-//! saying so, where none is given, and failed where `BEAD_MQTT_REQUIRED=1` asks for one.
+//! gateway, `<side>::gateway::<sentence>`. Its HTTP client connects at a pathname that needs
+//! encoding to the TypeScript and the C# servers, each started anew at that pathname. HTTP carries
+//! no transfer, so the case of a transfer is WebSocket's and MQTT 5's. Over MQTT 5, where
+//! `BEAD_MQTT_URL` names a broker (`node tools/mqtt-broker.mjs start`), its participant
+//! `rs-client`, through a relay of its own, calls each side's name, `interop-ts`, `interop-cs` or
+//! `interop-rs`, and the name every side serves in a group, `interop-both`; each server links as
+//! its own participant, given that broker; skipped, saying so, where none is given, and failed
+//! where `BEAD_MQTT_REQUIRED=1` asks for one.
 //!
 //! The trials run where `BEAD_INTEROP_RUST=1` asks, and are ignored otherwise, a trial saying so: the
 //! TypeScript server starts by `node interop/serve.ts`, which its installed side bundles, the C#
@@ -154,8 +156,9 @@ impl Side {
         }
     }
 
-    // how it starts: the command the other sides' interop tests run, from its side's folder
-    fn command(self) -> Result<Command, String> {
+    // how it starts: the command the other sides' interop tests run, from its side's folder, its
+    // HTTP server at `pathname`, `/bead` when none
+    fn command(self, pathname: Option<&str>) -> Result<Command, String> {
         let root = root()?;
         let mut command = match self {
             Self::TypeScript => {
@@ -184,10 +187,16 @@ impl Side {
 
         // ! over a broker, each side's server links as its participant of its own: over MQTT 5,
         // given the broker this run plays over, else none, since one started here would take over
-        // the one another run links; over AMQP 1.0, none, its binding ahead on this side
-        if !is_mqtt_given() {
+        // the one another run links; over AMQP 1.0, none, its binding ahead on this side. A server
+        // started at a pathname of its own links none: it would take over its side's
+        if pathname.is_some() || !is_mqtt_given() {
             command.env_remove("BEAD_MQTT_URL");
         }
+
+        match pathname {
+            Some(pathname) => command.env("BEAD_INTEROP_PATHNAME", pathname),
+            None => command.env_remove("BEAD_INTEROP_PATHNAME"),
+        };
 
         command
             .env_remove("BEAD_AMQP_URL")
@@ -253,12 +262,12 @@ fn ports_of_line(line: &str) -> Option<Ports> {
     })
 }
 
-// `side`'s server, started, and the ports it says it listens on: what comes before, a build's
-// lines, is passed over
-fn start(side: Side) -> Result<Ports, String> {
+// `side`'s server, started, its HTTP server at `pathname`, `/bead` when none, and the ports it says
+// it listens on: what comes before, a build's lines, is passed over
+fn start(side: Side, pathname: Option<&str>) -> Result<Ports, String> {
     let label = side.label();
     let mut child = side
-        .command()?
+        .command(pathname)?
         .spawn()
         .map_err(|error| format!("{label} did not start: {error}"))?;
     let output = child
@@ -308,7 +317,10 @@ fn start(side: Side) -> Result<Ports, String> {
 // it fails, saying why
 fn ports_of(side: Side) -> Result<Ports, String> {
     let mut started = locked(&STARTED);
-    let ports = started.entry(side).or_insert_with(|| start(side)).clone();
+    let ports = started
+        .entry(side)
+        .or_insert_with(|| start(side, None))
+        .clone();
 
     drop(started);
 
@@ -2522,6 +2534,91 @@ impl GatewayPlayed {
     }
 }
 
+// ── A pathname that needs encoding ───────────────────────────────────────────────────────────────
+
+// the sides whose server is started anew at a pathname of its own
+const PATHNAME_SIDES: [Side; 2] = [Side::TypeScript, Side::CSharp];
+
+// the server's pathname, and the client's, which writes the same path, `/bead%20path/%C3%A9%7Cx`
+// (spec 15.40)
+const SERVED_PATHNAME: &str = "/bead path/é|x";
+const CONNECTED_PATHNAME: &str = "bead path/é|x";
+
+// the TypeScript side's sentence, in snake case
+const AT_A_PATHNAME: &str = "connects_at_a_pathname_that_needs_encoding";
+
+// a client given `CONNECTED_PATHNAME`, connected to the HTTP server at `port`, then an echo
+// answered
+async fn at_a_pathname(port: u16) -> Result<(), String> {
+    let transport = Arc::new(
+        HttpTransportClient::new(&HttpTransportClientOptions::default())
+            .map_err(|error| error.to_string())?,
+    );
+    let client = Client::new(
+        Arc::<HttpTransportClient>::clone(&transport),
+        &ClientOptions::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    let mut options = HttpTransportClientConnectOptions::new(HOST, port);
+
+    options.pathname = Some(CONNECTED_PATHNAME.to_owned());
+
+    let connected = match patience(PATIENCE, transport.connect(&options)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(format!("not connected: {error}")),
+        Err(_) => Err("not connected in time".to_owned()),
+    };
+    let answered = match connected {
+        Ok(()) => {
+            let value = json!({ "at": CONNECTED_PATHNAME });
+            let call = client
+                .services()
+                .get_request(
+                    InteropProcedures::get()
+                        .map_err(|error| error.to_string())?
+                        .echo
+                        .procedure(),
+                    RequestDependencies::new(JsonCodec, JsonCodec),
+                )
+                .and_then(|requester| requester.call(value.clone(), &RequestOptions::default()));
+
+            answer_of(outcome_of(call).await?).and_then(|answer| equal(&answer, &value))
+        }
+        Err(reason) => Err(reason),
+    };
+    let disposed = client.dispose().await.map_err(|error| error.to_string());
+
+    answered.and(disposed)
+}
+
+// a trial of the other side's HTTP server, started anew at `SERVED_PATHNAME`
+#[derive(Debug, Clone, Copy)]
+struct PathnamePlayed {
+    side: Side,
+}
+
+impl PathnamePlayed {
+    fn name(self) -> String {
+        format!(
+            "{}::{}::{AT_A_PATHNAME}",
+            self.side.name(),
+            Over::Http.name()
+        )
+    }
+
+    // its server started, stopped with the others at the end, then the case on a runtime of its
+    // own
+    fn run(self) -> Result<(), String> {
+        let ports = start(self.side, Some(SERVED_PATHNAME))?;
+
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?
+            .block_on(at_a_pathname(ports.http_port))
+    }
+}
+
 // ── The trials ───────────────────────────────────────────────────────────────────────────────────
 
 // a trial a case, a transport and a server
@@ -2621,6 +2718,16 @@ fn main() -> ExitCode {
                     .with_ignored_flag(!is_asked),
             );
         }
+    }
+
+    // * the Rust client at a pathname that needs encoding, against each other side's HTTP server
+    for side in PATHNAME_SIDES {
+        let played = PathnamePlayed { side };
+
+        trials.push(
+            Trial::test(played.name(), move || played.run().map_err(Failed::from))
+                .with_ignored_flag(!is_asked),
+        );
     }
 
     let conclusion = libtest_mimic::run(&arguments, trials);

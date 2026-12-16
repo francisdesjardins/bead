@@ -41,6 +41,7 @@ import {
 } from '../shared/loopback';
 import { isLoopbackUrl, isSecureUrl, urlHostOf } from '../shared/secure';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
+import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   getReadyState,
   ReadyState,
@@ -166,16 +167,23 @@ const assertWebSocketTls = (WebSocket: IWebSocketConstructor, tls: ITlsOptions):
   assertTls(tls);
 };
 
-/** The URL a connect reaches, an IPv6 literal bracketed, or its colons would read as the port's. */
+/**
+ * A host as a URL's authority names it, an IPv6 literal bracketed, or its colons would read as the
+ * port's.
+ */
+const authorityOf = (host: string): string => {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+};
+
+/** The URL a connect reaches, at the path its `pathname` writes (spec 15.40). */
 const urlOf = ({
   host,
   pathname = CONNECT_DEFAULTS.pathname,
   port,
   secured = CONNECT_DEFAULTS.secured,
 }: IWebSocketTransportClientConnectOptions): string => {
-  const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-
-  return `${secured ? 'wss' : 'ws'}://${authority}:${String(port)}${pathname.replace(/^\/?(.*)/, '/$1')}`;
+  // none only for a pathname its connect refuses
+  return `${secured ? 'wss' : 'ws'}://${authorityOf(host)}:${String(port)}${pathnameOf(pathname) ?? '/'}`;
 };
 
 /** A refused upgrade's status, and the reason it was marked with when it was (spec 15.6). */
@@ -375,42 +383,56 @@ export const createWebSocketTransportClient = (
         // * a credential crosses the upgrade, so one the upgrade cannot carry as given is refused
         // before anything moves
         assertConnect: (connectOptions) => {
-          const { credential, credentialProvider, host, port } = connectOptions;
+          const {
+            credential,
+            credentialProvider,
+            host,
+            pathname = CONNECT_DEFAULTS.pathname,
+            port,
+          } = connectOptions;
 
           // what its type requires, and a caller in JavaScript may still leave out
           if (typeof host !== 'string' || typeof port !== 'number') {
             throw new ProgrammerError('a connect names the host and the port it reaches');
           }
 
-          if (credential === undefined && credentialProvider === undefined) {
-            return;
+          if (credential !== undefined || credentialProvider !== undefined) {
+            if (credential !== undefined && credentialProvider !== undefined) {
+              throw new ProgrammerError(
+                'a connect takes a credential or a credential provider, not both'
+              );
+            }
+
+            if (credential !== undefined && !isFieldValue(credential)) {
+              throw new ProgrammerError(
+                'a credential holds visible ASCII, spaces and tabs alone, none first or last'
+              );
+            }
+
+            const url = urlOf({ ...CONNECT_DEFAULTS, ...connectOptions });
+
+            // * a host no URL can name skips this check; its own refusal comes below
+            if (urlHostOf(url) !== undefined && !isSecureUrl(url)) {
+              throw new ProgrammerError(
+                'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback'
+              );
+            }
+
+            if (!isWsShaped(WebSocket)) {
+              throw new ProgrammerError(
+                "a credential is written on its upgrade by ws's WebSocket alone: a page's, and Node's global, write no field of their caller's choosing, so present a JWT in the envelope"
+              );
+            }
           }
 
-          if (credential !== undefined && credentialProvider !== undefined) {
-            throw new ProgrammerError(
-              'a connect takes a credential or a credential provider, not both'
-            );
+          // * before anything moves, a host the URL Standard's parser fails on, then a path that
+          // holds %00, opens no socket (spec 13.4, 15.40); the port is read as the connect dials
+          if (urlHostOf(`http://${authorityOf(host)}/`) === undefined) {
+            throw new ConnectError(`${host} is no host a URL can name`);
           }
 
-          if (credential !== undefined && !isFieldValue(credential)) {
-            throw new ProgrammerError(
-              'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-            );
-          }
-
-          const url = urlOf({ ...CONNECT_DEFAULTS, ...connectOptions });
-
-          // * a host no URL can name is its connect's to refuse, before any socket opens
-          if (urlHostOf(url) !== undefined && !isSecureUrl(url)) {
-            throw new ProgrammerError(
-              'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback'
-            );
-          }
-
-          if (!isWsShaped(WebSocket)) {
-            throw new ProgrammerError(
-              "a credential is written on its upgrade by ws's WebSocket alone: a page's, and Node's global, write no field of their caller's choosing, so present a JWT in the envelope"
-            );
+          if (pathnameOf(pathname) === undefined) {
+            throw new ConnectError(pathnameRefusalOf(pathname));
           }
         },
 
@@ -469,13 +491,6 @@ export const createWebSocketTransportClient = (
                   ended = true;
                   reject(reason);
                 };
-
-                // * read once as the URL Standard reads it: a host it fails on opens no socket
-                if (urlHostOf(url) === undefined) {
-                  reject(new ConnectError(`${host} is no host a URL can name`));
-
-                  return undefined;
-                }
 
                 // ! no `followRedirects`: a 3xx answered to the upgrade fails it, its status named,
                 // since a redirect would carry it where its credential and its security were not

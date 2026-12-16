@@ -76,6 +76,18 @@ const host = '127.0.0.1';
 /** A bearer credential, RFC 6750's own example, its auth-scheme included. */
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
 
+/** A `pathname`, and the path it writes, octet for octet (spec 15.40), as every side's twin plays it. */
+const PATHS_WRITTEN = [
+  ['bead path ', '/bead%20path%20'],
+  ['bead%41path', '/bead%41path'],
+  ['bead|path', '/bead%7Cpath'],
+  ['bead%zzpath', '/bead%zzpath'],
+  ['//bead', '//bead'],
+  ['beadé"path', '/bead%C3%A9%22path'],
+  ['a/../bead\\x', '/bead/x'],
+  ['bead?x#y', '/bead%3Fx%23y'],
+] as const;
+
 /** An envelope as the transports read it: its layout, its kind, its call id, and `extra` bytes. */
 const envelopeOf = (kind: number, { callId, extra = 0 }: { callId: number; extra?: number }) => {
   const bytes = new Uint8Array(8 + extra).fill(3);
@@ -212,78 +224,47 @@ test('refuses a second connect while the first is connecting, opening one socket
   expect(fake.calls).toHaveLength(1);
 });
 
-test('sends a pathname holding a space percent-encoded, and connects', async () => {
-  const targets: (string | undefined)[] = [];
-  // * the platform encodes the space as the request goes: a server on the loopback reads it
-  const server = createServer((request, response) => {
-    targets.push(request.url);
-    response.writeHead(request.method === 'POST' ? 201 : 204, {
-      [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
-    });
-    response.end();
+// spec 15.40
+test('sends the path its pathname writes, octet for octet, in its POST and its DELETE', async () => {
+  await using heard = await startHeard((request) => {
+    return request.method === 'POST'
+      ? { headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 }
+      : { status: 204 };
   });
 
-  server.listen(0, host);
-  await once(server, 'listening');
-  try {
-    const { port } = server.address() as AddressInfo;
+  for (const [pathname, path] of PATHS_WRITTEN) {
     const client = createHTTPTransportClient({ isListening: false });
 
-    await client.connect({ host, pathname: 'bead path', port });
-    expect([targets, client.isOpen()]).toEqual([['/bead%20path'], true]);
-    await client.disconnect();
-  } finally {
-    server.closeAllConnections();
-    server.close();
+    heard.heard.length = 0;
+    await client.connect({ host, pathname, port: heard.port });
+    expect(client.isOpen(), JSON.stringify(pathname)).toBe(true);
+    await client[Symbol.asyncDispose]();
+    expect(
+      heard.heard.map(({ line }) => {
+        return line;
+      }),
+      JSON.stringify(pathname)
+    ).toEqual([`POST ${path}`, `DELETE ${path}`]);
   }
 });
 
-test('writes path data through an HTTP connect', async () => {
-  const targets: (string | undefined)[] = [];
-  const server = createServer((request, response) => {
-    if (request.method === 'POST') {
-      targets.push(request.url);
-    }
-    response.writeHead(request.method === 'POST' ? 201 : 204, {
-      [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
-    });
-    response.end();
-  });
-  const cases: [string, string][] = [
-    ['/a b', '/a%20b'],
-    ['/a b ', '/a%20b'],
-    ['/a<>`b', '/a%3C%3E%60b'],
-    ['/a\x7fb', '/a%7Fb'],
-    ['/a"{}^b', '/a%22%7B%7D%5Eb'],
-    ['/aéb', '/a%C3%A9b'],
-    ['/a|b', '/a|b'],
-    ['/a?b=1', '/a?b=1'],
-    ['/a#b', '/a'],
-    ['/a\\b', '/a/b'],
-    ['/a/../b', '/b'],
-    ['/a/%2e%2e/b', '/b'],
-    ['/%41/%7e/%zz', '/%41/%7e/%zz'],
-  ];
-  for (let code = 0; code < 32; code += 1) {
-    const written = [9, 10, 13].includes(code)
-      ? ''
-      : `%${code.toString(16).toUpperCase().padStart(2, '0')}`;
-    cases.push([`/a${String.fromCharCode(code)}b`, `/a${written}b`]);
-    cases.push([`/ab${String.fromCharCode(code)}`, '/ab']);
-  }
-  server.listen(0, host);
-  await once(server, 'listening');
-  try {
-    const { port } = server.address() as AddressInfo;
-    for (const [pathname, expected] of cases) {
-      await using client = createHTTPTransportClient({ isListening: false });
-      await client.connect({ host, pathname, port });
-      expect(targets.at(-1), JSON.stringify(pathname)).toBe(expected);
-      await client.disconnect();
-    }
-  } finally {
-    server.closeAllConnections();
-    server.close();
+// spec 15.40
+test('connects to a server given the same pathname, however it is written', async () => {
+  for (const pathname of [
+    '/bead path ',
+    'bead%41path',
+    'bead|path',
+    'a/../bead',
+    'bead?x',
+    '//bead',
+    'beadé{path}',
+  ]) {
+    await using server = createHTTPTransportServer({ createServer, pathname });
+    const { port } = await server.start({ address: host, findOpenPort: true });
+    await using client = createHTTPTransportClient({ isListening: false });
+
+    await client.connect({ host, pathname, port });
+    expect(client.isOpen(), JSON.stringify(pathname)).toBe(true);
   }
 });
 
@@ -4183,13 +4164,55 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         return client.connect({ host: written, port: 1 });
       });
 
-      expect([refused instanceof ConnectError, (refused as Error).message]).toEqual([
-        true,
-        `${written} is no host a URL can name`,
-      ]);
+      expect([
+        refused instanceof ConnectError,
+        (refused as Error).message,
+        client.isUninitialized(),
+        client.isSecure,
+      ]).toEqual([true, `${written} is no host a URL can name`, true, false]);
     }
 
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4, 15.40
+  test('refuses a pathname whose path holds %00 at its connect, after its host and before anything moves', async () => {
+    await using heard = await startHeard();
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
+
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
+
+    for (const [named, pathname, message] of [
+      [
+        host,
+        'bead\u0000path',
+        'the pathname "bead\\u0000path" writes a path that holds %00, which no Bead server takes',
+      ],
+      [
+        host,
+        'bead%00path',
+        'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      ['foo.123', 'bead%00path', 'foo.123 is no host a URL can name'],
+    ] as const) {
+      await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+      const refused = await settledOf(() => {
+        return client.connect({ host: named, pathname, port: heard.port });
+      });
+
+      // * the loopback it names is secure, yet the refusal leaves the client as it was
+      expect([
+        refused instanceof ConnectError,
+        (refused as Error).message,
+        client.isUninitialized(),
+        client.isSecure,
+      ]).toEqual([true, message, true, false]);
+    }
+
+    expect([asked, heard.heard]).toEqual([[], []]);
   });
 
   // spec 13.4.2; RFC 7301

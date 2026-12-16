@@ -116,7 +116,7 @@ public sealed partial class WebSocketTransportClientTests
                 });
 
                 Assert.Equal($"{host} is no host a URL can name", refused.Message);
-                Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+                Assert.Equal((ReadyState.Uninitialized, false), (client.ReadyState, client.IsSecure));
             }
 
             Assert.Empty(resolver.Asked);

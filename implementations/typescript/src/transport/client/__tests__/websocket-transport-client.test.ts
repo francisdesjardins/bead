@@ -82,51 +82,34 @@ import {
   withoutUndici,
 } from '../../shared/__tests__/loopback-fixtures';
 
-test('writes path data through a WebSocket connect', async () => {
-  const cases: [string, string][] = [
-    ['/a b', '/a%20b'],
-    ['/a b ', '/a%20b'],
-    ['/a<>`b', '/a%3C%3E%60b'],
-    ['/a\x7fb', '/a%7Fb'],
-    ['/a"{}^b', '/a%22%7B%7D%5Eb'],
-    ['/aéb', '/a%C3%A9b'],
-    ['/a|b', '/a|b'],
-    ['/a?b=1', '/a?b=1'],
-    ['/a\\b', '/a/b'],
-    ['/a/../b', '/b'],
-    ['/a/%2e%2e/b', '/b'],
-    ['/%41/%7e/%zz', '/%41/%7e/%zz'],
-  ];
-  for (let code = 0; code < 32; code += 1) {
-    const written = [9, 10, 13].includes(code)
-      ? ''
-      : `%${code.toString(16).toUpperCase().padStart(2, '0')}`;
-    cases.push([`/a${String.fromCharCode(code)}b`, `/a${written}b`]);
-    cases.push([`/ab${String.fromCharCode(code)}`, '/ab']);
-  }
-  for (const [, WebSocket] of IMPLEMENTATIONS) {
+// spec 15.40
+test('sends the path its pathname writes, octet for octet, in its upgrade', async () => {
+  for (const [named, WebSocket] of IMPLEMENTATIONS) {
     const server = new WebSocketServer({ host, port: 0 });
-    let connections = 0;
-    server.on('connection', () => {
-      connections += 1;
-    });
+
     await once(server, 'listening');
     try {
-      for (const [pathname, expected] of cases) {
+      for (const [pathname, path] of [
+        ['bead path ', '/bead%20path%20'],
+        ['bead%41path', '/bead%41path'],
+        ['bead|path', '/bead%7Cpath'],
+        ['bead%zzpath', '/bead%zzpath'],
+        ['//bead', '//bead'],
+        ['beadé"path', '/bead%C3%A9%22path'],
+        ['a/../bead\\x', '/bead/x'],
+        ['bead?x#y', '/bead%3Fx%23y'],
+      ] as const) {
         await using client = createWebSocketTransportClient({ WebSocket });
         const connected = nextConnection(server);
+
         await client.connect({ host, pathname, port: (server.address() as AddressInfo).port });
-        expect((await connected).url, JSON.stringify(pathname)).toBe(expected);
+        expect((await connected).url, `${named}, ${JSON.stringify(pathname)}`).toBe(path);
       }
-      await using refused = createWebSocketTransportClient({ WebSocket });
-      await expect(
-        refused.connect({ host, pathname: '/a#b', port: (server.address() as AddressInfo).port })
-      ).rejects.toThrow();
-      expect(connections).toBe(cases.length);
     } finally {
       for (const socket of server.clients) {
         socket.terminate();
       }
+
       await new Promise<void>((resolve) => {
         server.close(() => {
           resolve();
@@ -5041,15 +5024,96 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
           return client.connect({ host: written, port: 1 });
         });
 
-        expect([refused instanceof ConnectError, (refused as Error).message]).toEqual([
-          true,
-          `${written} is no host a URL can name`,
-        ]);
-        expect(client.isClosed()).toBe(true);
+        expect([
+          refused instanceof ConnectError,
+          (refused as Error).message,
+          client.isUninitialized(),
+          client.isSecure,
+        ]).toEqual([true, `${written} is no host a URL can name`, true, false]);
       }
     }
 
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4, 15.40
+  test('refuses a pathname whose path holds %00 at its connect, after its host and before anything moves', async () => {
+    await using heard = await startHeard();
+    const asked: string[] = [];
+    // * a constructor that notes each URL it is given. The default client dials a loopback through
+    // undici, which no constructor sees, so for it the state alone shows that nothing moved
+    const spiedOf = (WebSocket: IWebSocketConstructor): IWebSocketConstructor => {
+      return new Proxy(WebSocket, {
+        construct: (target, given: unknown[]) => {
+          asked.push(String(given[0]));
+
+          return Reflect.construct(target, given) as object;
+        },
+      });
+    };
+
+    for (const [named, pathname, message] of [
+      [
+        host,
+        'bead\u0000path',
+        'the pathname "bead\\u0000path" writes a path that holds %00, which no Bead server takes',
+      ],
+      [
+        host,
+        'bead%00path',
+        'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      ['foo.123', 'bead%00path', 'foo.123 is no host a URL can name'],
+    ] as const) {
+      for (const client of [
+        createWebSocketTransportClient(),
+        createWebSocketTransportClient({ WebSocket: spiedOf(WebSocket) }),
+        createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) }),
+      ]) {
+        const refused = await settledOf(() => {
+          return client.connect({ host: named, pathname, port: heard.port });
+        });
+
+        // * the loopback it names is secure, yet the refusal leaves the client as it was
+        expect([
+          refused instanceof ConnectError,
+          (refused as Error).message,
+          client.isUninitialized(),
+          client.isSecure,
+        ]).toEqual([true, message, true, false]);
+        await client[Symbol.asyncDispose]();
+      }
+    }
+
+    // * after a credential's own checks, which pass here, and before its provider is asked
+    const provided: string[] = [];
+    await using credited = createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) });
+    const refused = await settledOf(() => {
+      return credited.connect({
+        credentialProvider: () => {
+          provided.push('asked');
+
+          return BEARER;
+        },
+        host,
+        pathname: 'bead%00path',
+        port: heard.port,
+      });
+    });
+
+    expect([
+      (refused as Error).message,
+      credited.isUninitialized(),
+      provided,
+      asked,
+      heard.heard,
+    ]).toEqual([
+      'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      true,
+      [],
+      [],
+      [],
+    ]);
   });
 
   test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over ws', async () => {

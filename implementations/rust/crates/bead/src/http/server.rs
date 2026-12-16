@@ -48,6 +48,7 @@ use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
 };
 use crate::judgement::security::is_loopback_host;
+use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
 use crate::life::Life;
 use crate::net::bounds::{
     HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
@@ -182,7 +183,9 @@ pub struct HttpTransportServerOptions {
     pub minimum_send_bytes_per_second: Option<u64>,
     /// The origins it answers, and answers CORS to, besides its own (spec 15.12). None when none.
     pub origins: Option<Vec<String>>,
-    /// The path it answers on: [`PATHNAME`] when none.
+    /// The path it answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+    /// setter, `|` as `%7C`. [`PATHNAME`] when none. One whose path holds `%00` is refused as
+    /// the server is built.
     pub pathname: Option<String>,
     /// Whether its connections stay off the machine's clear, as its application says of what
     /// stands in front of it (spec 13.4): by the address it listens on when none, the loopback
@@ -331,6 +334,7 @@ struct Settings {
     maximum_body_bytes: u64,
     maximum_waiting_exchanges: u64,
     minimum_body_bytes_per_second: u64,
+    // the path it answers on, as spec 15.40 writes its `pathname`
     pathname: String,
     exchange_timeout: Duration,
     inactivity_timeout: Duration,
@@ -536,6 +540,12 @@ impl fmt::Debug for HttpTransportServer {
             .field("ready_state", &self.inner.life.ready_state())
             .finish_non_exhaustive()
     }
+}
+
+// the path a server answers on, as spec 15.40 writes its `pathname`; one that holds %00, which no
+// request reaches, refused
+fn written_pathname_of(pathname: &str) -> Result<String, ProgrammerError> {
+    pathname_of(pathname).ok_or_else(|| ProgrammerError::new(pathname_refusal_of(pathname)))
 }
 
 // a token drawn from the system's random source; none where it gives none
@@ -2461,7 +2471,7 @@ impl HttpTransportServer {
     /// IO driver; for a member given both in its policy and beside it; a duration spec 1.4 does not
     /// hold, never among them for its headers timeout, its body's grace and its send grace; a bound
     /// or a rate of 0, but the send rate; a hosts entry with a port; an origins entry that is `*`
-    /// or `null`.
+    /// or `null`; a `pathname` whose path holds `%00` (spec 15.40).
     pub fn new(options: &HttpTransportServerOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "an HTTP transport server")?;
@@ -2549,6 +2559,7 @@ impl HttpTransportServer {
 
         assert_hosts(&hosts)?;
         assert_origins(&origins)?;
+        let pathname = written_pathname_of(options.pathname.as_deref().unwrap_or(PATHNAME))?;
 
         Ok(Settings {
             headers_timeout,
@@ -2571,7 +2582,7 @@ impl HttpTransportServer {
             maximum_body_bytes,
             maximum_waiting_exchanges,
             minimum_body_bytes_per_second,
-            pathname: options.pathname.unwrap_or_else(|| PATHNAME.to_owned()),
+            pathname,
             exchange_timeout,
             inactivity_timeout,
             maximum_outbox_bytes,

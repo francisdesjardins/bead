@@ -237,6 +237,32 @@ pub struct EscapedDetailVector {
     pub escaped: String,
 }
 
+/// A transport's `pathname`, and the path it writes (spec 15.40).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathnameVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// The `pathname` given.
+    pub pathname: String,
+    /// The path it writes.
+    pub path: String,
+}
+
+/// A transport's `pathname` whose path holds `%00`, which every side refuses (spec 15.40).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathnameRefusalVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// The `pathname` given.
+    pub pathname: String,
+}
+
 /// The bytes `text` spells in hexadecimal.
 ///
 /// # Errors

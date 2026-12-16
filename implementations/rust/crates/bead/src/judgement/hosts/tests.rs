@@ -919,7 +919,7 @@ fn is_visible_target_takes_visible_ascii_and_a_percent_encoded_octet_nul_in_a_qu
     };
     let is_taken = |target: &str| is_visible_target(Some(target));
 
-    // * the characters a browser sends unencoded are taken as they came
+    // * the other visible characters a URI leaves out are taken as they came
     assert!(
         is_taken(&format!("/{}", without(&encoded_in_path))),
         "a path"

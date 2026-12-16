@@ -474,7 +474,11 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
    * failure while the attempt's signal stays live.
    */
   credentialProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
-  /** The path the server listens on, prefixed with a single leading slash; `/` by default. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; `/` by default. One whose written path holds `%00` is a
+   * {@link ConnectError} at its connect, before anything moves.
+   */
   pathname?: string | undefined;
   /** The subprotocols offered in the handshake. */
   protocols?: string[] | undefined;
@@ -599,7 +603,11 @@ export interface IFetchResponseLike {
 }
 
 export interface IHTTPTransportClientConnectOptions extends ITransportClientAddressOptions {
-  /** The path the server answers on, prefixed with a single leading slash; `/bead` by default. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; `/bead` by default. One whose written path holds `%00` is a
+   * {@link ConnectError} at its connect, before anything moves.
+   */
   pathname?: string | undefined;
   /** `https` rather than `http`. */
   secured?: boolean | undefined;

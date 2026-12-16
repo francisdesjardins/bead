@@ -626,7 +626,7 @@ public sealed class HostsAndOriginsTests
             })]);
         }
 
-        // * the characters a browser sends unencoded are taken as they came, and what a target
+        // * the other visible characters a URI leaves out are taken as they came, and what a target
         // percent-encodes, %23 among it
         Assert.True(HostsAndOrigins.IsVisibleTarget($"/{Without(encodedInAPath)}"));
         Assert.True(HostsAndOrigins.IsVisibleTarget($"/bead?{Without(encodedInAQuery)}"));

@@ -234,6 +234,12 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
             "{host}: {failed:?}"
         );
         assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Uninitialized,
+            "{host}: as it was"
+        );
+        assert!(!client.is_secure(), "{host}: not secure");
         client.inner.drop_all();
     }
 
