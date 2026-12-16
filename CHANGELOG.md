@@ -79,6 +79,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
   AMQP, a subscription its unsubscription met fails, and so does that unsubscription when the link
   is lost first (spec 15.34). The spec and its debugging companion each owe a minor.
+- A broker participant's link connects until `up`, once its inbox and the names it asks before
+  `up` are subscribed, and `isLinked` reads true only then. A loss heard before `up` tells nothing
+  and fails that attempt, which counts against `maximumAttempts` and waits its `delay` before the
+  next. The TypeScript side, since 0.18.3, told a second `link` event `down` there and linked anew
+  at once. A takeover heard then tells `taken-over`, unless a stop is under way. The `names` events
+  of a link that connects are told just before its `up`, and a `link` event names the incarnation
+  drawn as its link started. A server's transport holds an OPEN its broker hands it before its
+  participant's `up`, as a half-open connection within `maximumConnections`, and answers it once
+  the link is up. A client's connect waiting for `up` fails at once when its participant is taken
+  over or its reconnection ends, and a participant's stop before `up` lets go of no name itself. On
+  the TypeScript side, a start called while the participant links anew settles at once, sharing its
+  first start, as on the C# and Rust sides; it waited for that reconnection's `up` (spec 15.18,
+  15.21, debugging 13.5, 13.8).
 - The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
   that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
   them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
@@ -115,6 +128,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   set its head before that read gets the head sent then.
 - The C# transport closes its connection in stages behind a preflight whose request declares a
   body (spec 15.12).
+- The C# side subscribes again, at its next link, a name its broker granted on a link lost before
+  `up`. It reported the name held and served no OPEN to it (spec 15.21).
 
 ### Security
 
