@@ -3940,6 +3940,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     readonly clock: IClock
     readonly id: string
     readonly isSecure: boolean
+    readonly isAdapterUp: boolean
     readonly isDisposed: boolean
     readonly names: ReadonlySet<string>
     readonly stopped: AbortSignal
@@ -3957,7 +3958,9 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     want(name: string, {group, isWanted}: {group?: string | undefined; isWanted: boolean}): Promise<void>
 src/transport/shared/broker-participant.ts IBrokerServing
   interface IBrokerServing
-    offer(open: IParcel): void
+    answerHeld(): void
+    endHeld(options: {isRefused: boolean}): void
+    offer(open: IParcel, name: string): void
 src/transport/shared/broker-participant.ts MAXIMUM_ENVELOPE_PARTS_BYTES
   const MAXIMUM_ENVELOPE_PARTS_BYTES: 16778240
 src/transport/shared/broker-participant.ts MINIMUM_BODY_BYTES_PER_SECOND
