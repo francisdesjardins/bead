@@ -78,7 +78,9 @@ const libraryOf = (todo: ITodo): string[] => {
     ...(kinds.has('mqtt') ? ['FrancisDesjardins.Bead.Transport.Mqtt'] : []),
     ...(kinds.has('amqp') ? ['FrancisDesjardins.Bead.Transport.Amqp'] : []),
     ...(todo.proto || todo.gateway === true ? ['FrancisDesjardins.Bead.Protobuf'] : []),
-    ...(todo.gateway === true ? ['FrancisDesjardins.Bead.Transcoding', 'FrancisDesjardins.Bead.Transcoding.Http'] : []),
+    ...(todo.gateway === true
+      ? ['FrancisDesjardins.Bead.Transcoding', 'FrancisDesjardins.Bead.Transcoding.Http']
+      : []),
   ];
   const files =
     todo.language === 'typescript'
