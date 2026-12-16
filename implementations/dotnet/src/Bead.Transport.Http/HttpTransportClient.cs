@@ -854,11 +854,21 @@ public sealed class HttpTransportClient : IClientTransport
     // elsewhere than `sent`, the URI the exchange was sent to, since a following handler moves the
     // request's own in place. A handler that builds its own answer leaves RequestMessage null, the
     // tests' among them, and reads as not followed. `sent` keeps its path as written, and a Uri
-    // equals only one built the same way, so the two are held by their text: one a handler rebuilds
-    // from that text reads as not followed, unless its own build rewrites the path (`%7e`, say)
+    // equals only one built the same way: two texts that differ are each normalized by a plain Uri
+    // (RFC 3986 §6.2.2), so one a handler rebuilt, `%7e` read as `~` say, reads as not followed
     private static bool IsFollowed((HttpResponseMessage Response, Uri Sent) answered)
     {
-        return answered.Response.RequestMessage?.RequestUri is { } went && !string.Equals(went.AbsoluteUri, answered.Sent.AbsoluteUri, StringComparison.Ordinal);
+        if (answered.Response.RequestMessage?.RequestUri is not { } went || ReferenceEquals(went, answered.Sent))
+        {
+            return false;
+        }
+
+        if (string.Equals(went.AbsoluteUri, answered.Sent.AbsoluteUri, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return new Uri(went.AbsoluteUri) != new Uri(answered.Sent.AbsoluteUri);
     }
 
     // how long to wait before listening again after `losses` listens lost in a row, drawn apart so

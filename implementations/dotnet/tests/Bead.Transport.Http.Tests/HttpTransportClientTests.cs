@@ -1331,8 +1331,8 @@ public sealed partial class HttpTransportClientTests
     }
 
     /// <summary>
-    /// A handler of the tests' own that builds each request's URI anew from its text, as a handler
-    /// that rewrites its request can, then sends it on.
+    /// A handler of the tests' own that sends each request on, then builds its URI anew from its
+    /// text, as a handler that rewrites its request can: a plain <c>Uri</c>, which normalizes it.
     /// </summary>
     private sealed class Rebuilding(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
@@ -1346,12 +1346,14 @@ public sealed partial class HttpTransportClientTests
             }
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            var response = await base.SendAsync(request, cancellationToken);
+
             request.RequestUri = new Uri(request.RequestUri!.AbsoluteUri);
             Interlocked.Increment(ref _rebuilt);
 
-            return base.SendAsync(request, cancellationToken);
+            return response;
         }
     }
 
@@ -2767,19 +2769,23 @@ public sealed partial class HttpTransportClientTests
         Assert.Empty(target.Asked);
     }
 
-    // spec 15.40: its URI keeps the path as written, and a handler that builds the same URI anew
-    // followed nothing
+    // spec 15.40; RFC 3986 §6.2.2: its URI keeps the path as written, and a handler that builds the
+    // same URI anew, or one its build normalizes, followed nothing
     [Fact]
     public async Task Reads_a_handler_that_rebuilds_the_same_URI_as_following_no_redirect()
     {
-        await using var started = await Started.Start();
-        using var rebuilding = new Rebuilding(new SocketsHttpHandler { AllowAutoRedirect = false });
-        await using var client = new HttpTransportClient(NotListening with { Handler = rebuilding });
+        foreach (var pathname in new[] { "/", "bead%7epath", "A/./bead%2fpath" })
+        {
+            await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+            using var rebuilding = new Rebuilding(new SocketsHttpHandler { AllowAutoRedirect = false });
+            await using var client = new HttpTransportClient(NotListening with { Handler = rebuilding });
 
-        await client.Connect(started.Target() with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
 
-        Assert.Equal(ReadyState.Open, client.ReadyState);
-        Assert.True(rebuilding.Rebuilt > 0);
+            Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
+            Assert.True(rebuilding.Rebuilt > 0);
+        }
     }
 
     [Fact]
