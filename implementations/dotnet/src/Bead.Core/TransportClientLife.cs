@@ -100,13 +100,19 @@ internal sealed class TransportClientLife
 
     // its dispose's body, outside its gate: the reconnection cancelled, then the transport's own
     // dispose, its end settled whatever that does
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "the reconnection's token is cancelled before the dispose returns; CancelAsync would cancel it later, and an attempt could start after the dispose")]
     private async Task Disposing((TaskCompletionSource Disposed, Func<Task> Disposing) dispose)
     {
         try
         {
             try
             {
-                await _disposal.CancelAsync();
+                // ! within the call, never posted: every token joined to it is cancelled before the
+                // dispose returns, so a reconnection makes no attempt after it, as spec 15.15 has it
+                _disposal.Cancel();
             }
             finally
             {

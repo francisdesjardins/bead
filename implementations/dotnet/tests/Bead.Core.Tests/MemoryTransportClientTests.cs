@@ -2272,7 +2272,22 @@ public sealed class MemoryTransportClientTests
     {
         foreach (var isOpen in new[] { true, false })
         {
-            await using var server = new MemoryTransportServer();
+            var isDisposed = false;
+            var attempts = 0;
+            // * each connect the server meets once the listener disposed: none, since the dispose
+            // cancels the reconnection's token before it returns
+            await using var server = new MemoryTransportServer(new MemoryTransportServerOptions
+            {
+                Accepting = (_) =>
+                {
+                    if (Volatile.Read(ref isDisposed))
+                    {
+                        Interlocked.Increment(ref attempts);
+                    }
+
+                    return Task.CompletedTask;
+                },
+            });
             await using var client = new MemoryTransportClient();
             var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
             Task? disposing = null;
@@ -2291,6 +2306,7 @@ public sealed class MemoryTransportClientTests
             };
             ((IRouterClientTransport)client).Reconnect += () =>
             {
+                Volatile.Write(ref isDisposed, true);
                 disposing = client.DisposeAsync().AsTask();
             };
 
@@ -2312,6 +2328,7 @@ public sealed class MemoryTransportClientTests
             // to reconnecting, before its listeners are told, and goes without a close. The
             // TypeScript and Rust memory clients tell first, and their dispose closes it cleanly
             Assert.Empty(closes);
+            Assert.Equal((isOpen, 0), (isOpen, Volatile.Read(ref attempts)));
         }
     }
 }

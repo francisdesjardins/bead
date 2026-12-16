@@ -119,6 +119,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   15.15).
 - On the C# side, a client transport's dispose lets go of what it holds even when cancelling its
   reconnection throws. The dispose still fails with that throw (spec 15.15).
+- On the C# side, the dispose of a client or of a client transport cancels its reconnection
+  before it returns. A dispose made by a listener of `reconnect` could let an attempt start after
+  it (spec 15.15).
 - On the C# side, a client transport's dispose no longer cancels the `DELETE` of a disconnect
   still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
   the HTTP client transport's quick disconnect tells its close before a dispose made right after
