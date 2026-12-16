@@ -718,11 +718,11 @@ test("writes no toolchain pin and each dependency at its side's floor", () => {
   expect(project).toContain(`<TargetFramework>${CSHARP_VERSIONS.framework}</TargetFramework>`);
   expect(project).toContain('<TreatWarningsAsErrors>true</TreatWarningsAsErrors>');
   expect(project).toContain(
-    `<PackageReference Include="Bead.Transport.WebSockets" Version="${version}" />`
+    `<PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="${version}" />`
   );
   expect(project).not.toContain('Google.Protobuf');
   expect(readFileSync(join(csharp, 'nuget.config'), 'utf8')).toContain(
-    '<package pattern="Bead.*" />'
+    '<package pattern="FrancisDesjardins.Bead.*" />'
   );
 
   const cargo = readFileSync(join(rust, 'Cargo.toml'), 'utf8');

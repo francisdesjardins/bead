@@ -86,6 +86,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Rust sides ended it closed. The TypeScript HTTP client reads its port as it dials, so a caller's
   `fetch` is called with a port no URL can hold, and the connect still ends closed with a
   `ConnectError`.
+- **Breaking:** each C# package's ID is qualified by its owner, as record 0008 has it: `Bead.Core`
+  ships as `FrancisDesjardins.Bead.Core`, and so on for the eight. Assemblies and namespaces keep
+  their names. An application renames its `PackageReference`s and its `nuget.config`'s pattern,
+  `FrancisDesjardins.Bead.*`, which `beadc init` writes.
 - A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
   alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
   link tells and reports nothing, whenever it comes, and the next link waits for none. A start, a

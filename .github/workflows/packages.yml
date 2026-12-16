@@ -89,6 +89,10 @@ jobs:
                   if len(names) != 1:
                       raise SystemExit(f'{package.name}: one nuspec is due')
                   metadata = ET.fromstring(archive.read(names[0]))
+                  identifier = metadata.find('.//{*}metadata/{*}id').text
+                  # ! the ID is qualified by its owner (0008): NuGet has no scopes
+                  if not identifier.startswith('FrancisDesjardins.Bead.'):
+                      raise SystemExit(f'{package.name}: ID {identifier} is not FrancisDesjardins.Bead.*')
                   version = metadata.find('.//{*}metadata/{*}version').text
                   if version != os.environ['TAG'][1:]:
                       raise SystemExit(f'{package.name}: version {version} differs from the tag')

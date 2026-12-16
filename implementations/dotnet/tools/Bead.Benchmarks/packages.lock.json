@@ -8,41 +8,41 @@
         "resolved": "18.12.1",
         "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
       },
-      "bead.core": {
-        "type": "Project"
-      },
       "bead.interop": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )",
-          "Bead.Protobuf": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )"
         }
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Core": {
+        "type": "Project"
+      },
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding": {
+      "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )",
-          "Bead.Protobuf": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transport.http": {
+      "FrancisDesjardins.Bead.Transport.Http": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )"
         }
       },
-      "bead.transport.websockets": {
+      "FrancisDesjardins.Bead.Transport.WebSockets": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )"
         }
       },
       "Google.Protobuf": {

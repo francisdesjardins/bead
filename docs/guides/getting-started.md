@@ -414,14 +414,14 @@ gh release download v0.19.0 --repo francisdesjardins/bead \
 
 ```text
 francisdesjardins-bead-0.19.0.tgz: OK
-Bead.Core.0.19.0.nupkg: OK
-Bead.Protobuf.0.19.0.nupkg: OK
-Bead.Transcoding.0.19.0.nupkg: OK
-Bead.Transcoding.Http.0.19.0.nupkg: OK
-Bead.Transport.Amqp.0.19.0.nupkg: OK
-Bead.Transport.Http.0.19.0.nupkg: OK
-Bead.Transport.Mqtt.0.19.0.nupkg: OK
-Bead.Transport.WebSockets.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Core.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Protobuf.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transcoding.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transcoding.Http.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transport.Amqp.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transport.Http.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transport.Mqtt.0.19.0.nupkg: OK
+FrancisDesjardins.Bead.Transport.WebSockets.0.19.0.nupkg: OK
 ```
 
 `gh attestation verify` prints nothing on success when its output is not a terminal; any file it
@@ -438,7 +438,8 @@ nuget.org and npm.
 
 The server is a console project in `dotnet/`. Write its project file with its properties, and
 `dotnet/nuget.config` by hand, since no `dotnet` command writes a source mapping. The file takes
-every `Bead.*` package from the release's folder alone, and every other package from nuget.org:
+every `FrancisDesjardins.Bead.*` package from the release's folder alone, and every other package
+from nuget.org:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -450,7 +451,7 @@ every `Bead.*` package from the release's folder alone, and every other package 
   </packageSources>
   <packageSourceMapping>
     <packageSource key="bead-release">
-      <package pattern="Bead.*" />
+      <package pattern="FrancisDesjardins.Bead.*" />
     </packageSource>
     <packageSource key="nuget.org">
       <package pattern="*" />
@@ -459,21 +460,22 @@ every `Bead.*` package from the release's folder alone, and every other package 
 </configuration>
 ```
 
-No `Bead.*` package then comes from nuget.org. A `Bead.*` package the folder lacks fails restore
-with NU1101, and a version above the folder's with NU1102. A version below it resolves to the
-folder's, with the warning NU1603, which `TreatWarningsAsErrors` makes an error. The source is a
-relative path, so the file names no folder of one machine's. Then, from `dotnet/`, add the two
-packages the server calls:
+No `FrancisDesjardins.Bead.*` package then comes from nuget.org. A `FrancisDesjardins.Bead.*`
+package the folder lacks fails restore with NU1101, and a version above the folder's with NU1102. A
+version below it resolves to the folder's, with the warning NU1603, which `TreatWarningsAsErrors`
+makes an error. The source is a relative path, so the file names no folder of one machine's. Then,
+from `dotnet/`, add the two packages the server calls:
 
 ```sh
 cd dotnet
-dotnet add package Bead.Transport.WebSockets --version 0.19.0
-dotnet add package Bead.Protobuf --version 0.19.0
+dotnet add package FrancisDesjardins.Bead.Transport.WebSockets --version 0.19.0
+dotnet add package FrancisDesjardins.Bead.Protobuf --version 0.19.0
 ```
 
-`Bead.Transport.WebSockets` brings `Bead.Core` from the same folder, and ASP.NET Core's framework
-with it. `Bead.Protobuf` is what the generated codecs and validators call, and it brings
-`Google.Protobuf` 3.36.2, the floor the generated header names, from nuget.org.
+`FrancisDesjardins.Bead.Transport.WebSockets` brings `FrancisDesjardins.Bead.Core` from the same
+folder, and ASP.NET Core's framework with it. `FrancisDesjardins.Bead.Protobuf` is what the
+generated codecs and validators call, and it brings `Google.Protobuf` 3.36.2, the floor the
+generated header names, from nuget.org.
 
 `dotnet/StationServer.csproj`, once `dotnet add package` has written its references:
 
@@ -488,8 +490,8 @@ with it. `Bead.Protobuf` is what the generated codecs and validators call, and i
     <RootNamespace>StationHost</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Bead.Protobuf" Version="0.19.0" />
-    <PackageReference Include="Bead.Transport.WebSockets" Version="0.19.0" />
+    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="0.19.0" />
+    <PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="0.19.0" />
   </ItemGroup>
 </Project>
 ```

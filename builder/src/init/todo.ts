@@ -72,13 +72,13 @@ const libraryOf = (todo: ITodo): string[] => {
 
   const kinds = new Set(todo.kinds ?? ['websocket']);
   const packages = [
-    'Bead.Core',
-    ...(kinds.has('websocket') ? ['Bead.Transport.WebSockets'] : []),
-    ...(kinds.has('http') ? ['Bead.Transport.Http'] : []),
-    ...(kinds.has('mqtt') ? ['Bead.Transport.Mqtt'] : []),
-    ...(kinds.has('amqp') ? ['Bead.Transport.Amqp'] : []),
-    ...(todo.proto || todo.gateway === true ? ['Bead.Protobuf'] : []),
-    ...(todo.gateway === true ? ['Bead.Transcoding', 'Bead.Transcoding.Http'] : []),
+    'FrancisDesjardins.Bead.Core',
+    ...(kinds.has('websocket') ? ['FrancisDesjardins.Bead.Transport.WebSockets'] : []),
+    ...(kinds.has('http') ? ['FrancisDesjardins.Bead.Transport.Http'] : []),
+    ...(kinds.has('mqtt') ? ['FrancisDesjardins.Bead.Transport.Mqtt'] : []),
+    ...(kinds.has('amqp') ? ['FrancisDesjardins.Bead.Transport.Amqp'] : []),
+    ...(todo.proto || todo.gateway === true ? ['FrancisDesjardins.Bead.Protobuf'] : []),
+    ...(todo.gateway === true ? ['FrancisDesjardins.Bead.Transcoding', 'FrancisDesjardins.Bead.Transcoding.Http'] : []),
   ];
   const files =
     todo.language === 'typescript'

@@ -20,10 +20,11 @@ runtimes it calls must be that version's. No Bead package is on a registry, so t
 from the repository's own releases.
 
 **Each language installs from a different source.** npm installs a tarball by path. NuGet restores
-from a folder feed. Beside nuget.org, it may take a package from either source that answers for
-it, and nuget.org holds none of the eight ids, which anyone may publish. A package source mapping,
-which NuGet reads from 6.0 on, sends `Bead.*` to one source alone; no `dotnet` command writes one.
-Cargo takes a registry, a `git` source at a `tag`, or a path, and installs from no archive file.
+from a folder feed. Beside nuget.org, it may take a package from either source that answers for it,
+and nuget.org holds none of the eight ids, which anyone may publish. A package source mapping, which
+NuGet reads from 6.0 on, sends `FrancisDesjardins.Bead.*` to one source alone; no `dotnet` command
+writes one. Cargo takes a registry, a `git` source at a `tag`, or a path, and installs from no
+archive file.
 
 **A version's bytes never change on a registry.** npm refuses a name and version used once, even
 unpublished. Cargo's publish is permanent. NuGet's lock file records each package's content hash,
@@ -53,8 +54,8 @@ immutable releases off.
   action at one pin, its permissions, the checkout's pin and the refusals of a tag, which this
   record takes from 0055 by citation. They differ in where the files go, how a team checks them and
   Rust, which are this record's. 0055's round met the image alone.
-- **The release's folder beside nuget.org, unmapped.** Refused: a `Bead.*` id or version the folder
-  lacks restores from nuget.org, whoever published it there.
+- **The release's folder beside nuget.org, unmapped.** Refused: a `FrancisDesjardins.Bead.*` id or
+  version the folder lacks restores from nuget.org, whoever published it there.
 - **npm installing the release's URL.** Refused: it installs whatever it fetched, checked by
   nothing.
 - **A cosign signature per file.** Refused: one attestation covers every file, and once its bundle
@@ -104,12 +105,12 @@ downloads the archives and `SHA256SUMS`, checks every sum, and checks each file 
 
 **TypeScript installs the checked tarball by path.**
 
-**The C# feed maps `Bead.*` to the release's folder alone**, and every other package to nuget.org,
-by the `nuget.config` the README gives and `beadc init` writes
+**The C# feed maps `FrancisDesjardins.Bead.*` to the release's folder alone**, and every other
+package to nuget.org, by the `nuget.config` the README gives and `beadc init` writes
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
-No `Bead.*` package is taken from nuget.org: an id the folder lacks fails restore with NU1101, and
-a version above the folder's with NU1102. A version below it resolves to the folder's with the
-warning NU1603, an error under `TreatWarningsAsErrors`.
+No `FrancisDesjardins.Bead.*` package is taken from nuget.org: an id the folder lacks fails restore
+with NU1101, and a version above the folder's with NU1102. A version below it resolves to the
+folder's with the warning NU1603, an error under `TreatWarningsAsErrors`.
 
 **Rust is taken by the tag.** A team names the repository and the tag in `Cargo.toml` and commits
 `Cargo.lock`, which records the tag's commit.

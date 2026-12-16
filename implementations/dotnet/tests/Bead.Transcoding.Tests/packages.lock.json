@@ -174,28 +174,28 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "bead.core": {
+      "FrancisDesjardins.Bead.Core": {
         "type": "Project"
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding": {
+      "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.19.0, )",
-          "Bead.Protobuf": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding.http": {
+      "FrancisDesjardins.Bead.Transcoding.Http": {
         "type": "Project",
         "dependencies": {
-          "Bead.Transcoding": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Transcoding": "[0.19.0, )"
         }
       }
     }

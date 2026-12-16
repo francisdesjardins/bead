@@ -342,10 +342,10 @@ AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@ty
 
 ### C#, from a folder feed
 
-The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
-to one another at that version. Save this file as `nuget.config` in the application's folder. It
-takes every `Bead.*` package from the checked archives' folder alone, and every other package from
-nuget.org:
+The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer to
+one another at that version. Save this file as `nuget.config` in the application's folder. It takes
+every `FrancisDesjardins.Bead.*` package from the checked archives' folder alone, and every other
+package from nuget.org:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -357,7 +357,7 @@ nuget.org:
   </packageSources>
   <packageSourceMapping>
     <packageSource key="bead-release">
-      <package pattern="Bead.*" />
+      <package pattern="FrancisDesjardins.Bead.*" />
     </packageSource>
     <packageSource key="nuget.org">
       <package pattern="*" />
@@ -369,16 +369,18 @@ nuget.org:
 Then add the packages the application calls, and build:
 
 ```sh
-dotnet add package Bead.Core --version X.Y.Z
+dotnet add package FrancisDesjardins.Bead.Core --version X.Y.Z
 dotnet build
 ```
 
-The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
-`Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
-Add the ones the application calls; NuGet restores the others they need from the same folder.
-No `Bead.*` package is taken from nuget.org: one the folder lacks fails restore with NU1101, and a
-version above the folder's with NU1102. A version below it resolves to the folder's with the
-warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
+The eight package IDs are `FrancisDesjardins.Bead.Core`, `FrancisDesjardins.Bead.Protobuf`,
+`FrancisDesjardins.Bead.Transcoding`, `FrancisDesjardins.Bead.Transcoding.Http`,
+`FrancisDesjardins.Bead.Transport.Http`, `FrancisDesjardins.Bead.Transport.WebSockets`,
+`FrancisDesjardins.Bead.Transport.Mqtt` and `FrancisDesjardins.Bead.Transport.Amqp`. Add the ones
+the application calls; NuGet restores the others they need from the same folder. No
+`FrancisDesjardins.Bead.*` package is taken from nuget.org: one the folder lacks fails restore with
+NU1101, and a version above the folder's with NU1102. A version below it resolves to the folder's
+with the warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
 mapping, which NuGet reads from 6.0 on, so the file is written by hand. A package already in the
 machine's global packages folder is taken from there without a lookup. No Bead package is fetched
 from a registry.

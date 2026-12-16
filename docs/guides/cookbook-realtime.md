@@ -327,9 +327,9 @@ application.MapGet("/metrics", () =>
 await application.StartAsync();
 ```
 
-ASP.NET Core comes with the `Bead.Transport.WebSockets` package, which references its framework,
-so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines itself:
-`Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
+ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
+its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
+itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
 `ClearProviders`.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
