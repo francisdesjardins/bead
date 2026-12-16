@@ -77,7 +77,12 @@ public sealed partial class HttpTransportClientTests
                 return client.Connect(new HttpTransportClientConnectOptions { Host = "bead-probe.test", Port = 9, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
             });
 
-            Assert.Contains(new Uri("http://bead-probe.test:9/bead"), proxy.Asked);
+            // ! by its text: the Uri it sends keeps its path as written, and so equals no Uri parsed
+            // the platform's way
+            Assert.Contains("http://bead-probe.test:9/bead", proxy.Asked.Select((asked) =>
+            {
+                return asked.ToString();
+            }));
             Assert.All(await proxy.Listener.Next(), (head) =>
             {
                 Assert.StartsWith("POST http://bead-probe.test:9/bead HTTP/1.1\r\n", head, StringComparison.Ordinal);
@@ -145,7 +150,7 @@ public sealed partial class HttpTransportClientTests
                 });
 
                 Assert.Equal($"{host} is no host a URL can name", refused.Message);
-                Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+                Assert.Equal((ReadyState.Uninitialized, false), (client.ReadyState, client.IsSecure));
             }
 
             Assert.Empty(resolver.Asked);

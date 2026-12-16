@@ -948,7 +948,7 @@ cases = [
                                   ('querygreater', '/bead?a>b', '{host}'), ('absolute', 'http://{host}/be<ad', '{host}'),
                                   ('elsewhere', '/be<ad', 'elsewhere.test'))
          for step in (send(on, 'POST', target, host=host, fields={'content-type': BEAD}), unmarked(on))]),
-    ('the visible characters a URI leaves out that a page\'s browser sends unencoded are taken as they came: \\ and | in a path or a query, ^, `, { and } in a query',
+    ('the visible characters a URI leaves out are taken as they came: \\ and | in a path or a query, ^, `, { and } in a query',
      ['15.6', '15.12'], {'hosts': ['bead.test']}, [
          connect('query', target='/bead?a\\b|c^d`e{}f'), expect('query', 201),
          send('pipe', 'POST', '/be|ad', fields={'content-type': BEAD}), refused('pipe', 404, 'path-unknown'),

@@ -6659,7 +6659,7 @@
       ]
     },
     {
-      "name": "the visible characters a URI leaves out that a page's browser sends unencoded are taken as they came: \\ and | in a path or a query, ^, `, { and } in a query",
+      "name": "the visible characters a URI leaves out are taken as they came: \\ and | in a path or a query, ^, `, { and } in a query",
       "clauses": [
         "15.6",
         "15.12"

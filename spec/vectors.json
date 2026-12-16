@@ -9,6 +9,7 @@
     "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
     "side is the side that reads: a failure says which side raised it.",
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
+    "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
     "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
@@ -2285,6 +2286,558 @@
       ],
       "record": "00 07 00 01  20 7E C2 A0 E2 80 A7 E2 80 AF E2 81 A5 E2 81 AA E2 80 8E E2 80 8F D8 9C C3 A9 EF BF BD F0 9F 98 80",
       "escaped": " ~ ‧ \u2065\u206a\u200e\u200f\u061cé�😀"
+    }
+  ],
+  "pathnames": [
+    {
+      "name": "an empty pathname, written as the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "",
+      "path": "/"
+    },
+    {
+      "name": "the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/",
+      "path": "/"
+    },
+    {
+      "name": "a segment with no slash before it, which one starts",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a segment after its slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a space, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "a space after a first slash, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/bead path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "two spaces, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead  path",
+      "path": "/bead%20%20path"
+    },
+    {
+      "name": "a leading space, path data",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": " bead path",
+      "path": "/%20bead%20path"
+    },
+    {
+      "name": "a trailing space, path data",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path ",
+      "path": "/bead%20path%20"
+    },
+    {
+      "name": "the escape of a space, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%20path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "the escape of a percent sign, kept as given and never decoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%2520path",
+      "path": "/bead%2520path"
+    },
+    {
+      "name": "the escape of an unreserved letter, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%41path",
+      "path": "/bead%41path"
+    },
+    {
+      "name": "an escape in lower case, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%7epath",
+      "path": "/bead%7epath"
+    },
+    {
+      "name": "a percent sign before no hex digits, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%zzpath",
+      "path": "/bead%zzpath"
+    },
+    {
+      "name": "a final percent sign, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%",
+      "path": "/bead%"
+    },
+    {
+      "name": "a quotation mark, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\"path",
+      "path": "/bead%22path"
+    },
+    {
+      "name": "angle brackets, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead<path>",
+      "path": "/bead%3Cpath%3E"
+    },
+    {
+      "name": "a grave accent, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead`path",
+      "path": "/bead%60path"
+    },
+    {
+      "name": "a circumflex accent, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead^path",
+      "path": "/bead%5Epath"
+    },
+    {
+      "name": "curly brackets, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead{path}",
+      "path": "/bead%7Bpath%7D"
+    },
+    {
+      "name": "a vertical line, written %7C as a Chromium page writes it",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead|path",
+      "path": "/bead%7Cpath"
+    },
+    {
+      "name": "a vertical line between two letters, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a|b",
+      "path": "/a%7Cb"
+    },
+    {
+      "name": "a vertical line alone, written %7C after the slash put first",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "|",
+      "path": "/%7C"
+    },
+    {
+      "name": "a vertical line as a whole segment, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/|",
+      "path": "/a/%7C"
+    },
+    {
+      "name": "a letter and a vertical line, which a special URL reads as no drive letter, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "C|/b",
+      "path": "/C%7C/b"
+    },
+    {
+      "name": "the escape of a vertical line, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%7cpath",
+      "path": "/bead%7cpath"
+    },
+    {
+      "name": "square brackets, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead[path]",
+      "path": "/bead[path]"
+    },
+    {
+      "name": "a C0 control, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001path",
+      "path": "/bead%01path"
+    },
+    {
+      "name": "the last C0 control, percent-encoded in upper case",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u001fpath",
+      "path": "/bead%1Fpath"
+    },
+    {
+      "name": "DEL, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u007fpath",
+      "path": "/bead%7Fpath"
+    },
+    {
+      "name": "the escape of a percent sign before 00, kept as given, which holds no %00",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%2500path",
+      "path": "/bead%2500path"
+    },
+    {
+      "name": "a final C0 control, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001",
+      "path": "/bead%01"
+    },
+    {
+      "name": "a final DEL, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u007f",
+      "path": "/bead%7F"
+    },
+    {
+      "name": "a final C0 control and a final space, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001 ",
+      "path": "/bead%01%20"
+    },
+    {
+      "name": "a tab, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\tpath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a line feed, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\npath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a carriage return, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\rpath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a leading tab, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\tbead",
+      "path": "/bead"
+    },
+    {
+      "name": "a final CR LF, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\r\n",
+      "path": "/bead"
+    },
+    {
+      "name": "a question mark, path data, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead?path",
+      "path": "/bead%3Fpath"
+    },
+    {
+      "name": "a number sign, path data, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead#path",
+      "path": "/bead%23path"
+    },
+    {
+      "name": "a code point past ~, its UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "beadépath",
+      "path": "/bead%C3%A9path"
+    },
+    {
+      "name": "a code point past the Basic Multilingual Plane, its four UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead😀path",
+      "path": "/bead%F0%9F%98%80path"
+    },
+    {
+      "name": "a no-break space, its UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path",
+      "path": "/bead%C2%A0path"
+    },
+    {
+      "name": "a backslash, read as a slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\\path",
+      "path": "/bead/path"
+    },
+    {
+      "name": "a first backslash, which starts the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\\bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/../bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a first single-dot segment, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "./bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment spelled %2e%2e, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e%2e/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment spelled .%2E, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.%2E/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a final single-dot segment, which leaves a final slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/.",
+      "path": "/bead/"
+    },
+    {
+      "name": "a final double-dot segment, which leaves a final slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/..",
+      "path": "/"
+    },
+    {
+      "name": "a single-dot segment between two, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/./b",
+      "path": "/a/b"
+    },
+    {
+      "name": "two first slashes, the second kept as an empty segment",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "//bead",
+      "path": "//bead"
+    },
+    {
+      "name": "a final slash, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/",
+      "path": "/bead/"
+    },
+    {
+      "name": "the sub-delimiters, a colon and a commercial at, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead!$&'()*+,;=:@x",
+      "path": "/bead!$&'()*+,;=:@x"
+    },
+    {
+      "name": "a tab inside a double-dot segment, removed before the segment is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.\t./b",
+      "path": "/b"
+    },
+    {
+      "name": "a tab inside a %2e, removed before the segment is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2\te/b",
+      "path": "/a/b"
+    },
+    {
+      "name": "three dots, a segment of its own",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.../b",
+      "path": "/a/.../b"
+    },
+    {
+      "name": "a double-dot segment spelled %2e., resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e./b",
+      "path": "/b"
+    },
+    {
+      "name": "a single-dot segment spelled %2e, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e/b",
+      "path": "/a/b"
+    },
+    {
+      "name": "a double-dot segment above the root, dropped",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "../b",
+      "path": "/b"
+    },
+    {
+      "name": "a double-dot segment at the root, which leaves the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/..",
+      "path": "/"
+    },
+    {
+      "name": "a NUL that a double-dot segment removes, gone from the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\u0000/..",
+      "path": "/"
+    },
+    {
+      "name": "the escape of NUL in a segment that a double-dot segment removes, gone from the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%00/..",
+      "path": "/a/"
+    }
+  ],
+  "pathnameRefusals": [
+    {
+      "name": "a NUL, written %00",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0000path"
+    },
+    {
+      "name": "the escape of NUL, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%00path"
+    },
+    {
+      "name": "the escape of NUL alone",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "%00"
+    },
+    {
+      "name": "the escape of NUL in a segment that a later double-dot segment leaves",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/%00/a/.."
     }
   ],
   "jwtVerdicts": [

@@ -1708,27 +1708,23 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         }
     }
 
+    // spec 15.40
     [Fact]
-    public async Task Writes_path_data_through_a_WebSocket_connect()
+    public async Task Sends_the_path_its_pathname_writes_octet_for_octet_in_its_upgrade()
     {
-        var cases = new List<(string Pathname, string Target)>
-        {
-            ("/a b", "/a%20b"), ("/a ", "/a"),
-            ("/a<>`b", "/a%3C%3E%60b"), ("/a\u007fb", "/a%7Fb"),
-            ("/a\"{}^b", "/a%22%7B%7D%5Eb"), ("/aéb", "/a%C3%A9b"),
-            ("/a|b", "/a%7Cb"), ("/a?b=1", "/a?b=1"), ("/a#b", "/a"),
-            ("/a\\b", "/a/b"), ("/a/../b", "/b"), ("/a/%2e%2e/b", "/b"),
-            ("/%41/%7e/%zz", "/A/~/%25zz"), ("///rpc", "///rpc"),
-        };
+        (string Pathname, string Target)[] cases =
+        [
+            ("bead path ", "/bead%20path%20"),
+            ("bead%41path", "/bead%41path"),
+            ("bead|path", "/bead%7Cpath"),
+            ("bead%zzpath", "/bead%zzpath"),
+            ("//bead", "//bead"),
+            ("beadé\"path", "/bead%C3%A9%22path"),
+            ("a/../bead\\x", "/bead/x"),
+            ("bead?x#y", "/bead%3Fx%23y"),
+        ];
 
-        for (var code = 0; code < 32; code += 1)
-        {
-            var escaped = $"%{code:X2}";
-            cases.Add(($"/a{(char)code}b", $"/a{escaped}b"));
-            cases.Add(($"/a{(char)code}", code is 9 or 10 or 13 ? "/a" : $"/a{escaped}"));
-        }
-
-        foreach (var (pathname, expected) in cases)
+        foreach (var (pathname, target) in cases)
         {
             using var listener = new Listener(IPAddress.Loopback);
             using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
@@ -1738,7 +1734,8 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
             using (peer)
             {
-                Assert.StartsWith($"GET {expected} HTTP/1.1\r\n", Encoding.ASCII.GetString(head), StringComparison.Ordinal);
+                // * no WebSocket server judges a path: the line is what is asserted, not an open
+                Assert.StartsWith($"GET {target} HTTP/1.1\r\n", Encoding.ASCII.GetString(head), StringComparison.Ordinal);
                 await source.CancelAsync();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 {
@@ -1746,6 +1743,40 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 });
             }
         }
+    }
+
+    // spec 15.40, 13.4, 7.7
+    [Fact]
+    public async Task Refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
+        {
+            using var observed = new ObservedRequests(true);
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+            var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = 8_080, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message);
+
+            // * as it was, and not secure, though the loopback it names is: no upgrade was sent
+            Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
+        }
+
+        // * the host is refused first; with no credential, which a host that fails would be
+        // refused for before it
+        using var spy = new ObservedRequests(true);
+        await using var named = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = spy });
+        var host = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return named.Connect(new WebSocketTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("foo.123 is no host a URL can name", host.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Uris.Count));
     }
 
     [Fact]

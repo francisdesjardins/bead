@@ -765,8 +765,10 @@ in a path, by the URL Standard's path and query percent-encode sets — which ma
 invalid (RFC 9112 §3): Kestrel refuses a literal `#` itself since .NET 10.0.15, 400 in an HTTP/1.x
 target and its stream reset over HTTP/2, and `IsVisibleTarget` refuses it alike, with the rest of
 the set, wherever Kestrel hands a target on. The other visible characters a URI leaves out, `\` and
-`|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a page's browser sends
-them unencoded (spec 15.12).
+`|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came. A page's
+browser sends each of them unencoded in a query. In a path no page sends `\`, which the URL Standard
+reads as `/`, and a Chromium page sends `|` as `%7C`, as every Bead client writes it (spec 15.40). A
+server takes both as they came all the same (spec 15.12).
 So is one whose value starts or ends with a space or a tab, which RFC 9113 §8.2.1 calls malformed
 over HTTP/2, where Kestrel hands it on and the transport resets its stream; over HTTP/1.1 the parser
 strips it first (RFC 9110 §5.5).

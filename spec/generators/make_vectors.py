@@ -449,6 +449,90 @@ for _, detail in escaped_details:
     assert json.loads(f'"{escaped(detail)}"') == detail, detail
 
 
+# ── A transport's path (section 15.40) ──────────────────────────────────────────────────────────
+
+# a transport's pathname and the path 15.40 writes of it, written once by the URL Standard's pathname setter,
+# Node's, then each `|` as %7C, and kept here
+pathnames = [
+    ('an empty pathname, written as the root', '', '/'),
+    ('the root', '/', '/'),
+    ('a segment with no slash before it, which one starts', 'bead', '/bead'),
+    ('a segment after its slash', '/bead', '/bead'),
+    ('a space, percent-encoded', 'bead path', '/bead%20path'),
+    ('a space after a first slash, percent-encoded', '/bead path', '/bead%20path'),
+    ('two spaces, each percent-encoded', 'bead  path', '/bead%20%20path'),
+    ('a leading space, path data', ' bead path', '/%20bead%20path'),
+    ('a trailing space, path data', 'bead path ', '/bead%20path%20'),
+    ('the escape of a space, kept as given', 'bead%20path', '/bead%20path'),
+    ('the escape of a percent sign, kept as given and never decoded', 'bead%2520path', '/bead%2520path'),
+    ('the escape of an unreserved letter, kept as given', 'bead%41path', '/bead%41path'),
+    ('an escape in lower case, kept as given', 'bead%7epath', '/bead%7epath'),
+    ('a percent sign before no hex digits, kept as given', 'bead%zzpath', '/bead%zzpath'),
+    ('a final percent sign, kept as given', 'bead%', '/bead%'),
+    ('a quotation mark, percent-encoded', 'bead"path', '/bead%22path'),
+    ('angle brackets, percent-encoded', 'bead<path>', '/bead%3Cpath%3E'),
+    ('a grave accent, percent-encoded', 'bead`path', '/bead%60path'),
+    ('a circumflex accent, percent-encoded', 'bead^path', '/bead%5Epath'),
+    ('curly brackets, percent-encoded', 'bead{path}', '/bead%7Bpath%7D'),
+    ('a vertical line, written %7C as a Chromium page writes it', 'bead|path', '/bead%7Cpath'),
+    ('a vertical line between two letters, written %7C', 'a|b', '/a%7Cb'),
+    ('a vertical line alone, written %7C after the slash put first', '|', '/%7C'),
+    ('a vertical line as a whole segment, written %7C', 'a/|', '/a/%7C'),
+    ('a letter and a vertical line, which a special URL reads as no drive letter, written %7C', 'C|/b', '/C%7C/b'),
+    ('the escape of a vertical line, kept as given', 'bead%7cpath', '/bead%7cpath'),
+    ('square brackets, kept', 'bead[path]', '/bead[path]'),
+    ('a C0 control, percent-encoded', 'bead\x01path', '/bead%01path'),
+    ('the last C0 control, percent-encoded in upper case', 'bead\x1fpath', '/bead%1Fpath'),
+    ('DEL, percent-encoded', 'bead\x7fpath', '/bead%7Fpath'),
+    ('the escape of a percent sign before 00, kept as given, which holds no %00', 'bead%2500path', '/bead%2500path'),
+    ('a final C0 control, percent-encoded', 'bead\x01', '/bead%01'),
+    ('a final DEL, percent-encoded', 'bead\x7f', '/bead%7F'),
+    ('a final C0 control and a final space, each percent-encoded', 'bead\x01 ', '/bead%01%20'),
+    ('a tab, removed', 'bead\tpath', '/beadpath'),
+    ('a line feed, removed', 'bead\npath', '/beadpath'),
+    ('a carriage return, removed', 'bead\rpath', '/beadpath'),
+    ('a leading tab, removed', '\tbead', '/bead'),
+    ('a final CR LF, removed', 'bead\r\n', '/bead'),
+    ('a question mark, path data, percent-encoded', 'bead?path', '/bead%3Fpath'),
+    ('a number sign, path data, percent-encoded', 'bead#path', '/bead%23path'),
+    ('a code point past ~, its UTF-8 octets percent-encoded', 'beadépath', '/bead%C3%A9path'),
+    ('a code point past the Basic Multilingual Plane, its four UTF-8 octets percent-encoded', 'bead😀path', '/bead%F0%9F%98%80path'),
+    ('a no-break space, its UTF-8 octets percent-encoded', 'bead\xa0path', '/bead%C2%A0path'),
+    ('a backslash, read as a slash', 'bead\\path', '/bead/path'),
+    ('a first backslash, which starts the path', '\\bead', '/bead'),
+    ('a double-dot segment, resolved', 'a/../bead', '/bead'),
+    ('a first single-dot segment, resolved', './bead', '/bead'),
+    ('a double-dot segment spelled %2e%2e, resolved', 'a/%2e%2e/bead', '/bead'),
+    ('a double-dot segment spelled .%2E, resolved', 'a/.%2E/bead', '/bead'),
+    ('a final single-dot segment, which leaves a final slash', 'bead/.', '/bead/'),
+    ('a final double-dot segment, which leaves a final slash', 'bead/..', '/'),
+    ('a single-dot segment between two, resolved', 'a/./b', '/a/b'),
+    ('two first slashes, the second kept as an empty segment', '//bead', '//bead'),
+    ('a final slash, kept', 'bead/', '/bead/'),
+    ('the sub-delimiters, a colon and a commercial at, kept', "bead!$&'()*+,;=:@x", "/bead!$&'()*+,;=:@x"),
+    ('a tab inside a double-dot segment, removed before the segment is read', 'a/.\t./b', '/b'),
+    ('a tab inside a %2e, removed before the segment is read', 'a/%2\te/b', '/a/b'),
+    ('three dots, a segment of its own', 'a/.../b', '/a/.../b'),
+    ('a double-dot segment spelled %2e., resolved', 'a/%2e./b', '/b'),
+    ('a single-dot segment spelled %2e, resolved', 'a/%2e/b', '/a/b'),
+    ('a double-dot segment above the root, dropped', '../b', '/b'),
+    ('a double-dot segment at the root, which leaves the root', '/..', '/'),
+    ('a NUL that a double-dot segment removes, gone from the path', '\x00/..', '/'),
+    ('the escape of NUL in a segment that a double-dot segment removes, gone from the path', 'a/%00/..', '/a/'),
+]
+
+# a pathname whose written path holds %00, which every side refuses (15.40)
+pathname_refusals = [
+    ('a NUL, written %00', 'bead\x00path'),
+    ('the escape of NUL, kept as given', 'bead%00path'),
+    ('the escape of NUL alone', '%00'),
+    ('the escape of NUL in a segment that a later double-dot segment leaves', 'bead/%00/a/..'),
+]
+
+# ! a written path holds %00 exactly where its pathname is refused
+assert not [given for _, given, path in pathnames if '%00' in path]
+
+
 # ── The verdicts of JWTs (section 13.8) ─────────────────────────────────────────────────────────
 
 
@@ -1184,6 +1268,7 @@ document = {
         "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
         "side is the side that reads: a failure says which side raised it.",
         "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
+        "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
         "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
@@ -1214,6 +1299,8 @@ document = {
                         for name, clauses, record, detail in failure_refusals],
     'escapedDetails': [{'name': name, 'clauses': ['7.7'], 'record': f'00 07 00 01  {text(detail)}', 'escaped': escaped(detail)}
                        for name, detail in escaped_details],
+    'pathnames': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname, 'path': path} for name, pathname, path in pathnames],
+    'pathnameRefusals': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname} for name, pathname in pathname_refusals],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))

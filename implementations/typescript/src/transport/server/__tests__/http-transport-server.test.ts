@@ -127,28 +127,15 @@ interface IRead {
   text: string;
 }
 
-test('compares a configured pathname with the raw request path', async () => {
-  for (const [pathname, target, status] of [
-    ['/bead path', '/bead%20path', 404],
-    ['/bead%20path', '/bead%20path', 201],
-    ['/a\tb', '/a%09b', 404],
-    ['/a\nb', '/a%0Ab', 404],
-    ['/a\rb', '/a%0Db', 404],
-    ['/a\x01b', '/a%01b', 404],
-    ['/a\x7fb', '/a%7Fb', 404],
-    ['/a<>`b', '/a%3C%3E%60b', 404],
-    ['/a"{}^b', '/a%22%7B%7D%5Eb', 404],
-    ['/aéb', '/a%C3%A9b', 404],
-    ['/a|b', '/a|b', 201],
-    ['/a\\b', '/a\\b', 201],
-    ['/a/../b', '/a/../b', 201],
-    ['/a/%2e%2e/b', '/a/%2e%2e/b', 201],
-    ['/%41/%7e/%zz', '/%41/%7e/%zz', 201],
-    ['/a', '/a?b=1', 201],
-    ['/a?b=1', '/a?b=1', 404],
-    ['/a#b', '/a#b', 400],
-    ['/a\0b', '/a%00b', 400],
-    ['/a%00b', '/a%00b', 400],
+// spec 15.40; RFC 3986 §6.2.1
+test('answers at the path its pathname writes, octet for octet', async () => {
+  for (const [pathname, target, answer] of [
+    ['/bead path', '/bead%20path', [201, null]],
+    ['a/../bead', '/bead', [201, null]],
+    ['/bead%41path', '/bead%41path', [201, null]],
+    ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
+    ['bead|path', '/bead%7Cpath', [201, null]],
+    ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
   ] as const) {
     await using server = createHTTPTransportServer({ createServer, pathname });
     const { port } = await server.start({ address: host, findOpenPort: true });
@@ -156,8 +143,31 @@ test('compares a configured pathname with the raw request path', async () => {
       port,
       `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n`
     );
-    expect(response.answer[0], JSON.stringify({ pathname, target })).toBe(status);
+
+    expect(response.answer, JSON.stringify({ pathname, target })).toEqual(answer);
   }
+});
+
+// spec 15.40
+test('refuses as it is built a pathname whose path holds %00, naming it escaped', () => {
+  for (const [pathname, escaped] of [
+    ['bead\u0000path', 'bead\\u0000path'],
+    ['bead%00path', 'bead%00path'],
+    ['bead/%00/a/..', 'bead/%00/a/..'],
+  ] as const) {
+    expect(() => {
+      return createHTTPTransportServer({ createServer, pathname });
+    }, pathname).toThrow(
+      new ProgrammerError(
+        `the pathname "${escaped}" writes a path that holds %00, which no Bead server takes`
+      )
+    );
+  }
+
+  // * the written path is what is judged: a dot segment takes the NUL away with its segment
+  expect(() => {
+    return createHTTPTransportServer({ createServer, pathname: '\u0000/..' });
+  }).not.toThrow();
 });
 
 // helpers

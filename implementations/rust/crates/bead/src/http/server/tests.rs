@@ -19,29 +19,21 @@ mod listens;
 mod over_tls;
 mod tls_wire;
 
+// spec 15.40
 #[tokio::test]
-async fn compares_a_configured_pathname_with_the_raw_request_path() {
-    for (pathname, target, status) in [
-        ("/bead path", "/bead%20path", 404),
-        ("/bead%20path", "/bead%20path", 201),
-        ("/a\tb", "/a%09b", 404),
-        ("/a\nb", "/a%0Ab", 404),
-        ("/a\rb", "/a%0Db", 404),
-        ("/a\x01b", "/a%01b", 404),
-        ("/a\x7fb", "/a%7Fb", 404),
-        ("/a<>`b", "/a%3C%3E%60b", 404),
-        ("/a\"{}^b", "/a%22%7B%7D%5Eb", 404),
-        ("/aéb", "/a%C3%A9b", 404),
-        ("/a|b", "/a|b", 201),
-        ("/a\\b", "/a\\b", 201),
-        ("/a/../b", "/a/../b", 201),
-        ("/a/%2e%2e/b", "/a/%2e%2e/b", 201),
-        ("/%41/%7e/%zz", "/%41/%7e/%zz", 201),
-        ("/a", "/a?b=1", 201),
-        ("/a?b=1", "/a?b=1", 404),
-        ("/a#b", "/a#b", 404),
-        ("/a\0b", "/a%00b", 400),
-        ("/a%00b", "/a%00b", 400),
+async fn answers_at_the_path_its_pathname_writes_octet_for_octet() {
+    let unknown = Some(HTTP_REFUSALS.path.to_owned());
+
+    for (pathname, target, answer) in [
+        ("/bead path", "/bead%20path", (201, None)),
+        ("a/../bead", "/bead", (201, None)),
+        ("/bead%41path", "/bead%41path", (201, None)),
+        ("/bead%41path", "/beadApath", (404, unknown.clone())),
+        ("bead|path", "/bead%7Cpath", (201, None)),
+        ("bead|path", "/bead|path", (404, unknown.clone())),
+        // * hyper cuts a target at its #, so a raw one never reaches a path that writes %23
+        ("/a#b", "/a%23b", (201, None)),
+        ("/a#b", "/a#b", (404, unknown.clone())),
     ] {
         let started = started(&HttpTransportServerOptions {
             pathname: Some(pathname.to_owned()),
@@ -58,9 +50,37 @@ async fn compares_a_configured_pathname_with_the_raw_request_path() {
                 ],
             ),
         );
-        let answer = raw_answer_of(started.port, request.as_bytes()).await;
-        assert_eq!(answer.status, status, "{pathname:?}, {target:?}");
+        let answered = raw_answer_of(started.port, request.as_bytes()).await;
+
+        assert_eq!(
+            (answered.status, answered.refusal),
+            answer,
+            "{pathname:?}, {target:?}"
+        );
         started.stop().await;
+    }
+}
+
+// spec 15.40 and 7.7
+#[tokio::test]
+async fn refuses_as_it_is_built_a_pathname_whose_path_holds_00_naming_it_escaped() {
+    for (pathname, words) in [
+        (
+            "/a\u{0}b",
+            "the pathname \"/a\\u0000b\" writes a path that holds %00, which no Bead server takes",
+        ),
+        (
+            "/a%00b",
+            "the pathname \"/a%00b\" writes a path that holds %00, which no Bead server takes",
+        ),
+    ] {
+        let refused = HttpTransportServer::new(&HttpTransportServerOptions {
+            pathname: Some(pathname.to_owned()),
+            ..HttpTransportServerOptions::default()
+        })
+        .expect_err(pathname);
+
+        assert_eq!(refused.message(), words, "{pathname:?}");
     }
 }
 

@@ -98,7 +98,11 @@ public sealed record WebSocketTransportClientConnectOptions
     /// <summary>Whether the connection is over TLS.</summary>
     public bool Secured { get; init; }
 
-    /// <summary>The path the server listens on, prefixed with a single leading slash.</summary>
+    /// <summary>
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <c>/</c> by default. One whose written path
+    /// holds <c>%00</c> is a <see cref="ConnectException"/> at its connect, before anything moves.
+    /// </summary>
     public string Pathname { get; init; } = "/";
 
     /// <summary>The subprotocols offered in the handshake; none when not given.</summary>
@@ -368,8 +372,9 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with an
     /// <see cref="ArgumentException"/> for a credential <see cref="WebSocketTransportClientConnectOptions.Credential"/>
     /// does not take, and with a <see cref="ConnectException"/> for a host the URL Standard's host
-    /// parser fails on, before any socket opens, each of which leaves the state, and the target a
-    /// reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
+    /// parser fails on, then for a pathname whose written path holds <c>%00</c> (spec 15.40), before
+    /// any socket opens, each of which leaves the state, its security, and the target a reconnection
+    /// replays, as they were; with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
     /// changed, when its token is cancelled already. Then it throws a <see cref="TimeoutException"/> past its timeout, an
     /// <see cref="OperationCanceledException"/> once its token is cancelled, and the
@@ -806,13 +811,21 @@ public sealed class WebSocketTransportClient : IClientTransport
         }
     }
 
-    // ws://host:port/pathname, or wss://, its host the one it dials
+    // the path a connect asks, as its pathname writes it (spec 15.40): one that holds %00 is a
+    // ConnectException, before anything moves
+    private static string PathOf(WebSocketTransportClientConnectOptions options)
+    {
+        return UrlPath.PathnameOf(options.Pathname) ?? throw new ConnectException(UrlPath.PathnameRefusalOf(options.Pathname));
+    }
+
+    // ws://host:port/pathname, or wss://, its host the one it dials and its path the one its
+    // pathname writes
     private static Uri UriOf(WebSocketTransportClientConnectOptions options)
     {
         var host = DialedHostOf(options);
-        var path = options.Pathname.StartsWith('/') ? options.Pathname : $"/{options.Pathname}";
 
-        return new Uri($"{(options.Secured ? "wss" : "ws")}://{host}:{options.Port}{path}");
+        // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
+        return new Uri($"{(options.Secured ? "wss" : "ws")}://{host}:{options.Port}{PathOf(options)}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
     }
 
     // what a refused upgrade is named by: its status, then its mark where it has one
@@ -1019,6 +1032,7 @@ public sealed class WebSocketTransportClient : IClientTransport
         ArgumentNullException.ThrowIfNull(given);
         AssertCredential(given);
         _ = DialedHostOf(given);
+        _ = PathOf(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
         var options = given with

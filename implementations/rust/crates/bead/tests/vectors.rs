@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
+use bead::internal::url_path::{pathname_of, pathname_refusal_of};
 use bead::internal::{
     LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH, MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish,
     MqttPublishShapeOptions, MqttReading, ReadEnvelopeOptions, ReadHeader, header_bytes_of,
@@ -15,7 +16,7 @@ use bead::testing::instants;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
     self, EnvelopeVector, EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector,
-    PrefixVector, ReadVector, RefusalVector,
+    PathnameRefusalVector, PathnameVector, PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{
     Failure, FailureOrigin, FailureScope, JwtAgainst, JwtAlgorithm, JwtKey, JwtSessionIdentifier,
@@ -349,6 +350,46 @@ fn escaped_details() -> Result<Vec<Trial>, String> {
                 },
             )
             .with_kind("escapedDetails")
+        })
+        .collect())
+}
+
+fn pathnames() -> Result<Vec<Trial>, String> {
+    let entries: Vec<PathnameVector> = vectors::of("pathnames")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(format!("writes the pathname {}", vector.name), move || {
+                let written = pathname_of(&vector.pathname);
+
+                hold(written.as_deref() == Some(vector.path.as_str()), || {
+                    format!("wrote {written:?}")
+                })
+            })
+            .with_kind("pathnames")
+        })
+        .collect())
+}
+
+fn pathname_refusals() -> Result<Vec<Trial>, String> {
+    let entries: Vec<PathnameRefusalVector> = vectors::of("pathnameRefusals")?;
+
+    Ok(entries
+        .into_iter()
+        .map(|vector| {
+            Trial::test(format!("refuses the pathname {}", vector.name), move || {
+                let written = pathname_of(&vector.pathname);
+                let refusal = pathname_refusal_of(&vector.pathname);
+                let words = format!(
+                    "the pathname \"{}\" writes a path that holds %00, which no Bead server takes",
+                    bead::escaped_of(&vector.pathname)
+                );
+
+                hold(written.is_none(), || format!("wrote {written:?}"))?;
+                hold(refusal == words, || format!("said {refusal:?}"))
+            })
+            .with_kind("pathnameRefusals")
         })
         .collect())
 }
@@ -1020,6 +1061,8 @@ fn main() -> ExitCode {
         envelopes(),
         failures(),
         escaped_details(),
+        pathnames(),
+        pathname_refusals(),
         jwt_verdicts(),
         credential_refusals(),
         parcels(),

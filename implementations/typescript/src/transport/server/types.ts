@@ -1004,7 +1004,11 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * other are a {@link ProgrammerError} as the server is built.
    */
   origins?: readonly string[] | undefined;
-  /** The path the transport answers on; anything else is 404. Defaults to {@link PATHNAME}. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; {@link PATHNAME} by default. A request at any other path is 404, and a
+   * `pathname` whose written path holds `%00` is a {@link ProgrammerError} as the server is built.
+   */
   pathname?: string | undefined;
   /**
    * What stands in front of it, which it cannot tell (spec 13.4): `true` for TLS terminated before

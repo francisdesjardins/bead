@@ -1175,9 +1175,10 @@ page's browser percent-encodes; nghttp2 resets a control character, a space or D
 hands on a `#`, and an octet past ASCII as the character of its Latin-1 code; the transport answers
 what they hand on, through `isVisibleTarget`: 400 unmarked over HTTP/1.1, its stream reset
 `PROTOCOL_ERROR` over HTTP/2. `%00` in a query, and every other octet percent-encoded, `%23` among
-them, are taken, and so are the other visible characters a URI leaves out, `\` and `|`, and `^`,
-`` ` ``, `{` and `}` in a query, as they came, as a page's browser sends them unencoded (spec
-15.12). So is one whose field value starts or ends with a space or a tab, which RFC 9113 §8.2.1
+them, are taken, and so are the other visible characters a URI leaves out, `\` and `|` in a path or
+a query, and `^`, `` ` ``, `{` and `}` in a query, as they came (spec 15.12). A page's browser sends
+each of them unencoded in a query; in a path no page sends `\`, and a Chromium page sends `|` as
+`%7C`, as every Bead client writes it (spec 15.40). So is one whose field value starts or ends with a space or a tab, which RFC 9113 §8.2.1
 calls malformed over HTTP/2; over HTTP/1.1 the parser strips it first (RFC 9110 §5.5). Node's HTTP/2
 parser drops a field whose value starts or ends with a space or a tab, and a control character's, so
 the request is judged without it; a server created with `strictFieldWhitespaceValidation: false`

@@ -930,16 +930,18 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    own leg and its peer's are (section 15.22). Every client reads a host alike, once, as that parser
    reads a special scheme's host whatever its URL's scheme, `mqtt` and `amqp` among them, and
    judges, connects and names the host it read: `127.0.0.1.` and `127.1`, which the parser reads as
-   127.0.0.1, are on the loopback, connected to 127.0.0.1 and named so, and ask no resolver. A host
-   it fails on, one followed by a space among them, is refused before any socket opens: by a broker
-   adapter or a caller as it is built, by a transport client at its connect. Nor is `localhost.` on
-   the loopback, nor a name that ends in `.localhost.`, which it keeps as given. These two are
-   Bead's departures from Secure Contexts, which takes both: every server refuses them, since it
-   compares a host as it comes (section 15.12), and a client and a server read one set of names. Any
-   other host leaves the machine in the clear. A server cannot tell what stands in front of it: its
-   application MAY say so, and is then believed whatever the server listens on — TLS terminated
-   before it, which makes it secure, or a proxy that serves the network in the clear, which leaves
-   it in the clear.
+   127.0.0.1, are on the loopback, connected to 127.0.0.1 and named so, and ask no resolver. A
+   transport client's path is written alike, once, as section 15.40 writes it. A host that parser
+   fails on, one followed by a space among them, is refused before any socket opens: by a broker
+   adapter or a caller as it is built, by a transport client at its connect. The transport client
+   refuses it before anything moves: its state, its security and the target a reconnection replays
+   stay as they were. Nor is `localhost.` on the loopback, nor a name that ends in `.localhost.`,
+   which it keeps as given. These two are Bead's departures from Secure Contexts, which takes both:
+   every server refuses them, since it compares a host as it comes (section 15.12), and a client and
+   a server read one set of names. Any other host leaves the machine in the clear. A server cannot
+   tell what stands in front of it: its application MAY say so, and is then believed whatever the
+   server listens on — TLS terminated before it, which makes it secure, or a proxy that serves the
+   network in the clear, which leaves it in the clear.
 
 2. A client connects a host it judges on the loopback to the loopback itself, through no proxy, its
    own or its platform's. It connects `localhost` and a name that ends in `.localhost` to
@@ -2027,9 +2029,11 @@ percent-encode sets, which hold `#` too — make the request-line invalid, answe
 unmarked over HTTP/1.1, with none of the fields every response on the path carries, and its stream
 reset `PROTOCOL_ERROR` over HTTP/2, before anything else of the request is judged
 ([RFC 9112 §3](https://www.rfc-editor.org/rfc/rfc9112#section-3)). The other visible characters a
-URI leaves out, `\`, `|`, and `^`, `` ` ``, `{` and `}` in a query, are taken as they came, as a
-page's browser sends them unencoded
-([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)).
+URI leaves out, `\` and `|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, are
+taken as they came. A page's browser sends each of them unencoded in a query
+([URL Standard](https://url.spec.whatwg.org/#query-percent-encode-set)). In a path no page sends
+`\`, which the URL Standard reads as `/`, and a Chromium page sends `|` as `%7C`, as every Bead
+client writes it (section 15.40). A server takes both as they came all the same.
 At an HTTP transport's address, and for a request a gateway judges, `Expect` is read with its
 lines joined, as any field is. One of OWS and commas alone holds no expectation, and the request
 is judged as if it carried none
@@ -3109,6 +3113,39 @@ uses it on a connect over TLS alone, while a broker's adapter, whose URL and TLS
 as it is built over a URL that is not TLS. A link's password is refused beside its certificate, and
 taken beside authorities alone (sections 15.26, 15.33). A page's TLS is its browser's, and its
 client takes none.
+
+### A transport's path
+
+_Vectors: `pathnames`, `pathnameRefusals`._
+
+15.40. A transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP transport
+server's `pathname` are written alike on every side, once, as the
+[URL Standard's `pathname` setter](https://url.spec.whatwg.org/#dom-url-pathname) writes a special
+URL's path, but for `|`. ASCII tabs and newlines are removed first. A first `/` or `\` starts the
+path, and a `/` is put there when there is none. Every other `\` reads as `/`. A segment `.` or
+`..`, with `%2e` in any ASCII case among its spellings, is resolved: a `..` above the root is
+dropped, and a final `.` or `..` leaves the path ending in `/`. Each code point of the
+[path percent-encode set](https://url.spec.whatwg.org/#path-percent-encode-set) is written as the
+percent-encoding of its UTF-8 octets, in upper case
+([RFC 3986 §2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)): the C0 controls, the space,
+`"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}`, and every code point past `~`.
+
+`|` is written `%7C` as well. The URL Standard keeps it, but a Chromium page's fetch and WebSocket
+write it `%7C` whatever they are given, so every side writes what every page sends
+([`docs/support.md`](../docs/support.md), "Leveled down"). Every other character is kept as given,
+a `%` among them: `%2520` stays `%2520`, `%41` stays `%41` and `%7c` stays `%7c`.
+
+A client sends the path so written as the target of each of its requests, or of its upgrade. A
+server takes a request at its path when the path of its target is the one its `pathname` writes,
+octet for octet ([RFC 3986 §6.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.1)).
+
+Every Bead server takes a path so written (section 15.12), unless it holds `%00`, whose
+percent-decoding holds NUL. The written path is what is judged: a NUL in a segment that a dot
+segment removes is gone from it, so `"\u0000/.."` writes `/` and is taken. A `pathname` whose
+written path holds `%00` is refused, named escaped as a JSON string holds it (section 7.7). A
+client refuses it at its connect, after its host (section 13.4) and before anything moves: no
+socket opens, and its state, its security and the target a reconnection replays stay as they
+were. A server refuses it as it is built.
 
 ## 16. Services and procedures
 
