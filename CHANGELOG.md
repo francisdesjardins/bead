@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-15
+
 ### Added
 
 - On the TypeScript side, `ITransportClientDefineOptions.dropped`, which a transport's
@@ -24,6 +26,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The spec moves to 0.22.0 (`spec-v0.22.0`), the debugging companion, `spec/debugging.md`, to
+  0.14.0 (`debugging-v0.14.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.12.0
+  (`transcoding-v0.12.0`).
 - **Breaking:** a client transport's dispose leaves it closed once the dispose settles, failed
   or not, on every side and every client transport, the Web Worker's among them. Disposed before
   any connect, it no longer stays `uninitialized`. Disposed as it connects, it no longer reads
@@ -4436,7 +4441,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.18.3...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.19.0...develop
+[0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/francisdesjardins/bead/compare/v0.18.0...v0.18.1

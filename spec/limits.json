@@ -5,7 +5,7 @@
     "given holds each option as supplied; nan, infinity and json carry values JSON numbers cannot.",
     "taken reads held from the built limits; refused names the first limit or rule that fails."
   ],
-  "specVersion": "0.21.0",
+  "specVersion": "0.22.0",
   "ranges": [
     {
       "limit": "bufferedBytesBudget",

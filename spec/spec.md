@@ -115,7 +115,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.21.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.22.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases

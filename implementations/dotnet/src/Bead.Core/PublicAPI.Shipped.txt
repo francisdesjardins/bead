@@ -1493,7 +1493,7 @@ Bead.RouterClientOptions.MetricsRegistry.init -> void
 Bead.RouterClientOptions.RouterClientOptions() -> void
 Bead.RouterLimits
 Bead.RouterLimits.<Clone>$() -> Bead.RouterLimits!
-Bead.RouterLimits.BufferedBytesBudget.get -> int
+Bead.RouterLimits.BufferedBytesBudget.get -> long
 Bead.RouterLimits.BufferedBytesBudget.init -> void
 Bead.RouterLimits.ChunkBytes.get -> int
 Bead.RouterLimits.ChunkBytes.init -> void
