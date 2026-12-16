@@ -737,6 +737,27 @@ impl BrokerAdapter for Calling {
     }
 }
 
+/// A listener of an adapter's, listening after its participant's, that stops that participant in
+/// the turn right behind the one where it hears its link lost: a stop called once that loss was
+/// read, before what awaits the link it lost goes on.
+pub(super) struct StopsAtLoss(pub(super) Mutex<Option<BrokerParticipant>>);
+
+impl BrokerListener for StopsAtLoss {
+    fn on_message(&self, _message: &BrokerMessage) {}
+
+    fn on_down(&self, _down: super::adapter::BrokerDown) {
+        let Some(participant) = locked(&self.0).take() else {
+            return;
+        };
+        let stopping = participant.clone();
+
+        // ! posted behind its participant's turn of the loss, which its listener posted first
+        participant.post(move |_state| {
+            drop(stopping.stop());
+        });
+    }
+}
+
 /// The acceptor's half, a test's own peer's.
 pub(super) const ACCEPTOR_HALF: u64 = 0xA100_0000_0000_0001;
 

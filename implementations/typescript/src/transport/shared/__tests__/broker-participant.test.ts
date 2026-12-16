@@ -17,6 +17,7 @@ import {
   BROKER_PUBLISHED,
   createBrokerParticipant,
 } from '../broker-participant';
+import { ACCEPT_TIMEOUT } from '../../server/broker-transport-server';
 import { CancelError, GenericError, ProgrammerError } from '../errors';
 import {
   createMemoryBroker,
@@ -25,6 +26,7 @@ import {
   MEMORY_BROKER_FAULTS,
 } from '../memory-broker';
 import { createMqttBrokerAdapter } from '../mqtt-broker-adapter';
+import { participantHexOf } from '../participant-debug';
 import { noop } from '../noop';
 import type { BrokerPublished, BrokerTopic, IBrokerAdapter, IBrokerMessage } from '../types';
 import { createTestClock, trapUncaught } from './fixtures';
@@ -903,6 +905,181 @@ const answerAll = (control: INameControl): void => {
 const PAST_BOUND = new GenericError(
   'the broker of server answered the unsubscription of bead/s/interop within no 300 ms, its connectTimeout'
 );
+
+/** Lets every turn the broker queued run, ten times over: idle, nothing left under way to run. */
+const idle = async (): Promise<void> => {
+  for (let count = 0; count < 10; count += 1) {
+    await settled();
+  }
+};
+
+/** How `promise` settled, read as it stands: neither settled nor failed while it is under way. */
+const outcomeOf = (promise: Promise<unknown>) => {
+  const outcome: { error: Error | undefined; isSettled: boolean } = {
+    error: undefined,
+    isSettled: false,
+  };
+
+  promise.then(
+    () => {
+      outcome.isSettled = true;
+    },
+    (reason: unknown) => {
+      outcome.isSettled = true;
+      outcome.error = reason as Error;
+    }
+  );
+
+  return outcome;
+};
+
+/**
+ * A participant `server` over `control`'s seam, on a test clock its broker shares, linking anew at
+ * once, its transport serving `names`, started: what it reports; what it tells, in order, from its
+ * link's states and its names to each OPEN it takes, each ACCEPT and REFUSE it sends and each RESET
+ * it takes; each link event whole; and what its adapter is asked beneath the seam, its inbox's
+ * SUBSCRIBE held while `inbox.isHolding`.
+ */
+const linkingOf = async (
+  control: INameControl,
+  {
+    maximumAttempts,
+    maximumConnections,
+    maximumConnectionsPerAddress,
+    names = ['interop'],
+  }: {
+    maximumAttempts?: number;
+    maximumConnections?: number;
+    maximumConnectionsPerAddress?: number;
+    names?: string[];
+  } = {}
+) => {
+  const clock = createTestClock();
+  const broker = createMemoryBroker({ clock });
+  const adapter = broker.adapter({ id: 'server' });
+  const seam = control.wrap(adapter);
+  const calls: string[] = [];
+  const inbox = { grants: [] as (() => void)[], isHolding: false };
+  const logged = Object.assign(Object.create(seam) as IBrokerAdapter, {
+    publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+      const read = readParcel(publication.payload);
+
+      if ('parcel' in read && read.parcel.kind === ParcelKind.REFUSE) {
+        calls.push('publish REFUSE');
+      }
+
+      return seam.publish(publication);
+    },
+    stop: () => {
+      calls.push('stop');
+
+      return seam.stop();
+    },
+    subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+      calls.push(`subscribe ${topic.join('/')}`);
+
+      if (topic[1] !== 'i' || !inbox.isHolding) {
+        return seam.subscribe(topic, options);
+      }
+
+      // * its inbox's SUBACK held until the test grants it, as one that came before its link's
+      // loss was read
+      return new Promise<void>((resolve, reject) => {
+        inbox.grants.push(() => {
+          if (adapter.isLinked) {
+            seam.subscribe(topic, options).then(resolve, reject);
+          } else {
+            resolve();
+          }
+        });
+      });
+    },
+    unsubscribe: (topic: BrokerTopic) => {
+      calls.push(`unsubscribe ${topic.join('/')}`);
+
+      return seam.unsubscribe(topic);
+    },
+  });
+  const participant = createBrokerParticipant({
+    adapter: logged,
+    clock,
+    heartbeat: Infinity,
+    reconnect: maximumAttempts === undefined ? { delay: 0 } : { delay: 0, maximumAttempts },
+  });
+  const server = participant.transportServer({
+    maximumConnections,
+    maximumConnectionsPerAddress,
+    names,
+  });
+  const reported = hearing(participant);
+  const told: string[] = [];
+  const links: {
+    ended: readonly number[] | undefined;
+    incarnation: string | undefined;
+    state: string;
+  }[] = [];
+
+  participant.on('debug', (event) => {
+    const peer = event.topic?.[2] ?? '';
+
+    if (event.event === 'link') {
+      told.push(`link ${String(event.state)}`);
+      links.push({
+        ended: event.ended,
+        incarnation: event.incarnation,
+        state: String(event.state),
+      });
+    } else if (event.event === 'names') {
+      told.push(`${String(event.name)} ${event.isHeld === true ? 'held' : 'let go'}`);
+    } else if (event.event === 'report') {
+      told.push('report');
+    } else if (event.direction === 'rx' && event.kind === 'OPEN') {
+      told.push(`rx OPEN ${String(event.id)} ${String(event.verdict)}`);
+    } else if (event.direction === 'rx' && event.kind === 'RESET') {
+      told.push('rx RESET');
+    } else if (event.direction === 'tx' && event.kind === 'ACCEPT') {
+      told.push(`tx ACCEPT ${peer}`);
+    } else if (event.direction === 'tx' && event.kind === 'REFUSE') {
+      told.push(`tx REFUSE ${peer} ${String(event.status)}`);
+    }
+  });
+  await server.start();
+
+  return { adapter, broker, calls, clock, inbox, links, participant, reported, server, told };
+};
+
+/** A participant `id`'s over `linking`'s broker and clock, with `count` client transports of it. */
+const clientsOf = (
+  { broker, clock }: Awaited<ReturnType<typeof linkingOf>>,
+  { count = 1, id }: { count?: number; id: string }
+) => {
+  const participant = createBrokerParticipant({
+    adapter: broker.adapter({ id }),
+    clock,
+    heartbeat: Infinity,
+  });
+
+  return {
+    clients: Array.from({ length: count }, () => {
+      return participant.transportClient();
+    }),
+    participant,
+  };
+};
+
+/** The open and half-open connections `server` gauges. */
+const connectionsOf = ({ server }: Awaited<ReturnType<typeof linkingOf>>) => {
+  const { counts } = server.gauges();
+
+  return { connections: counts['connections'], halfOpen: counts['halfOpen'] };
+};
+
+/** What `told` holds from `from` on that begins with `prefix`. */
+const toldOf = (told: string[], { from, prefix }: { from: number; prefix: string }): string[] => {
+  return told.slice(from).filter((each) => {
+    return each.startsWith(prefix);
+  });
+};
 
 // definition
 
@@ -3097,6 +3274,11 @@ test.describe('broker participant', () => {
       reconnect: { delay: 0, maximumAttempts: 5 },
     });
     const reported: string[] = [];
+    const links: {
+      ended: readonly number[] | undefined;
+      incarnation: string | undefined;
+      state: string;
+    }[] = [];
     const asked = async (): Promise<void> => {
       for (let count = 0; count < 100 && grants.length === 0; count += 1) {
         await settled();
@@ -3105,6 +3287,15 @@ test.describe('broker participant', () => {
 
     participant.on('error', ({ message }) => {
       reported.push(message);
+    });
+    participant.on('debug', (event) => {
+      if (event.event === 'link') {
+        links.push({
+          ended: event.ended,
+          incarnation: event.incarnation,
+          state: String(event.state),
+        });
+      }
     });
 
     // a loss as it subscribes its inbox fails its start, though its SUBACK came
@@ -3115,7 +3306,7 @@ test.describe('broker participant', () => {
     await settled();
     grants.shift()?.();
     await expect(starting).rejects.toThrow('the link of ada went down as it connected');
-    expect([participant.isLinked, reported]).toEqual([false, []]);
+    expect([participant.isLinked, reported, links]).toEqual([false, [], []]);
 
     // * the next start links anew
     const again = participant.start();
@@ -3125,9 +3316,12 @@ test.describe('broker participant', () => {
     await again;
     expect(participant.isLinked).toBe(true);
 
-    // a takeover as it links anew fences it: reported once, and no attempt after it
+    // a takeover as it links anew fences it: told and reported once, and no attempt after it
     adapter.lose();
     await asked();
+
+    const drawnIncarnation = participantHexOf(participant.incarnation ?? new Uint8Array());
+
     adapter.takeOver();
     await settled();
     expect(reported).toEqual(['the link of ada was taken over by another link of its id']);
@@ -3141,6 +3335,16 @@ test.describe('broker participant', () => {
       ['the link of ada was taken over by another link of its id'],
       0,
       false,
+    ]);
+    expect(
+      links.map(({ ended, incarnation, state }) => {
+        return { ended, isDrawn: incarnation === drawnIncarnation, state };
+      }),
+      'up, down, then taken over once, naming the incarnation drawn as it linked anew'
+    ).toEqual([
+      { ended: undefined, isDrawn: false, state: 'up' },
+      { ended: [], isDrawn: false, state: 'down' },
+      { ended: [], isDrawn: true, state: 'taken-over' },
     ]);
     await expect(participant.transportClient().connect({ server: 'interop' })).rejects.toThrow(
       'the link of ada was taken over by another link of its id, and connects no more until it is started again'
@@ -5220,7 +5424,6 @@ test.describe('broker participant', () => {
         expect(wordsOf(controlled.reported), 'linking: nothing reported').toEqual([]);
         expect(controlled.told.slice(from), 'linking: told').toEqual([
           'link down',
-          'link down',
           'interop held',
           'link up',
           'interop let go',
@@ -5300,6 +5503,777 @@ test.describe('broker participant', () => {
       answerAll(control);
       passAll(control);
       await controlled.participant.stop();
+    }
+  });
+
+  // ── a link that connects until up, each OPEN held until then (spec 15.18, 15.21) ──
+
+  test('ends a reconnection bounded to one attempt whose link is lost again as it subscribes its names, telling its link down once and holding no name (spec 15.21)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control, { maximumAttempts: 1, names: ['alpha', 'beta'] });
+    const { adapter, participant, reported, told } = linking;
+    const client = participant.transportClient();
+
+    try {
+      const from = told.length;
+
+      control.isHoldingSubscribes = true;
+      adapter.lose();
+      await until(() => {
+        return control.subscribes.length === 2;
+      }, 'its names asked anew');
+      control.subscribes[0]?.grant();
+
+      // * a connect awaits its link's up, through its names' subscriptions
+      const connecting = outcomeOf(client.connect({ server: 'alpha', timeout: 60_000 }));
+
+      await idle();
+      adapter.lose();
+      await until(() => {
+        return reported.length === 1;
+      }, 'its reconnection ended');
+      await idle();
+
+      const ended = 'the link of server went down, and 1 attempts did not bring it back';
+
+      expect(wordsOf(reported), 'reported').toEqual([ended]);
+      expect(told.slice(from), 'told once down, no name since').toEqual(['link down', 'report']);
+      expect(connecting, 'the connect failed at once, in its end’s words').toMatchObject({
+        error: { message: ended },
+        isSettled: true,
+      });
+      expect(
+        [participant.isLinked, [...participant.names], linking.server.gauges().counts['names']],
+        'down, holding no name'
+      ).toEqual([false, [], 0]);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await participant.stop();
+    }
+  });
+
+  test('holds an OPEN its broker hands it as its participant subscribes its names anew, and answers it once its link is up, though that link was lost first (spec 15.18, 15.21)', async () => {
+    // * held, then answered at up: its ACCEPT after its link's up
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'held: its name asked anew');
+
+        const connecting = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, 'held: the OPEN taken');
+        await idle();
+        expect(connecting.isSettled, 'held: its connect under way').toBe(false);
+        expect(linking.told.slice(from), 'held: no ACCEPT nor REFUSE').toEqual([
+          'link down',
+          'rx OPEN client taken',
+        ]);
+        expect(connectionsOf(linking), 'held: half-open').toEqual({ connections: 0, halfOpen: 1 });
+        control.subscribes[0]?.grant();
+        await until(() => {
+          return connecting.isSettled;
+        }, 'held: its connect settled');
+        expect(connecting.error, 'held: its connect opened').toBeUndefined();
+        expect(linking.told.slice(from), 'held: answered at up').toEqual([
+          'link down',
+          'rx OPEN client taken',
+          'interop held',
+          'link up',
+          'tx ACCEPT client',
+        ]);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+
+    // * a loss before up keeps it for the next link's up
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+      let closed = 0;
+
+      linking.server.on('close', () => {
+        closed += 1;
+      });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'lost: its name asked anew');
+
+        const connecting = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, 'lost: the OPEN taken');
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 2;
+        }, 'lost: its name asked on its next attempt');
+        await idle();
+        expect(toldOf(linking.told, { from, prefix: 'link' }), 'lost: down once').toEqual([
+          'link down',
+        ]);
+        expect([closed, connectionsOf(linking).halfOpen], 'lost: none dropped, held still').toEqual(
+          [0, 1]
+        );
+        control.subscribes[1]?.grant();
+        await until(() => {
+          return connecting.isSettled;
+        }, 'lost: its connect settled');
+        expect(connecting.error, 'lost: its connect opened').toBeUndefined();
+        expect(toldOf(linking.told, { from, prefix: 'link' }), 'lost: up').toEqual([
+          'link down',
+          'link up',
+        ]);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+
+    // * answered in the order they came, before one that comes after up
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const ones = ['one', 'two', 'three'].map((id) => {
+        return clientsOf(linking, { id });
+      });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'ordered: its name asked anew');
+
+        const connecting = ones.slice(0, 2).map(({ clients }) => {
+          return outcomeOf(
+            clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+              Promise.reject(new Error('no client'))
+          );
+        });
+
+        await until(() => {
+          return toldOf(linking.told, { from, prefix: 'rx OPEN' }).length === 2;
+        }, 'ordered: both OPENs taken');
+        control.subscribes[0]?.grant();
+        await until(() => {
+          return linking.told.slice(from).includes('link up');
+        }, 'ordered: up');
+        connecting.push(
+          outcomeOf(
+            ones[2]?.clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+              Promise.reject(new Error('no client'))
+          )
+        );
+        await until(() => {
+          return connecting.every(({ isSettled }) => {
+            return isSettled;
+          });
+        }, 'ordered: each connect settled');
+        expect(
+          connecting.map(({ error }) => {
+            return error;
+          }),
+          'ordered: each opened'
+        ).toEqual([undefined, undefined, undefined]);
+        expect(
+          linking.told.slice(from).filter((each) => {
+            return each.startsWith('tx ACCEPT') || each === 'link up';
+          }),
+          'ordered: in the order they came'
+        ).toEqual(['link up', 'tx ACCEPT one', 'tx ACCEPT two', 'tx ACCEPT three']);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([
+          linking.participant.stop(),
+          ...ones.map(({ participant }) => {
+            return participant.stop();
+          }),
+        ]);
+      }
+    }
+
+    // * never forgotten by time: its ACCEPT, once up, reset by a client whose connect timed out
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'late: its name asked anew');
+
+        const connecting = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 1_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, 'late: the OPEN taken');
+        await linking.clock.tickAsync(1_000);
+        await idle();
+        expect(connecting, 'late: its connect timed out').toMatchObject({
+          error: { name: 'TimeoutError' },
+          isSettled: true,
+        });
+
+        // * past its acceptTimeout and a second more, before its link is up
+        await linking.clock.tickAsync(ACCEPT_TIMEOUT + 1_000);
+        await idle();
+        expect(connectionsOf(linking).halfOpen, 'late: held still').toBe(1);
+        control.subscribes[0]?.grant();
+        await until(() => {
+          return linking.told.includes('rx RESET');
+        }, 'late: its ACCEPT reset');
+        await idle();
+        expect(linking.told.slice(from), 'late: its ACCEPT after up, then reset').toEqual([
+          'link down',
+          'rx OPEN client taken',
+          'interop held',
+          'link up',
+          'tx ACCEPT client',
+          'rx RESET',
+        ]);
+        expect(connectionsOf(linking).halfOpen, 'late: none half-open').toBe(0);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+  });
+
+  test('lets go of no name at its stop before its link is up, one name granted and one awaiting its answer, its adapter’s stop ending them (spec 15.21)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control, { names: ['alpha', 'beta'] });
+    const { adapter, calls, links, participant, reported, told } = linking;
+
+    try {
+      const from = told.length;
+      const linksFrom = links.length;
+
+      control.isHoldingSubscribes = true;
+      adapter.lose();
+      await until(() => {
+        return control.subscribes.length === 2;
+      }, 'its names asked anew');
+      control.subscribes[0]?.grant();
+      await idle();
+
+      const drawnIncarnation = participantHexOf(participant.incarnation ?? new Uint8Array());
+      const callsFrom = calls.length;
+
+      await participant.stop();
+      await until(() => {
+        return reported.length === 1;
+      }, 'its reconnection ended');
+      await idle();
+      expect(told.slice(from), 'told').toEqual(['link down', 'link stopped', 'report']);
+      expect(wordsOf(reported), 'reported').toEqual([
+        'the link of server went down, and its reconnection ended: the reconnection was cancelled',
+      ]);
+      expect(
+        links.slice(linksFrom).map(({ incarnation }) => {
+          return incarnation === drawnIncarnation;
+        }),
+        'its stopped names the incarnation drawn as its link started'
+      ).toEqual([false, true]);
+      expect(calls.slice(callsFrom), 'no unsubscription, its adapter’s stop alone').toEqual([
+        'stop',
+      ]);
+
+      // ! the stopped link's word: it tells nothing
+      control.subscribes[1]?.grant();
+      await idle();
+      expect(told.slice(from), 'nothing more told').toEqual([
+        'link down',
+        'link stopped',
+        'report',
+      ]);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await participant.stop();
+    }
+  });
+
+  test('tells its link taken over once for a takeover heard as it subscribes its names anew, failing at once a connect that awaits its link, and tells it stopped for one heard as it stops (spec 15.21)', async () => {
+    const taken = 'the link of server was taken over by another link of its id';
+
+    // * taken over as it subscribes its names: fenced, its connect failed at once
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { adapter, links, participant, reported } = linking;
+      const client = participant.transportClient();
+
+      try {
+        const linksFrom = links.length;
+
+        control.isHoldingSubscribes = true;
+        adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'fenced: its name asked anew');
+
+        const drawnIncarnation = participantHexOf(participant.incarnation ?? new Uint8Array());
+        const connecting = outcomeOf(client.connect({ server: 'interop', timeout: 60_000 }));
+
+        await idle();
+        adapter.takeOver();
+        await until(() => {
+          return reported.length === 1;
+        }, 'fenced: reported');
+        await idle();
+        expect(
+          links.slice(linksFrom).map(({ ended, incarnation, state }) => {
+            return { ended, isDrawn: incarnation === drawnIncarnation, state };
+          }),
+          'fenced: down, then taken over once'
+        ).toEqual([
+          { ended: [], isDrawn: false, state: 'down' },
+          { ended: [], isDrawn: true, state: 'taken-over' },
+        ]);
+        expect(wordsOf(reported), 'fenced: reported once').toEqual([taken]);
+        expect(connecting, 'fenced: its connect failed at once').toMatchObject({
+          error: { message: `${taken} as it connected` },
+          isSettled: true,
+        });
+        await expect(
+          client.connect({ server: 'interop', timeout: 60_000 }),
+          'fenced: a connect after it'
+        ).rejects.toThrow(`${taken}, and connects no more until it is started again`);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await participant.stop();
+      }
+    }
+
+    // * taken over as it stops, as it subscribes its names or its inbox: its stop ends the link
+    for (const phase of ['names', 'inbox'] as const) {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { adapter, inbox, links, participant, reported } = linking;
+
+      try {
+        const linksFrom = links.length;
+
+        if (phase === 'names') {
+          control.isHoldingSubscribes = true;
+        } else {
+          inbox.isHolding = true;
+        }
+
+        adapter.lose();
+        await until(() => {
+          return control.subscribes.length + inbox.grants.length === 1;
+        }, `${phase}: asked anew`);
+
+        const stopping = participant.stop();
+
+        adapter.takeOver();
+        await stopping;
+        inbox.grants.shift()?.();
+        await until(() => {
+          return reported.length === 1;
+        }, `${phase}: its reconnection ended`);
+        await idle();
+        expect(
+          links.slice(linksFrom).map(({ state }) => {
+            return state;
+          }),
+          `${phase}: down, then stopped`
+        ).toEqual(['down', 'stopped']);
+        expect(wordsOf(reported), `${phase}: reported`).toEqual([
+          'the link of server went down, and its reconnection ended: the reconnection was cancelled',
+        ]);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await participant.stop();
+      }
+    }
+  });
+
+  test('fails its start stopped as it started when its stop follows a loss heard as it subscribes its names (spec 15.21)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control);
+    const { adapter, participant, told } = linking;
+
+    try {
+      // * stopped, then started again: its server's name asked before its link is up
+      await participant.stop();
+
+      const from = told.length;
+
+      control.isHoldingSubscribes = true;
+
+      const starting = participant.start();
+
+      await until(() => {
+        return control.subscribes.length === 1;
+      }, 'its name asked');
+
+      // ! its stop in the turn its loss is heard, before its start goes on
+      let stopping: Promise<void> | undefined;
+
+      adapter.on('down', () => {
+        stopping ??= participant.stop();
+      });
+      adapter.lose();
+      await expect(starting, 'its start failed').rejects.toThrow(
+        'the participant server stopped as it started'
+      );
+      await stopping;
+      await idle();
+      expect(toldOf(told, { from, prefix: 'link' }), 'stopped alone').toEqual(['link stopped']);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await participant.stop();
+    }
+  });
+
+  test('subscribes again at its next link a name its broker granted on a link lost before it was up (spec 15.21)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control, { names: ['alpha', 'beta'] });
+    const { adapter, calls, participant, told } = linking;
+    const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+
+    try {
+      const from = told.length;
+
+      control.isHoldingSubscribes = true;
+      adapter.lose();
+      await until(() => {
+        return control.subscribes.length === 2;
+      }, 'its names asked anew');
+      control.subscribes[0]?.grant();
+      await idle();
+
+      const callsFrom = calls.length;
+
+      adapter.lose();
+      await until(() => {
+        return control.subscribes.length === 4;
+      }, 'its names asked on its next attempt');
+      control.subscribes[2]?.grant();
+      control.subscribes[3]?.grant();
+      await until(() => {
+        return told.slice(from).includes('link up');
+      }, 'up');
+      await idle();
+      expect(
+        calls.slice(callsFrom).filter((each) => {
+          return each === 'subscribe bead/s/alpha';
+        }),
+        'alpha asked again'
+      ).toEqual(['subscribe bead/s/alpha']);
+      expect(told.slice(from), 'told').toEqual(['link down', 'alpha held', 'beta held', 'link up']);
+      expect([...participant.names], 'both held').toEqual(['alpha', 'beta']);
+      await expect(
+        clients[0]?.connect({ server: 'alpha', timeout: 60_000 }),
+        'a connect to alpha opens'
+      ).resolves.toBeUndefined();
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await Promise.all([participant.stop(), clientele.stop()]);
+    }
+  });
+
+  test('bounds the OPENs it holds before its participant’s link is up as half-open connections, and refuses or forgets them at a stop, a takeover or its reconnection’s end (spec 15.18, 15.21)', async () => {
+    const busy = 'the server refused the connection: 503 busy';
+
+    // * past maximumConnectionsPerAddress: its id's oldest held one refused at once
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control, { maximumConnectionsPerAddress: 1 });
+      const { clients, participant: clientele } = clientsOf(linking, { count: 2, id: 'client' });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'per address: its name asked anew');
+
+        const first = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, 'per address: the first OPEN taken');
+
+        const second = outcomeOf(
+          clients[1]?.connect({ server: 'interop', timeout: 60_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return first.isSettled;
+        }, 'per address: the first refused');
+        expect(first.error?.message, 'per address: the first refused 503').toBe(busy);
+        expect(second.isSettled, 'per address: the second held').toBe(false);
+        control.subscribes[0]?.grant();
+        await until(() => {
+          return second.isSettled;
+        }, 'per address: the second settled');
+        expect(second.error, 'per address: the second opened').toBeUndefined();
+        expect(linking.told.slice(from), 'per address: told').toEqual([
+          'link down',
+          'rx OPEN client taken',
+          'rx OPEN client taken',
+          'tx REFUSE client 503',
+          'interop held',
+          'link up',
+          'tx ACCEPT client',
+        ]);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+
+    // * past maximumConnections: the oldest held one refused at once
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control, { maximumConnections: 2 });
+      const ones = ['one', 'two', 'three'].map((id) => {
+        return clientsOf(linking, { id });
+      });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'overall: its name asked anew');
+
+        const connecting: ReturnType<typeof outcomeOf>[] = [];
+
+        for (const { clients } of ones) {
+          const taken = toldOf(linking.told, { from, prefix: 'rx OPEN' }).length;
+
+          connecting.push(
+            outcomeOf(
+              clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+                Promise.reject(new Error('no client'))
+            )
+          );
+          await until(() => {
+            return toldOf(linking.told, { from, prefix: 'rx OPEN' }).length === taken + 1;
+          }, 'overall: its OPEN taken');
+        }
+
+        await until(() => {
+          return connecting[0]?.isSettled === true;
+        }, 'overall: the first refused');
+        expect(connecting[0]?.error?.message, 'overall: the first refused 503').toBe(busy);
+        expect(connectionsOf(linking).halfOpen, 'overall: two held').toBe(2);
+        control.subscribes[0]?.grant();
+        await until(() => {
+          return connecting.every(({ isSettled }) => {
+            return isSettled;
+          });
+        }, 'overall: each settled');
+        expect(
+          connecting.slice(1).map(({ error }) => {
+            return error;
+          }),
+          'overall: the others opened'
+        ).toEqual([undefined, undefined]);
+        expect(
+          linking.told.slice(from).filter((each) => {
+            return each.startsWith('tx ') || each === 'link up';
+          }),
+          'overall: in their order, at up'
+        ).toEqual(['tx REFUSE one 503', 'link up', 'tx ACCEPT two', 'tx ACCEPT three']);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([
+          linking.participant.stop(),
+          ...ones.map(({ participant }) => {
+            return participant.stop();
+          }),
+        ]);
+      }
+    }
+
+    // * its participant's stop, its adapter up: refused, handed before its adapter's stop
+    {
+      const control = createNameControl();
+      const linking = await linkingOf(control);
+      const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+
+      try {
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, 'stopped: its name asked anew');
+
+        const connecting = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 60_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, 'stopped: the OPEN taken');
+
+        const callsFrom = linking.calls.length;
+
+        await linking.participant.stop();
+        await until(() => {
+          return connecting.isSettled;
+        }, 'stopped: its connect settled');
+        expect(connecting.error?.message, 'stopped: refused 503').toBe(busy);
+        expect(
+          linking.calls.slice(callsFrom).filter((each) => {
+            return each === 'publish REFUSE' || each === 'stop';
+          }),
+          'stopped: its REFUSE before its adapter’s stop'
+        ).toEqual(['publish REFUSE', 'stop']);
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+
+    // * taken over, or its reconnection ended: forgotten, telling nothing, its connect timing out
+    for (const end of ['taken over', 'ended'] as const) {
+      const control = createNameControl();
+      const linking = await linkingOf(control, end === 'ended' ? { maximumAttempts: 1 } : {});
+      const { clients, participant: clientele } = clientsOf(linking, { id: 'client' });
+
+      try {
+        const from = linking.told.length;
+
+        control.isHoldingSubscribes = true;
+        linking.adapter.lose();
+        await until(() => {
+          return control.subscribes.length === 1;
+        }, `${end}: its name asked anew`);
+
+        const connecting = outcomeOf(
+          clients[0]?.connect({ server: 'interop', timeout: 1_000 }) ??
+            Promise.reject(new Error('no client'))
+        );
+
+        await until(() => {
+          return linking.told.includes('rx OPEN client taken');
+        }, `${end}: the OPEN taken`);
+
+        if (end === 'taken over') {
+          linking.adapter.takeOver();
+        } else {
+          linking.adapter.lose();
+        }
+
+        await until(() => {
+          return linking.reported.length === 1;
+        }, `${end}: reported`);
+        await idle();
+        expect(
+          linking.told.slice(from).filter((each) => {
+            return each.startsWith('tx ');
+          }),
+          `${end}: no ACCEPT nor REFUSE`
+        ).toEqual([]);
+        expect(connectionsOf(linking).halfOpen, `${end}: forgotten`).toBe(0);
+        expect(connecting.isSettled, `${end}: its connect under way`).toBe(false);
+        await linking.clock.tickAsync(1_000);
+        await idle();
+        expect(connecting, `${end}: its connect timed out`).toMatchObject({
+          error: { name: 'TimeoutError' },
+          isSettled: true,
+        });
+      } finally {
+        answerAll(control);
+        passAll(control);
+        await Promise.all([linking.participant.stop(), clientele.stop()]);
+      }
+    }
+  });
+
+  test('answers a start called as its participant subscribes its names anew, before its link is up (spec 15.21)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control);
+    const { adapter, participant, told } = linking;
+
+    try {
+      const from = told.length;
+
+      control.isHoldingSubscribes = true;
+      adapter.lose();
+      await until(() => {
+        return control.subscribes.length === 1;
+      }, 'its name asked anew');
+
+      const starting = outcomeOf(participant.start());
+
+      await idle();
+      expect(
+        [starting.isSettled, starting.error, participant.isLinked],
+        'its start settled, its link not up'
+      ).toEqual([true, undefined, false]);
+      control.subscribes[0]?.grant();
+      await until(() => {
+        return told.slice(from).includes('link up');
+      }, 'up');
+      expect(participant.isLinked, 'up').toBe(true);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await participant.stop();
     }
   });
 });

@@ -2402,21 +2402,27 @@ whole, 1,024 bytes at least — marked `SECURE` when its own leg is (section 15.
 else on that connection until it is answered. A participant serving the name that takes an OPEN
 answers it from its own inbox to the one the OPEN names, its sequence 1, judging in this order: an
 OPEN of a layout to come is refused 426 `layout-refused`, naming the layouts it reads; one whose
-receive bound is under 1,024, 400 `malformed`; once its stop or its participant's began, 503 `busy`.
-Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of the OPEN's id, an
-OPEN takes the place of that id's oldest half-open connection; past `maximumConnections`, it takes
+receive bound is under 1,024, 400 `malformed`; one whose id and half name a connection it holds, or
+an OPEN it holds, is a copy, dropped in silence; once its stop or its participant's began, 503
+`busy`. Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of the OPEN's
+id, an OPEN takes the place of that id's oldest half-open connection; past `maximumConnections`, it
+takes
 the place of the oldest half-open connection it holds; where there is none to take, it is refused
 503 `busy`. A refusal is told as section 15.1 tells one, the client's id its address and no port,
-and ends the connection at both ends. Any other OPEN it answers with an ACCEPT, naming its own half, id, incarnation and
-receive bound, marked `SECURE` when its own leg is: the connection is then half-open, takes its
+and ends the connection at both ends. While its participant's link is not up (section 15.21), it
+holds an OPEN it would answer, unanswered, and answers it once that link is up, its `acceptTimeout`
+running from that ACCEPT. A held OPEN takes its place in those bounds as a half-open connection,
+the oldest the first that came, and one whose place an OPEN takes is refused 503 `busy`, so that
+its client learns at once. Any other OPEN it answers with an ACCEPT, naming its own half, id,
+incarnation and receive bound, marked `SECURE` when its own leg is: the connection is then
+half-open, takes its
 place in those bounds, and carries nothing else from it. The oldest half-open connection is the one
 whose ACCEPT went first. A half-open connection whose place an OPEN takes is forgotten, telling
 nothing, and a RESET of its pair goes to the inbox its OPEN named before that OPEN's ACCEPT, so that
 its client learns at once. This is how TCP recycles its oldest half-open connection under a SYN
-flood ([RFC 4987 §3.4](https://www.rfc-editor.org/rfc/rfc4987#section-3.4)). An OPEN whose id and
-half name a connection it holds is a copy, dropped in silence. The client's connect takes the first
-ACCEPT or REFUSE naming its half, within its time
-(section 15.15): on a REFUSE it fails naming its status and reason (section 15.6); on an ACCEPT it
+flood ([RFC 4987 §3.4](https://www.rfc-editor.org/rfc/rfc4987#section-3.4)). The client's connect
+takes the first ACCEPT or REFUSE naming its half, within its time (section 15.15): on a REFUSE it
+fails naming its status and reason (section 15.6); on an ACCEPT it
 opens, its connection named by both halves, and its client sends at once a PING of sequence 2 naming
 them. A broker that says nothing serves the name fails it at once. Where its adapter offers a
 message's life, the OPEN lives in its broker its connect's time left (section 15.15), none when its
@@ -2495,13 +2501,27 @@ behind what was sent before it. The heartbeat runs on the platform's clock, as a
 participant draws an incarnation, 16 bytes from a cryptographic source; each connection is bound
 to its peer's. A participant whose link goes down closes each of its connections, unclean, and
 connects anew as another incarnation, its inbox and its names subscribed again before anything
-goes, then sends a RESET to each peer it held a connection with. Its reconnection is its
+goes, then sends a RESET to each peer it held a connection with. Its link connects from its
+adapter's start until it tells `up`, the subscriptions of its inbox and of the names it asks before
+`up` among it, and holds no connection until then. A server's transport that serves holds each OPEN
+its broker hands it then, unanswered (section 15.18), and once its participant tells `up` answers
+each in the order it came, before any that comes later. A loss heard before `up` keeps them for the
+next link. Its stop or its participant's refuses each 503 `busy` while its participant's adapter is
+up, and forgets the rest; a takeover, or the end of its participant's reconnection, forgets each.
+An OPEN forgotten is told nothing, and its client's connect fails in its own time. A client's
+connect made as its participant's link connects waits for `up`: a takeover then fails it at once,
+as it fails a connect still awaiting its answer, and the end of that reconnection fails it at once
+in that end's words. A loss heard as its link connects fails that attempt, which counts among its
+reconnection's attempts, and ends what that link held, telling nothing, so that its next link holds
+nothing a former link held. A takeover heard then fences it, as at any other time, unless its stop
+is under way, which ends the link itself. Its reconnection is its
 application's to bound, by its attempts, by a signal, or not at all, and ends at once when the
 participant stops, in a wait or once its attempt under way failed, no wait told after it, the stop
 its cause; once it ends, the participant reports it, and its next start or connect links it anew.
-A participant's stop ends its link in place, and with it what is under way as it is called: it
-lets go of each name its broker holds or was asked to hold on the link, each kept wanted for its
-next link, and closes each of its connections with a CLOSE of 1001, its names' unsubscriptions
+A participant's stop ends its link in place, and with it what is under way as it is called: if
+its link is up, it lets go of each name its broker holds or was asked to hold on the link, each
+kept wanted for its next link, and closes each of its connections with a CLOSE of 1001, its names'
+unsubscriptions
 handed first. It then awaits its broker's word on each name, within its adapter's bound (section
 15.24), or until it hears its link lost, refusing 503 `busy` an OPEN its broker hands it meanwhile
 (section 15.18), then stops its
@@ -2521,7 +2541,8 @@ session having ended with it (sections 15.26, 15.33;
 a server's start whose subscription had no answer settles started, its name kept wanted for its
 next link, and a server's stop settles. A participant that stops as its link
 connects, at its start or at an attempt of its reconnection, fails that link, stopped as it
-started: it gives up its adapter's start under way and ends its link once that start settled, never
+started, though it heard that link lost before its stop: it lets go of no name itself, gives up its
+adapter's start under way and ends its link once that start settled, never
 while it runs, so that nothing that start linked or subscribed outlives the stop, nor meets its id's
 next link. A stop
 called again settles with the first, and a start made while a stop is under way is its
