@@ -724,7 +724,8 @@ const A11Y = [
   '"./playground/#code"',
   '"./playground/#packages"',
 ].join(' ');
-const GENERATORS = [
+// the spec's generators, in the order ci.yml's spec job and the local run play them
+export const GENERATORS = Object.freeze([
   'vectors',
   'conversations',
   'transports',
@@ -737,7 +738,7 @@ const GENERATORS = [
   'identities',
   'validations',
   'transcoding',
-];
+]);
 const RUST_CLIPPY_FEATURES = ['', 'websocket', 'http', 'mqtt', 'transcoding', 'gateway'];
 const DOTNET = 'implementations/dotnet';
 const TYPESCRIPT = 'implementations/typescript';

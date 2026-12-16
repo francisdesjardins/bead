@@ -9,6 +9,7 @@ import {
   areasOf,
   closureOf,
   dotnetProjectsOf,
+  GENERATORS,
   linesOf,
   LOCAL,
   modeOf,
@@ -57,6 +58,25 @@ const jobsOf = (text) => {
 const CI = jobsOf(readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8'));
 
 describe('ci.yml', () => {
+  test('the spec job runs each generator as a step of its own, in their order', () => {
+    // ! a generator on a continuation line folds into the step above it, and runs as its argument
+    const steps = CI.get('spec')
+      .body.split(/^ {6}- /m)
+      .slice(1)
+      .filter((step) => {
+        return step.includes('spec/generators/make_');
+      })
+      .map((step) => {
+        return step.trim();
+      });
+    assert.deepEqual(
+      steps,
+      GENERATORS.map((name) => {
+        return `run: python spec/generators/make_${name}.py`;
+      })
+    );
+  });
+
   test('its jobs are the areas, their parts, the scope and CI ok, each way', () => {
     assert.deepEqual(
       [...CI.keys()].sort(),

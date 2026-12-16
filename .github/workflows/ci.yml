@@ -103,7 +103,7 @@ jobs:
       - run: python spec/generators/make_transports.py
       - run: python spec/generators/make_clocks.py
       - run: python spec/generators/make_durations.py
-          python spec/generators/make_limits.py
+      - run: python spec/generators/make_limits.py
       - run: python spec/generators/make_debug_filters.py
       - run: python spec/generators/make_metrics.py
       - run: python spec/generators/make_codecs.py
