@@ -126,6 +126,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   request's body ended, read or not, and keeps its session (spec 15.12).
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
+- The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
+  spec 0.22.0 among it. Their scenario is built and run again against them.
 
 ### Fixed
 
