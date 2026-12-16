@@ -63,6 +63,13 @@ test.describe("a proto writer's depth pass", () => {
       })?.message
     ).toBe('walked');
 
+    // nor a value that is no message, which the writer refuses after
+    expect(
+      thrownBy(() => {
+        assertProtoDepth(ProbeSchema, undefined);
+      })
+    ).toBeUndefined();
+
     // a Probe 101 deep, walked by its own
     let probe: Probe = create(ProbeSchema);
 

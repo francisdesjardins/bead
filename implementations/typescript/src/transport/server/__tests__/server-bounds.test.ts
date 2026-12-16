@@ -14,6 +14,7 @@ import {
   lateOf,
   lingerOn,
   MINIMUM_SEND_BYTES_PER_SECOND,
+  resetOn,
   SEND_GRACE_PERIOD,
 } from '../server-bounds';
 
@@ -72,6 +73,40 @@ const createPeerSocket = (remotePort: number) => {
 };
 
 type PeerSocket = ReturnType<typeof createPeerSocket>;
+
+/** An HTTP/2 stream as Node's: its state's two closes, and the code of each `close` it was asked. */
+const createResettableStream = (state: { localClose: number; remoteClose: number }) => {
+  const stream = Object.assign(new EventEmitter(), {
+    close: (code?: number) => {
+      stream.closes.push(code);
+    },
+    closed: false,
+    closes: [] as (number | undefined)[],
+    destroyed: false,
+    state,
+  });
+
+  return stream;
+};
+
+/** Settles once the event loop turned `count` times, a later task each. */
+const turnsOf = (count: number): Promise<void> => {
+  return new Promise<void>((resolve) => {
+    const turn = (left: number): void => {
+      if (left === 0) {
+        resolve();
+
+        return;
+      }
+
+      setImmediate(() => {
+        turn(left - 1);
+      });
+    };
+
+    turn(count);
+  });
+};
 
 // definition
 
@@ -357,6 +392,13 @@ test.describe('boundHandshakeOf', () => {
       secure.emit('connection', socket);
     }
 
+    // * a socket gone before it is read names no peer: none to wait for, nothing armed
+    const unnamed = Object.assign(createPeerSocket(4), {
+      remoteAddress: undefined as string | undefined,
+    });
+
+    secure.emit('connection', unnamed);
+
     // the TLS socket its handshake gives is another object, of the same peer
     secure.emit('secureConnection', { remoteAddress: '127.0.0.1', remotePort: 2 });
     gone.emit('close');
@@ -387,6 +429,7 @@ test.describe('boundHandshakeOf', () => {
       [0, []],
       [0, []],
     ]);
+    expect(unnamed.destroys).toBe(0);
   });
 });
 
@@ -445,6 +488,21 @@ test.describe('answerBeforeClose', () => {
       expect(socket.destroyed).toEqual([error]);
     }
 
+    // a refusal with no code of its parser's answered 400; a socket no longer writable, nothing
+    const uncoded = socketOf(null);
+    const unwritable = socketOf(null);
+    const uncodedError = new Error('Parse Error');
+
+    unwritable.writable = false;
+    http1.emit('clientError', uncodedError, uncoded);
+    http1.emit('clientError', uncodedError, unwritable);
+
+    expect([uncoded.written, unwritable.written, unwritable.destroyed]).toEqual([
+      ['HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'],
+      [],
+      [uncodedError],
+    ]);
+
     // a server without a head's bounds heard nothing
     expect(http2.listenerCount('clientError')).toBe(0);
   });
@@ -491,5 +549,72 @@ test.describe('lingerOn', () => {
     await platform.tickAsync(1);
 
     expect(socket.destroyed).toBe(1);
+  });
+});
+
+test.describe('resetOn', () => {
+  test('closes NO_ERROR the HTTP/2 stream of an answer written before its request ended once its last frame went, and leaves one whose request ended, that closed, or an answer with no stream', async () => {
+    const clock = createTestClock();
+    const early = createResettableStream({ localClose: 0, remoteClose: 0 });
+    const ended = createResettableStream({ localClose: 0, remoteClose: 1 });
+    const endedSince = createResettableStream({ localClose: 0, remoteClose: 0 });
+    const gone = createResettableStream({ localClose: 0, remoteClose: 0 });
+    const closed = createResettableStream({ localClose: 0, remoteClose: 0 });
+
+    for (const stream of [early, ended, endedSince, gone, closed]) {
+      resetOn({ stream }, { clock });
+      stream.emit('finish');
+    }
+
+    resetOn({}, { clock });
+    resetOn({ stream: {} }, { clock });
+
+    await turnsOf(1);
+
+    // * its last DATA frame not yet written: it waits for its `localClose`
+    expect(early.closes).toEqual([]);
+
+    early.state.localClose = 1;
+    endedSince.state.remoteClose = 1;
+    gone.emit('close');
+    closed.closed = true;
+
+    await turnsOf(2);
+
+    expect(early.closes).toEqual([0]);
+
+    for (const stream of [ended, endedSince, gone, closed]) {
+      expect(stream.closes).toEqual([]);
+    }
+  });
+
+  test('checks a later task apart 16 times, then every 50 ms on the platform’s clock keeping no process alive, and leaves a stream whose last frame never went as it is past 2 s', async () => {
+    const platform = createTestClock();
+    const stream = createResettableStream({ localClose: 0, remoteClose: 0 });
+
+    resetOn({ stream }, { clock: platform });
+    stream.emit('finish');
+
+    await turnsOf(16);
+
+    expect(platform.armed).toEqual([]);
+
+    await turnsOf(1);
+
+    expect(
+      platform.armed.map(({ delay, handle }) => {
+        return [delay, hasRef(handle)];
+      })
+    ).toEqual([[50, false]]);
+
+    await platform.tickAsync(1_950);
+
+    expect(stream.closes).toEqual([]);
+    expect(delaysOn(platform)).toEqual([50]);
+
+    await platform.tickAsync(50);
+
+    expect(stream.closes).toEqual([]);
+    expect(delaysOn(platform)).toEqual([]);
   });
 });

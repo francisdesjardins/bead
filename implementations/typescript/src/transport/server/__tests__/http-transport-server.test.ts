@@ -396,10 +396,9 @@ test.describe('createHTTPTransportServer', () => {
       }
     };
 
-    const ends = await Promise.all([
-      idleEndOf(await rawSocketOn(portOf(clear.url))),
-      idleEndOf(await tlsSocketOn(secure.port, 'http/1.1')),
-    ]);
+    const clearEnd = idleEndOf(await rawSocketOn(portOf(clear.url)));
+    const secureEnd = idleEndOf(await tlsSocketOn(secure.port, 'http/1.1'));
+    const ends = await Promise.all([clearEnd, secureEnd]);
 
     for (const { elapsed, isAnswerAlone } of ends) {
       expectIdleEnd(elapsed);
@@ -3712,6 +3711,19 @@ test.describe('createHTTPTransportServer, its edges', () => {
     connectScripted({ socket: { remoteAddress: '10.0.0.4' } });
 
     expect(server.clients.at(-1)?.port).toBe(0);
+
+    // and a refusal of its own to one with no port is told port 0
+    const ports: number[] = [];
+
+    server.on('refusal', ({ port }) => {
+      ports.push(port);
+    });
+    fake.exchange({
+      headers: { 'content-type': 'text/plain' },
+      socket: { remoteAddress: '10.0.0.5' },
+    });
+
+    expect(ports).toEqual([0]);
     await server.stop();
   });
 

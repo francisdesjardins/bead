@@ -3605,8 +3605,11 @@ test.describe('createRouterClient', () => {
         ReadyState.CLOSING,
         ReadyState.CLOSED,
         ReadyState.RECONNECTING,
+        ReadyState.OPEN,
       ]) {
         control.readyState = readyState;
+        // * open, its connection already let go: a close's refusal too
+        control.sendError = readyState === ReadyState.OPEN ? notOpenOf(ReadyState.OPEN) : undefined;
 
         const reason: unknown = await router
           .request(new Uint8Array(0), { options, procedure: service, series })
@@ -3630,14 +3633,16 @@ test.describe('createRouterClient', () => {
         ['DisconnectError', undefined],
         ['DisconnectError', undefined],
         ['DisconnectError', undefined],
+        ['DisconnectError', undefined],
       ]);
       expect(countedOf(metricsRegistry)).toEqual([
-        made('duration_seconds_count{} 5'),
-        made('handled_total{outcome="closed"} 3'),
+        made('duration_seconds_count{} 6'),
+        made('handled_total{outcome="closed"} 4'),
         made('handled_total{outcome="error"} 2'),
-        made('started_total{} 5'),
+        made('started_total{} 6'),
       ]);
-      expect(sent).toEqual([]);
+      // the one refused open alone reached its transport
+      expect(sent).toHaveLength(1);
     });
 
     // debugging 9.3, spec 13.4
