@@ -98,7 +98,7 @@ const DATA = '/// <typeparam name="TData">What a session of its server keeps.</t
 // ! the server member's doc comment, every side's same text (decision 0058): what its limits reach,
 // and what they leave to each part's own options
 const SERVER_OPTIONS =
-  "The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that part's own options, which main sets beside them.";
+  "The server's options: its credentials, its limits, its registry and its timeouts among them. Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent bound are that part's own options, which main sets beside them.";
 // what it adds where a server key is HTTP: the router's chunk bounds what HTTP carries whole
 const SERVER_OPTIONS_OVER_HTTP =
   "HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec 12.2).";
