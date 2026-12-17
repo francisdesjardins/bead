@@ -164,6 +164,11 @@ A connection's life, on the client:
   Past it, the server closes the connection whose message holds the most, with 1013. It reports
   each close through `server.Transport.Error`, naming the bound and its value.
 
+The TypeScript transport names its message bound `maximumMessageBytes`; the C# transport names it
+`MaximumMessageBytes`. A transport's default is 16,778,240 bytes. Its message bound is a whole number from 64 to
+1,073,741,823 bytes. A facade takes its router's envelope bound by default and refuses a message
+bound below it. It judges its router limits before its other options.
+
 This client, added to the getting-started project as `typescript/src/reconnect.ts`, was run
 against its server on port 8080 while that server was killed and started again. It reconnected,
 subscribed again, and answered the server's command on the new connection:
