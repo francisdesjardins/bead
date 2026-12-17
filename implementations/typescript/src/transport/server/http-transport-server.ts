@@ -31,6 +31,7 @@ import { gaugesOf } from '../shared/gauges';
 import { createHold, type IHold } from '../shared/hold';
 import type { Data } from '../shared/types';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
+import { writtenOf } from '../shared/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -296,7 +297,7 @@ const drawToken = (): string => {
 // a whole number above 0
 const assertOption = (name: string, { value }: { value: number }) => {
   if (!(Number.isInteger(value) && value > 0)) {
-    throw new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`);
+    throw new ProgrammerError(`${name} is a whole number above 0, not ${writtenOf(value)}`);
   }
 };
 

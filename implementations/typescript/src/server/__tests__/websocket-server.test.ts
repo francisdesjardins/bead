@@ -6,7 +6,7 @@ import { createWebSocketClient } from '../../client/websocket-client';
 import { createRouterServer } from '../../router/server/router-server';
 import { createSessionManager } from '../../router/server/session-manager';
 import { createServiceManager } from '../../router/shared/service-manager';
-import { EnvelopeKind } from '../../router/shared/constants';
+import { EnvelopeKind, LIMIT_DEFAULTS } from '../../router/shared/constants';
 import { bytesOf } from '../../router/shared/envelope';
 import { createPipedTransports, digestOf, patternOf } from '../../router/shared/__tests__/fixtures';
 import { createRouterClient } from '../../router/client/router-client';
@@ -136,15 +136,15 @@ test('WebSocket server builds on a WebSocket transport server, not yet started, 
   expect(server.router.transport).toBe(server.transport);
   expect(server.sessions).toBe(sessions);
   expect(built).toEqual(['sessions', 'router', 'services']);
-  // the router is built with the server's limits
-  expect(limits).toEqual([{ maximumPayloadBytes: 8 }]);
+  // the router is built with the server's limits, judged over the defaults
+  expect(limits).toEqual([{ ...LIMIT_DEFAULTS, maximumPayloadBytes: 8 }]);
 });
 
 test('takes a message of an envelope at most, more when the transport says so, and never less', async () => {
   // envelopes of 256 bytes
   const small = { chunkBytes: 128, maximumEnvelopeBytes: 256, windowBytes: 256 };
 
-  for (const [limits, maxPayload, expected] of [
+  for (const [limits, maximumMessageBytes, expected] of [
     [undefined, undefined, 16_778_240],
     [small, undefined, 256],
     [small, 1_024, 1_024],
@@ -152,7 +152,7 @@ test('takes a message of an envelope at most, more when the transport says so, a
     const fake = createFakeWebSocketServer();
     const server = createWebSocketServer({
       limits,
-      transport: { maxPayload, WebSocketServer: fake.FakeWebSocketServer },
+      transport: { maximumMessageBytes, WebSocketServer: fake.FakeWebSocketServer },
     });
     const starting = server.transport.start({ address: '127.0.0.1', port: 4_321 });
 
@@ -164,13 +164,17 @@ test('takes a message of an envelope at most, more when the transport says so, a
   }
 
   // a socket that cuts off what the router would take
-  for (const [limits, maxPayload] of [
-    [undefined, 256],
-    [small, 255],
+  for (const [limits, maximumMessageBytes, minimum] of [
+    [undefined, 256, 16_778_240],
+    [small, 255, 256],
   ] as const) {
     expect(() => {
-      return createWebSocketServer({ limits, transport: { maxPayload, WebSocketServer } });
-    }).toThrow(`maxPayload is an envelope's limit at least`);
+      return createWebSocketServer({ limits, transport: { maximumMessageBytes, WebSocketServer } });
+    }).toThrow(
+      new ProgrammerError(
+        `maximumMessageBytes is a whole number from ${String(minimum)} to 1073741823, not ${String(maximumMessageBytes)}`
+      )
+    );
   }
 });
 
@@ -189,7 +193,7 @@ test('WebSocket server builds its router with the pacing its options give', asyn
 test('WebSocket server closes with 1009 a connection that sends more than maximum message bytes', async () => {
   const server = createWebSocketServer({
     limits: { chunkBytes: 128, maximumEnvelopeBytes: 256, windowBytes: 256 },
-    transport: { maxPayload: 256, WebSocketServer },
+    transport: { maximumMessageBytes: 256, WebSocketServer },
   });
   const { port } = await server.transport.start({ address: host, findOpenPort: true });
   const socket = new WebSocket(`ws://${host}:${String(port)}`);

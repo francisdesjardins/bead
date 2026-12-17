@@ -4,6 +4,7 @@
 
 import { BlockList, isIPv6 } from 'node:net';
 import { ProgrammerError } from '../shared/errors';
+import { writtenOf } from '../shared/written-of';
 import { isIPAddress, isIPv4Address } from './hosts-and-origins';
 
 // types
@@ -230,7 +231,7 @@ export const assertUnnamedProxies = (count: number | undefined): void => {
     (!Number.isInteger(count) || count < 0 || count > MAXIMUM_UNNAMED_PROXIES)
   ) {
     throw new ProgrammerError(
-      `unnamedProxies is a whole number of proxies from 0 to 8, those trustedProxies does not name: not ${String(count)}`
+      `unnamedProxies is a whole number of proxies from 0 to 8, those trustedProxies does not name: not ${writtenOf(count)}`
     );
   }
 };

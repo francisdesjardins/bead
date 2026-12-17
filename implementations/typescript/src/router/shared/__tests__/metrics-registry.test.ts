@@ -306,15 +306,20 @@ test.describe('createMetricsRegistry', () => {
   test('refuses a ceiling that is not a whole number above 0, and names 1,000 procedures by default', () => {
     expect(METRICS_REGISTRY_DEFAULTS).toEqual({ maximumProcedures: 1_000 });
 
-    for (const maximumProcedures of [0, -1, 1.5, Number.NaN, Infinity]) {
+    for (const maximumProcedures of [0, -1, 1.5, Number.NaN, Infinity, 2_147_483_648]) {
       expect(() => {
         return createMetricsRegistry({ maximumProcedures });
       }, String(maximumProcedures)).toThrow(
         new ProgrammerError(
-          `maximumProcedures is a whole number above 0, not ${String(maximumProcedures)}`
+          `maximumProcedures is a whole number from 1 to 2147483647, not ${String(maximumProcedures)}`
         )
       );
     }
+
+    // a count's ceiling in spec 12.2 holds (debugging 7.4)
+    expect(() => {
+      return createMetricsRegistry({ maximumProcedures: 2_147_483_647 });
+    }).not.toThrow();
   });
 });
 

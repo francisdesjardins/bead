@@ -5,6 +5,7 @@
 import type { IClock, TimeoutId } from '../shared/clock';
 import { GenericError, ProgrammerError } from '../shared/errors';
 import { laterTask } from '../shared/later-task';
+import { writtenOf } from '../shared/written-of';
 
 // interfaces
 
@@ -143,6 +144,11 @@ export const MESSAGE_BYTES_BUDGET = 268_435_456;
 /** The frames of one WebSocket message, by default, the first among them (spec 15.3). */
 export const MAXIMUM_MESSAGE_FRAMES = 16_384;
 
+// the range of a message bound (spec 15.3): from spec 12.2's smallest envelope, on a transport built
+// alone, to its largest
+const SMALLEST_MESSAGE_BYTES = 64;
+const LARGEST_MESSAGE_BYTES = 1_073_741_823;
+
 /** How long a WebSocket message comes, by default, before its rate is held: 5 seconds. */
 export const BODY_GRACE_PERIOD = 5_000;
 
@@ -190,11 +196,35 @@ export const assertCount = (
 ): number => {
   if (!Number.isSafeInteger(value) || (value as number) < (mayBeNone ? 0 : 1)) {
     throw new ProgrammerError(
-      `${name} is a whole number${mayBeNone ? '' : ' above 0'}, not ${String(value)}`
+      `${name} is a whole number${mayBeNone ? '' : ' above 0'}, not ${writtenOf(value)}`
     );
   }
 
   return value as number;
+};
+
+/**
+ * `value` held as a WebSocket's message bound (spec 15.3): a whole number from `minimum`, 64 unless
+ * given, to 1,073,741,823, spec 12.2's largest envelope; any other is a {@link ProgrammerError}
+ * naming the option `name`, its range and the value. A side given its router's limits holds it from
+ * their `maximumEnvelopeBytes`.
+ */
+export const assertMessageBytes = (
+  name: string,
+  { minimum = SMALLEST_MESSAGE_BYTES, value }: { minimum?: number; value: unknown }
+): number => {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < minimum ||
+    value > LARGEST_MESSAGE_BYTES
+  ) {
+    throw new ProgrammerError(
+      `${name} is a whole number from ${String(minimum)} to ${String(LARGEST_MESSAGE_BYTES)}, not ${writtenOf(value)}`
+    );
+  }
+
+  return value;
 };
 
 /**

@@ -7,6 +7,7 @@ import { byteCountOf, CancelError, ProgrammerError, toError } from '../../transp
 import { mergeGauges } from '../../transport/shared/gauges';
 import { noop } from '../../transport/shared/noop';
 import type { Data, ITransportMessage } from '../../transport/shared/types';
+import { writtenOf } from '../../transport/shared/written-of';
 import { admissionNameOf } from './admission';
 import { createAnsweringCalls } from './answering-calls';
 import { credentialSchemesDetailOf, handedHeaderOf } from './call-session';
@@ -1825,7 +1826,7 @@ export const createRouterCore = <Handle extends string>(
 
       if (!isPayloadLimit(maximumPayloadBytes)) {
         throw new ProgrammerError(
-          `${procedureName}'s payload limit is a whole number above 0, not ${String(maximumPayloadBytes)}`
+          `${procedureName}'s payload limit is a whole number above 0, not ${writtenOf(maximumPayloadBytes)}`
         );
       }
 

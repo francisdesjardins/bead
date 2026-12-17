@@ -64,6 +64,7 @@ import type {
   IBrokerSubscription,
   ITlsOptions,
 } from './types';
+import { writtenOf } from './written-of';
 
 export { MAXIMUM_MESSAGE_SIZE } from './amqp-messages';
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
@@ -324,7 +325,7 @@ const boundOf = (named: unknown): number => {
 const assertCount = (name: string, { largest, value }: { largest: number; value: unknown }) => {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > largest) {
     throw new ProgrammerError(
-      `${name} is a whole number from 1 to ${String(largest)}, not ${String(value)}`
+      `${name} is a whole number from 1 to ${String(largest)}, not ${writtenOf(value)}`
     );
   }
 

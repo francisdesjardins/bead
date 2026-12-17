@@ -525,7 +525,8 @@ export interface IWebSocketServerConstructor {
    * closes; `closeTimeout`, the transport's, which `ws` waits on a close within, its own 1009's
    * among them, from ws 8.22; `handleProtocols`, the transport's, which selects no subprotocol
    * (spec 15.2); `maxFragments` and `maxPayload`, the transport's `maximumMessageFrames` and
-   * `maxPayload`, which its frame meter judges first where it reads the connection's socket.
+   * `maximumMessageBytes`, which its frame meter judges first where it reads the connection's
+   * socket.
    */
   new (options: {
     closeTimeout?: number | undefined;
@@ -600,11 +601,13 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * The largest message a connection may send, in bytes, the spec's `maximumMessageBytes`: the
    * head of a frame whose announced length takes its message past it, a continuation's among them,
    * fails its connection with 1009 without waiting for its payload, reported on `error` naming the
-   * bound, its close unclean whatever the peer answers (spec 15.3). Defaults to {@link MAXIMUM_MESSAGE_BYTES},
+   * bound, its close unclean whatever the peer answers (spec 15.3). `ws` is given it as its
+   * `maxPayload`. A whole number from 64 to 1,073,741,823, spec 12.2's smallest and largest
+   * envelopes; any other is a {@link ProgrammerError}. Defaults to {@link MAXIMUM_MESSAGE_BYTES},
    * the default envelope's limit: a router whose `maximumEnvelopeBytes` is raised needs it raised
    * alike, as `createWebSocketServer` does.
    */
-  maxPayload?: number | undefined;
+  maximumMessageBytes?: number | undefined;
   /**
    * The frames of one message, the first and an empty one among them, control frames aside: the
    * head of the frame past them fails its connection with 1008, reported on `error` naming it, its

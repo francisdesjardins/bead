@@ -71,18 +71,20 @@ session alive: a session's timers count what the peer says, not that it answers.
 of its own: whether a connection is alive is its transport's to know.
 
 Each end takes a message of an envelope's limit, 16,778,240 bytes, `MAXIMUM_MESSAGE_BYTES`, unless
-its `maxPayload` says otherwise, in 16,384 frames at most, `MAXIMUM_MESSAGE_FRAMES`, unless its
+its `maximumMessageBytes` says otherwise, a whole number from 64 to 1,073,741,823, `ws` given it as
+its `maxPayload`, in 16,384 frames at most, `MAXIMUM_MESSAGE_FRAMES`, unless its
 `maximumMessageFrames` says otherwise. It fails at its head a frame whose announced length takes its
-message past `maxPayload`, with 1009, and a head RFC 6455 forbids, with 1002, but a 64-bit length
-with its top bit set, which the client fails with 1009, as `ws` reads any length past 2⁵³ − 1; a
-frame past `maximumMessageFrames`, with 1008, at its head on the server, once its payload came on
-the client, as `ws` counts it; over the global `WebSocket`, its platform's bounds apply. Each end then sends its
-close, and drains the connection, unread, until the peer's end or its `closeTimeout`, its close
-unclean whatever the peer answers, and reports it on `error`, naming the bound and its value, as it
-reports a protocol error, before its close; a client over the global `WebSocket`, whose `error`
-cannot be told from a drop, tells its close alone (spec 15.1, 15.3). The server judges each frame
-by a frame meter of its own, which reads each read of the upgrade's raw socket before `ws` does, and
-ends its writing once its close is written; the client leaves its frames to `ws`.
+message past `maximumMessageBytes`, with 1009, and a head RFC 6455 forbids, with 1002, but a 64-bit
+length with its top bit set, which the client fails with 1009, as `ws` reads any length past
+2⁵³ − 1; a frame past `maximumMessageFrames`, with 1008, at its head on the server, once its payload
+came on the client, as `ws` counts it; over the global `WebSocket`, its platform's bounds apply.
+Each end then sends its close, and drains the connection, unread, until the peer's end or its
+`closeTimeout`, its close unclean whatever the peer answers, and reports it on `error`, naming the
+bound and its value, as it reports a protocol error, before its close; a client over the global
+`WebSocket`, whose `error` cannot be told from a drop, tells its close alone (spec 15.1, 15.3). The
+server judges each frame by a frame meter of its own, which reads each read of the upgrade's raw
+socket before `ws` does, and ends its writing once its close is written; the client leaves its
+frames to `ws`.
 
 A server holds each message partway, from the first byte of its first frame's head to the last byte
 of its last frame, to a budget and a rate (spec 15.12). Every byte it reads of one is charged to
@@ -872,26 +874,28 @@ reserved as long, or for its timeout when longer — so a late copy of a chunk u
 granted is dropped in silence. A notification, a failure, and the result of a call
 that opens a subscription always go in one envelope.
 
-| Limit                       | By default  | Bounds                                                                                                                                                                                                                                                                                   |
-| --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maximumEnvelopeBytes`      | 16,778,240  | an envelope, as it comes in and as it goes out; the WebSocket transports' `maxPayload` follows it in `createWebSocketServer` and `createWebSocketClient`, never below; built alone, a transport takes 16,778,240, `MAXIMUM_MESSAGE_BYTES`, raised by hand for a router whose envelope is |
-| `chunkBytes`                | 1,048,576   | a chunk's envelope, within its transfer, and the largest a payload goes whole in: a request or a result that comes past it, whole or an opening, is refused `ENVELOPE_TOO_LARGE`, nothing of a request held                                                                              |
-| `windowBytes`               | 4,194,304   | how far past what it received, from the start, a receiver lets its sender send                                                                                                                                                                                                           |
-| `maximumPayloadBytes`       | 16,777,216  | a payload, whole or as a transfer; a procedure's own `maximumPayloadBytes` narrows it                                                                                                                                                                                                    |
-| `bufferedBytesBudget`       | 268,435,456 | the bytes the transfers a router receives reserve together, each its whole total from its admission, in the order their openings came                                                                                                                                                    |
-| `maximumTransfers`          | 4           | the transfers a connection receives at once; 0 takes none, and sends none                                                                                                                                                                                                                |
-| `maximumChunkRuns`          | 1,024       | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                                                                                     |
-| `transferInactivityTimeout` | 30,000      | the milliseconds a transfer waits for its next chunk or credit, and a call that received one keeps its call id; half of it, how long an opening waits for the budget                                                                                                                     |
-| `maximumDetailBytes`        | 1,024       | a failure's detail                                                                                                                                                                                                                                                                       |
-| `maximumAnsweringCalls`     | 64          | the calls a connection's peer has a router answer at once — a request past them is refused `CAPACITY_EXCEEDED` before its route, its credential or its transfer — and the calls a requester has wait on a connection, one past them failed before it goes                                |
+| Limit                       | By default  | Bounds                                                                                                                                                                                                                                                                                            |
+| --------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maximumEnvelopeBytes`      | 16,778,240  | an envelope, as it comes in and as it goes out; the WebSocket transports' `maximumMessageBytes` follows it in `createWebSocketServer` and `createWebSocketClient`, never below; built alone, a transport takes 16,778,240, `MAXIMUM_MESSAGE_BYTES`, raised by hand for a router whose envelope is |
+| `chunkBytes`                | 1,048,576   | a chunk's envelope, within its transfer, and the largest a payload goes whole in: a request or a result that comes past it, whole or an opening, is refused `ENVELOPE_TOO_LARGE`, nothing of a request held                                                                                       |
+| `windowBytes`               | 4,194,304   | how far past what it received, from the start, a receiver lets its sender send                                                                                                                                                                                                                    |
+| `maximumPayloadBytes`       | 16,777,216  | a payload, whole or as a transfer; a procedure's own `maximumPayloadBytes` narrows it                                                                                                                                                                                                             |
+| `bufferedBytesBudget`       | 268,435,456 | the bytes the transfers a router receives reserve together, each its whole total from its admission, in the order their openings came                                                                                                                                                             |
+| `maximumTransfers`          | 4           | the transfers a connection receives at once; 0 takes none, and sends none                                                                                                                                                                                                                         |
+| `maximumChunkRuns`          | 1,024       | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                                                                                              |
+| `transferInactivityTimeout` | 30,000      | the milliseconds a transfer waits for its next chunk or credit, and a call that received one keeps its call id; half of it, how long an opening waits for the budget                                                                                                                              |
+| `maximumDetailBytes`        | 1,024       | a failure's detail                                                                                                                                                                                                                                                                                |
+| `maximumAnsweringCalls`     | 64          | the calls a connection's peer has a router answer at once — a request past them is refused `CAPACITY_EXCEEDED` before its route, its credential or its transfer — and the calls a requester has wait on a connection, one past them failed before it goes                                         |
 
 The limits are options of each router and each facade — `createClient(layers, { limits })`,
 `createWebSocketClient({ limits })`, `createServer(layers, { limits })`, `createWebSocketServer({ limits })` — and
 must each be a whole number in its range (spec 12.2) and hold together, or the router is a
 `ProgrammerError`: a chunk within an envelope, a window of two chunks, a payload within the
 budget, a timeout a timer holds; and, on a side that takes or presents a `JWT`, a chunk and an
-envelope of 1,024 bytes at least, since its header holds 1,020. Nothing announces them: both ends of
-a connection are set alike. A transport that carries transfers delimits its messages, knows the
+envelope of 1,024 bytes at least, since its header holds 1,020. A router judges them first, before
+its credentials, its pacing and its intake. A facade judges them as it is built, before its message
+bound and its transport's options, and the HTTP gateway before any option of its own, so each names
+the limit a router would. Nothing announces them: both ends of a connection are set alike. A transport that carries transfers delimits its messages, knows the
 envelope's size at both ends, delivers every chunk and credit — in any order, a copy tolerated — and
 carries both ways. WebSocket does all four. The router copies every payload it reads, so a
 transport may use its buffers again once `receive` returns.
@@ -1910,9 +1914,10 @@ into the same series, which no label tells apart. A declaration of an address it
 another name, or of a name its service holds at another address — two names one when they are equal
 once their ASCII letters are read in one case (spec 16.6) — is a `ProgrammerError` as it is made,
 never on a call, and so is one past `maximumProcedures`, the procedures each group of families names
-at most, 1,000 by default. Its router refuses first, whatever its registry, a declaration off
-section 16: an id or a revision out of its range, a procedure's name off its form, or a procedure
-whose kind the way it is declared does not take, against its kind. A call it has no declaration
+at most, 1,000 by default, a whole number from 1 to 2,147,483,647. Its router refuses first,
+whatever its registry, a declaration off section 16: an id or a revision out of its range, a
+procedure's name off its form, or a procedure whose kind the way it is declared does not take,
+against its kind. A call it has no declaration
 for — a service or a procedure unknown, a request whose header does not read, a relayed call —
 counts under `_OTHER`.
 Each series is made at 0 as its procedure is declared, so an alert reads it from its start and a

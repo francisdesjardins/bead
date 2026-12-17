@@ -67,6 +67,7 @@ import type {
   IBrokerSubscription,
   ITlsOptions,
 } from './types';
+import { writtenOf } from './written-of';
 
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from './constants';
 export { MAXIMUM_PACKET_SIZE } from './mqtt-packets';
@@ -510,7 +511,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     maximumPacketSize > LARGEST_PACKET_SIZE
   ) {
     throw new ProgrammerError(
-      `maximumPacketSize is a whole number from 1 to ${String(LARGEST_PACKET_SIZE)}, not ${String(maximumPacketSize)}`
+      `maximumPacketSize is a whole number from 1 to ${String(LARGEST_PACKET_SIZE)}, not ${writtenOf(maximumPacketSize)}`
     );
   }
 

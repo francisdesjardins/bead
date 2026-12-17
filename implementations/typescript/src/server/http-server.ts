@@ -2,7 +2,8 @@
 
 // dependencies
 
-import { LIMIT_DEFAULTS } from '../router/shared/constants';
+import { assertLimitsHoldJwt, takesJwtOf } from '../router/shared/credentials';
+import { limitsOf } from '../router/shared/router-limits';
 import { wholeEnvelopeLimitsOf } from '../router/shared/whole-envelope-limits';
 import {
   createHTTPTransportServer,
@@ -34,8 +35,9 @@ export interface IHTTPServerOptions<Data = unknown>
     Omit<IServerOptions, 'clock'> {
   /**
    * The transport's options; the largest body is the limits' envelope, which they set, the requests
-   * waiting on one connection their `maximumAnsweringCalls` unless given, and the clock is every
-   * layer's.
+   * waiting on one connection their `maximumAnsweringCalls` unless given, an outbox two envelopes
+   * unless given (spec 15.12), and the clock is every layer's. The limits are judged first, as a
+   * router judges them, then these (spec 12.2).
    */
   transport: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'>;
 }
@@ -73,7 +75,13 @@ export type HTTPServer<Data = unknown> = IServer<HTTPTransportServer, Data>;
 export const createHTTPServer = <Data = unknown>(
   options: IHTTPServerOptions<Data>
 ): HTTPServer<Data> => {
-  const limits = wholeEnvelopeLimitsOf(options.limits);
+  // * its limits first, as its router judges them, the floor of a JWT it takes among them: no option
+  // of its transport is derived from a limit not judged yet (spec 12.2)
+  const limits = limitsOf(wholeEnvelopeLimitsOf(options.limits));
+
+  if (takesJwtOf(options.credentials)) {
+    assertLimitsHoldJwt(limits);
+  }
 
   return createServer<HTTPTransportServer, Data>(
     {
@@ -83,12 +91,12 @@ export const createHTTPServer = <Data = unknown>(
       transport: createHTTPTransportServer({
         ...options.transport,
         maximumBodyBytes: limits.maximumEnvelopeBytes,
+        // spec 15.12's default, twice the envelope, over the limits rather than the defaults
+        maximumOutboxBytes: options.transport.maximumOutboxBytes ?? 2 * limits.maximumEnvelopeBytes,
         // * one number for one thing: an honest client, holding itself to the calls its server
         // answers at once, never meets the transport's 429
         maximumWaitingExchanges:
-          options.transport.maximumWaitingExchanges ??
-          limits.maximumAnsweringCalls ??
-          LIMIT_DEFAULTS.maximumAnsweringCalls,
+          options.transport.maximumWaitingExchanges ?? limits.maximumAnsweringCalls,
       }),
     },
     {

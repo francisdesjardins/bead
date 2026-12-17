@@ -4,6 +4,7 @@
 
 import { ConnectError, ProgrammerError } from './errors';
 import { bracketedOf, isAroundAHost, isLoopback } from './secure';
+import { writtenOf } from './written-of';
 
 // interfaces
 
@@ -50,7 +51,7 @@ const HIGHEST_PORT = 65_535;
 export const connectTargetOf = (host: string, port: number): IConnectTarget => {
   if (!Number.isInteger(port) || port < 0 || port > HIGHEST_PORT) {
     throw new ProgrammerError(
-      `a connect's port is a whole number from 0 to ${String(HIGHEST_PORT)}, not ${String(port)}`
+      `a connect's port is a whole number from 0 to ${String(HIGHEST_PORT)}, not ${writtenOf(port)}`
     );
   }
 
