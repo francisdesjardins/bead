@@ -1101,7 +1101,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Loses its link on a second CONNACK or a malformed packet.</summary>
-    [Fact(Skip = "divergence: a second CONNACK leaves the link open")]
+    [Fact(Skip = "divergence: a PUBACK with reserved flags leaves the link open, where a second CONNACK loses it")]
     public async Task Loses_its_link_on_a_second_CONNACK_or_a_malformed_packet()
     {
         byte[][] packets = [[0x20, 0x03, 0x00, 0x00, 0x00], [0x41, 0x02, 0x00, 0x01]];

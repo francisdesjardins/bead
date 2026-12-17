@@ -5959,8 +5959,13 @@ async fn ends_a_reconnection_bounded_to_one_attempt_whose_link_is_lost_again_as_
 
     assert_eq!(*locked(&reported), [ended], "reported once");
     assert!(connecting.is_finished(), "its connect failed at once");
+    let connected = connecting.await.expect("joined");
+    assert!(
+        matches!(connected, Err(TransportError::Connect(_))),
+        "its connect fails as a connect error"
+    );
     assert_eq!(
-        error_of(connecting.await.expect("joined")),
+        error_of(connected),
         ended,
         "its connect fails in the report's words"
     );
@@ -6494,6 +6499,82 @@ async fn fails_its_start_stopped_as_it_started_when_its_stop_follows_a_loss_hear
         "stopped alone told"
     );
     assert!(calling.grant_name(), "its lost link's answer");
+    participant.dispose().await;
+}
+
+// spec 15.21, 15.24
+#[tokio::test]
+async fn tells_its_link_down_before_a_server_s_start_settles_whose_subscription_its_adapter_failed_after_telling_that_loss()
+ {
+    // what hears its link's loss, after its participant: it fails the subscription its adapter
+    // holds in the loss's words, in the call that tells that loss, and counts what it failed
+    struct FailsAtLoss(std::sync::Weak<Calling>, Arc<AtomicUsize>);
+
+    impl BrokerListener for FailsAtLoss {
+        fn on_message(&self, _message: &BrokerMessage) {}
+
+        fn on_down(&self, _down: crate::broker::adapter::BrokerDown) {
+            if self.0.upgrade().is_some_and(|calling| {
+                calling.refuse_name(BrokerError::failed("the link of server was lost"))
+            }) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    let (clock, broker) = stepped();
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = server_over(&calling, (&clock, None));
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+
+    started_holding(&server, (&calling, 1)).await;
+
+    // * its server stopped, then started again, its name's subscription held
+    server.stop().await.expect("stopped");
+
+    let reported = reporting(&participant);
+    let transitions = transitions_of(&participant);
+    let starting = crate::testing::spawn({
+        let starting = server.start();
+        let transitions = Arc::clone(&transitions);
+
+        async move {
+            let started = starting.await;
+
+            // ! read as the start settles, before anything else of its task's
+            (started, states_of(&transitions))
+        }
+    });
+
+    until(|| calling.naming() == 1, "its start's subscription asked").await;
+
+    // ! its adapter tells the loss, then fails that subscription in the loss's words, in one call:
+    // its participant's turn on that loss is offered before that failure is read
+    let failed = Arc::new(AtomicUsize::new(0));
+
+    calling.inner.listen(Arc::new(FailsAtLoss(
+        Arc::downgrade(&calling),
+        Arc::clone(&failed),
+    )));
+    calling.inner.lose();
+    until(|| starting.is_finished(), "its start settled").await;
+    assert_eq!(
+        failed.load(Ordering::SeqCst),
+        1,
+        "its start's subscription failed"
+    );
+
+    let (started, told) = starting.await.expect("joined");
+
+    started.expect("started");
+    assert_eq!(told, ["down"], "its link told down as its start settled");
+    idle(&participant).await;
+    assert!(locked(&reported).is_empty(), "nothing reported");
     participant.dispose().await;
 }
 
