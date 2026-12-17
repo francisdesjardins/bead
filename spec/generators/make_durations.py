@@ -476,9 +476,10 @@ places = [
     },
     # MQTT 5's adapter (spec 15.26, 15.27, 15.30): its Keep Alive, on its library's timer, a shorter
     # Server Keep Alive replacing it (spec 15.26), and the wait for its password, where it asks its
-    # provider, and its CONNACK, from its start's call; a subscription let go's, for its UNSUBACK from
-    # its UNSUBSCRIBE; and its stop's, for what it was handed and its UNSUBACKs from its call, then
-    # for its DISCONNECT, each observed by its refusal alone; a Keep Alive is held in whole seconds,
+    # provider, and its CONNACK, from its start's call; a subscription's, for its SUBACK from its
+    # SUBSCRIBE; a subscription let go's, for its UNSUBACK from its UNSUBSCRIBE; and its stop's, for
+    # what it was handed and its UNSUBACKs from its call, then for its DISCONNECT, each observed by its
+    # refusal alone; a Keep Alive is held in whole seconds,
     # 65,535 at most, a ceiling of its own below 1.4's
     {
         'id': 'mqttBrokerAdapter.keepAlive',
@@ -492,16 +493,17 @@ places = [
     },
     {
         'id': 'mqttBrokerAdapter.connectTimeout',
-        'name': "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT",
+        'name': "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT",
         'kind': 'timeout',
         'never': 'refused',
         'neverClause': '15.30',
         'ways': [way('options', "the adapter's options, as it is built")],
         'observed': 'refusal',
     },
-    # AMQP 1.0's adapter (spec 15.33, 15.37): its OPEN's idle-time-out, on its library's timer, and the
-    # wait for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox,
-    # from its start's call, each observed by its refusal alone; an idle-time-out is held to
+    # AMQP 1.0's adapter (spec 15.33, 15.37): its OPEN's idle-time-out, on its library's timer, and its
+    # waits: its start's, from its call, for its password, where it asks its provider, its broker's
+    # OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name
+    # attached again; and its stop; each observed by its refusal alone; an idle-time-out is held to
     # 1,073,741,823 ms, a ceiling of its own below 1.4's, since its library counts its link lost by
     # twice it, which 2³¹ − 1 then still holds
     {
@@ -516,7 +518,7 @@ places = [
     },
     {
         'id': 'amqpBrokerAdapter.connectTimeout',
-        'name': "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name let go; and its stop",
+        'name': "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name attached again; and its stop",
         'kind': 'timeout',
         'never': 'refused',
         'neverClause': '15.37',
