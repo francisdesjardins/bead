@@ -495,7 +495,6 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('fails its start over a WebSocket whose upgrade is no 101, accepts another key or names an extension', async () => {
-    test.skip(true, 'divergence: the startup failure omits each upgrade refusal diagnostic');
     for (const fault of ['status', 'key', 'extension']) {
       await using broker = await rawUpgradeOf((head) => {
         if (fault === 'status') {

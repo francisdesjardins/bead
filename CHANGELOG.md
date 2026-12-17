@@ -182,6 +182,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
+  upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
+
 - An MQTT 5 link's Client Identifier is its participant's id whatever its URL's query
   names: the TypeScript side took a `clientId` from it. Every side's CONNECT leaves out its
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The

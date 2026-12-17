@@ -1477,6 +1477,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
         });
         client.connect();
+        // MQTT.js forwards only selected stream errors to its client.
+        client.stream.on('error', (error: Error) => {
+          lastError = error;
+        });
         guardPackets(client.stream, {
           maximumPacketSize,
           onRefusal: ({ code, identifier, type }) => {
