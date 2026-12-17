@@ -2381,7 +2381,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         report(toError(reason));
       }
 
-      throw toError(reason);
+      // * a connect awaiting its link fails as a connect, in its end's words (spec 15.21)
+      throw wrapReason(ConnectError, reason);
     });
 
     linking = relinked;

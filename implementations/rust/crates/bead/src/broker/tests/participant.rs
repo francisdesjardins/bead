@@ -5959,8 +5959,13 @@ async fn ends_a_reconnection_bounded_to_one_attempt_whose_link_is_lost_again_as_
 
     assert_eq!(*locked(&reported), [ended], "reported once");
     assert!(connecting.is_finished(), "its connect failed at once");
+    let connected = connecting.await.expect("joined");
+    assert!(
+        matches!(connected, Err(TransportError::Connect(_))),
+        "its connect fails as a connect error"
+    );
     assert_eq!(
-        error_of(connecting.await.expect("joined")),
+        error_of(connected),
         ended,
         "its connect fails in the report's words"
     );

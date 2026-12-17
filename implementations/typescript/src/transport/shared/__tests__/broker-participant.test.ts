@@ -18,7 +18,7 @@ import {
   createBrokerParticipant,
 } from '../broker-participant';
 import { ACCEPT_TIMEOUT } from '../../server/broker-transport-server';
-import { CancelError, GenericError, ProgrammerError } from '../errors';
+import { CancelError, ConnectError, GenericError, ProgrammerError } from '../errors';
 import {
   createMemoryBroker,
   type IMemoryBroker,
@@ -5574,9 +5574,10 @@ test.describe('broker participant', () => {
       expect(wordsOf(reported), 'reported').toEqual([ended]);
       expect(told.slice(from), 'told once down, no name since').toEqual(['link down', 'report']);
       expect(connecting, 'the connect failed at once, in its end’s words').toMatchObject({
-        error: { message: ended },
+        error: { message: ended, name: 'ConnectError' },
         isSettled: true,
       });
+      expect(connecting.error, 'a connect’s failure').toBeInstanceOf(ConnectError);
       expect(
         [participant.isLinked, [...participant.names], linking.server.gauges().counts['names']],
         'down, holding no name'

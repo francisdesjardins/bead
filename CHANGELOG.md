@@ -239,6 +239,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (debugging 13.8).
 - The C# and Rust clients word a send refused while open as TypeScript does: the transport client
   lost its connection, not open.
+- On the TypeScript side, a connect waiting on a broker participant's link fails with a
+  `ConnectError` when that link's reconnection ends, in the words its end is reported in, as on the
+  C# and Rust sides. It failed with a `GenericError` (spec 15.21).
 
 ### Security
 
