@@ -110,10 +110,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   drawn as its link started. A server's transport holds an OPEN its broker hands it before its
   participant's `up`, as a half-open connection within `maximumConnections`, and answers it once
   the link is up. A client's connect waiting for `up` fails at once when its participant is taken
-  over or its reconnection ends, and a participant's stop before `up` lets go of no name itself. On
-  the TypeScript side, a start called while the participant links anew settles at once, sharing its
-  first start, as on the C# and Rust sides; it waited for that reconnection's `up` (spec 15.18,
-  15.21, debugging 13.5, 13.8).
+  over or its reconnection ends, and a participant's stop before `up` lets go of no name itself.
+  Every name held as the link connects is told just before `up`, to a listener that came meanwhile
+  too, and a stop as the link connects reports nothing of a subscription its adapter's stop fails. A
+  server's stop called as its participant tells `up` refuses each held OPEN 503. On the TypeScript
+  side, a start called while the participant links anew settles at once, sharing its first start,
+  as on the C# and Rust sides; it waited for that reconnection's `up` (spec 15.18, 15.21, debugging
+  13.5, 13.8).
+- Over MQTT 5, a subscription whose SUBACK has not come within `connectTimeout` fails, its link
+  kept, and its adapter lets its filter go by an UNSUBSCRIBE sent then, so a SUBACK that comes later
+  holds nothing. Over AMQP 1.0, a name's subscription not held within `connectTimeout` fails, its
+  session ended and its receiver never given credit. A server's start fails on it as on a refusal.
+  As its participant links anew, such a name is reported not served and left unheld, and `up` goes
+  on without it; nothing asks it again until its server's next start, its group's next return under
+  `maximumConnections`, or the next link (spec 15.21, 15.24, 15.27, 15.30, 15.34, 15.37).
+- On the TypeScript side, a server's transport no longer asks again, as one of its connections opens
+  or ends, a name left unheld as its participant linked anew. It waits for that server's next start,
+  its group's next return under `maximumConnections` or the participant's next link, as on the C#
+  and Rust sides (spec 15.21).
+- A broker participant reports a name not served as `the name <name> is not served: <reason>`, its
+  adapter's reason alone. Every adapter words a subscription its broker refuses as
+  `the broker of <id> refused the subscription to <topic>: <reason>`, and a subscription past its
+  bound as `the subscription of <id> to <topic> had no SUBACK within <ms> ms, its connectTimeout`
+  over MQTT 5 or `… was not held within <ms> ms, its connectTimeout` over AMQP 1.0.
+- A reconnection that a participant's stop ends is reported before that stop tells `stopped`, on
+  every side and at every moment of the stop (spec 15.21, debugging 13.5).
+- A participant's `largestUnsentBytes` ceiling is that of the connection with the most unsent bytes,
+  the smallest ceiling among connections tied (debugging 13.8).
 - The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
   that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
   them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
@@ -170,6 +193,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# clients refuse a host .NET's `Uri` cannot hold, `a..localhost`, in the host's words before
   anything moves. The WebSocket client threw a `UriFormatException` and ended `Closed`, judged
   secure.
+- An attempt to link a broker participant that fails once its adapter's link is established, its
+  inbox's subscription refused for instance, ends that link by its adapter's stop. On the C# and
+  Rust sides that includes a server's start that links its participant and meets a refused name.
+  Every later attempt and start failed with `the link of <id> is up already` until the participant
+  stopped (spec 15.21).
+- On the C# side, a participant counts its link's loss as its adapter tells it. A loss as its names
+  subscribed could still tell `up`, report a name not served, and accept a held OPEN on the dead
+  link (spec 15.21).
+- On the C# side over AMQP 1.0, the adapter tells its link lost before it fails a name's pending
+  subscription, whether its broker's CLOSE names an error or none. A server's start failed in the
+  words of a refusal its broker never gave (spec 15.21, 15.24, 15.34).
+- On the TypeScript side over MQTT 5, a keep-alive loss is told before the calls it fails. A pending
+  subscription failed in the words of a refusal its broker never gave, and a pending publication was
+  reported refused with PUBACK 0x00 (spec 15.21, 15.24).
+- On the TypeScript side over MQTT 5, a request awaiting its answer keeps its Packet Identifier
+  until that answer comes or the link ends, and a request that finds none free fails. MQTT.js gave
+  the identifier again 65,535 requests later (spec 15.27).
+- On the TypeScript side over AMQP 1.0, a session its adapter ended counts against its broker's
+  channel-max until that broker's END comes, so no session begins past channel-max (spec 15.34).
+- On the C# and Rust sides, the `departures` gauge counts the peers whose departure its broker
+  holds, as its documentation says; it counted those asked (debugging 13.8).
+- On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
+  (debugging 13.8).
 
 ### Security
 
