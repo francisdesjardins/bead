@@ -269,13 +269,13 @@ export const createTransportClient = <
         );
       }
 
-      // without its signal: a reconnection brings its own, and this one may be long aborted
-      lastConnectOptions = { ...options, signal: undefined };
-
       // an aborted signal is honoured here, so by every transport, whatever it does with the signal
       if (options.signal?.aborted) {
         return Promise.reject(toCancelError(options.signal));
       }
+
+      // without its signal: a reconnection brings its own, and this one may be long aborted
+      lastConnectOptions = { ...options, signal: undefined };
 
       return implementation.connect(options);
     },

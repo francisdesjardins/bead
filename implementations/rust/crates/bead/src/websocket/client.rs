@@ -1115,13 +1115,6 @@ impl WebSocketTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(WebSocketTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-            state.is_loopback = target.read.is_loopback;
-
             if options
                 .signal
                 .as_ref()
@@ -1129,6 +1122,13 @@ impl WebSocketTransportClient {
             {
                 return Err(TransportError::cancelled(CANCELLED));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(WebSocketTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
+            state.is_loopback = target.read.is_loopback;
 
             if state.ready != ReadyState::Reconnecting {
                 state.ready = ReadyState::Connecting;
