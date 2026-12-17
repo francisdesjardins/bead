@@ -1537,8 +1537,12 @@ saying that what it was asked was given up once it may have gone. A publication 
 broker's Receive Maximum leaves unsent as its signal aborts, its link kept.
 
 A name in a group is the shared subscription `$share/<name>/bead/s/<name>`, every subscription of
-QoS 1, No Local 0, Retain As Published 0 and Retain Handling 2, held once its SUBACK grants QoS 1. A
-parcel is one PUBLISH of QoS 1, or 0 at `delivery: 'at-most-once'`, RETAIN 0, a Message Expiry
+QoS 1, No Local 0, Retain As Published 0 and Retain Handling 2, held once its SUBACK grants QoS 1.
+A subscription waits `connectTimeout` for its SUBACK: past it, it fails, its link kept, and an
+UNSUBSCRIBE of its filter goes at once, so that a SUBACK that comes later is read and holds nothing.
+A subscription let go waits as long for its UNSUBACK. A request whose answer has not come keeps its
+Packet Identifier until that answer comes or its link ends, and one that finds none free fails at
+once (spec 15.27). A parcel is one PUBLISH of QoS 1, or 0 at `delivery: 'at-most-once'`, RETAIN 0, a Message Expiry
 Interval in whole seconds rounded up where the core asks a life, and no other property; counted to
 its byte (`mqtt-packets`, spec 15.30) and refused past its CONNACK's Maximum Packet Size before it
 goes; held to its CONNACK's Receive Maximum, which MQTT.js does not keep, later ones waiting in
@@ -1612,9 +1616,12 @@ link's is. The adapter is refused given one over `amqp` to a host off the loopba
 `securedElsewhere: true` says its leg is secured elsewhere, and its URL holds no user information.
 Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
 provider, its broker's OPEN and its sessions, and its inbox's subscription as long for its
-declaration, its binding and its receiver. On it a session holds its inbox's receiver, one each name
-it serves, one sends to inboxes and one to names, each sender to the anonymous terminus; a name past
-what its broker's channel-max leaves is refused. Its inbox is a queue `<root>.i.<id>` declared
+declaration, its binding and its receiver. A name's subscription waits as long for its session and
+its ATTACH's answer: past it, it fails, its link kept, and its session ends then, or once it begins,
+its receiver never given credit; a let-go of that name settles at once (spec 15.34). On it a session
+holds its inbox's receiver, one each name it serves, one sends to inboxes and one to names, each
+sender to the anonymous terminus; a name past what its broker's channel-max leaves is refused before
+its session begins, a session it ended counting until its broker's END comes. Its inbox is a queue `<root>.i.<id>` declared
 exclusive, classic and not durable through RabbitMQ's management on that connection
 (`amqp-management`), then bound to its root's topic exchange by its name, so that it ends with the
 connection; a second link of its id is refused it while the first holds it. Its stop, within

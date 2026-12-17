@@ -286,14 +286,15 @@ export const createBrokerTransportServer = (
         await Promise.all([...served].map(wantOf));
       };
 
-      // a name its broker refuses at a rejoin is reported and left unheld, the gauge saying so; a
-      // name let go once it filled, or as it stopped, asked nothing as a connection ends (spec 15.21)
+      // * only a change of its group's fullness asks its names or lets them go: a name left unheld
+      // stays so until its server's next start, its group's next return under its bound, or its
+      // participant's next link (spec 15.21)
       const replace = (): void => {
         const wasFull = isFull;
 
         isFull = group && openCount() >= maximumConnections;
 
-        if (!isServing || (wasFull && isFull)) {
+        if (!isServing || wasFull === isFull) {
           return;
         }
 
@@ -512,6 +513,12 @@ export const createBrokerTransportServer = (
       // * each OPEN it holds answered in the order it came, as its participant's link tells up; its
       // ACCEPT sets its key again, which keeps its place in the map read as it goes
       const answerHeld = (): void => {
+        // ! its stop called, its body a turn later: what it holds is that stop's to refuse 503 while
+        // its participant's adapter is up (spec 15.21)
+        if (!isServing || !server.isOpen()) {
+          return;
+        }
+
         for (const { key, name, open } of held.values()) {
           if (open !== undefined) {
             accept(open, { key, name });

@@ -21,6 +21,7 @@ import { ProgrammerError } from '../../shared/errors';
 import { createMemoryBroker } from '../../shared/memory-broker';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
 import { createTestClock } from '../../shared/__tests__/fixtures';
+import { createNameControl } from '../../shared/__tests__/name-control';
 import {
   ACCEPT_TIMEOUT,
   createBrokerTransportServer,
@@ -1199,10 +1200,64 @@ test.describe('createBrokerTransportServer', () => {
     });
     expect(reported).toEqual([
       'its broker refused to let bead/s/interop go: 0x80',
-      'the name interop is not served: its broker refused its subscription, its broker refused the subscription to $share/interop/bead/s/interop: 0x87',
+      'the name interop is not served: its broker refused the subscription to $share/interop/bead/s/interop: 0x87',
     ]);
     expect(server.gauges().counts['names']).toBe(0);
     await Promise.all([clients.stop(), participant.stop()]);
+  });
+
+  test('refuses 503 each OPEN it holds when its stop is called as its participant’s link tells up (spec 15.21)', async () => {
+    const broker = createMemoryBroker();
+    const inner = broker.adapter({ id: 'server' });
+    const control = createNameControl();
+    const participant = createBrokerParticipant({
+      adapter: control.wrap(inner),
+      heartbeat: Infinity,
+      reconnect: { delay: 0 },
+    });
+    const server = participant.transportServer({ names: ['interop'] });
+    const peer = await rawPeerOf(broker, 'peer');
+    const refusals: number[] = [];
+    let stopping: Promise<void> | undefined;
+
+    server.on('refusal', ({ status }) => {
+      refusals.push(status);
+    });
+    await server.start();
+
+    try {
+      // * an OPEN held as its participant links anew
+      control.isHoldingSubscribes = true;
+      inner.lose();
+      await until(() => {
+        return control.subscribes.length === 1;
+      });
+      await peer.open(halfOf(1));
+      await until(() => {
+        return server.gauges().counts['halfOpen'] === 1;
+      });
+      expect(peer.heard, 'held: unanswered').toEqual([]);
+
+      // * its stop called as its participant's link tells up
+      participant.on('debug', (event) => {
+        if (event.event === 'link' && event.state === 'up') {
+          stopping ??= server.stop();
+        }
+      });
+      control.subscribes[0]?.grant();
+      await until(() => {
+        return stopping !== undefined;
+      });
+      await stopping;
+      await until(() => {
+        return peer.heard.length > 0;
+      });
+      expect(kindsOf(peer.heard), 'refused').toEqual([ParcelKind.REFUSE]);
+      expect([peer.heard[0]?.status, refusals], '503, told').toEqual([503, [503]]);
+    } finally {
+      control.isHoldingSubscribes = false;
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
   });
 
   // spec 15.21

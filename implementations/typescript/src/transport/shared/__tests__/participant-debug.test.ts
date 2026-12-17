@@ -1712,6 +1712,111 @@ test('meets again at its group’s next fill a rejoin’s subscription a failed 
 });
 
 // debugging 13.6, 13.9
+test('tells every name held as its link connects to a listener that came before its up, in the order its broker acknowledged them, and no let-go of a name it was not told held (debugging 13.5)', async () => {
+  /** A participant serving `a` and `b`, a server each, over `control`'s seam, linking anew at once. */
+  const servedOf = async () => {
+    const control = createNameControl();
+    const broker = createMemoryBroker();
+    const adapter = broker.adapter({ id: 'server' });
+    const participant = createBrokerParticipant({
+      adapter: control.wrap(adapter),
+      heartbeat: Infinity,
+      reconnect: { delay: 0 },
+    });
+    const servers = {
+      a: participant.transportServer({ names: ['a'] }),
+      b: participant.transportServer({ names: ['b'] }),
+    };
+
+    await servers.a.start();
+    await servers.b.start();
+
+    return { adapter, control, participant, servers };
+  };
+  /** What a listener of `participant`'s, come now, hears of its names and its link. */
+  const heardOf = (participant: ReturnType<typeof createBrokerParticipant>): string[] => {
+    const heard: string[] = [];
+
+    participant.on('debug', (event) => {
+      if (event.event === 'names') {
+        heard.push(`names ${String(event.name)} ${event.isHeld === true ? 'held' : 'let go'}`);
+      } else if (event.event === 'link') {
+        heard.push(String(event.state));
+      }
+    });
+
+    return heard;
+  };
+  /** Its link lost, then `b` acknowledged before `a` as it links anew. */
+  const relinkedOf = async ({
+    adapter,
+    control,
+    participant,
+  }: Awaited<ReturnType<typeof servedOf>>) => {
+    control.isHoldingSubscribes = true;
+    adapter.lose();
+    await untilHolds(() => {
+      return control.subscribes.length === 2;
+    });
+    control.subscribes[1]?.grant();
+    await untilHolds(() => {
+      return participant.names.has('b');
+    });
+  };
+
+  // * both held, `b` acknowledged first, the listener come between the two acknowledgements
+  {
+    const served = await servedOf();
+    const { control, participant } = served;
+
+    try {
+      await relinkedOf(served);
+      expect([...participant.names], 'pulled: `b` held from its acknowledgement').toEqual(['b']);
+
+      const heard = heardOf(participant);
+
+      control.subscribes[0]?.grant();
+      await untilHolds(() => {
+        return heard.includes('up');
+      });
+      expect(heard, 'in its broker’s order, then up').toEqual([
+        'names b held',
+        'names a held',
+        'up',
+      ]);
+    } finally {
+      passAll(control);
+      await participant.stop();
+    }
+  }
+
+  // * `b` let go before its up: never told, neither held nor let go
+  {
+    const served = await servedOf();
+    const { control, participant, servers } = served;
+
+    try {
+      await relinkedOf(served);
+
+      const heard = heardOf(participant);
+      const stopping = servers.b.stop();
+
+      await untilHolds(() => {
+        return !participant.names.has('b');
+      });
+      control.subscribes[0]?.grant();
+      await stopping;
+      await untilHolds(() => {
+        return heard.includes('up');
+      });
+      expect(heard, 'its held names alone, then up').toEqual(['names a held', 'up']);
+    } finally {
+      passAll(control);
+      await participant.stop();
+    }
+  }
+});
+
 test('reports a debug listener’s throw and calls later listeners while the participant carries on', async () => {
   const broker = createMemoryBroker();
   const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });

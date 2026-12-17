@@ -1100,6 +1100,26 @@ test.describe('createMqttBrokerAdapter', () => {
         await adapter.stop();
       }
     }
+
+    // * a colon with no port names none: mqtts takes its own, 8883 (spec 15.26)
+    await using secured = await createMqttScript({
+      port: 8883,
+      tls: { cert: PKI.addressedServer, key: PKI.addressedServerKey },
+    });
+    const adapter = createMqttBrokerAdapter({
+      id: ID,
+      tls: { authorities: PKI.root },
+      url: 'mqtts://127.0.0.1:',
+    });
+
+    try {
+      expect((await linkUp({ adapter, script: secured })).connect).toMatchObject({
+        clientId: ID,
+        username: ID,
+      });
+    } finally {
+      await adapter.stop();
+    }
   });
 
   test('refuses simultaneous invalid MQTT options in one order', async () => {
@@ -1546,6 +1566,84 @@ test.describe('createMqttBrokerAdapter', () => {
       // (c) a Server Keep Alive of 0
       isLostUnder({ keepAlive: 2_000, properties: { serverKeepAlive: 0 } }),
     ]);
+
+    // * calls pending at the loss, a SUBACK and two PUBACKs withheld, one publication on each side
+    // of the SUBSCRIBE: its loss told first, then each call failed in its words, none refused
+    {
+      const adapter = adapterOf(script, { keepAlive: 1_000 });
+      const log: string[] = [];
+
+      adapter.on('down', () => {
+        log.push('down');
+      });
+
+      const link = await linkUp({ adapter, script });
+      const failed = (pending: Promise<unknown>): Promise<void> => {
+        return failureOf(pending).then((failure) => {
+          log.push(`failed: ${String((failure as Error | undefined)?.message)}`);
+        });
+      };
+      const calls = [
+        failed(adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] })),
+        failed(adapter.subscribe(NAME)),
+        failed(adapter.publish({ payload: Uint8Array.of(2), topic: ['bead', 'i', 'bob'] })),
+      ];
+
+      await link.next('publish');
+      await link.next('subscribe');
+      await link.next('publish');
+      await link.next('pingreq', { within: 3_000 });
+      await Promise.race([Promise.all(calls), sleep(10_000)]);
+      expect(log, 'pending: its loss first, then each call in its words').toEqual([
+        'down',
+        'failed: the link of ada went down',
+        'failed: the link of ada went down',
+        'failed: the link of ada went down',
+      ]);
+      await adapter.stop();
+    }
+
+    // * a server's start on an up link, its SUBACK withheld: its link down, then its start settles
+    // started, nothing reported
+    {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { keepAlive: 1_000 }),
+        heartbeat: Infinity,
+        reconnect: { delay: 60_000 },
+      });
+      const log: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'link') {
+          log.push(`link ${String(event.state)}`);
+        }
+      });
+      participant.on('error', (error) => {
+        log.push(`report: ${error.message}`);
+      });
+
+      const starting = participant.start();
+      const link = await script.link();
+
+      link.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(link, 1);
+      await starting;
+
+      const server = participant.transportServer({ names: ['interop'] });
+      const serving = failureOf(server.start()).then((failure) => {
+        log.push(failure === undefined ? 'started' : `failed: ${(failure as Error).message}`);
+      });
+
+      await link.next('subscribe');
+      await link.next('pingreq', { within: 3_000 });
+      await Promise.race([serving, sleep(10_000)]);
+      expect(log, 'participant: its link down, then its start started').toEqual([
+        'link up',
+        'link down',
+        'started',
+      ]);
+      await participant.stop();
+    }
   });
 
   test('runs a Keep Alive under a second as its CONNECT announces it, a whole second rounded up (spec 15.26)', async () => {
@@ -1946,6 +2044,298 @@ test.describe('createMqttBrokerAdapter', () => {
       'its DISCONNECT, no will'
     ).toBe(0);
     expect(downs, 'no loss told').toEqual([]);
+  });
+
+  test('fails a subscription whose SUBACK has not come within connectTimeout, its link kept, lets its filter go by an UNSUBSCRIBE sent then, and holds nothing of the late SUBACK (spec 15.27)', async () => {
+    test.setTimeout(60_000);
+
+    const pastBound = (filter: string): string => {
+      return `the subscription of ada to ${filter} had no SUBACK within 1000 ms, its connectTimeout`;
+    };
+    /** Its subscription to `topic` failed past its bound, naming it, its link kept; and the UNSUBSCRIBE that went then. */
+    const pastItsBound = async (
+      { adapter, link }: { adapter: IMqttBrokerAdapter; link: IScriptedLink },
+      topic: readonly string[]
+    ) => {
+      const subscribing = failureOf(adapter.subscribe(topic));
+      const subscribe = await link.next('subscribe');
+      const failure = await Promise.race([subscribing, sleep(10_000, 'no failure')]);
+
+      expect(failure, 'failed').toBeInstanceOf(GenericError);
+      expect(failure, 'naming its bound').toMatchObject({ message: pastBound(topic.join('/')) });
+      expect(adapter.isLinked, 'its link kept').toBe(true);
+
+      const unsubscribe = (await link.next('unsubscribe')) as Packet & {
+        unsubscriptions: string[];
+      };
+
+      return { subscribe, unsubscribe };
+    };
+    const acknowledge = (
+      link: IScriptedLink,
+      {
+        cmd,
+        messageId,
+        code,
+      }: { cmd: 'suback' | 'unsuback'; messageId: number | undefined; code: number }
+    ): void => {
+      link.send({ cmd, granted: [code], messageId: messageId ?? 0, properties: {} });
+    };
+
+    // * granted late: read, holding nothing; its UNSUBSCRIBE's UNSUBACK lets it go, and its stop
+    // lets go of nothing more
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+      const { subscribe, unsubscribe } = await pastItsBound({ adapter, link }, NAME);
+
+      expect(unsubscribe.unsubscriptions, 'granted: its filter let go').toEqual(['bead/s/interop']);
+      acknowledge(link, { cmd: 'suback', code: 1, messageId: subscribe.messageId });
+      acknowledge(link, { cmd: 'unsuback', code: 0, messageId: unsubscribe.messageId });
+
+      // * the same link takes a second subscription, its script granting it: its SUBACK is read
+      // after the late answers
+      const second = adapter.subscribe(INBOX);
+
+      await subackOf(link, 1);
+      await second;
+      expect([adapter.isLinked, downs], 'granted: its link kept').toEqual([true, []]);
+      expect(await unsubackedOf(link, adapter.stop()), 'granted: its stop').toEqual(['bead/i/ada']);
+      expect(
+        ((await link.next('disconnect')) as { reasonCode?: number }).reasonCode ?? 0,
+        'granted: its DISCONNECT'
+      ).toBe(0);
+      expect(downs, 'granted: no loss told').toEqual([]);
+    }
+
+    // * refused late, 0x87: nothing more told
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script });
+      const { subscribe, unsubscribe } = await pastItsBound({ adapter, link }, [
+        'bead',
+        'd',
+        'bob',
+      ]);
+
+      acknowledge(link, { cmd: 'suback', code: 0x87, messageId: subscribe.messageId });
+      acknowledge(link, { cmd: 'unsuback', code: 0, messageId: unsubscribe.messageId });
+
+      const second = adapter.subscribe(INBOX);
+
+      await subackOf(link, 1);
+      await second;
+      expect([adapter.isLinked, downs], 'refused: its link kept').toEqual([true, []]);
+      expect(await unsubackedOf(link, adapter.stop()), 'refused: its stop').toEqual(['bead/i/ada']);
+    }
+
+    // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the record
+    // its own UNSUBSCRIBE named, so that its stop lets the second go
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const link = await linkUp({ adapter, script });
+      const { unsubscribe } = await pastItsBound({ adapter, link }, NAME);
+      const again = adapter.subscribe(NAME);
+
+      await subackOf(link, 1);
+      await again;
+      acknowledge(link, { cmd: 'unsuback', code: 0, messageId: unsubscribe.messageId });
+
+      // * its inbox's SUBACK, sent after that UNSUBACK, read after it
+      const inbox = adapter.subscribe(INBOX);
+
+      await subackOf(link, 1);
+      await inbox;
+      expect(
+        (await unsubackedOf(link, adapter.stop())).toSorted(),
+        'again: its stop lets the second go'
+      ).toEqual(['bead/i/ada', 'bead/s/interop']);
+    }
+
+    // * a participant's name whose SUBACK is withheld as it links anew: reported in those words,
+    // then up with its other name
+    {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { connectTimeout: 1_000 }),
+        heartbeat: Infinity,
+        reconnect: { delay: 0 },
+      });
+      const states: string[] = [];
+      const reported: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'link') {
+          states.push(String(event.state));
+        }
+      });
+      participant.on('error', (error) => {
+        reported.push(error.message);
+      });
+
+      const server = participant.transportServer({ names: ['alpha', 'beta'] });
+      const starting = server.start();
+      const first = await script.link();
+
+      first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(first, 1);
+      await subackOf(first, 1);
+      await subackOf(first, 1);
+      await starting;
+      first.cut();
+
+      const second = await script.link();
+
+      second.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(second, 1);
+
+      // * alpha granted, beta's SUBACK withheld
+      for (const _ of [0, 1]) {
+        const subscribe = (await second.next('subscribe')) as ISubscribePacket;
+
+        if (subscribe.subscriptions[0]?.topic === 'bead/s/alpha') {
+          acknowledge(second, { cmd: 'suback', code: 1, messageId: subscribe.messageId });
+        }
+      }
+
+      await until(() => {
+        return states.length === 3;
+      });
+      expect(states, 'name: up again').toEqual(['up', 'down', 'up']);
+      expect(reported, 'name: reported').toEqual([
+        `the name beta is not served: ${pastBound('bead/s/beta')}`,
+      ]);
+      expect([...participant.names], 'name: unheld').toEqual(['alpha']);
+      await unsubackedOf(second, participant.stop());
+    }
+
+    // * a participant's inbox whose SUBACK is withheld as it links anew: that attempt fails, its
+    // adapter's stop ending that link, DISCONNECT and all, and the next attempt links
+    {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { connectTimeout: 1_000 }),
+        heartbeat: Infinity,
+        reconnect: { delay: 0 },
+      });
+      const states: string[] = [];
+      const reported: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'link') {
+          states.push(String(event.state));
+        }
+      });
+      participant.on('error', (error) => {
+        reported.push(error.message);
+      });
+
+      const starting = participant.start();
+      const first = await script.link();
+
+      first.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(first, 1);
+      await starting;
+      first.cut();
+
+      const withheld = await script.link();
+
+      withheld.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await withheld.next('subscribe');
+      expect(
+        ((await withheld.next('disconnect', { within: 10_000 })) as { reasonCode?: number })
+          .reasonCode ?? 0,
+        'inbox: its link ended by its DISCONNECT'
+      ).toBe(0);
+
+      const third = await script.link({ within: 10_000 });
+
+      third.send({ cmd: 'connack', properties: {}, reasonCode: 0, sessionPresent: false });
+      await subackOf(third, 1);
+      await until(() => {
+        return states.length === 3;
+      });
+      expect(states, 'inbox: up again').toEqual(['up', 'down', 'up']);
+      expect(reported, 'inbox: nothing reported').toEqual([]);
+      await unsubackedOf(third, participant.stop());
+    }
+  });
+
+  test('keeps the Packet Identifier of a request its broker has not answered out of every later request on its link, and fails a request that finds none free (spec 15.27)', async () => {
+    test.setTimeout(180_000);
+
+    const bob = ['bead', 'i', 'bob'];
+
+    // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
+    // acknowledged at once: none takes their identifiers
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const link = await linkUp({ adapter, script });
+      const subscribing = failureOf(adapter.subscribe(NAME));
+      const subscribe = await link.next('subscribe');
+
+      expect(
+        await Promise.race([subscribing, sleep(10_000, 'no failure')]),
+        'its subscription failed at its bound'
+      ).toBeInstanceOf(GenericError);
+
+      const unsubscribe = await link.next('unsubscribe');
+      const taken = new Set([subscribe.messageId, unsubscribe.messageId]);
+      let reused = 0;
+
+      for (let sent = 0; sent < 65_535; sent += 1_000) {
+        const count = Math.min(1_000, 65_535 - sent);
+        const publishing = Array.from({ length: count }, () => {
+          return adapter.publish({ payload: Uint8Array.of(1), topic: bob });
+        });
+
+        for (let read = 0; read < count; read += 1) {
+          const { messageId = 0 } = await link.next('publish');
+
+          reused += taken.has(messageId) ? 1 : 0;
+          link.write(Uint8Array.from(pubackBytes(messageId, 0)));
+        }
+
+        await Promise.all(publishing);
+      }
+
+      expect(reused, 'no publication took their identifiers').toBe(0);
+      link.cut();
+      await adapter.stop();
+    }
+
+    // * a Receive Maximum of 65,535, nothing answered: one SUBSCRIBE and 65,534 QoS 1 PUBLISHes
+    // awaiting take every identifier, and a further subscription fails at once
+    {
+      const adapter = adapterOf(script, { connectTimeout: 60_000 });
+      const link = await linkUp({ adapter, script }, { properties: { receiveMaximum: 65_535 } });
+      const subscribing = failureOf(adapter.subscribe(NAME));
+
+      await link.next('subscribe');
+
+      const settled = { count: 0 };
+      const publishing = Array.from({ length: 65_534 }, () => {
+        return adapter.publish({ payload: Uint8Array.of(1), topic: bob }).finally(() => {
+          settled.count += 1;
+        });
+      });
+
+      for (let read = 0; read < 65_534; read += 1) {
+        await link.next('publish', { within: 60_000 });
+      }
+
+      expect(
+        await Promise.race([
+          failureOf(adapter.subscribe(['bead', 'd', 'bob'])),
+          sleep(10_000, 'no failure'),
+        ]),
+        'none free: failed at once'
+      ).toMatchObject({ message: 'every Packet Identifier of its link awaits an answer' });
+      expect(settled.count, 'none free: nothing settled').toBe(0);
+      link.cut();
+      await Promise.allSettled([subscribing, ...publishing]);
+      await adapter.stop();
+    }
   });
 
   test('refuses a group once its CONNACK says Shared Subscription Available 0 or its SUBACK 0x9E (spec 15.25)', async () => {
@@ -3655,6 +4045,12 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(adapter.unsettled).toBe(0);
     // a PUBACK of the former's packet identifier taken as no reason of the next
     second.send({ cmd: 'puback', messageId: sent.messageId ?? 0, reasonCode: 0x10 });
+    // ! read before the next publication, whose identifier, the lowest free, is the former's again:
+    // a message sent after it on the link is read after it
+    second.send(publishOf({ payload: Uint8Array.of(9), qos: 0, topic: 'bead/i/ada' }));
+    await until(() => {
+      return messages.length > 1;
+    });
 
     const next = adapter.publish({ payload: Uint8Array.of(3), topic: INBOX });
     const publish = await second.next('publish');

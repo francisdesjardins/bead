@@ -88,9 +88,10 @@ export interface IAmqpBrokerAdapterOptions {
   /**
    * How long its start waits for its password, where it asks its provider, its broker's OPEN and its
    * sessions, its inbox's subscription for its declaration, its binding and its receiver, and its
-   * inbox's deletion; how long a name's let-go waits for what it handed on to be settled and its
-   * DETACH answered, past which its link is lost; and its stop; in milliseconds (spec 15.34, 15.37).
-   * Defaults to {@link CONNECT_TIMEOUT}.
+   * inbox's deletion; how long a name's subscription waits for its session and its ATTACH's answer,
+   * past which it fails, its link kept; how long a name's let-go waits for what it handed on to be
+   * settled and its DETACH answered, past which its link is lost; and its stop; in milliseconds
+   * (spec 15.34, 15.37). Defaults to {@link CONNECT_TIMEOUT}.
    */
   connectTimeout?: number | undefined;
   /** At least once by default, each transfer unsettled; at most once, each settled (spec 15.35). */
@@ -207,6 +208,11 @@ interface IIncarnation {
   /** Its broker's OPEN's channel-max: its sessions number one more at most. */
   channelMax: number;
   readonly connection: Connection;
+  /**
+   * The sessions of names it ended whose broker's END has not come: each holds its channel until
+   * then, so counts against channel-max (AMQP 1.0 §2.7.1).
+   */
+  readonly endedSessions: Set<Session>;
   /** Told, while its stop drains it, each time a publication settles. */
   drained: (() => void) | undefined;
   /** What its awaited operations are failed with as it ends. */
@@ -238,7 +244,7 @@ type SendingKind = keyof IIncarnation['sending'];
 
 // constants
 
-/** How long a start waits for its password, where it asks its provider, its broker's OPEN and its sessions, by default: 30 seconds (spec 15.37). */
+/** How long a start waits for its password, where it asks its provider, its broker's OPEN and its sessions, and a name's subscription for its session and its ATTACH's answer, by default: 30 seconds (spec 15.37). */
 export const CONNECT_TIMEOUT = 30_000;
 
 /** Its idle-time-out, by default: 30 seconds, its link counted lost silent for twice it (spec 15.37). */
@@ -267,6 +273,11 @@ const SECTION_PROTOTYPE = Object.getPrototypeOf(
 ) as object;
 
 // helpers
+
+// whether its broker's END came on `session`, which rhea keeps as its remote end
+const isEndedByBroker = (session: Session): boolean => {
+  return (session as unknown as { remote?: { end?: unknown } }).remote?.end !== undefined;
+};
 
 // the condition and description an ended endpoint carries, as a refusal names it
 const conditionOf = (error: unknown): string => {
@@ -1406,9 +1417,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       });
     }
 
-    // ! past its broker's channel-max no session begins: refused before one is asked
+    // ! past its broker's channel-max no session begins: refused before one is asked, a session it
+    // ended counted until its broker's END frees its channel (spec 15.34)
     if (
-      incarnation.names.size + incarnation.pending.size + SESSIONS_BESIDE_NAMES >=
+      incarnation.names.size +
+        incarnation.pending.size +
+        incarnation.endedSessions.size +
+        SESSIONS_BESIDE_NAMES >=
       incarnation.channelMax + 1
     ) {
       return Promise.reject(
@@ -1437,13 +1452,51 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const forget = (): void => {
       settled();
       receiving.isLeaving = true;
+
+      // * its channel held until its broker's END comes, which rhea frees it at
+      if (!isEndedByBroker(session) && !incarnation.endedSessions.has(session)) {
+        incarnation.endedSessions.add(session);
+        session.once('session_close', () => {
+          incarnation.endedSessions.delete(session);
+        });
+      }
+
       endSession(session);
+    };
+    let timer: TimeoutId | undefined;
+    // its bound cleared as it settles, or as its link ends
+    const cleared = (): void => {
+      platform.clearTimeout(timer);
+      incarnation.failures.delete(cleared);
     };
     const attached = awaited<void>(incarnation, {
       begin: ({ reject, resolve }) => {
+        incarnation.failures.add(cleared);
+        // * held within connectTimeout of its asking, its session's BEGIN and its ATTACH's answer,
+        // past which it fails, its link kept: its session ended then, or once it begins, and its
+        // receiver never given credit (spec 15.34)
+        timer = platform.setTimeout(
+          () => {
+            // ! its stop under way fails it in its own words once what it was handed went, as it
+            // fails what else that link awaits
+            if (incarnation.stopping !== undefined) {
+              return;
+            }
+
+            cleared();
+            reject(
+              new GenericError(
+                `the subscription of ${id} to ${key} was not held within ${String(connectTimeout)} ms, its connectTimeout`
+              )
+            );
+            forget();
+          },
+          Math.min(connectTimeout, LONGEST_TIMER)
+        );
         session.begin();
         attach(incarnation, { onLost: lostName(incarnation, receiving), receiving, session }).then(
           () => {
+            cleared();
             settled();
 
             // * one an unsubscription met as it attached is that unsubscription's to let go
@@ -1454,12 +1507,14 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
             resolve();
           },
           (reason: unknown) => {
+            cleared();
             forget();
             reject(toError(reason));
           }
         );
       },
       onAbort: () => {
+        cleared();
         entry.isGivenUp = true;
         forget();
       },
@@ -1725,6 +1780,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       channelMax: 65_535,
       connection,
       drained: undefined,
+      endedSessions: new Set(),
       failures: new Set(),
       inbox: undefined,
       inboxSession: undefined,
