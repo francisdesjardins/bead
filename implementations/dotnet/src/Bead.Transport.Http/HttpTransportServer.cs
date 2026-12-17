@@ -1125,7 +1125,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             else if (!isAnswer)
             {
                 return Task.FromException(new InvalidOperationException(
-                    $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere"));
+                    string.Create(CultureInfo.InvariantCulture, $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere")));
             }
         }
 

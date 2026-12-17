@@ -395,7 +395,7 @@ internal sealed partial class RouterCore
             if (procedure.MaximumPayloadBytes is < 1)
             {
                 throw new ArgumentException(
-                    $"a payload's limit is a whole number above 0, not {procedure.MaximumPayloadBytes}",
+                    string.Create(CultureInfo.InvariantCulture, $"a payload's limit is a whole number above 0, not {procedure.MaximumPayloadBytes}"),
                     nameof(request));
             }
 
@@ -474,7 +474,7 @@ internal sealed partial class RouterCore
                 {
                     if (ReferenceEquals(_pendingCalls.Get(call), pendingRequest))
                     {
-                        pendingRequest.Reject(new OperationCanceledException($"call {callId} was cancelled", token));
+                        pendingRequest.Reject(new OperationCanceledException(string.Create(CultureInfo.InvariantCulture, $"call {callId} was cancelled"), token));
                     }
                 });
             });
@@ -626,7 +626,7 @@ internal sealed partial class RouterCore
             }
 
             // heard after the cancel went out, so a call made again in its place goes out behind it
-            pendingRequest?.Reject(new OperationCanceledException($"call {call.CallId} was cancelled"));
+            pendingRequest?.Reject(new OperationCanceledException(string.Create(CultureInfo.InvariantCulture, $"call {call.CallId} was cancelled")));
         }
 
         // an answer of this layout that does not read: it ends the call it answers, if one waits
@@ -751,7 +751,7 @@ internal sealed partial class RouterCore
             if (pendingRequest.Receiving is not null)
             {
                 _port.ReportFailure(
-                    ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, $"call {header.CallId} is answered already, by a transfer"),
+                    ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, string.Create(CultureInfo.InvariantCulture, $"call {header.CallId} is answered already, by a transfer")),
                     (connectionHandle, header));
 
                 return;

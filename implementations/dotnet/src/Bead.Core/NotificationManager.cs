@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -183,12 +185,12 @@ internal sealed class NotificationManager(PacingLimits limits)
         if (SubscriptionOf(procedure, call.Subscriber) is { } holder)
         {
             throw new InvalidOperationException(
-                $"{call.ConnectionHandle} is subscribed to {procedure.ServiceId}/{procedure.ProcedureId} in that session under call {holder} already");
+                string.Create(CultureInfo.InvariantCulture, $"{call.ConnectionHandle} is subscribed to {procedure.ServiceId}/{procedure.ProcedureId} in that session under call {holder} already"));
         }
 
         if (Has(call.CallId, call.ConnectionHandle))
         {
-            throw new InvalidOperationException($"{call.ConnectionHandle} holds call {call.CallId} already");
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"{call.ConnectionHandle} holds call {call.CallId} already"));
         }
 
         if (!_candidates.TryGetValue(procedure, out var candidates))

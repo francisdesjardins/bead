@@ -569,7 +569,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
         if (request.ContentLength > _policy.MaximumBodyBytes)
         {
-            await Refuse(context, (StatusCodes.Status413PayloadTooLarge, "too-large", $"a body declared past maximumBodyBytes {_policy.MaximumBodyBytes}"));
+            await Refuse(context, (StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body declared past maximumBodyBytes {_policy.MaximumBodyBytes}")));
 
             return;
         }
@@ -952,7 +952,7 @@ public sealed class HttpGateway : IAsyncDisposable
                 {
                     reader.AdvanceTo(pieces.End);
 
-                    return (null, new Refused(StatusCodes.Status413PayloadTooLarge, "too-large", $"a body past maximumBodyBytes {_policy.MaximumBodyBytes}"));
+                    return (null, new Refused(StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body past maximumBodyBytes {_policy.MaximumBodyBytes}")));
                 }
 
                 if (isOverBudget)
@@ -1042,7 +1042,7 @@ public sealed class HttpGateway : IAsyncDisposable
             {
                 if (Encoding.ASCII.GetByteCount(token) > JwtBytes)
                 {
-                    await Answer(context, HttpProblems.Own(OwnFailure.Jwt, $"a token past {JwtBytes} bytes"));
+                    await Answer(context, HttpProblems.Own(OwnFailure.Jwt, string.Create(CultureInfo.InvariantCulture, $"a token past {JwtBytes} bytes")));
 
                     return;
                 }

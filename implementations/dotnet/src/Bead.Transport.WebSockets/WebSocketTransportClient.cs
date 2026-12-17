@@ -837,7 +837,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             })
             .FirstOrDefault();
 
-        return mark is null ? $"{(int)socket.HttpStatusCode}" : $"{(int)socket.HttpStatusCode} {mark}";
+        return mark is null ? string.Create(CultureInfo.InvariantCulture, $"{(int)socket.HttpStatusCode}") : string.Create(CultureInfo.InvariantCulture, $"{(int)socket.HttpStatusCode} {mark}");
     }
 
     // whether its upgrade's answer carries a Sec-WebSocket-Extensions field

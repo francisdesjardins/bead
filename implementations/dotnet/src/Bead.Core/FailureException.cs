@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Bead;
@@ -174,7 +175,7 @@ public sealed class FailureException : Exception
     /// </summary>
     internal static string ByteCountOf(long count)
     {
-        return count == 1 ? "1 byte" : $"{count} bytes";
+        return count == 1 ? "1 byte" : string.Create(CultureInfo.InvariantCulture, $"{count} bytes");
     }
 
     /// <summary>
@@ -215,17 +216,17 @@ public sealed class FailureException : Exception
         };
         var address = isProtocol || exception.ProcedureAddress is not { } procedure
             ? ""
-            : $" (service {procedure.ServiceId}, procedure {procedure.ProcedureId})";
+            : string.Create(CultureInfo.InvariantCulture, $" (service {procedure.ServiceId}, procedure {procedure.ProcedureId})");
         var relays = failure.Relays switch
         {
             0 => "",
             1 => ", through 1 relay",
-            _ => $", through {failure.Relays} relays",
+            _ => string.Create(CultureInfo.InvariantCulture, $", through {failure.Relays} relays"),
         };
 
         return string.Concat(
             exception.Origin == FailureOrigin.Local ? "local " : "",
-            $"{side} {(isProtocol ? "protocol" : "application")} failure {failure.Code}",
+            string.Create(CultureInfo.InvariantCulture, $"{side} {(isProtocol ? "protocol" : "application")} failure {failure.Code}"),
             name,
             address,
             relays,

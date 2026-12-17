@@ -1217,7 +1217,7 @@ public sealed class HttpTransportClient : IClientTransport
                 // a redirect is no refusal of the transport's own: its mark is left unread
                 if (IsRedirect(response))
                 {
-                    throw new HttpRequestException($"the server drew no connection: {(int)response.StatusCode}");
+                    throw new HttpRequestException(string.Create(CultureInfo.InvariantCulture, $"the server drew no connection: {(int)response.StatusCode}"));
                 }
 
                 var connectionToken = HeaderOf(response, HttpTransport.ConnectionTokenHeader);
@@ -1228,7 +1228,7 @@ public sealed class HttpTransportClient : IClientTransport
                     // own (spec 15.6)
                     var mark = HeaderOf(response, HttpTransport.RefusalHeader) is { } refusal ? $" {refusal}" : "";
 
-                    throw new HttpRequestException($"the server drew no connection: {(int)response.StatusCode}{mark}");
+                    throw new HttpRequestException(string.Create(CultureInfo.InvariantCulture, $"the server drew no connection: {(int)response.StatusCode}{mark}"));
                 }
 
                 // taken where the server said it back, and nowhere else
@@ -1423,7 +1423,7 @@ public sealed class HttpTransportClient : IClientTransport
                 return null;
             }
 
-            var refused = new IOException($"the server refused the exchange: {(int)response.StatusCode} {refusal}");
+            var refused = new IOException(string.Create(CultureInfo.InvariantCulture, $"the server refused the exchange: {(int)response.StatusCode} {refusal}"));
 
             // busy: its caller decides by what it is, and how long it is asked to wait
             if (refusal == HttpRefusals.Busy && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)

@@ -579,7 +579,7 @@ public sealed class HttpCaller : IDisposable
                 _ => ProtocolCode.DestinationLost,
             },
         };
-        var detail = $"the HTTP call answers {status}{(options.Retry is null ? "" : $"; Retry-After: {options.Retry}")}{(string.IsNullOrEmpty(options.Detail) ? "" : $"; {options.Detail}")}";
+        var detail = string.Create(CultureInfo.InvariantCulture, $"the HTTP call answers {status}{(options.Retry is null ? "" : $"; Retry-After: {options.Retry}")}{(string.IsNullOrEmpty(options.Detail) ? "" : $"; {options.Detail}")}");
         return new FailureException(Failure.OfProtocol(code, detail), new FailureException.Raised(FailureOrigin.Peer, null));
     }
 }

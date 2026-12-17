@@ -585,7 +585,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             if (!header.OpensSubscription)
             {
                 return Task.FromException<uint>(new InvalidOperationException(
-                    $"call {header.CallId} opens no subscription: an ordinary request to {header.ServiceId}/{header.ProcedureId} subscribes nothing"));
+                    string.Create(CultureInfo.InvariantCulture, $"call {header.CallId} opens no subscription: an ordinary request to {header.ServiceId}/{header.ProcedureId} subscribes nothing")));
             }
 
             if (!_connections.Contains(connectionHandle))
@@ -598,13 +598,13 @@ public sealed class RouterServer : IRouterLike, IDisposable
             if (!_core.IsDispatched(header))
             {
                 return Task.FromException<uint>(new ArgumentException(
-                    $"a subscription goes only to a request this router dispatched, not to call {header.CallId}",
+                    string.Create(CultureInfo.InvariantCulture, $"a subscription goes only to a request this router dispatched, not to call {header.CallId}"),
                     nameof(target)));
             }
 
             if (!_core.IsAnswering(target))
             {
-                return Task.FromException<uint>(new OperationCanceledException($"call {header.CallId} was cancelled, or answered already"));
+                return Task.FromException<uint>(new OperationCanceledException(string.Create(CultureInfo.InvariantCulture, $"call {header.CallId} was cancelled, or answered already")));
             }
 
             var subscribed = _places.Subscribe(
@@ -1111,7 +1111,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     {
         var failure = Failure.OfProtocol(
             ProtocolCode.CapacityExceeded,
-            $"the notifications queued for call {call.CallId} went past their bounds");
+            string.Create(CultureInfo.InvariantCulture, $"the notifications queued for call {call.CallId} went past their bounds"));
 
         if (!_requests.TryGetValue(target.Pacing, out var request) || !_core.IsAnswering(new AnswerTarget(call.ConnectionHandle, request)))
         {

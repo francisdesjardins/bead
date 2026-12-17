@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -80,7 +82,7 @@ internal static class TransportReconnection
 
                 if (number >= maximumAttempts)
                 {
-                    throw new ReconnectException($"attempt {maximumAttempts} reached", reason);
+                    throw new ReconnectException(string.Create(CultureInfo.InvariantCulture, $"attempt {maximumAttempts} reached"), reason);
                 }
             }
 

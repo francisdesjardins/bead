@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>One chunk to send: its bytes, where they start in the whole payload, and whether they end it.</summary>
@@ -207,7 +209,7 @@ internal sealed class IncomingTransfer
 
         if (opening.Length >= options.Total)
         {
-            return (null, Invalid($"an opening of {FailureException.ByteCountOf(opening.Length)} holds its whole total of {options.Total}"));
+            return (null, Invalid(string.Create(CultureInfo.InvariantCulture, $"an opening of {FailureException.ByteCountOf(opening.Length)} holds its whole total of {options.Total}")));
         }
 
         return (new IncomingTransfer(opening, options), null);
@@ -268,7 +270,7 @@ internal sealed class IncomingTransfer
         // bounds written as differences, so no sum runs past what an integer holds
         if (offset >= Total || bytes.Length > Total - offset)
         {
-            return Refused(Invalid($"bytes from {offset} run past the total of {Total}"));
+            return Refused(Invalid(string.Create(CultureInfo.InvariantCulture, $"bytes from {offset} run past the total of {Total}")));
         }
 
         if (bytes.IsEmpty)
@@ -279,8 +281,8 @@ internal sealed class IncomingTransfer
         if (isLast != (bytes.Length == Total - offset))
         {
             return Refused(Invalid(isLast
-                ? $"a last chunk from {offset} ends before the total of {Total}"
-                : $"a chunk from {offset} reaches the total, yet says more follow"));
+                ? string.Create(CultureInfo.InvariantCulture, $"a last chunk from {offset} ends before the total of {Total}")
+                : string.Create(CultureInfo.InvariantCulture, $"a chunk from {offset} reaches the total, yet says more follow")));
         }
 
         // ! a chunk before the last is full, exactly, and the last full at most, as its sender sends
@@ -288,15 +290,15 @@ internal sealed class IncomingTransfer
         if (isLast ? bytes.Length > _payloadBytesPerChunk : bytes.Length != _payloadBytesPerChunk)
         {
             return Refused(Invalid(isLast
-                ? $"a last chunk carries {FailureException.ByteCountOf(_payloadBytesPerChunk)} at most, not {bytes.Length}"
-                : $"a chunk before the last carries {FailureException.ByteCountOf(_payloadBytesPerChunk)}, not {bytes.Length}"));
+                ? string.Create(CultureInfo.InvariantCulture, $"a last chunk carries {FailureException.ByteCountOf(_payloadBytesPerChunk)} at most, not {bytes.Length}")
+                : string.Create(CultureInfo.InvariantCulture, $"a chunk before the last carries {FailureException.ByteCountOf(_payloadBytesPerChunk)}, not {bytes.Length}")));
         }
 
         if (bytes.Length > _creditEnd - offset)
         {
             return Refused(Failure.OfProtocol(
                 ProtocolCode.CreditExceeded,
-                $"bytes from {offset} run past the credit's end of {_creditEnd}"));
+                string.Create(CultureInfo.InvariantCulture, $"bytes from {offset} run past the credit's end of {_creditEnd}")));
         }
 
         var end = offset + bytes.Length;
@@ -315,7 +317,7 @@ internal sealed class IncomingTransfer
             return run.Start < end && offset < run.End;
         }))
         {
-            return Refused(Invalid($"bytes from {offset} overlap bytes received in part"));
+            return Refused(Invalid(string.Create(CultureInfo.InvariantCulture, $"bytes from {offset} overlap bytes received in part")));
         }
 
         // ! past the duplicate and overlap checks, so no offset below the opening's end reaches it,
@@ -323,14 +325,14 @@ internal sealed class IncomingTransfer
         // gap no chunk can fill (spec 12.6.4)
         if ((offset - _openingBytes) % _payloadBytesPerChunk != 0)
         {
-            return Refused(Invalid($"a chunk from {offset} is off its transfer's chunks, which start at {_openingBytes} and every {FailureException.ByteCountOf(_payloadBytesPerChunk)} after"));
+            return Refused(Invalid(string.Create(CultureInfo.InvariantCulture, $"a chunk from {offset} is off its transfer's chunks, which start at {_openingBytes} and every {FailureException.ByteCountOf(_payloadBytesPerChunk)} after")));
         }
 
         Receive(bytes, offset);
 
         if (_runs.Count > _limits.MaximumChunkRuns)
         {
-            return Refused(Invalid($"more than {_limits.MaximumChunkRuns} runs of bytes apart"));
+            return Refused(Invalid(string.Create(CultureInfo.InvariantCulture, $"more than {_limits.MaximumChunkRuns} runs of bytes apart")));
         }
 
         return (Contiguous == Total ? ChunkOutcome.Complete : ChunkOutcome.Placed, null);
