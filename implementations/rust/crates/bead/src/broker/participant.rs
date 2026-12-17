@@ -228,12 +228,14 @@ pub(crate) trait ConnectionOwner: Send + Sync {
     fn reported(&self, connection: (Pair, Option<ConnectionHandle>), error: &RouterError) -> bool;
 }
 
-/// What a connection holds, read from any thread: its gauges' counts.
+/// What a connection holds, read from any thread: its gauges' counts, and the bound of what waits
+/// for its broker.
 #[derive(Debug, Default)]
 pub(crate) struct Counters {
     pub(crate) is_open: AtomicBool,
     pub(crate) unsent: AtomicU64,
     pub(crate) parts: Arc<AtomicU64>,
+    pub(crate) maximum_unsent: u64,
 }
 
 // how a connection stands, held
@@ -491,6 +493,9 @@ struct Status {
     // what gives up the reconnection under way, as its link is taken over or it stops; let go by
     // that reconnection alone while it holds it
     relinking: Option<Arc<CancellationToken>>,
+    // the end of the last reconnection, told as it returns, after what it reported: its stop takes
+    // it, and tells `stopped` once it came (spec 15.21; debugging 13.5)
+    relinked: Option<watch::Receiver<bool>>,
 }
 
 impl Status {
@@ -948,7 +953,7 @@ pub(crate) struct ParticipantState {
     pub(crate) owner: WeakOwner<Self>,
     connections: HashMap<Pair, Connection>,
     connects: HashMap<u64, PendingConnect>,
-    departures: HashMap<String, u32>,
+    departures: HashMap<String, Departure>,
     serial: u64,
     // each peer whose CLOSE its broker did not take as it last stopped, reset at its next link
     unreset: Vec<(String, Pair)>,
@@ -963,6 +968,44 @@ struct Handed {
     serial: u64,
     owner: Arc<dyn ConnectionOwner>,
     handle: Option<ConnectionHandle>,
+}
+
+// a peer's departure subscribed while a connection with it is held: those connections, and what
+// its subscription's answer reads
+struct Departure {
+    count: u32,
+    held: Arc<Mutex<Held>>,
+}
+
+// ! a departure's subscription as its answer finds it: counted once its broker holds it, while its
+// connections last, and never once they ended, whichever comes first
+#[derive(Default)]
+struct Held {
+    is_ended: bool,
+    is_held: bool,
+}
+
+impl Held {
+    // held by its broker's word: counted, unless its connections ended first
+    fn hold(&mut self, departures: &AtomicU64) {
+        if !self.is_ended && !self.is_held {
+            self.is_held = true;
+            departures.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Departure {
+    // its connections ended, or its link lost: counted no more
+    fn end(&self, departures: &AtomicU64) {
+        let mut held = locked(&self.held);
+
+        held.is_ended = true;
+
+        if core::mem::take(&mut held.is_held) {
+            departures.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 // what a stop's CLOSE to a peer settles to, its peer and its pair beside it
@@ -1132,6 +1175,7 @@ impl ParticipantState {
             is_open: AtomicBool::new(!setup.is_half_open),
             unsent: AtomicU64::new(0),
             parts: parts.counted(),
+            maximum_unsent: setup.maximum_unsent,
         });
 
         locked(&self.config.counted).insert(pair, Arc::clone(&counters));
@@ -1225,7 +1269,10 @@ impl ParticipantState {
         }
 
         let topic = self.config.departure_of(peer);
-        let held = self.departures.get(peer).copied().unwrap_or(0);
+        let held = self
+            .departures
+            .get(peer)
+            .map_or(0, |departure| departure.count);
         let held = if is_more {
             held.saturating_add(1)
         } else {
@@ -1233,27 +1280,34 @@ impl ParticipantState {
         };
 
         if held > 0 {
-            if !self.departures.contains_key(peer) {
+            if let Some(departure) = self.departures.get_mut(peer) {
+                departure.count = held;
+            } else {
                 let subscribing = adapter.subscribe(&topic, BrokerSubscription::default());
+                let departure = Departure {
+                    count: held,
+                    held: Arc::default(),
+                };
+                let (config, answered) = (Arc::clone(&self.config), Arc::clone(&departure.held));
 
+                // * counted once its broker holds it, as its answer comes; refused or failed past
+                // its adapter's bound, it is not asked again while that connection lasts, its
+                // peer's end found by its heartbeat (spec 15.21; debugging 13.8)
                 self.owner.cover(async move {
-                    subscribing.await.ok();
+                    if subscribing.await.is_ok() {
+                        locked(&answered).hold(&config.departures);
+                    }
                 });
+                self.departures.insert(peer.to_owned(), departure);
             }
-
-            self.departures.insert(peer.to_owned(), held);
-        } else if self.departures.remove(peer).is_some() {
+        } else if let Some(departure) = self.departures.remove(peer) {
             let unsubscribing = adapter.unsubscribe(&topic);
 
+            departure.end(&self.config.departures);
             self.owner.cover(async move {
                 unsubscribing.await.ok();
             });
         }
-
-        self.config.departures.store(
-            u64::try_from(self.departures.len()).unwrap_or(u64::MAX),
-            Ordering::SeqCst,
-        );
     }
 
     /// Sends a PING, the next of its sequence: the client's third leg (spec 15.18).
@@ -2153,8 +2207,10 @@ impl ParticipantState {
                 .ok();
         }
 
-        self.departures.clear();
-        config.departures.store(0, Ordering::SeqCst);
+        for (_, departure) in self.departures.drain() {
+            departure.end(&config.departures);
+        }
+
         end_names(&config, true);
 
         // * taken over: it connects no more, its server's transports taking no OPEN and its
@@ -2184,9 +2240,23 @@ impl ParticipantState {
             self.owner.cover(watching);
         }
 
-        locked(&config.status).relinking = Some(Arc::clone(&fenced));
-        self.owner
-            .cover(relinking((participant, peers), (fenced, record)));
+        let (told, relinked) = watch::channel(false);
+
+        {
+            let mut status = locked(&config.status);
+
+            status.relinking = Some(Arc::clone(&fenced));
+            status.relinked = Some(relinked);
+        }
+
+        self.owner.cover(relinking(
+            (participant, peers),
+            Reconnection {
+                fenced,
+                record,
+                told: Relinked(told),
+            },
+        ));
     }
 
     // its link taken over, reported once, its reconnection under way given up and its next start a
@@ -2201,6 +2271,8 @@ impl ParticipantState {
 
             status.is_taken_over = true;
             status.starting = None;
+            // ! its fence reports the takeover, no reconnection's end: a stop awaits none
+            status.relinked = None;
 
             if let Some(relinking) = status.relinking.take() {
                 relinking.cancel();
@@ -2300,8 +2372,16 @@ pub(crate) fn connect_error_of(error: BrokerError) -> ConnectError {
 // attempt under way failed, no wait told after it, the stop its cause (spec 15.21)
 async fn relinking(
     (participant, peers): (Weak<ParticipantInner>, Vec<(String, Pair)>),
-    (fenced, record): (Arc<CancellationToken>, Arc<StopRecord>),
+    reconnection: Reconnection,
 ) {
+    let Reconnection {
+        fenced,
+        record,
+        told,
+    } = reconnection;
+    // ! told as it returns, whatever ends it, after what it offered its owner: a stop that awaits
+    // it tells `stopped` behind its report (spec 15.21)
+    let _told = told;
     // ! cancelled as it returns, which ends the watch of its application's signal
     let _ended = CancellationToken::clone(&fenced).drop_guard();
     let Some(inner) = participant.upgrade() else {
@@ -2419,6 +2499,23 @@ async fn relinking(
         }));
 }
 
+// a reconnection's end, told to the stop that awaits it as that reconnection returns
+// what ends a reconnection and what it tells as it returns: the token its stop or its fence
+// cancels, the stop's record, and the watch a stop awaits
+struct Reconnection {
+    fenced: Arc<CancellationToken>,
+    record: Arc<StopRecord>,
+    told: Relinked,
+}
+
+struct Relinked(watch::Sender<bool>);
+
+impl Drop for Relinked {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
 // in its turn's stead: its link connected, a new incarnation, its inbox and its names subscribed
 // before anything goes, then each peer whose CLOSE its broker did not take as it last stopped reset;
 // the stop `record` names, which the operation that links it captured, met as it connects fails it,
@@ -2506,15 +2603,18 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
         return Err(config.stopped_as_it_started(subscribed.err()));
     }
 
-    subscribed?;
-
-    for server in config.servers() {
-        server.relink().await?;
+    if let Err(failed) = subscribed {
+        return Err(unlinked(config, (record, failed)).await);
     }
 
-    let record = Arc::clone(record);
+    for server in config.servers() {
+        if let Err(failed) = server.relink().await {
+            return Err(unlinked(config, (record, failed)).await);
+        }
+    }
 
-    inner
+    let captured = Arc::clone(record);
+    let linked = inner
         .owner
         .run(move |state| {
             let is_down = {
@@ -2525,7 +2625,7 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
 
             // * never up once its stop is marked, read before its loss, whichever came first: its
             // stop tells none after its stopped (spec 15.21)
-            if record.is_marked() {
+            if captured.is_marked() {
                 return Err(state.config.stopped_as_it_started(None));
             }
 
@@ -2565,7 +2665,30 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
             Ok(())
         })
         .await
-        .map_err(|_gone| BrokerError::failed("the participant is gone"))?
+        .map_err(|_gone| BrokerError::failed("the participant is gone"))?;
+
+    match linked {
+        Err(failed) if !record.is_marked() => Err(unlinked(config, (record, failed)).await),
+        linked => linked,
+    }
+}
+
+// * an attempt that fails once its adapter's start settled ends that link by its adapter's stop,
+// within that stop's bounds, before it fails, so that its next attempt or start links anew; a stop
+// called meanwhile waits for that end, and one marked before it stops its adapter itself (spec
+// 15.21)
+async fn unlinked(config: &Config, (record, failed): (&StopRecord, BrokerError)) -> BrokerError {
+    // ! counted under the status lock, where its stop is marked: a stop either finds it counted and
+    // waits it out, or came first and ends that link itself
+    let Ok(under_way) = UnderWay::of((config, record)) else {
+        return failed;
+    };
+
+    locked(&config.status).is_adapter_up = false;
+    config.adapter.stop().await;
+    drop(under_way);
+
+    failed
 }
 
 // what its adapter hands it, each taken in its turn
@@ -2768,6 +2891,7 @@ impl BrokerParticipant {
                 link: 0,
                 starting: None,
                 relinking: None,
+                relinked: None,
             }),
             under_way: watch::Sender::new(0),
             live: watch::Sender::new(false),
@@ -2883,8 +3007,11 @@ impl BrokerParticipant {
 
     /// What it holds: `connections`, those of its transports open, and `halfOpen`, those whose third
     /// leg has not come; `partsBytes`, what it holds in parts, and `unsentBytes`, what waits for its
-    /// broker, with the largest of each one connection holds; `departures`, the peers' departures
-    /// it subscribes.
+    /// broker, with the largest of each one connection holds; `departures`, the peers whose
+    /// departure its broker holds a subscription to. Once it holds a connection, the ceiling of
+    /// `unsentBytes` is the sum of its connections' `maximumUnsentBytes`, and that of
+    /// `largestUnsentBytes` that of the connection with the most unsent bytes, the smallest among
+    /// connections tied (debugging 13.8).
     #[must_use]
     pub fn gauges(&self) -> Gauges {
         let config = &self.inner.config;
@@ -2899,15 +3026,31 @@ impl BrokerParticipant {
             .map(|counters| counters.parts.load(Ordering::SeqCst))
             .max()
             .unwrap_or(0);
-        let largest_unsent = held
+        // each connection's unsent bytes, read once, beside its bound
+        let unsent_of: Vec<(u64, u64)> = held
             .iter()
-            .map(|counters| counters.unsent.load(Ordering::SeqCst))
+            .map(|counters| {
+                (
+                    counters.unsent.load(Ordering::SeqCst),
+                    counters.maximum_unsent,
+                )
+            })
+            .collect();
+        let largest_unsent = unsent_of
+            .iter()
+            .map(|(unsent, _)| *unsent)
             .max()
             .unwrap_or(0);
-        let unsent = held
+        let unsent = unsent_of
             .iter()
-            .map(|counters| counters.unsent.load(Ordering::SeqCst))
+            .map(|(unsent, _)| *unsent)
             .fold(0_u64, u64::saturating_add);
+        // * the bound of the connection with the most unsent bytes, the smallest among those tied
+        let largest_unsent_ceiling = unsent_of
+            .iter()
+            .filter(|(unsent, _)| *unsent == largest_unsent)
+            .map(|(_, maximum)| *maximum)
+            .min();
 
         gauges
             .counts
@@ -2932,6 +3075,19 @@ impl BrokerParticipant {
         gauges
             .ceilings
             .insert("partsBytes", config.parts_bounds.budget.budget());
+
+        if let Some(largest_unsent_ceiling) = largest_unsent_ceiling {
+            gauges.ceilings.insert(
+                "unsentBytes",
+                unsent_of
+                    .iter()
+                    .map(|(_, maximum)| *maximum)
+                    .fold(0_u64, u64::saturating_add),
+            );
+            gauges
+                .ceilings
+                .insert("largestUnsentBytes", largest_unsent_ceiling);
+        }
 
         gauges
     }
@@ -3184,7 +3340,7 @@ impl BrokerParticipant {
     /// start settles with the first, and tells nothing; a participant no longer in use is disposed.
     pub fn stop(&self) -> BoxFuture<()> {
         let config = &self.inner.config;
-        let (record, told, relinking) = {
+        let (record, told, (relinking, relinked)) = {
             let mut status = locked(&config.status);
 
             // * a stop under way, or one settled with no link started since: this one settles
@@ -3210,7 +3366,11 @@ impl BrokerParticipant {
             status.starting = None;
             status.stopped = Some(stopped);
 
-            (record, told, status.relinking.take())
+            (
+                record,
+                told,
+                (status.relinking.take(), status.relinked.take()),
+            )
         };
 
         // * right after its mark: its adapter's start under way gives up, and each reconnection
@@ -3296,7 +3456,20 @@ impl BrokerParticipant {
                     }
 
                     state.unreset.extend(unreset);
+                })
+                .await
+                .ok();
 
+            // * the reconnection it ended, its attempt under way freed by the turn above, reported
+            // before its `stopped` (spec 15.21; debugging 13.5): it tells its end as it returns,
+            // after its report, and a watch gone is an end
+            if let Some(mut relinked) = relinked {
+                relinked.wait_for(|is_ended| *is_ended).await.ok();
+            }
+
+            inner
+                .owner
+                .run(move |state| {
                     if !locked(&state.config.status).is_taken_over {
                         state.config.transition("stopped", ended);
                     }

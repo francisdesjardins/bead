@@ -2187,6 +2187,18 @@ impl Script {
         held.is_some_and(|held| held.send(outcome).is_ok())
     }
 
+    // the subscription it holds at `index` of those unanswered answered as `outcome` says, out of
+    // the order asked: whether one was held there
+    fn answer_subscription_at(&self, index: usize, outcome: Result<(), BrokerError>) -> bool {
+        let held = {
+            let mut held = locked(&self.subscriptions);
+
+            (index < held.len()).then(|| held.remove(index))
+        };
+
+        held.is_some_and(|held| held.send(outcome).is_ok())
+    }
+
     // the unsubscription it holds first answered as `outcome` says, made first where `is_made`
     // is: whether one was held
     fn answer_unsubscription(&self, (outcome, is_made): (Result<(), BrokerError>, bool)) -> bool {
@@ -3230,5 +3242,154 @@ async fn meets_again_at_its_group_s_next_fill_a_rejoin_s_subscription_a_failed_l
         script.holds_unsubscriptions.store(false, Ordering::SeqCst);
         third.stop().await;
         pair.stop().await;
+    }
+}
+
+// waits, on the real clock and within ten seconds, until `holds` does; fails saying `what`
+async fn until<F: Fn() -> bool>(holds: F, what: &str) {
+    let start = crate::testing::Instant::now();
+
+    while !holds() && start.elapsed() < Duration::from_secs(10) {
+        crate::testing::rest(Duration::from_millis(5)).await;
+    }
+
+    assert!(holds(), "{what}");
+}
+
+// a participant `server`'s over `script`, linking anew at once, its server's transports serving
+// `served`, a transport each, started in that order
+async fn serving_through(
+    script: &Arc<Script>,
+    served: &[&[&str]],
+) -> (
+    MemoryBrokerAdapter,
+    BrokerParticipant,
+    Vec<BrokerTransportServer>,
+) {
+    let broker = MemoryBroker::new(&MemoryBrokerOptions::default()).expect("a broker");
+    let inner = broker
+        .adapter(&MemoryBrokerAdapterOptions::new("server"))
+        .expect("an adapter");
+    let participant = BrokerParticipant::new(
+        Arc::new(Scripted {
+            inner: inner.clone(),
+            script: Arc::clone(script),
+        }),
+        &BrokerParticipantOptions {
+            heartbeat: Some(NEVER),
+            reconnect: Some(TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Fixed(Duration::ZERO)),
+                ..TransportClientReconnectOptions::default()
+            }),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let mut servers = Vec::new();
+
+    for names in served {
+        let serving = participant
+            .server(&BrokerTransportServerOptions::new(names.iter().copied()))
+            .expect("a server");
+
+        serving.start().await.expect("started");
+        servers.push(serving);
+    }
+
+    (inner, participant, servers)
+}
+
+// what a listener of `participant`'s, come now, hears of its names and its link
+fn heard_of(participant: &BrokerParticipant) -> Arc<Mutex<Vec<String>>> {
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&heard);
+
+    participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        let line = match event.event {
+            "names" => event.name.as_ref().map(|name| {
+                format!(
+                    "names {name} {}",
+                    if event.is_held == Some(true) {
+                        "held"
+                    } else {
+                        "let go"
+                    }
+                )
+            }),
+            "link" => event.state.map(str::to_owned),
+            _ => None,
+        };
+
+        if let Some(line) = line {
+            locked(&hearing).push(line);
+        }
+    }));
+
+    heard
+}
+
+// debugging 13.5
+#[tokio::test]
+async fn tells_every_name_held_as_its_link_connects_to_a_listener_that_came_before_its_up_in_the_order_its_broker_acknowledged_them_and_no_let_go_of_a_name_it_was_not_told_held_debugging_13_5()
+ {
+    // * both held, `b` acknowledged first, the listener come between the two acknowledgements:
+    // one transport serves both, so both are asked at once
+    {
+        let script = Arc::new(Script::default());
+        let (inner, participant, _servers) = serving_through(&script, &[&["a", "b"]]).await;
+
+        script.holds_subscriptions.store(true, Ordering::SeqCst);
+        inner.lose();
+        until(|| script.subscribing() == 2, "both asked anew").await;
+        assert!(script.answer_subscription_at(1, Ok(())), "`b` acknowledged");
+        until(
+            || participant.names().contains("b"),
+            "pulled: `b` held from its acknowledgement",
+        )
+        .await;
+        assert_eq!(
+            participant.names(),
+            std::iter::once("b".to_owned()).collect(),
+            "pulled: `b` alone"
+        );
+
+        let heard = heard_of(&participant);
+
+        assert!(script.answer_subscription(Ok(())), "`a` acknowledged");
+        until(|| locked(&heard).iter().any(|line| line == "up"), "up").await;
+        assert_eq!(
+            *locked(&heard),
+            ["names b held", "names a held", "up"],
+            "in its broker's order, then up"
+        );
+        script.holds_subscriptions.store(false, Ordering::SeqCst);
+        participant.stop().await;
+    }
+
+    // * `b` let go before its up: never told, neither held nor let go
+    {
+        let script = Arc::new(Script::default());
+        let (inner, participant, servers) = serving_through(&script, &[&["b"], &["a"]]).await;
+
+        script.holds_subscriptions.store(true, Ordering::SeqCst);
+        inner.lose();
+        until(|| script.subscribing() == 1, "`b` asked anew").await;
+        assert!(script.answer_subscription(Ok(())), "`b` acknowledged");
+        until(|| script.subscribing() == 1, "`a` asked anew").await;
+
+        let heard = heard_of(&participant);
+        let stopping = servers[0].stop();
+
+        until(|| !participant.names().contains("b"), "`b` let go").await;
+        assert!(script.answer_subscription(Ok(())), "`a` acknowledged");
+        stopping.await.expect("stopped");
+        until(|| locked(&heard).iter().any(|line| line == "up"), "up").await;
+        assert_eq!(
+            *locked(&heard),
+            ["names a held", "up"],
+            "its held names alone, then up"
+        );
+        script.holds_subscriptions.store(false, Ordering::SeqCst);
+        participant.stop().await;
     }
 }

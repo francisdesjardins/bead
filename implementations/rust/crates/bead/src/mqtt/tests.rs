@@ -584,6 +584,27 @@ async fn refuses_an_mqtt_5_url_in_words_that_name_nothing_of_it() {
         starting.await.unwrap();
         adapter.stop().await;
     }
+
+    // * mqtts that names no port dials 8883 (spec 15.26; MQTT 5.0 §4.2): its TLS ClientHello
+    // comes there
+    let secured = TcpListener::bind("127.0.0.1:8883").await.unwrap();
+    let mut options = MqttBrokerAdapterOptions::new("mqtts://127.0.0.1:", ID);
+
+    options.tls = Some(tls::pki_client().unwrap());
+
+    let adapter = adapter_of(&options);
+    let starting = adapter.start(BrokerStart::default());
+    let (mut socket, _) = crate::testing::patience(PATIENCE, secured.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut first = [0_u8; 1];
+
+    socket.read_exact(&mut first).await.unwrap();
+    assert_eq!(first, [0x16], "a TLS handshake on 8883");
+    drop(socket);
+    adapter.stop().await;
+    drop(starting);
 }
 
 #[tokio::test]
@@ -1813,6 +1834,441 @@ async fn fails_an_unsubscription_whose_unsuback_has_not_come_within_connect_time
         "its DISCONNECT, no will"
     );
     assert_eq!(heard.downs(), Vec::new(), "no loss told");
+}
+
+/// What a subscription past its bound fails with: its words, `{filter}` its filter.
+fn past_its_bound(filter: &str) -> String {
+    format!("the subscription of {ID} to {filter} had no SUBACK within 1000 ms, its connectTimeout")
+}
+
+/// The options of an adapter of `ID` to `script` whose connect timeout is one second.
+fn one_second_of(script: &MqttScript) -> MqttBrokerAdapterOptions {
+    let mut options = options_of(script);
+
+    options.connect_timeout = Some(Duration::from_secs(1));
+
+    options
+}
+
+/// `topic` subscribed on `link`, its SUBACK withheld: its failure past its bound, naming it, its
+/// link kept; the SUBSCRIBE and the UNSUBSCRIBE that went then.
+async fn subscribed_past_its_bound(
+    (adapter, link): (&MqttBrokerAdapter, &ScriptedLink),
+    topic: &[String],
+) -> (Scripted, Scripted) {
+    let subscribing = spawn(adapter.subscribe(topic, BrokerSubscription::default()));
+    let subscribe = link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+    let failed = crate::testing::patience(Duration::from_secs(10), subscribing)
+        .await
+        .expect("failed within ten seconds")
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(
+        message_of(&failed),
+        past_its_bound(&topic.join("/")),
+        "its words"
+    );
+    assert!(adapter.is_linked() && !link.is_closed(), "its link kept");
+
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    assert_eq!(
+        unsubscribe.filters(),
+        vec![topic.join("/")],
+        "its UNSUBSCRIBE sent then"
+    );
+
+    (subscribe, unsubscribe)
+}
+
+/// What a participant's trace tells of its link and its names, and what it and its server's
+/// transports report, a line each, in order.
+fn told_by(participant: &BrokerParticipant) -> Arc<Mutex<Vec<String>>> {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&told);
+
+    participant.on_debug(Arc::new(
+        move |event: &crate::debug::participant::ParticipantDebugEvent| {
+            let line = match event.event {
+                "link" => event.state.map(|state| format!("link {state}")),
+                "names" => event.name.as_ref().map(|name| {
+                    format!(
+                        "{name} {}",
+                        if event.is_held == Some(true) {
+                            "held"
+                        } else {
+                            "let go"
+                        }
+                    )
+                }),
+                "report" => event
+                    .report
+                    .as_ref()
+                    .map(|report| format!("report {report}")),
+                _ => None,
+            };
+
+            if let Some(line) = line {
+                hearing.lock().unwrap().push(line);
+            }
+        },
+    ));
+
+    told
+}
+
+// spec 15.27
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each case of the sentence played on a link of its own, as the other sides play it"
+)]
+async fn fails_a_subscription_whose_suback_has_not_come_within_connect_timeout_its_link_kept_lets_its_filter_go_by_an_unsubscribe_sent_then_and_holds_nothing_of_the_late_suback()
+ {
+    // * granted late: read, holding nothing; its UNSUBSCRIBE's UNSUBACK lets it go, and its stop
+    // lets go of nothing more
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up(
+            (&adapter, &script),
+            (
+                &Connack::default(),
+                Some(publication(topic(&["bead", "d", ID]), &[1])),
+            ),
+        )
+        .await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+
+        link.send(suback(subscribe.identifier(), 1));
+        link.send(unsuback(unsubscribe.identifier(), 0));
+        rest(Duration::from_millis(50)).await;
+
+        // * the same link takes a second subscription, its script granting it
+        let second = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+        suback_of(&link, 1).await;
+        second.await.unwrap().unwrap();
+        assert!(adapter.is_linked() && !link.is_closed(), "granted: linked");
+        assert_eq!(heard.downs(), Vec::new(), "granted: no down");
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/i/ada".to_owned()],
+            "granted: its stop lets the second alone go"
+        );
+        assert_eq!(
+            link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
+            Scripted::Disconnect { reason: 0 },
+            "granted: its DISCONNECT, no will"
+        );
+        assert_eq!(heard.downs(), Vec::new(), "granted: no loss told");
+        script.dispose();
+    }
+
+    // * refused late, 0x87: nothing more told
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let departure = topic(&["bead", "d", "bob"]);
+        let (subscribe, unsubscribe) =
+            subscribed_past_its_bound((&adapter, &link), &departure).await;
+
+        link.send(suback(subscribe.identifier(), 0x87));
+        link.send(unsuback(unsubscribe.identifier(), 0x11));
+
+        let second = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+        suback_of(&link, 1).await;
+        second.await.unwrap().unwrap();
+        assert!(adapter.is_linked() && !link.is_closed(), "refused: linked");
+        assert_eq!(heard.downs(), Vec::new(), "refused: no down");
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/i/ada".to_owned()],
+            "refused: its stop lets the second alone go"
+        );
+        script.dispose();
+    }
+
+    // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the record
+    // its own UNSUBSCRIBE named, so that its stop lets the second go
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+        let again = spawn(adapter.subscribe(&name(), BrokerSubscription::default()));
+        let resubscribe = link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        // * as its broker reads them: the late SUBACK, the UNSUBACK, then the second SUBACK
+        link.send(suback(subscribe.identifier(), 1));
+        link.send(unsuback(unsubscribe.identifier(), 0));
+        link.send(suback(resubscribe.identifier(), 1));
+        again.await.unwrap().unwrap();
+        rest(Duration::from_millis(50)).await;
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/s/interop".to_owned()],
+            "again: its stop lets the second go"
+        );
+        script.dispose();
+    }
+
+    // * a participant's name whose SUBACK is withheld as it links anew: reported in those words,
+    // then up with its other name
+    {
+        let script = script().await;
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&one_second_of(&script))),
+            &BrokerParticipantOptions {
+                heartbeat: Some(NEVER),
+                reconnect: Some(crate::transport::TransportClientReconnectOptions {
+                    delay: Some(crate::transport::TransportClientReconnectDelay::Fixed(
+                        Duration::ZERO,
+                    )),
+                    ..crate::transport::TransportClientReconnectOptions::default()
+                }),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["alpha", "beta"]))
+            .unwrap();
+        let told = told_by(&participant);
+        let starting = spawn(server.start());
+        let first = script.link(PATIENCE).await.unwrap();
+
+        first.send(connack(&Connack::default()));
+
+        for _ in 0..3 {
+            suback_of(&first, 1).await;
+        }
+
+        starting.await.unwrap().unwrap();
+        first.cut();
+
+        let second = script.link(PATIENCE).await.unwrap();
+
+        second.send(connack(&Connack::default()));
+        suback_of(&second, 1).await;
+
+        // * alpha granted, beta's SUBACK withheld
+        for _ in 0..2 {
+            let subscribe = second.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+            if subscribe.filters() == ["bead/s/alpha"] {
+                second.send(suback(subscribe.identifier(), 1));
+            }
+        }
+
+        let started = Instant::now();
+
+        while told.lock().unwrap().len() < 7 && started.elapsed() < Duration::from_secs(10) {
+            rest(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                "alpha held".to_owned(),
+                "beta held".to_owned(),
+                "link up".to_owned(),
+                "link down".to_owned(),
+                format!(
+                    "report the name beta is not served: {}",
+                    past_its_bound("bead/s/beta")
+                ),
+                "alpha held".to_owned(),
+                "link up".to_owned(),
+            ],
+            "reported, then up without it"
+        );
+        assert_eq!(
+            participant.names(),
+            std::iter::once("alpha".to_owned()).collect(),
+            "alpha alone held"
+        );
+        drop(spawn(async move {
+            while let Ok(unsubscribe) = second.next(Some(Kind::Unsubscribe), PATIENCE).await {
+                second.send(unsuback(unsubscribe.identifier(), 0));
+            }
+        }));
+        participant.stop().await;
+        script.dispose();
+    }
+
+    // * a participant's inbox whose SUBACK is withheld as it links anew: that attempt fails, its
+    // adapter's stop ending that link, DISCONNECT and all, and the next attempt links
+    {
+        let script = script().await;
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&one_second_of(&script))),
+            &BrokerParticipantOptions {
+                heartbeat: Some(NEVER),
+                reconnect: Some(crate::transport::TransportClientReconnectOptions {
+                    delay: Some(crate::transport::TransportClientReconnectDelay::Fixed(
+                        Duration::ZERO,
+                    )),
+                    ..crate::transport::TransportClientReconnectOptions::default()
+                }),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let told = told_by(&participant);
+        let starting = spawn(participant.start());
+        let first = script.link(PATIENCE).await.unwrap();
+
+        first.send(connack(&Connack::default()));
+        suback_of(&first, 1).await;
+        starting.await.unwrap().unwrap();
+        first.cut();
+
+        let withheld = script.link(PATIENCE).await.unwrap();
+
+        withheld.send(connack(&Connack::default()));
+        withheld
+            .next(Some(Kind::Subscribe), PATIENCE)
+            .await
+            .unwrap();
+
+        // * its UNSUBSCRIBEs answered, so that its stop's DISCONNECT goes at once
+        for _ in 0..2 {
+            let unsubscribe = withheld
+                .next(Some(Kind::Unsubscribe), Duration::from_secs(10))
+                .await
+                .unwrap();
+
+            withheld.send(unsuback(unsubscribe.identifier(), 0));
+        }
+
+        assert_eq!(
+            withheld
+                .next(Some(Kind::Disconnect), Duration::from_secs(10))
+                .await
+                .unwrap(),
+            Scripted::Disconnect { reason: 0 },
+            "its adapter's stop ended that link"
+        );
+
+        let third = script.link(Duration::from_secs(10)).await.unwrap();
+
+        third.send(connack(&Connack::default()));
+        suback_of(&third, 1).await;
+        until(|| told.lock().unwrap().len() == 3).await;
+        assert_eq!(
+            *told.lock().unwrap(),
+            ["link up", "link down", "link up"],
+            "up again, nothing reported"
+        );
+        drop(spawn(async move {
+            while let Ok(unsubscribe) = third.next(Some(Kind::Unsubscribe), PATIENCE).await {
+                third.send(unsuback(unsubscribe.identifier(), 0));
+            }
+        }));
+        participant.stop().await;
+        script.dispose();
+    }
+}
+
+// spec 15.27
+#[tokio::test]
+async fn keeps_the_packet_identifier_of_a_request_its_broker_has_not_answered_out_of_every_later_request_on_its_link_and_fails_a_request_that_finds_none_free()
+ {
+    // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
+    // acknowledged at once: none takes their identifiers
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+        let taken = [subscribe.identifier(), unsubscribe.identifier()];
+        let mut sent = 0_usize;
+        let mut reused = Vec::new();
+
+        while sent < 65_535 {
+            let batch = (65_535 - sent).min(1_000);
+            let publishing: Vec<_> = (0..batch)
+                .map(|_| adapter.publish(publication(inbox(), &[1])))
+                .collect();
+
+            for _ in 0..batch {
+                let publish = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+                let identifier = publish.identifier();
+
+                if taken.contains(&identifier) {
+                    reused.push(identifier);
+                }
+
+                link.send(puback(identifier, 0));
+            }
+
+            for published in publishing {
+                published.await.unwrap();
+            }
+
+            sent += batch;
+        }
+
+        assert_eq!(reused, Vec::<u16>::new(), "no identifier taken again");
+        assert!(adapter.is_linked(), "linked");
+        link.cut();
+        adapter.stop().await;
+        script.dispose();
+    }
+
+    // * a SUBSCRIBE and 65,534 QoS 1 PUBLISHes awaiting their answer: a further subscription
+    // finds no identifier free and fails at once
+    {
+        let script = script().await;
+        let mut options = options_of(&script);
+
+        options.connect_timeout = Some(Duration::from_secs(60));
+
+        let adapter = adapter_of(&options);
+        let link = link_up(
+            (&adapter, &script),
+            (
+                &Connack {
+                    receive_maximum: Some(65_535),
+                    ..Connack::default()
+                },
+                None,
+            ),
+        )
+        .await;
+        let subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+        let publishing: Vec<_> = (0..65_534)
+            .map(|_| adapter.publish(publication(inbox(), &[1])))
+            .collect();
+        let further = crate::testing::patience(
+            Duration::from_secs(10),
+            adapter.subscribe(
+                &topic(&["bead", "s", "other"]),
+                BrokerSubscription::default(),
+            ),
+        )
+        .await
+        .expect("failed within ten seconds");
+
+        assert_eq!(
+            further.map_err(|error| message_of(&error)),
+            Err("every Packet Identifier of its link awaits an answer".to_owned()),
+            "none free"
+        );
+        assert!(adapter.is_linked() && !link.is_closed(), "its link kept");
+        drop((subscribing, publishing));
+
+        // * cut, so that its stop drains nothing its broker would never answer
+        link.cut();
+        adapter.stop().await;
+        script.dispose();
+    }
 }
 
 // spec 15.25

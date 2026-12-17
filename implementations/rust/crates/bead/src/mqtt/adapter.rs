@@ -152,9 +152,10 @@ pub struct MqttBrokerAdapterOptions {
     /// 15.30): [`KEEP_ALIVE`] when none. It is the Keep Alive its link runs unless its CONNACK names
     /// a shorter Server Keep Alive; a PINGREQ unanswered for half of it loses its link (spec 15.26).
     pub keep_alive: Option<Duration>,
-    /// How long it waits: its start, for its password and its CONNACK; a subscription let go, for
-    /// its UNSUBACK; its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT
-    /// (spec 15.26, 15.27, 15.30): [`MQTT_CONNECT_TIMEOUT`] when none.
+    /// How long it waits: its start, for its password and its CONNACK; a subscription, for its
+    /// SUBACK; a subscription let go, for its UNSUBACK; its stop, for what it was handed and its
+    /// UNSUBACKs, then for its DISCONNECT (spec 15.26, 15.27, 15.30): [`MQTT_CONNECT_TIMEOUT`] when
+    /// none.
     pub connect_timeout: Option<Duration>,
     /// At least once by default, each publication of `QoS` 1; at most once, of `QoS` 0 (spec 15.28).
     pub delivery: Option<BrokerDelivery>,
@@ -818,14 +819,32 @@ struct Unwritten {
     _watch: Option<Watch>,
 }
 
-// a SUBSCRIBE sent, awaiting its SUBACK
+// a SUBSCRIBE sent, awaiting its SUBACK: its caller's reply until it settles or its bound passes,
+// its request kept until its SUBACK comes or its link ends, so that a late SUBACK is read and its
+// identifier stays taken (spec 15.27)
 struct Subscribing {
     key: String,
     record: u64,
     filter: String,
-    reply: oneshot::Sender<Result<(), BrokerError>>,
-    // dropped as it settles
-    _watch: Option<Watch>,
+    reply: Option<oneshot::Sender<Result<(), BrokerError>>>,
+    // dropped as it settles or its bound passes
+    watch: Option<Watch>,
+    timer: Option<Arc<dyn Timer>>,
+}
+
+impl Subscribing {
+    // its caller answered `outcome`, where it still awaits; its bound disarmed
+    fn settle(&mut self, outcome: Result<(), BrokerError>) {
+        if let Some(timer) = self.timer.take() {
+            timer.cancel();
+        }
+
+        self.watch = None;
+
+        if let Some(reply) = self.reply.take() {
+            reply.send(outcome).ok();
+        }
+    }
 }
 
 // an UNSUBSCRIBE sent, awaiting its UNSUBACK: its caller's, or its stop's, which no one awaits
@@ -2167,8 +2186,73 @@ impl State {
                 key,
                 record,
                 filter,
-                reply,
-                _watch: watch,
+                reply: Some(reply),
+                watch,
+                timer: None,
+            },
+        );
+
+        // * its SUBACK awaited within its connect timeout, past which it fails, its link kept so
+        // that no will goes, and its filter let go at once (spec 15.27)
+        let timer = self.after(shared.connect_timeout, move |state| {
+            state.suback_timed_out(serial, (identifier, record));
+        });
+
+        if let Some(subscribing) = self
+            .link_of(serial)
+            .and_then(|link| link.subscribing.get_mut(&identifier))
+            .filter(|subscribing| subscribing.record == record)
+        {
+            subscribing.timer = timer;
+        }
+    }
+
+    // * past its bound: its caller failed, and its filter's UNSUBSCRIBE sent at once, as one asked
+    // before that SUBACK, unawaited; its request kept, so that a late SUBACK is read, holding
+    // nothing, and its identifier stays taken until it comes or its link ends (spec 15.27)
+    fn suback_timed_out(&mut self, serial: u64, (identifier, record): (u16, u64)) {
+        let shared = Arc::clone(&self.shared);
+        let Some(subscribing) = self
+            .link_of(serial)
+            .and_then(|link| link.subscribing.get_mut(&identifier))
+            .filter(|subscribing| subscribing.record == record && subscribing.reply.is_some())
+        else {
+            return;
+        };
+        let (key, filter) = (subscribing.key.clone(), subscribing.filter.clone());
+
+        subscribing.timer = None;
+        subscribing.settle(Err(BrokerError::failed(format!(
+            "the subscription of {} to {filter} had no SUBACK within {} ms, its connectTimeout",
+            shared.id,
+            shared.timeout_millis()
+        ))));
+        self.let_go_past_bound((serial, record), (key, filter));
+    }
+
+    // the UNSUBSCRIBE of a subscription past its bound, of its own record and its own filter, so
+    // that its UNSUBACK forgets that record alone; no one awaits it, and where it fails too, its
+    // filter is kept for its stop
+    fn let_go_past_bound(&mut self, (serial, record): (u64, u64), (key, filter): (String, String)) {
+        let Some(link) = self.link_of(serial).filter(|link| link.is_up()) else {
+            return;
+        };
+        let Some(identifier) = link.identifier() else {
+            return;
+        };
+        let Ok(written) = write_unsubscribe((identifier, &filter)) else {
+            return;
+        };
+
+        link.send(written);
+        link.unsubscribing.insert(
+            identifier,
+            Unsubscribing {
+                key,
+                record: Some(record),
+                filter,
+                reply: None,
+                timer: None,
             },
         );
     }
@@ -2178,13 +2262,16 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
-        let Some(subscribing) = link.subscribing.remove(&acknowledgement.packet_identifier) else {
+        let Some(mut subscribing) = link.subscribing.remove(&acknowledgement.packet_identifier)
+        else {
             return;
         };
         let code = acknowledgement.reason_code();
 
+        // * a late SUBACK, its bound passed, is read all the same: a grant changes nothing, its
+        // UNSUBSCRIBE under way, and a refusal forgets its filter below
         if code == GRANTED_QOS_1 {
-            subscribing.reply.send(Ok(())).ok();
+            subscribing.settle(Ok(()));
 
             return;
         }
@@ -2199,14 +2286,13 @@ impl State {
             link.is_shared_refused = true;
         }
 
-        subscribing
-            .reply
-            .send(Err(BrokerError::failed(format!(
-                "the broker of {id} refused the subscription to {}: {}",
-                subscribing.filter,
-                code_of(code)
-            ))))
-            .ok();
+        let refused = BrokerError::failed(format!(
+            "the broker of {id} refused the subscription to {}: {}",
+            subscribing.filter,
+            code_of(code)
+        ));
+
+        subscribing.settle(Err(refused));
     }
 
     // * a subscription given up once its SUBSCRIBE went retires its link
@@ -2215,18 +2301,17 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
+        // ! one its bound failed already is past its caller's signal: its request stays
         let sent = link
             .subscribing
             .iter()
-            .find(|(_, held)| held.record == record)
+            .find(|(_, held)| held.record == record && held.reply.is_some())
             .map(|(identifier, _)| *identifier);
 
-        if let Some(subscribing) = sent.and_then(|identifier| link.subscribing.remove(&identifier))
+        if let Some(mut subscribing) =
+            sent.and_then(|identifier| link.subscribing.remove(&identifier))
         {
-            subscribing
-                .reply
-                .send(Err(shared.cancelled("a subscription")))
-                .ok();
+            subscribing.settle(Err(shared.cancelled("a subscription")));
             self.given_up((serial, false));
         }
     }
@@ -2489,8 +2574,8 @@ impl State {
             publication.reply.send(Err(stopped.clone())).ok();
         }
 
-        for (_, subscribing) in link.subscribing.drain() {
-            subscribing.reply.send(Err(stopped.clone())).ok();
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(stopped.clone()));
         }
 
         for unsubscribing in link.unsubscribing.values_mut() {
@@ -2738,8 +2823,8 @@ impl State {
             publication.reply.send(Err(reason.clone())).ok();
         }
 
-        for (_, subscribing) in link.subscribing.drain() {
-            subscribing.reply.send(Err(reason.clone())).ok();
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(reason.clone()));
         }
 
         for (_, unsubscribing) in link.unsubscribing.drain() {

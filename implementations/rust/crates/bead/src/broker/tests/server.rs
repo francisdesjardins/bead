@@ -42,6 +42,9 @@ use crate::transport::{
 
 type Settled = oneshot::Sender<Result<(), BrokerError>>;
 
+/// A stop called from a listener, awaited by the test once it is there.
+type HeldStop = Arc<Mutex<Option<BoxFuture<Result<(), RouterError>>>>>;
+
 // an adapter that holds each subscription and unsubscription of a server's name until the test
 // settles it, and passes every other call on
 #[derive(Debug)]
@@ -1365,12 +1368,110 @@ async fn reports_a_name_its_broker_refuses_as_it_links_anew_leaves_it_unheld_and
             .map(|(message, _)| message.clone())
             .collect::<Vec<_>>(),
         [
-            "the name interop is not served: its broker refused its subscription, its broker refused the subscription to bead/s/interop: 0x87"
+            "the name interop is not served: its broker refused the subscription to bead/s/interop: 0x87"
         ],
         "reported"
     );
     assert!(participant.is_linked(), "its link kept");
     assert_eq!(names_of(&server), Some(0), "unheld");
+    participant.stop().await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn refuses_503_each_open_it_holds_when_its_stop_is_called_as_its_participant_s_link_tells_up()
+{
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions {
+            heartbeat: Some(crate::duration::NEVER),
+            reconnect: Some(TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Fixed(
+                    core::time::Duration::ZERO,
+                )),
+                ..TransportClientReconnectOptions::default()
+            }),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let told = Arc::new(ServerTold::default());
+    let (peer, heard) = peer_of(&broker, ("peer", &[])).await;
+    let stopping: HeldStop = Arc::default();
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+
+    let starting = crate::testing::spawn(server.start());
+
+    until(|| calling.naming() == 1, "its name asked").await;
+    assert!(calling.grant_name(), "granted");
+    starting.await.expect("joined").expect("started");
+
+    // * an OPEN held as its participant links anew
+    calling.inner.lose();
+    until(|| calling.naming() == 1, "its name asked anew").await;
+    publish_to(
+        &peer,
+        (["bead", "s", "interop"], open_of(0xA200_0000_0000_0001)),
+    )
+    .await;
+    until(
+        || {
+            server
+                .gauges()
+                .and_then(|gauges| gauges.counts.get("halfOpen").copied())
+                == Some(1)
+        },
+        "held",
+    )
+    .await;
+    assert!(heard.parcels().is_empty(), "held: unanswered");
+
+    // * its stop called as its participant's link tells up
+    let stopper = server.clone();
+    let holding = Arc::clone(&stopping);
+
+    participant.on_debug(Arc::new(
+        move |event: &crate::debug::participant::ParticipantDebugEvent| {
+            let mut held = locked(&holding);
+
+            if event.event == "link" && event.state == Some("up") && held.is_none() {
+                *held = Some(stopper.stop());
+            }
+        },
+    ));
+    assert!(calling.grant_name(), "granted anew");
+    until(|| locked(&stopping).is_some(), "its stop called").await;
+
+    let its_stop = locked(&stopping).take().expect("its stop");
+
+    its_stop.await.expect("stopped");
+    until(|| !heard.parcels().is_empty(), "the OPEN answered").await;
+    assert_eq!(
+        heard
+            .parcels()
+            .iter()
+            .map(|parcel| (parcel.kind, parcel.status))
+            .collect::<Vec<_>>(),
+        [(kinds::REFUSE, Some(503))],
+        "refused 503"
+    );
+    assert_eq!(
+        locked(&told.refusals)
+            .iter()
+            .map(|refusal| refusal.status)
+            .collect::<Vec<_>>(),
+        [503],
+        "told"
+    );
     participant.stop().await;
 }
 
@@ -1523,7 +1624,7 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
         reported(),
         [
             "its broker refused to let bead/s/interop go: 0x80",
-            "the name interop is not served: its broker refused its subscription, its broker refused the subscription to $share/interop/bead/s/interop: 0x87"
+            "the name interop is not served: its broker refused the subscription to $share/interop/bead/s/interop: 0x87"
         ],
         "each reported"
     );
