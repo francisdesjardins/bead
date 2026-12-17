@@ -13,7 +13,9 @@ struct Archives {
 
 impl Archives {
     fn new() -> Self {
-        // beside the test binary, in cargo's own build folder, not a temporary folder others share
+        // beside the test binary, in cargo's own build folder, not a temporary folder others share;
+        // the binary finds its own folder, no trust decided on it
+        // nosemgrep: rust.lang.security.current-exe.current-exe
         let built = std::env::current_exe().expect("the test binary's path");
         let directory = built
             .parent()
