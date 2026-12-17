@@ -492,7 +492,7 @@ async fn takes_a_message_of_an_envelope_at_most_more_when_the_transport_says_so_
         assert!(
             refused
                 .to_string()
-                .contains("maximumMessageBytes is an envelope's limit at least"),
+                .contains("maximumMessageBytes is a whole number from"),
             "{refused}"
         );
     }

@@ -8,6 +8,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use crate::client::{Client, ClientOptions};
+use crate::credentials::{assert_limits_hold_jwt, takes_jwt};
 use crate::errors::{ProgrammerError, TransportError};
 use crate::http::client::{
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions,
@@ -17,6 +18,7 @@ use crate::managers::service::{ServiceManagerClient, ServiceManagerServer};
 use crate::platform;
 use crate::router::client::RouterClient;
 use crate::router::server::RouterServer;
+use crate::router::types::RequestCredential;
 use crate::router::types::{
     BoxFuture, RouterError, RouterLimits, RouterLimitsOptions, limits_of, whole_envelope_limits_of,
 };
@@ -55,7 +57,8 @@ pub struct HttpServerOptions {
     pub server: Option<ServerOptions>,
     /// The transport's. The largest body is the limits' envelope, which they set, whatever it
     /// says; the requests waiting on one connection are the limits' `maximum_answering_calls`
-    /// unless it says otherwise. Its clock is every layer's.
+    /// unless it says otherwise. The outbox holds twice the limits' envelope unless given. Its
+    /// clock is every layer's.
     pub transport: Option<HttpTransportServerOptions>,
 }
 
@@ -89,6 +92,9 @@ impl HttpServer {
     pub fn new(options: &HttpServerOptions) -> Result<Self, ProgrammerError> {
         let mut server_options = options.server.clone().unwrap_or_default();
         let (whole, limits) = whole_limits_of(&server_options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&server_options.credentials.clone().unwrap_or_default()) {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let mut transport_options = options.transport.clone().unwrap_or_default();
 
         // * every layer on one runtime: the transport's own where its options name one, else the
@@ -100,6 +106,11 @@ impl HttpServer {
         }
 
         transport_options.maximum_body_bytes = Some(limits.maximum_envelope_bytes);
+        transport_options.maximum_outbox_bytes = Some(
+            transport_options
+                .maximum_outbox_bytes
+                .unwrap_or_else(|| limits.maximum_envelope_bytes.saturating_mul(2)),
+        );
         // * one number for one thing: an honest client, holding itself to the calls its server
         // answers at once, never meets the transport's 429
         transport_options.maximum_waiting_exchanges = Some(
@@ -222,6 +233,11 @@ impl HttpClient {
         let mut client_options = options.client.clone().unwrap_or_default();
         let runtime = platform::runtime_of(client_options.runtime.as_ref(), "an HTTP client")?;
         let (whole, limits) = whole_limits_of(&client_options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&client_options.credentials.clone().unwrap_or_default())
+            || matches!(client_options.credential, Some(RequestCredential::Jwt(_)))
+        {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let mut transport_options = options.transport.clone().unwrap_or_default();
 
         // * every layer on one runtime: the transport's own where its options name one, else the

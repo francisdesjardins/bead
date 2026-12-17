@@ -1223,37 +1223,9 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     expect(server.gauges().connectionHandles).toEqual(new Set());
   });
 
-  // spec 15.3
-  test('writes 1 byte for a socket’s maximumMessageBytes of 1', async () => {
-    await server.stop();
-    server = createWebSocketTransportServer({ maxPayload: 1, WebSocketServer });
-    ({ port } = await server.start({ address: host, findOpenPort: true }));
-
-    const told: string[] = [];
-    const connection = nextServerEvent(server, 'connection');
-    const closed = nextServerEvent(server, 'close');
-    const socket = await openTcp(port);
-
-    server.on('error', (error) => {
-      told.push(error.message);
-    });
-    socket.write(upgradeRequest());
-
-    const [, connectionHandle] = await connection;
-
-    socket.write(maskedFrame(0x2, new Uint8Array(2)));
-    socket.end();
-    await closed;
-
-    expect(told).toEqual([
-      `${connectionHandle} is closed with 1009: a message past its maximumMessageBytes, 1 byte`,
-    ]);
-    socket.destroy();
-  });
-
   test('fails with 1009 a message past its bound, telling one error that names maximumMessageBytes, then an unclean close, even when the peer answers 1000', async () => {
     await server.stop();
-    server = createWebSocketTransportServer({ maxPayload: 64, WebSocketServer });
+    server = createWebSocketTransportServer({ maximumMessageBytes: 64, WebSocketServer });
     ({ port } = await server.start({ address: host, findOpenPort: true }));
 
     const told: unknown[][] = [];
@@ -1309,7 +1281,11 @@ test.describe('WebSocketTransportServer, on the wire', () => {
   // spec 15.3
   test('fails with 1009 a peer that never answers, telling one error, then an unclean close once its close timeout passed', async () => {
     await server.stop();
-    server = createWebSocketTransportServer({ closeTimeout: 200, maxPayload: 64, WebSocketServer });
+    server = createWebSocketTransportServer({
+      closeTimeout: 200,
+      maximumMessageBytes: 64,
+      WebSocketServer,
+    });
     ({ port } = await server.start({ address: host, findOpenPort: true }));
 
     const told: unknown[][] = [];
@@ -2125,13 +2101,13 @@ test.describe('WebSocketTransportServer, its handshake', () => {
 
 test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () => {
   test('hands `maxPayload` and its close timeout to the WebSocketServer, an envelope’s limit and CLOSE_TIMEOUT when not given', async () => {
-    for (const [maxPayload, expected] of [
+    for (const [maximumMessageBytes, expected] of [
       [256, 256],
       [undefined, 16_778_240],
     ] as const) {
       const fake = createFakeWebSocketServer();
       const server = createWebSocketTransportServer({
-        maxPayload,
+        maximumMessageBytes,
         WebSocketServer: fake.FakeWebSocketServer,
       });
 
@@ -2604,7 +2580,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       WebSocketServer: fake.FakeWebSocketServer,
     });
     const told: unknown[][] = [];
@@ -4439,6 +4415,34 @@ test.describe('WebSocketTransportServer, its bounds', () => {
     }
   });
 
+  // spec 15.3
+  test('refuses a message bound outside 64 to 1073741823 as its transport is built', () => {
+    for (const [maximumMessageBytes, written] of [
+      [63, '63'],
+      [0, '0'],
+      [-1, '-1'],
+      [1_073_741_824, '1073741824'],
+      ['abc', '"abc"'],
+    ] as const) {
+      expect(() => {
+        return createWebSocketTransportServer({
+          maximumMessageBytes: maximumMessageBytes as number,
+          WebSocketServer,
+        });
+      }, written).toThrow(
+        new ProgrammerError(
+          `maximumMessageBytes is a whole number from 64 to 1073741823, not ${written}`
+        )
+      );
+    }
+
+    // its edges held
+    expect(() => {
+      createWebSocketTransportServer({ maximumMessageBytes: 64, WebSocketServer });
+      createWebSocketTransportServer({ maximumMessageBytes: 1_073_741_823, WebSocketServer });
+    }).not.toThrow();
+  });
+
   test('keeps a client that reads through a burst of answers to the calls it has it answer, each of chunkBytes', async () => {
     await using started = await startDated({ heartbeat: Infinity });
     const { port, server } = started;
@@ -4560,7 +4564,7 @@ test.describe('WebSocketTransportServer, its bounds', () => {
     using uncaught = trapUncaught();
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       maximumUnsentBytes: 65_536,
       minimumSendBytesPerSecond: 0,
     });
@@ -5086,7 +5090,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   test('discards more data after a message passes its bound before the peer answers its close', async () => {
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       closeTimeout: 100,
     });
     const heard = heardOf(started.server);
@@ -5117,7 +5121,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   test('shuts its write side once its failing close went so a peer that answers and waits ends it', async () => {
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       closeTimeout: Infinity,
     });
     const connection = nextServerEvent(started.server, 'connection');
@@ -5520,7 +5524,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
 
   // spec 15.3
   test('fails with 1009 at its head, without waiting for its payload, a frame that would take its message past maximumMessageBytes, a continuation among them', async () => {
-    await using started = await startDated({ heartbeat: Infinity, maxPayload: 64 });
+    await using started = await startDated({ heartbeat: Infinity, maximumMessageBytes: 64 });
     const { server } = started;
     const told = toldOf(server);
     const whole = await connectOn(started);
@@ -5561,7 +5565,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
 
   // spec 15.3
   test('hands on a message whole ahead of a frame that draws a verdict in the same read, and nothing from that frame on', async () => {
-    await using started = await startDated({ heartbeat: Infinity, maxPayload: 64 });
+    await using started = await startDated({ heartbeat: Infinity, maximumMessageBytes: 64 });
     const { server } = started;
     const heard = heardOf(server);
     const { exchange } = await connectOn(started);

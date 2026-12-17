@@ -73,7 +73,7 @@ impl CallEnding {
 pub struct MetricsRegistryOptions {
     /// The procedures its client families name at most, its server families as many, and its
     /// notification families as many: the ones [`METRICS_REGISTRY_DEFAULTS`] states when none,
-    /// above 0.
+    /// from 1 to 2,147,483,647.
     pub maximum_procedures: Option<usize>,
 }
 
@@ -905,13 +905,13 @@ impl MetricsRegistry {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a ceiling of 0.
+    /// A [`ProgrammerError`] for a ceiling outside 1 to 2,147,483,647.
     pub fn new(options: &MetricsRegistryOptions) -> Result<Self, ProgrammerError> {
         let maximum = options.maximum_procedures.unwrap_or(MAXIMUM_PROCEDURES);
 
-        if maximum < 1 {
+        if !(1..=2_147_483_647).contains(&maximum) {
             return Err(ProgrammerError::new(format!(
-                "maximumProcedures is a whole number above 0, not {maximum}"
+                "maximumProcedures is a whole number from 1 to 2147483647, not {maximum}"
             )));
         }
 

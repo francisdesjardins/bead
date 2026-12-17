@@ -36,6 +36,8 @@
     <Content Include="../../../../spec/transports.json" Link="transports.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/durations.json" Link="durations.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../../spec/vectors.json" Link="vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the limits' cases, of which the facades' and the gateway's are played here (spec 12.2) -->
+    <Content Include="../../../../spec/limits.json" Link="limits.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -43,6 +45,8 @@
     <Compile Include="../Shared/SteppingClock.cs" Link="SteppingClock.cs" />
     <!-- what reads the durations, for the harness that plays every place -->
     <Compile Include="../Shared/Durations.cs" Link="Durations.cs" />
+    <!-- what reads a case of the limits and words its refusal, shared with the router's player -->
+    <Compile Include="../Shared/LimitCases.cs" Link="LimitCases.cs" />
     <!-- the addresses a server listens on, and the forms it refuses, as the TypeScript side's tests hold them -->
     <Compile Include="../Shared/Addresses.cs" Link="Addresses.cs" />
     <!-- what a client transport's send gives in each state, as the TypeScript side's sendRefusalOf reads it -->

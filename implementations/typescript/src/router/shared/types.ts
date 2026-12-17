@@ -1148,7 +1148,10 @@ export type DebugDirection = 'rx' | 'tx';
 /** What a notification is about, for a paced subscription to keep the latest of each. */
 export type NotificationKey = number | string;
 
-/** A router's limits as its options give them: each one it leaves out, or `undefined`, the default. */
+/**
+ * A router's limits as its options give them: each one it leaves out, or `undefined`, the default. A
+ * limit given as `null` is taken as not given.
+ */
 export type RouterLimitsOptions = { [Key in keyof IRouterLimits]?: IRouterLimits[Key] | undefined };
 
 /** An intake's limits as options give them: each one left out, or `undefined`, the default. */

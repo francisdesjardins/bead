@@ -824,7 +824,7 @@ const serverOf = (
         headersTimeout: bounds.headersTimeout,
         heartbeat,
         hosts: bounds.hosts,
-        maxPayload: maximumMessageBytes,
+        maximumMessageBytes,
         maximumConnections: bounds.maximumConnections,
         maximumConnectionsPerAddress: bounds.maximumConnectionsPerAddress,
         maximumMessageFrames,

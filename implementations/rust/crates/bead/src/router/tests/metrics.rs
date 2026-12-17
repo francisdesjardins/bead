@@ -521,12 +521,18 @@ async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_
     for ready in [
         ReadyState::Uninitialized,
         ReadyState::Connecting,
+        ReadyState::Open,
         ReadyState::Closing,
         ReadyState::Closed,
         ReadyState::Reconnecting,
     ] {
         scripted.transport.ready_as(ready);
 
+        if ready == ReadyState::Open {
+            scripted
+                .transport
+                .send_as(Sending::Error(crate::transport::refused_unless_open(ready)));
+        }
         let call = call_of(&scripted, request_of((None, super::TIMEOUT))).expect("a call");
 
         failures.push(match super::answered(call).await {
@@ -544,6 +550,7 @@ async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_
         [
             "ready state UNINITIALIZED",
             "ready state CONNECTING",
+            "disconnected: the transport client lost its connection, not open",
             "disconnected: the transport client is closing, not open",
             "disconnected: the transport client is closed, not open",
             "disconnected: the transport client is reconnecting, not open",
@@ -553,14 +560,19 @@ async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_
     assert_eq!(
         echo_counts_of(&registry),
         [
-            made_of("duration_seconds_count{} 5"),
-            made_of("handled_total{outcome=\"closed\"} 3"),
+            made_of("duration_seconds_count{} 6"),
+            made_of("handled_total{outcome=\"closed\"} 4"),
             made_of("handled_total{outcome=\"error\"} 2"),
-            made_of("started_total{} 5"),
+            made_of("started_total{} 6"),
         ],
         "error before the open, closed after it"
     );
-    assert!(scripted.transport.sent().is_empty(), "nothing sent");
+    // * the scripted transport records a send before it returns its refusal
+    assert_eq!(
+        scripted.transport.sent().len(),
+        1,
+        "the open state reaches send"
+    );
 }
 
 // debugging 9.1.6, 10.2, 10.3.3

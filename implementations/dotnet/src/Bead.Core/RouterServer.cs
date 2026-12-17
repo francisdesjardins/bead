@@ -298,7 +298,8 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
     /// <summary>
     /// A server's router over <paramref name="transport"/>, on its transport's clock: one given that
-    /// differs is an <see cref="ArgumentException"/>.
+    /// differs is an <see cref="ArgumentException"/>. Its limits are judged next, the JWT floor
+    /// among them, before its credentials, its pacing and its intake (spec 12.2).
     /// </summary>
     public RouterServer(IRouterServerTransport transport, RouterServerOptions? options = null)
     {
@@ -306,6 +307,11 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         var clock = Clocks.Of((options?.Clock, transport.Clock), ("a server's router", "its transport"));
 
+        // * its limits first, the JWT floor among them, before its credentials, its pacing and its
+        // intake (spec 12.2)
+        var limits = (options?.Limits ?? RouterLimits.Default).Validate();
+
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(options?.Credentials, null));
         Transport = transport;
         _namesProcedures = transport.NamesProcedures();
         _intake = new RouterIntake(options?.Intake ?? IntakeLimits.Default);
@@ -323,7 +329,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             new Port(this),
             new RouterCoreOptions
             {
-                Limits = options?.Limits,
+                Limits = limits,
                 ResolverScheduler = options?.ResolverScheduler,
                 Scheduler = options?.Scheduler,
                 Clock = clock,
@@ -333,7 +339,6 @@ public sealed class RouterServer : IRouterLike, IDisposable
         // * what a key set's deadline does goes on the router's scheduler, as its other timers' work
         _resolver = new CredentialResolver(options?.Credentials, (clock, _core.Post));
         _credentialSchemes = [.. (options?.CredentialSchemes ?? []).Concat(_resolver.Schemes).Distinct().Order()];
-        CredentialResolver.AssertLimits(_core.Limits, _resolver.TakesJwt);
         _relay = new Relay(
             new RelayRouter
             {

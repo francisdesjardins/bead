@@ -3,6 +3,7 @@
 // dependencies
 
 import { ProgrammerError } from '../../transport/shared/errors';
+import { writtenOf } from '../../transport/shared/written-of';
 import type { NotificationKey } from '../shared/types';
 import type { IPacing, IPacingLimits, PacingLimitsOptions } from './types';
 
@@ -38,7 +39,7 @@ export const pacingLimitsOf = (options?: PacingLimitsOptions): IPacingLimits => 
     }
 
     if (!Number.isSafeInteger(value) || value < 1) {
-      throw new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`);
+      throw new ProgrammerError(`${name} is a whole number above 0, not ${writtenOf(value)}`);
     }
 
     limits[name as keyof IPacingLimits] = value;

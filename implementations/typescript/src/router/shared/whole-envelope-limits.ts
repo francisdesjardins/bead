@@ -3,6 +3,7 @@
 // dependencies
 
 import { ProgrammerError } from '../../transport/shared/errors';
+import { writtenOf } from '../../transport/shared/written-of';
 import { LIMIT_DEFAULTS } from './constants';
 import { assertInItsRange } from './router-limits';
 import type { RouterLimitsOptions } from './types';
@@ -27,7 +28,7 @@ export const wholeEnvelopeLimitsOf = (
 
   if (maximumTransfers !== 0) {
     throw new ProgrammerError(
-      `a transport of whole envelopes carries no transfer: maximumTransfers is 0, not ${String(maximumTransfers)}`
+      `a transport of whole envelopes carries no transfer: maximumTransfers is 0, not ${writtenOf(maximumTransfers)}`
     );
   }
 

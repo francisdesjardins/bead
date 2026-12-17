@@ -1748,31 +1748,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task Writes_1_byte_for_a_socket_s_maximumMessageBytes_of_1()
-    {
-        await Start(new WebSocketTransportServerOptions { MaximumMessageBytes = 1 });
-
-        var told = Told();
-        var (client, connectionHandle) = await Connect();
-
-        using (client)
-        {
-            await client.SendAsync(new byte[2], WebSocketMessageType.Binary, true, Cancelled);
-            await ReceiveOf(client);
-            await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Cancelled);
-            Assert.Equal((false, connectionHandle), await Next(_closes));
-            await Until(() =>
-            {
-                return told.Count == 2;
-            });
-
-            Assert.Equal(
-                $"{connectionHandle} is closed with 1009: a message past its maximumMessageBytes, 1 byte",
-                Assert.IsType<InvalidDataException>(told.First().Reason).Message);
-        }
-    }
-
     // spec 15.3
     [Fact]
     public async Task Fails_with_1009_a_peer_that_never_answers_telling_one_error_then_an_unclean_close_once_its_close_timeout_passed()
@@ -1892,6 +1867,41 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             Assert.Empty(_server.Clients);
             Assert.Empty(_server.ConnectionHandles);
             Assert.True(_messages.Reader.Count == 0);
+        }
+    }
+
+    // spec 15.3
+    [Fact]
+    public async Task Refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * its number written alike in every culture
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            foreach (var maximumMessageBytes in new[] { 63, 0, -1, 1_073_741_824 })
+            {
+                Assert.Equal(
+                    string.Create(CultureInfo.InvariantCulture, $"MaximumMessageBytes is a whole number from 64 to 1073741823, not {maximumMessageBytes}"),
+                    Assert.Throws<ArgumentException>(() =>
+                    {
+                        return new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumMessageBytes = maximumMessageBytes });
+                    }).Message);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        // both ends of its range taken
+        foreach (var maximumMessageBytes in new[] { 64, 1_073_741_823 })
+        {
+            await using var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumMessageBytes = maximumMessageBytes });
+
+            Assert.Equal(maximumMessageBytes, server.MaximumMessageBytes);
         }
     }
 

@@ -3670,6 +3670,45 @@ test.describe('createRouterServer, credentials', () => {
     }).not.toThrow();
   });
 
+  // spec 12.2
+  test('judges its limits, the JWT floor included, before its credentials, its pacing and its intake', () => {
+    const { transport } = createScriptedTransport();
+    // keys held to no audience, which its credentials refuse once its limits hold
+    const credentials = { keys: [KEY] };
+    const answering = 'maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0';
+
+    for (const [options, refusal] of [
+      [{ credentials, limits: { maximumAnsweringCalls: 0 } }, answering],
+      [
+        {
+          credentials,
+          limits: { chunkBytes: 1_023, maximumEnvelopeBytes: 1_024, windowBytes: 2_046 },
+        },
+        "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least",
+      ],
+      [
+        { limits: { maximumAnsweringCalls: 0 }, pacing: { maximumQueuedNotifications: 0 } },
+        answering,
+      ],
+      [{ intake: { maximumUntakenEnvelopes: 0 }, limits: { maximumAnsweringCalls: 0 } }, answering],
+    ] as const) {
+      expect(() => {
+        return createRouterServer(transport, options);
+      }, refusal).toThrow(new ProgrammerError(refusal));
+    }
+
+    // each of the three refused alone
+    for (const options of [
+      { credentials },
+      { pacing: { maximumQueuedNotifications: 0 } },
+      { intake: { maximumUntakenEnvelopes: 0 } },
+    ]) {
+      expect(() => {
+        return createRouterServer(transport, options);
+      }).toThrow(ProgrammerError);
+    }
+  });
+
   test("hands the filter one subscriber, its connection and its session's identifier", async () => {
     const { carry, deliver, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {

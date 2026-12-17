@@ -50,9 +50,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bytes, since it is read into a string and escaped. `windowBytes`, `maximumAnsweringCalls`,
   `maximumTransfers` and `maximumChunkRuns` are at most 2,147,483,647, and the transfer budget at
   most 2⁵³ − 1 bytes. Over HTTP, a `maximumEnvelopeBytes` past 1,073,741,823 is refused under its
-  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. On the C# side,
-  `RouterLimits.BufferedBytesBudget` is a `long`, so an application built against 0.18 must be
-  rebuilt, and a refusal writes its numbers alike in every culture.
+  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. A router judges its
+  limits, the `JWT` floor included, before its credentials, its pacing and its intake. A server or a
+  client built with its transport over HTTP or a WebSocket now judges its limits as it is built, the
+  floor included, before its message bound and its transport's options, and derives none of them
+  from a limit out of range. Before, the TypeScript and C# HTTP servers named
+  `maximumWaitingExchanges` for a `maximumAnsweringCalls` of 0, the C# WebSocket server named a
+  negative `MaximumUnsentBytes` for a count out of range, both sides' clients and WebSocket servers
+  named a transport option given beside a bad limit; the TypeScript router named its credentials or
+  its pacing before a bad limit, and the C# router its pacing or its intake. The HTTP gateway judges
+  its limits as it is built, and the floor under `bearer-jwt`. Before, every side's gateway judged
+  its limits only as each exchange built its client, and answered 500 to every exchange for a bad
+  limit. None judged the floor: a `bearer-jwt` gateway under it served each caller whose request fit
+  its chunk, and is now refused as it is built. The message bound is a whole number from
+  `maximumEnvelopeBytes` to 1,073,741,823, from 64 on a transport built alone (spec 15.3), and is
+  refused in 12.2's sentence. The TypeScript client lost a bound past 2,147,483,647 without a word.
+  An HTTP server's default `maximumOutboxBytes` is twice its router's envelope (spec 15.12). A
+  metrics registry's `maximumProcedures` is a whole number from 1 to 2,147,483,647 (debugging 7.4).
+  On the TypeScript side, the WebSocket transports and facades take the message bound as
+  `maximumMessageBytes`, which they hand to `ws` as `maxPayload`. A count's refusal writes its value
+  as a limit's does, a string in quotes and a whole number in plain digits. A refused value JSON
+  cannot write, or that a primitive's JSON would misreport, is named by its kind, and a bigint keeps
+  its `n`. On the C# side, `RouterLimits.BufferedBytesBudget` is a `long`, so an application built
+  against 0.18 must be rebuilt, and a refusal of a limit, of a duration, of the message bound, of
+  the registry's ceiling or of a transport's count writes its numbers alike in every culture.
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
@@ -216,6 +237,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   holds, as its documentation says; it counted those asked (debugging 13.8).
 - On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
   (debugging 13.8).
+- The C# and Rust clients word a send refused while open as TypeScript does: the transport client
+  lost its connection, not open.
 
 ### Security
 

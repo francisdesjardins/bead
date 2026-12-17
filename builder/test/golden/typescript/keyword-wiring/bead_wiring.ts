@@ -32,9 +32,9 @@ import { GENERATED_CODE_SUPPORTS_VERSION_9 } from "@francisdesjardins/bead/servi
 export interface IWiringOptions<Data> {
   /**
    * The server's options: its credentials, its limits, its registry and its timeouts among them.
-   * Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the
-   * exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that
-   * part's own options, which main sets beside them.
+   * Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,
+   * the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent
+   * bound are that part's own options, which main sets beside them.
    */
   readonly server?: Omit<IServerOptions, 'clock'>;
   /**

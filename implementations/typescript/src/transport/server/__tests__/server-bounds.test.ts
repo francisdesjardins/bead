@@ -256,11 +256,24 @@ test.describe('assertCount', () => {
       [Infinity, false, 'n is a whole number above 0, not Infinity'],
       [-1, true, 'n is a whole number, not -1'],
       [Number.NaN, true, 'n is a whole number, not NaN'],
-      ['1', true, 'n is a whole number, not 1'],
+      ['1', true, 'n is a whole number, not "1"'],
     ] as const) {
       expect(() => {
         return assertCount('n', { mayBeNone, value });
       }).toThrow(new ProgrammerError(refusal));
+    }
+  });
+
+  test('refuses a count JSON cannot write by its kind', () => {
+    for (const [value, written] of [
+      [Object.create(null) as unknown, 'an object'],
+      [{ count: 1n }, 'an object'],
+      [[1], 'an array'],
+      [1n, '1n'],
+    ] as const) {
+      expect(() => {
+        return assertCount('n', { value });
+      }, written).toThrow(new ProgrammerError(`n is a whole number above 0, not ${written}`));
     }
   });
 });

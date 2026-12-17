@@ -97,7 +97,7 @@ pub struct WebSocketTransportServerOptions {
     /// 15.12); `*` takes any. None when none.
     pub hosts: Option<Vec<String>>,
     /// The largest message it reads, past which it fails the connection with 1009 at the head that
-    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none.
+    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none, from 64 to 1,073,741,823.
     pub maximum_message_bytes: Option<u64>,
     /// The frames one message may have, an empty one counting, past which it fails the connection
     /// with 1008 at the head of the frame past them (spec 15.3): [`MAXIMUM_MESSAGE_FRAMES`] when
@@ -877,11 +877,11 @@ impl WebSocketTransportServer {
             "headersTimeout",
             options.headers_timeout.unwrap_or(HEADERS_TIMEOUT),
         )?;
-        let maximum_message_bytes = hold_count(
-            "maximumMessageBytes",
+        let maximum_message_bytes = super::message_bytes_of(
             options
                 .maximum_message_bytes
                 .unwrap_or(MAXIMUM_MESSAGE_BYTES),
+            64,
         )?;
         let maximum_message_frames = hold_count(
             "maximumMessageFrames",

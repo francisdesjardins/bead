@@ -4,6 +4,7 @@
 
 import type { IClock, TimeoutId } from '../../transport/shared/clock';
 import { ProgrammerError, TimeoutError, toCancelError } from '../../transport/shared/errors';
+import { writtenOf } from '../../transport/shared/written-of';
 import { CredentialScheme } from './constants';
 import { CapacityError } from './errors';
 import {
@@ -15,7 +16,14 @@ import {
   readJwt,
   verifyJwt,
 } from './jwt-verifier';
-import type { Credential, ICallSession, ICredentials, IJwtKeySet, IRouterLimits } from './types';
+import type {
+  Credential,
+  DefaultCredential,
+  ICallSession,
+  ICredentials,
+  IJwtKeySet,
+  IRouterLimits,
+} from './types';
 
 // interfaces
 
@@ -173,7 +181,7 @@ const keySetOf = (
     maximumWaitingCalls > MOST_WAITING_CALLS
   ) {
     throw new ProgrammerError(
-      `a key set's maximumWaitingCalls is a whole number from 1 to ${String(MOST_WAITING_CALLS)}, not ${String(maximumWaitingCalls)}`
+      `a key set's maximumWaitingCalls is a whole number from 1 to ${String(MOST_WAITING_CALLS)}, not ${writtenOf(maximumWaitingCalls)}`
     );
   }
 
@@ -214,6 +222,24 @@ export const assertLimitsHoldJwt = ({
   }
 };
 
+/**
+ * Whether a side given `credentials` takes a `JWT`: given keys or a key set (spec 12.2), so its
+ * limits hold a `JWT`'s header.
+ */
+export const takesJwtOf = (credentials: ICredentials | undefined): boolean => {
+  const { keySet, keys = [] } = credentials ?? {};
+
+  return keys.length > 0 || keySet !== undefined;
+};
+
+/**
+ * Whether a client presents a `JWT` by default: its default credential's scheme is `JWT`, so its
+ * limits hold a `JWT`'s header (spec 12.2).
+ */
+export const presentsJwtOf = (credential: DefaultCredential | undefined): boolean => {
+  return (credential as { scheme?: unknown } | undefined)?.scheme === CredentialScheme.JWT;
+};
+
 // definition
 
 /**
@@ -246,7 +272,7 @@ export const createCredentialResolver = (
   { clock }: { clock: IClock }
 ): ICredentialResolver => {
   const { audience, keySet, keys = [], verify } = credentials ?? {};
-  const takesJwt = keys.length > 0 || keySet !== undefined;
+  const takesJwt = takesJwtOf(credentials);
 
   for (const key of keys) {
     assertJwtKey(key);

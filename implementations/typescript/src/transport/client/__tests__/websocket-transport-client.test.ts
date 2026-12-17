@@ -3211,6 +3211,33 @@ test.describe('WebSocketTransportClient, its message limit', () => {
       await allClosed();
     }
   });
+
+  // spec 15.3
+  test('refuses a message bound outside 64 to 1073741823 as its transport is built', () => {
+    for (const [maximumMessageBytes, written] of [
+      [63, '63'],
+      [0, '0'],
+      [-1, '-1'],
+      [1_073_741_824, '1073741824'],
+      ['abc', '"abc"'],
+    ] as const) {
+      expect(() => {
+        return createWebSocketTransportClient({
+          maximumMessageBytes: maximumMessageBytes as number,
+        });
+      }, written).toThrow(
+        new ProgrammerError(
+          `maximumMessageBytes is a whole number from 64 to 1073741823, not ${written}`
+        )
+      );
+    }
+
+    // its edges held
+    expect(() => {
+      createWebSocketTransportClient({ maximumMessageBytes: 64 });
+      createWebSocketTransportClient({ maximumMessageBytes: 1_073_741_823 });
+    }).not.toThrow();
+  });
 });
 
 // a frame as a server writes it, unmasked, whole: its opcode, then its payload, up to 64 KiB
@@ -3532,7 +3559,10 @@ test.describe('WebSocketTransportClient, what its error tells', () => {
 
   test('fails with 1009 a message past its bound, telling one error that names maximumMessageBytes, then an unclean close, even when its server answers its close', async () => {
     await using raw = await startRaw();
-    const client = createWebSocketTransportClient({ maxPayload: 1_024, WebSocket: TrackedWs });
+    const client = createWebSocketTransportClient({
+      maximumMessageBytes: 1_024,
+      WebSocket: TrackedWs,
+    });
     const told = toldBy(client);
     const causes: unknown[] = [];
     const sent: (number | undefined)[] = [];
@@ -3572,7 +3602,7 @@ test.describe('WebSocketTransportClient, what its error tells', () => {
     await using raw = await startRaw();
     const client = createWebSocketTransportClient({
       closeTimeout: 200,
-      maxPayload: 1_024,
+      maximumMessageBytes: 1_024,
       WebSocket: TrackedWs,
     });
     const told = toldBy(client);
@@ -3732,7 +3762,7 @@ test.describe('WebSocketTransportClient, the frames it reads at their heads', ()
   // a client over `ws` connected to a raw server, the close it sends and what it tells, in order
   const connectRaw = async (
     raw: Awaited<ReturnType<typeof startRaw>>,
-    options: { maxPayload?: number; maximumMessageFrames?: number } = {}
+    options: { maximumMessageBytes?: number; maximumMessageFrames?: number } = {}
   ) => {
     const client = createWebSocketTransportClient({ ...options, WebSocket: TrackedWs });
     const told = toldBy(client);
@@ -3758,8 +3788,8 @@ test.describe('WebSocketTransportClient, the frames it reads at their heads', ()
   // spec 15.3
   test('fails with 1009 at its head, without waiting for its payload, a frame that would take its message past maximumMessageBytes, a continuation among them', async () => {
     await using raw = await startRaw();
-    const whole = await connectRaw(raw, { maxPayload: 1_024 });
-    const continued = await connectRaw(raw, { maxPayload: 1_024 });
+    const whole = await connectRaw(raw, { maximumMessageBytes: 1_024 });
+    const continued = await connectRaw(raw, { maximumMessageBytes: 1_024 });
 
     // a head that announces 4,096 bytes, none of them sent
     whole.socket.write(Uint8Array.of(0x82, 126, 0x10, 0x00));

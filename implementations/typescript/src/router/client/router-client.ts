@@ -15,12 +15,18 @@ import {
   EnvelopeKind,
   SERVER_CONNECTION_HANDLE,
 } from '../shared/constants';
-import { assertLimitsHoldJwt, createCredentialResolver } from '../shared/credentials';
+import {
+  assertLimitsHoldJwt,
+  createCredentialResolver,
+  presentsJwtOf,
+  takesJwtOf,
+} from '../shared/credentials';
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
 import type { IHearingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
+import { limitsOf } from '../shared/router-limits';
 import { DISPOSED } from '../shared/router-writer';
 import { createTelling, toldOf } from '../shared/telling';
 import type {
@@ -169,7 +175,9 @@ const defaultCredentialOf = (
   // what it presents is checked as a call presents it, before anything is kept
   presentedCredentialOf(credential, { failures: CLIENT_FAILURES, token: undefined });
 
-  if (scheme === CredentialScheme.JWT) {
+  // a default given as the router is built was judged with its limits already; one set later is
+  // judged here
+  if (presentsJwtOf(credential)) {
     assertLimitsHoldJwt(limits);
   }
 
@@ -217,6 +225,14 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     { beneath: transport.clock, given: options?.clock },
     { below: 'its transport', layer: "a client's router" }
   );
+  // * its limits first, the floor of a JWT it takes or presents among them, before its credentials
+  // and its intake (spec 12.2)
+  const limits = limitsOf(options?.limits);
+
+  if (takesJwtOf(options?.credentials) || presentsJwtOf(options?.credential)) {
+    assertLimitsHoldJwt(limits);
+  }
+
   // * what it tells its application, the core's and its own, runs within one telling: what that
   // application does with it from within one is taken in a later turn (spec 9.0; decision 0045)
   const telling = createTelling();
@@ -435,18 +451,13 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         });
       },
     },
-    { clock, intake: options?.intake, limits: options?.limits, metrics, telling }
+    { clock, intake: options?.intake, limits, metrics, telling }
   );
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
   // what its dispose gives, kept for a second
   let disposed: Promise<void> | undefined;
-
-  // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
-  if (credentials.takesJwt) {
-    assertLimitsHoldJwt(core.limits);
-  }
 
   // the credential every call presents but one that gives its own, or none, until withdrawn
   let defaultCredential = defaultCredentialOf(options?.credential, core.limits);

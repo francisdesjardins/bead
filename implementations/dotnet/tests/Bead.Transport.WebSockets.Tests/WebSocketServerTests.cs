@@ -496,13 +496,18 @@ public sealed class WebSocketServerTests
             await AssertTakes(OptionsOf(limits, maximumMessageBytes), expected);
         }
 
-        // a socket that cuts off what the router would take
-        foreach (var (limits, maximumMessageBytes) in new (RouterLimits?, int?)[] { (null, 256), (small, 255) })
+        // a socket that cuts off what the router would take, or past 12.2's largest envelope (spec 15.3)
+        foreach (var (limits, maximumMessageBytes, refusal) in new (RouterLimits?, int?, string)[]
         {
-            Assert.Contains("a message is an envelope's limit at least", Assert.Throws<ArgumentException>(() =>
+            (null, 256, "MaximumMessageBytes is a whole number from 16778240 to 1073741823, not 256"),
+            (small, 255, "MaximumMessageBytes is a whole number from 256 to 1073741823, not 255"),
+            (small, 1_073_741_824, "MaximumMessageBytes is a whole number from 256 to 1073741823, not 1073741824"),
+        })
+        {
+            Assert.Equal(refusal, Assert.Throws<ArgumentException>(() =>
             {
                 return new WebSocketServer<string>(OptionsOf(limits, maximumMessageBytes));
-            }).Message, StringComparison.Ordinal);
+            }).Message);
         }
     }
 

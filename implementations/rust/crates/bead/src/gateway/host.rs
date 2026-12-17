@@ -580,6 +580,10 @@ fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
 // what it is built with, each option held as the other sides hold it, a policy's members in their
 // places
 fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> {
+    let limits = crate::router::types::limits_of(&given.limits.clone().unwrap_or_default())?;
+    if matches!(given.authorization, Some(GatewayAuthorization::BearerJwt)) {
+        crate::credentials::assert_limits_hold_jwt(&limits)?;
+    }
     let options = given.with_policy()?;
     let hosts = options.hosts.clone().unwrap_or_default();
     let origins = options.origins.clone().unwrap_or_default();

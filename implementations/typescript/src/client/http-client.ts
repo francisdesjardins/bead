@@ -2,6 +2,8 @@
 
 // dependencies
 
+import { assertLimitsHoldJwt, presentsJwtOf, takesJwtOf } from '../router/shared/credentials';
+import { limitsOf } from '../router/shared/router-limits';
 import { wholeEnvelopeLimitsOf } from '../router/shared/whole-envelope-limits';
 import {
   createHTTPTransportClient,
@@ -23,7 +25,8 @@ export interface IHTTPClientOptions
   extends Omit<IClientLayers<HTTPTransportClient>, 'transport'>, IClientOptions {
   /**
    * The transport's options; the largest answer is the limits' envelope, which they set, and the
-   * clock is every layer's.
+   * clock is every layer's. The limits are judged first, as a router judges them, then these (spec
+   * 12.2).
    */
   transport?: Omit<IHTTPTransportClientOptions, 'maximumBodyBytes'> | undefined;
 }
@@ -48,7 +51,13 @@ export type HTTPClient = IClient<HTTPTransportClient>;
  * void client.connect({ host, port });
  */
 export const createHTTPClient = (options?: IHTTPClientOptions): HTTPClient => {
-  const limits = wholeEnvelopeLimitsOf(options?.limits);
+  // * its limits first, as its router judges them, the floor of a JWT it takes or presents among
+  // them: no option of its transport is derived from a limit not judged yet (spec 12.2)
+  const limits = limitsOf(wholeEnvelopeLimitsOf(options?.limits));
+
+  if (takesJwtOf(options?.credentials) || presentsJwtOf(options?.credential)) {
+    assertLimitsHoldJwt(limits);
+  }
 
   return createClient(
     {

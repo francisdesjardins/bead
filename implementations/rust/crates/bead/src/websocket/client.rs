@@ -97,7 +97,7 @@ pub struct WebSocketTransportClientOptions {
     /// none.
     pub heartbeat: Option<Duration>,
     /// The largest message it reads, past which it fails its connection with 1009 at the head that
-    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none.
+    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none, from 64 to 1,073,741,823.
     pub maximum_message_bytes: Option<u64>,
     /// The frames one message may have, an empty one counting, past which it fails its connection
     /// with 1008 at the head of the frame past them (spec 15.3): [`crate::MAXIMUM_MESSAGE_FRAMES`]
@@ -996,11 +996,11 @@ impl WebSocketTransportClient {
             options.close_timeout.unwrap_or(CLOSE_TIMEOUT),
         )?;
         let heartbeat = hold_heartbeat(options.heartbeat.unwrap_or(HEARTBEAT))?;
-        let maximum_message_bytes = hold_count(
-            "maximumMessageBytes",
+        let maximum_message_bytes = super::message_bytes_of(
             options
                 .maximum_message_bytes
                 .unwrap_or(MAXIMUM_MESSAGE_BYTES),
+            64,
         )?;
         let maximum_message_frames = hold_count(
             "maximumMessageFrames",

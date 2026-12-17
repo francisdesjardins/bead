@@ -141,6 +141,10 @@ impl fmt::Debug for Credentials {
     }
 }
 
+pub(crate) fn takes_jwt(credentials: &Credentials) -> bool {
+    !credentials.keys.is_empty() || credentials.key_set.is_some()
+}
+
 /// Refuses limits that do not hold a `JWT`'s header (spec 12.2).
 ///
 /// # Errors
@@ -355,7 +359,7 @@ impl CredentialResolver {
             }
         }
 
-        let takes_jwt = !credentials.keys.is_empty() || credentials.key_set.is_some();
+        let takes_jwt = takes_jwt(credentials);
 
         // ! keys held to no audience would refuse every JWT SESSION_REQUIRED: the application's
         // fault, told as the side is built, never charged to a token

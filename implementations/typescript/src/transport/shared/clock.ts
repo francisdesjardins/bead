@@ -3,6 +3,7 @@
 // dependencies
 
 import { ProgrammerError } from './errors';
+import { writtenOf } from './written-of';
 
 // interfaces
 
@@ -63,9 +64,14 @@ const isHeld = (duration: unknown, ceiling = LONGEST_TIMER): duration is number 
   return typeof duration === 'number' && duration >= 1 && duration <= ceiling;
 };
 
-// a duration as a refusal writes it: a string quoted, so `'1000'` reads apart from 1000
-const writtenOf = (duration: unknown): string => {
-  return typeof duration === 'string' ? JSON.stringify(duration) : String(duration);
+// a duration as a refusal writes it: a string quoted, so `'1000'` reads apart from 1000, a number
+// as JavaScript writes it, and anything else as a count's refusal writes it
+const durationWrittenOf = (duration: unknown): string => {
+  if (typeof duration === 'string') {
+    return JSON.stringify(duration);
+  }
+
+  return typeof duration === 'number' ? String(duration) : writtenOf(duration);
 };
 
 // a clock as a refusal names it: the platform's, or one of its own, since a test's clock tells its
@@ -112,7 +118,7 @@ const refusalOf = (
   const never = offered.never ? ', or Infinity for never' : '';
 
   return new ProgrammerError(
-    `${name} is ${zero}a number of milliseconds from 1 to ${String(ceiling)}${never}, not ${writtenOf(duration)}`
+    `${name} is ${zero}a number of milliseconds from 1 to ${String(ceiling)}${never}, not ${durationWrittenOf(duration)}`
   );
 };
 

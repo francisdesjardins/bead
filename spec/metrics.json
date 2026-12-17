@@ -10,7 +10,8 @@
     "An exit is a conversation of the interop service's server (conversations.json), played as it is, its steps, its limits, its pacing and its relay those of conversations.json, its server given a registry of its own, with its default ceiling, through the option its router takes, metricsRegistry, MetricsRegistry. The server declares to it as it is built: each procedure it offers as a resolver, ticks as one that notifies, and clock, the command it calls, as a requester.",
     "counted is the series that moved since the case began, or since the last counted: each by the line the exposition writes for it, with its value, in the exposition's order; every other series is unmoved, and none is made or gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core's scheduler once the step before it settled. As the case begins, once the server is built, every series is at 0.",
     "A duration is timed on the clock the server is given, which only an advance moves: a call that starts and ends between two advances takes 0 microseconds.",
-    "clauses are the units of spec/debugging.md an entry checks: a clause, 7.3; a row of its table, counted from 1, 9.4.2."
+    "clauses are the units of spec/debugging.md an entry checks: a clause, 7.3; a row of its table, counted from 1, 9.4.2.",
+    "maximumProcedures are the ceilings a registry is made with (7.4): value is given as it is, and outcome says whether the registry takes it or refuses it, naming maximumProcedures, its range and the value."
   ],
   "debuggingVersion": "0.14.0",
   "mediaType": "text/plain; version=0.0.4; charset=utf-8",
@@ -16718,6 +16719,60 @@
           "counted": [
             "bead_subscriptions_dropped_total{service=\"1\",procedure=\"ticks\"} 1"
           ]
+        }
+      ]
+    }
+  ],
+  "maximumProcedures": [
+    {
+      "name": "maximumProcedures 0",
+      "clauses": [
+        "7.4"
+      ],
+      "value": 0,
+      "outcome": "refused"
+    },
+    {
+      "name": "maximumProcedures 1",
+      "clauses": [
+        "7.4"
+      ],
+      "value": 1,
+      "outcome": "taken"
+    },
+    {
+      "name": "maximumProcedures 2147483647",
+      "clauses": [
+        "7.4"
+      ],
+      "value": 2147483647,
+      "outcome": "taken"
+    },
+    {
+      "name": "maximumProcedures 2147483648",
+      "clauses": [
+        "7.4"
+      ],
+      "value": 2147483648,
+      "outcome": "refused",
+      "differs": [
+        {
+          "row": "A count past a C# `int`",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "maximumProcedures -1",
+      "clauses": [
+        "7.4"
+      ],
+      "value": -1,
+      "outcome": "refused",
+      "differs": [
+        {
+          "row": "A limit under zero",
+          "language": "Rust"
         }
       ]
     }

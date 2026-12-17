@@ -326,7 +326,7 @@ public sealed class MetricsRegistryTests
         foreach (var maximumProcedures in new[] { 0, -1 })
         {
             Assert.Equal(
-                $"MaximumProcedures is a whole number above 0, not {maximumProcedures} (Parameter 'options')",
+                $"MaximumProcedures is a whole number from 1 to 2147483647, not {maximumProcedures}",
                 Assert.Throws<ArgumentException>(() =>
                 {
                     return new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = maximumProcedures });
@@ -334,6 +334,7 @@ public sealed class MetricsRegistryTests
         }
 
         Assert.Equal(new MetricsExposition("text/plain; version=0.0.4; charset=utf-8", ""), new MetricsRegistry().Exposition());
+        Assert.Equal(new MetricsExposition("text/plain; version=0.0.4; charset=utf-8", ""), new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = int.MaxValue }).Exposition());
     }
 
     // spec 16.7

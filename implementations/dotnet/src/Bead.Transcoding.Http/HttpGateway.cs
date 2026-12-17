@@ -57,6 +57,8 @@ public sealed class HttpGateway : IAsyncDisposable
     private const int LingerReadBytes = 65_536;
 
     private readonly HttpGatewayOptions _options;
+    // the router limits of each exchange's client, judged as it is built
+    private readonly RouterLimits _limits;
     private readonly Resolved _policy;
     private readonly ProxyTrust _proxyTrust;
     private readonly TimeProvider _clock;
@@ -85,7 +87,10 @@ public sealed class HttpGateway : IAsyncDisposable
     private bool _isDisposed;
 
     /// <summary>
-    /// A gateway, not yet listening, its options held: an entry of its hosts, origins or proxies none
+    /// A gateway, not yet listening, its options held: its router limits judged first, by spec
+    /// 12.2's order, and under <see cref="GatewayAuthorization.BearerJwt"/>, which presents a JWT,
+    /// its floor too, as limits that do not hold together, an <see cref="ArgumentException"/>
+    /// (transcoding 10.2); then an entry of its hosts, origins or proxies none
     /// takes, a member that parts from its policy, a route of a method none of <c>http.proto</c>'s, of
     /// a template off its grammar or that ties another of its method, or a notification where its
     /// procedure does not notify, or none
@@ -97,6 +102,15 @@ public sealed class HttpGateway : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.Transport);
         ArgumentNullException.ThrowIfNull(options.Routes);
+
+        // * its limits before any option of its own: a limit refused as it is built, never on each
+        // exchange that builds its client (transcoding 10.2)
+        _limits = (options.Limits ?? RouterLimits.Default).Validate();
+
+        if (options.Authorization == GatewayAuthorization.BearerJwt)
+        {
+            CredentialResolver.AssertLimits(_limits, true);
+        }
 
         _policy = PolicyOf(options);
         _options = options;
@@ -1085,7 +1099,7 @@ public sealed class HttpGateway : IAsyncDisposable
         // (transcoding 2.6), and holds by the router limits the gateway is given. Its notifications'
         // callbacks run on a scheduler of the exchange's own, which a stream's end follows
         var callbacks = new SerialScheduler();
-        using var router = new RouterClient(transport, new RouterClientOptions { Clock = _clock, Limits = _options.Limits, ResolverScheduler = callbacks });
+        using var router = new RouterClient(transport, new RouterClientOptions { Clock = _clock, Limits = _limits, ResolverScheduler = callbacks });
 
         using var aborted = context.RequestAborted.Register(() =>
         {

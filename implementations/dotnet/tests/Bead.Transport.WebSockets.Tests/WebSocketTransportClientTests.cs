@@ -3211,6 +3211,41 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.Equal(ReadyState.Uninitialized, _client.ReadyState);
     }
 
+    // spec 15.3
+    [Fact]
+    public async Task Refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * its number written alike in every culture
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            foreach (var maximumMessageBytes in new[] { 63, 0, -1, 1_073_741_824 })
+            {
+                Assert.Equal(
+                    string.Create(CultureInfo.InvariantCulture, $"MaximumMessageBytes is a whole number from 64 to 1073741823, not {maximumMessageBytes}"),
+                    Assert.Throws<ArgumentException>(() =>
+                    {
+                        return new WebSocketTransportClient(new WebSocketTransportClientOptions { MaximumMessageBytes = maximumMessageBytes });
+                    }).Message);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        // both ends of its range taken
+        foreach (var maximumMessageBytes in new[] { 64, 1_073_741_823 })
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { MaximumMessageBytes = maximumMessageBytes });
+
+            Assert.Equal(maximumMessageBytes, client.MaximumMessageBytes);
+        }
+    }
+
     [Fact]
     public async Task Closes_with_1009_a_message_past_an_envelope_s_limit_16778240_bytes_when_told_no_bound()
     {

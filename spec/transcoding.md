@@ -724,11 +724,18 @@ _Transcoding: `spec/transcoding.json`._
 11. its credential (section 2.4), a token its block cannot hold 431; its binding (section 4), its
     reading (section 5), then its call.
 
-10.2. A gateway holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by their
-names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
+10.2. A gateway MUST judge its `limits` by section 12.2 of `spec.md` as it is built, before any
+option of its own; they bound each exchange's client. Under `bearer-jwt` it presents a `JWT` for
+each caller that brings one (section 2.4), so it judges the floor of section 12.2 of `spec.md` too,
+after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
+their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
 `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
 `sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out, a stream's
 response dropped past either as a WebSocket's connection is, which closes its exchange's connection.
+Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the
+defaults of section 12.2 of `spec.md` whatever limits its exchanges take. A gateway whose limits
+raise its exchanges' envelope or their transfers SHOULD be given both over them, and a
+`bodyBytesBudget` at least as large as its body bound.
 A gateway closes a connection, serves the requests of an HTTP/1 socket in their order, and reads no
 more of one than its bound behind the answer under way, as section 15.12 of `spec.md` has a server
 do, and keeps or ends the socket as that section says: a refusal of its own of a request that

@@ -17,6 +17,12 @@ namespace Bead.Transport.WebSockets;
     Justification = "its read's source holds no timer, no wait handle and no link: cancelled once at most, it needs no dispose")]
 internal sealed class WebSocketConnection
 {
+    /// <summary>The least message bound of a transport built alone: spec 12.2's smallest envelope, 64 bytes.</summary>
+    public const int MessageBytesFloor = 64;
+
+    // the largest message bound: spec 12.2's largest envelope
+    private const int MessageBytesCeiling = 1_073_741_823;
+
     private readonly (int MaximumMessageBytes, TimeSpan CloseTimeout) _bounds;
     // * the platform's clock its stack holds, which its close timeout and its pace run on
     private readonly TimeProvider _platform;
@@ -185,6 +191,23 @@ internal sealed class WebSocketConnection
     public static TimeSpan AssertHeartbeat(TimeSpan heartbeat, string option)
     {
         return Clocks.AssertHeld(("a heartbeat", option), heartbeat);
+    }
+
+    /// <summary>
+    /// <paramref name="maximumMessageBytes"/> held: a whole number from <paramref name="minimum"/>,
+    /// its router's envelope where its limits are given beside it and <see cref="MessageBytesFloor"/>
+    /// on a transport built alone, to 1,073,741,823, spec 12.2's largest envelope; any other is an
+    /// <see cref="ArgumentException"/> naming the bound, its range and the value (spec 15.3).
+    /// </summary>
+    public static int AssertMessageBytes(int maximumMessageBytes, int minimum)
+    {
+        if (maximumMessageBytes < minimum || maximumMessageBytes > MessageBytesCeiling)
+        {
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"{nameof(WebSocketTransportServerOptions.MaximumMessageBytes)} is a whole number from {minimum} to {MessageBytesCeiling}, not {maximumMessageBytes}"));
+        }
+
+        return maximumMessageBytes;
     }
 
     /// <summary>

@@ -7,9 +7,9 @@
 #[non_exhaustive]
 pub struct WiringOptions {
     /// The server's options: its credentials, its limits, its registry and its timeouts among them.
-    /// Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the
-    /// exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that
-    /// part's own options, which main sets beside them.
+    /// Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,
+    /// the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent
+    /// bound are that part's own options, which main sets beside them.
     ///
     /// A clock given must be its transports'. A runtime given must be the one its transports run on.
     /// Where a gateway is wired, that is the runtime `Wiring::new` runs on, since its in-memory

@@ -449,37 +449,42 @@ public sealed partial class RouterClientTests
 
         var router = scripted.Router;
         var series = router.DeclareRequester(Service);
-        var failures = new List<(string Name, ReadyState? Got)>();
+        var failures = new List<(string Name, ReadyState? Got, string Message)>();
 
-        foreach (var readyState in new[] { ReadyState.Uninitialized, ReadyState.Connecting, ReadyState.Closing, ReadyState.Closed, ReadyState.Reconnecting })
+        foreach (var readyState in new[] { ReadyState.Uninitialized, ReadyState.Connecting, ReadyState.Closing, ReadyState.Closed, ReadyState.Reconnecting, ReadyState.Open })
         {
             scripted.Transport.ReadyState = readyState;
+            // * open, its connection already let go: a close's refusal too
+            scripted.Transport.Refusal = readyState == ReadyState.Open ? NotOpen.Of(ReadyState.Open) : null;
 
             var reason = await Assert.ThrowsAnyAsync<Exception>(() =>
             {
                 return router.Request(ReadOnlyMemory<byte>.Empty, RequestOf() with { Series = series }).WaitAsync(Patience, Cancelled);
             });
 
-            failures.Add((reason.GetType().Name, (reason as ReadyStateException)?.Got));
+            failures.Add((reason.GetType().Name, (reason as ReadyStateException)?.Got, reason.Message));
         }
 
         // * before its open, its ready state's refusal; once its state is a close's, a disconnection
         Assert.Equal(
             [
-                (nameof(ReadyStateException), ReadyState.Uninitialized),
-                (nameof(ReadyStateException), ReadyState.Connecting),
-                (nameof(DisconnectException), null),
-                (nameof(DisconnectException), null),
-                (nameof(DisconnectException), null),
+                (nameof(ReadyStateException), ReadyState.Uninitialized, "the transport client is uninitialized, not open"),
+                (nameof(ReadyStateException), ReadyState.Connecting, "the transport client is connecting, not open"),
+                (nameof(DisconnectException), null, "the transport client is closing, not open"),
+                (nameof(DisconnectException), null, "the transport client is closed, not open"),
+                (nameof(DisconnectException), null, "the transport client is reconnecting, not open"),
+                (nameof(DisconnectException), null, "the transport client lost its connection, not open"),
             ],
             failures);
         Assert.Equal(
-            [MadeOf("duration_seconds_count{} 5"), MadeOf("handled_total{outcome=\"closed\"} 3"), MadeOf("handled_total{outcome=\"error\"} 2"), MadeOf("started_total{} 5")],
+            [MadeOf("duration_seconds_count{} 6"), MadeOf("handled_total{outcome=\"closed\"} 4"), MadeOf("handled_total{outcome=\"error\"} 2"), MadeOf("started_total{} 6")],
             CallCountsOf(registry).Where((line) =>
             {
                 return line.Contains("procedure=\"echo\"", StringComparison.Ordinal);
             }).Order(StringComparer.Ordinal));
-        Assert.Empty(scripted.Transport.Sent);
+
+        // the kit records the send it refuses open, the one call that reached its transport
+        Assert.Single(scripted.Transport.Sent);
     }
 
     // debugging 9.1.6, 10.2 and 10.3.3

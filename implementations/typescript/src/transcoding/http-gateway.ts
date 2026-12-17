@@ -17,6 +17,8 @@ import {
   FailureScope,
   ProtocolCode,
 } from '../router/shared/constants';
+import { assertLimitsHoldJwt } from '../router/shared/credentials';
+import { limitsOf } from '../router/shared/router-limits';
 import type {
   INotificationLike,
   IReceivedFailure,
@@ -39,6 +41,7 @@ import {
 import { HEARTBEAT } from '../transport/shared/heartbeat';
 import { noop } from '../transport/shared/noop';
 import type { EmitterListener, IMemoryTransportServerLike } from '../transport/shared/types';
+import { writtenOf } from '../transport/shared/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -179,7 +182,11 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   readonly document?: string | undefined;
   /** Milliseconds between a quiet stream's comments, 30 s by default; `Infinity`, none (8.7). */
   readonly heartbeat?: number | undefined;
-  /** The router limits of each exchange's client; `LIMIT_DEFAULTS`' where they say nothing. */
+  /**
+   * The router limits of each exchange's client; `LIMIT_DEFAULTS`' where they say nothing. They are
+   * judged as the gateway is built, before any option of its own, and under `bearer-jwt` hold a
+   * `JWT`'s header (10.2).
+   */
   readonly limits?: RouterLimitsOptions | undefined;
   /** The calls under way at once, every caller's (10.3), 10,000 by default. */
   readonly maximumExchanges?: number | undefined;
@@ -551,6 +558,14 @@ const decodedOf = <T>(read: () => T): T => {
  * });
  */
 export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
+  // * its limits first, as a router judges them, and under `bearer-jwt` the floor of the JWT it
+  // presents for each caller that brings one, before any option of its own (10.2)
+  const limits = limitsOf(given.limits);
+
+  if (given.authorization === 'bearer-jwt') {
+    assertLimitsHoldJwt(limits);
+  }
+
   const options = withPolicy(given);
   const {
     authorization = 'elsewhere',
@@ -563,7 +578,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
     hosts,
-    limits,
     maximumBodyBytes = MAXIMUM_BODY_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
@@ -601,7 +615,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     window,
   })) {
     if (!(Number.isSafeInteger(value) && value > 0)) {
-      throw new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`);
+      throw new ProgrammerError(`${name} is a whole number above 0, not ${writtenOf(value)}`);
     }
   }
 

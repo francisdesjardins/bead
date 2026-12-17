@@ -6,6 +6,7 @@ import { assertHeld, type IClock } from '../../transport/shared/clock';
 import { createPromise } from '../../transport/shared/create-promise';
 import { CancelError, ProgrammerError, TimeoutError, toError } from '../../transport/shared/errors';
 import type { IGauges } from '../../transport/shared/types';
+import { writtenOf } from '../../transport/shared/written-of';
 import { CredentialScheme, EnvelopeKind } from './constants';
 import { DisconnectError, FailureError, failureErrorOf } from './errors';
 import { headerBytesOf } from './header';
@@ -621,7 +622,7 @@ export const createRouterRequester = <Handle extends string>(
         // what no call can take draws nothing, and is no call: it is not counted
         if (!isPayloadLimit(procedure.maximumPayloadBytes)) {
           const refused = new ProgrammerError(
-            `a payload's limit is a whole number above 0, not ${String(procedure.maximumPayloadBytes)}`
+            `a payload's limit is a whole number above 0, not ${writtenOf(procedure.maximumPayloadBytes)}`
           );
 
           return (rejected(refused), undefined);

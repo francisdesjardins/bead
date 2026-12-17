@@ -11,10 +11,12 @@ namespace Bead.Transport.WebSockets;
 public sealed record WebSocketTransportClientOptions
 {
     /// <summary>
-    /// The largest message it reads, in bytes: the head of a frame that announces a length taking
-    /// its message past it fails its connection with 1009, at its head (spec 15.3). A router's
-    /// envelope limit at least; an envelope's limit by default, as the TypeScript side's
-    /// <c>maxPayload</c> is.
+    /// The largest message it reads, in bytes, the spec's <c>maximumMessageBytes</c>, the TypeScript
+    /// side's too: the head of a frame that announces a length taking its message past it fails its
+    /// connection with 1009, at its head (spec 15.3). An envelope's limit by default. A whole number
+    /// from 64, spec 12.2's smallest envelope, or from its router's envelope limit under a
+    /// <c>WebSocketClient</c>, to 1,073,741,823; any other is an <see cref="ArgumentException"/> as
+    /// the client is built.
     /// </summary>
     public int? MaximumMessageBytes { get; init; }
 
@@ -238,13 +240,15 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// holds is an <see cref="ArgumentOutOfRangeException"/>. A handler given that would follow a
     /// redirect is an <see cref="ArgumentException"/> naming <c>AllowAutoRedirect</c>; a
     /// <see cref="WebSocketTransportClientOptions.Tls"/> beside a handler, or one its rules refuse,
-    /// an <see cref="ArgumentException"/> too (spec 15.39).
+    /// an <see cref="ArgumentException"/> too (spec 15.39), as a message bound off its range is
+    /// (spec 15.3).
     /// </summary>
     public WebSocketTransportClient(WebSocketTransportClientOptions? options = null)
     {
         var given = options ?? new WebSocketTransportClientOptions();
 
         HttpRedirects.AssertHandler(given.Handler, nameof(options));
+        WebSocketConnection.AssertMessageBytes(given.MaximumMessageBytes ?? LimitDefaults.MaximumEnvelopeBytes, WebSocketConnection.MessageBytesFloor);
         ServerBounds.AssertCount((nameof(WebSocketTransportClientOptions.MaximumMessageFrames), given.MaximumMessageFrames));
 
         if (given.Handler is not null && Bead.Tls.IsGiven(given.Tls))

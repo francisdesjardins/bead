@@ -370,7 +370,8 @@ as Server-Sent Events, paced by what the response takes, a `HEAD` that asks one 
 `GET` begins and ended at its head, its subscription with it. **The route is no guard**: a procedure
 answers its default route whatever rules map it, and what guards it is its admission. Each exchange
 draws one Bead connection, closed as its response ends, its client given the router limits
-`HttpGatewayOptions.Limits` gives. It judges a request by the HTTP transport's own gates, a
+`HttpGatewayOptions.Limits` gives, judged as the gateway is built, before any option of its own,
+and held to spec 12.2's floor for a JWT under `bearer-jwt`. It judges a request by the HTTP transport's own gates, a
 navigation from another site taken only as a `GET` that no `object` or `embed` makes, from one
 `HttpPolicy`, which `HttpTransportServerOptions.Policy` takes too; a member given in the policy and
 beside it, at its default as at any value, is refused. It listens on its own port, or answers in the
@@ -544,7 +545,9 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   to `MaximumUnsentBytes`, the facade's drawn from its router's limits, a client behind either
   dropped, its close unclean, and reported through `Error` as its connection ends, naming the bound
   and its value. Each read of a connection's upgraded stream goes through its frame meter before
-  .NET's reader sees it (spec 15.3, decision 0056). The meter judges each frame at its head: a
+  .NET's reader sees it (spec 15.3, decision 0056). `MaximumMessageBytes` is a whole number up to
+  1,073,741,823, from 64 on a transport built alone and from its router's envelope under a facade,
+  which judges its router's limits first. The meter judges each frame at its head: a
   length that takes its message past `MaximumMessageBytes` fails the connection with 1009, the
   frame past `MaximumMessageFrames`, 16,384, with 1008, and a head RFC 6455 forbids with 1002.
   What a read brought before that frame is handed on; nothing from it on is. The bytes of messages

@@ -12,3 +12,13 @@ pub(crate) mod facade;
 pub(crate) mod heartbeat;
 pub(crate) mod meter;
 pub(crate) mod server;
+
+// spec 15.3's range, with the router's envelope where the builder takes its limits
+fn message_bytes_of(value: u64, minimum: u64) -> Result<u64, crate::errors::ProgrammerError> {
+    if !(minimum..=1_073_741_823).contains(&value) {
+        return Err(crate::errors::ProgrammerError::new(format!(
+            "maximumMessageBytes is a whole number from {minimum} to 1073741823, not {value}"
+        )));
+    }
+    Ok(value)
+}

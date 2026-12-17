@@ -5,8 +5,10 @@ public sealed record WebSocketServerOptions
 {
     /// <summary>
     /// The transport's options. A message is an envelope at most — the server's limits' — unless
-    /// they say more; less is an <see cref="ArgumentException"/>: the socket would cut off envelopes
-    /// the router takes. What waits for a client's socket is held to what a peer that keeps every
+    /// they say more, up to 1,073,741,823 bytes; less, or more, is an <see cref="ArgumentException"/>:
+    /// the socket would cut off envelopes the router takes. The limits are judged first, the JWT
+    /// floor among them, then the message bound, then the rest of these options (spec 12.2, 15.3).
+    /// What waits for a client's socket is held to what a peer that keeps every
     /// rule can be owed at once under those limits, unless they say otherwise. Its clock is every
     /// layer's: the server's own options give none, or the same.
     /// </summary>
@@ -40,16 +42,15 @@ public sealed class WebSocketServer<TData> : IBeadServer<TData>
     public WebSocketServer(WebSocketServerOptions? options = null)
     {
         var server = options?.Server ?? new ServerOptions();
-        var limits = server.Limits ?? RouterLimits.Default;
-        var transport = options?.Transport ?? new WebSocketTransportServerOptions();
-        var maximumMessageBytes = transport.MaximumMessageBytes ?? limits.MaximumEnvelopeBytes;
 
-        if (maximumMessageBytes < limits.MaximumEnvelopeBytes)
-        {
-            throw new ArgumentException(
-                $"a message is an envelope's limit at least, {FailureException.ByteCountOf(limits.MaximumEnvelopeBytes)}, not {maximumMessageBytes}",
-                nameof(options));
-        }
+        // * its limits judged first, the JWT floor among them, then its message bound, before any
+        // other option of its transport is judged or derived from them (spec 12.2, 15.3)
+        var limits = (server.Limits ?? RouterLimits.Default).Validate();
+
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(server.Credentials, null));
+
+        var transport = options?.Transport ?? new WebSocketTransportServerOptions();
+        var maximumMessageBytes = WebSocketConnection.AssertMessageBytes(transport.MaximumMessageBytes ?? limits.MaximumEnvelopeBytes, limits.MaximumEnvelopeBytes);
 
         // * what waits for a client's socket is held above what a peer that keeps every rule can be
         // owed at once under the router's limits, unless given (spec 15.12)
@@ -58,7 +59,7 @@ public sealed class WebSocketServer<TData> : IBeadServer<TData>
             MaximumMessageBytes = maximumMessageBytes,
             MaximumUnsentBytes = transport.MaximumUnsentBytes ?? WebSocketTransportServer.UnsentBytesOf(limits),
         });
-        _server = new Server<TData>(Transport, server);
+        _server = new Server<TData>(Transport, server with { Limits = limits });
     }
 
     /// <summary>Its transport, which the application starts.</summary>

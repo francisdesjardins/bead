@@ -835,6 +835,24 @@ EXITS = [
 
 exits = [exit_entry(name, clauses, conversation, counted, *rest) for name, clauses, conversation, counted, *rest in EXITS]
 
+# the registry's ceiling, a whole number from 1 to 2,147,483,647 (7.4), each value with the row of
+# docs/support.md that excuses a side unable to hold it
+UNDER_ZERO = 'A limit under zero'
+PAST_INT = 'A count past a C# `int`'
+CEILINGS = [(0, None), (1, None), (2147483647, None), (2147483648, ('C#', PAST_INT)), (-1, ('Rust', UNDER_ZERO))]
+
+
+def ceiling_entry(value, excused):
+    entry = {'name': f'maximumProcedures {value}', 'clauses': ['7.4'], 'value': value,
+             'outcome': 'taken' if 1 <= value <= 2147483647 else 'refused'}
+    if excused:
+        language, row = excused
+        entry['differs'] = [{'row': row, 'language': language}]
+    return entry
+
+
+maximum_procedures = [ceiling_entry(value, excused) for value, excused in CEILINGS]
+
 document = {
     '$schema': 'schemas/metrics.schema.json',
     '$comment': [
@@ -848,14 +866,16 @@ document = {
         'counted is the series that moved since the case began, or since the last counted: each by the line the exposition writes for it, with its value, in the exposition\'s order; every other series is unmoved, and none is made or gone. It follows a step the server takes, an expect, a report, an advance or a close, and a player reads the exposition on its core\'s scheduler once the step before it settled. As the case begins, once the server is built, every series is at 0.',
         'A duration is timed on the clock the server is given, which only an advance moves: a call that starts and ends between two advances takes 0 microseconds.',
         'clauses are the units of spec/debugging.md an entry checks: a clause, 7.3; a row of its table, counted from 1, 9.4.2.',
+        'maximumProcedures are the ceilings a registry is made with (7.4): value is given as it is, and outcome says whether the registry takes it or refuses it, naming maximumProcedures, its range and the value.',
     ],
     'debuggingVersion': debugging_version(),
     'mediaType': MEDIA_TYPE,
     'wallClock': talk.WALL_CLOCK,
     'expositions': [exposition_entry(*each) for each in EXPOSITIONS],
     'exits': exits,
+    'maximumProcedures': maximum_procedures,
 }
 
 write_json('metrics.json', document)
 
-print(len(EXPOSITIONS), 'expositions and', len(exits), 'exits')
+print(len(EXPOSITIONS), 'expositions,', len(exits), 'exits and', len(maximum_procedures), 'ceilings')

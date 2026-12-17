@@ -50,7 +50,7 @@ import {
   setReadyStateOpen,
 } from '../shared/ready-state';
 import type { Data, ITlsOptions, ITransportMessage } from '../shared/types';
-import { assertCount, MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
+import { assertCount, assertMessageBytes, MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
 import { NORMAL_CLOSURE, POLICY_VIOLATION } from '../shared/websocket-frame';
 import { dispose } from './symbols';
 import {
@@ -214,7 +214,7 @@ const refusalOf = ({ headers, statusCode }: IUpgradeResponseLike): string => {
  * after the connect.
  *
  * Once open, over `ws`, `error` tells what this side fails its connection for of its own (spec
- * 15.1): a protocol error, `ws`'s own error, or a message past `maxPayload`, a
+ * 15.1): a protocol error, `ws`'s own error, or a message past `maximumMessageBytes`, a
  * `GenericError` "the connection is closed with 1009: a message past its maximumMessageBytes,
  * N bytes" keeping `ws`'s error as its `cause`; each once, as the connection ends, before its
  * unclean `close`, so a listener that throws keeps the close told. A server gone without its
@@ -242,7 +242,7 @@ export const createWebSocketTransportClient = (
     binaryType = TRANSPORT_WEBSOCKET_BINARYTYPE,
     closeTimeout: givenCloseTimeout = CLOSE_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
-    maxPayload = MAXIMUM_MESSAGE_BYTES,
+    maximumMessageBytes: givenMaximumMessageBytes = MAXIMUM_MESSAGE_BYTES,
     maximumMessageFrames = MAXIMUM_MESSAGE_FRAMES,
     WebSocket = globalThis.WebSocket,
   } = {
@@ -254,6 +254,10 @@ export const createWebSocketTransportClient = (
   const clock = options?.clock ?? platform;
   const heartbeat = assertHeartbeat(givenHeartbeat);
 
+  // a message is one envelope: from spec 12.2's smallest envelope to its largest (spec 15.3)
+  const maximumMessageBytes = assertMessageBytes('maximumMessageBytes', {
+    value: givenMaximumMessageBytes,
+  });
   // ! never without end: `ws` reads a `maxFragments` of 0 as none
   assertCount('maximumMessageFrames', { value: maximumMessageFrames });
   const closeTimeout = assertHeld('a close timeout', givenCloseTimeout);
@@ -517,7 +521,7 @@ export const createWebSocketTransportClient = (
                                 closeTimeout === Infinity ? LONGEST_TIMER : closeTimeout,
                               // ! never without end: `ws` truncates a count to 32 bits
                               maxFragments: Math.min(maximumMessageFrames, WS_LARGEST_COUNT),
-                              maxPayload,
+                              maxPayload: maximumMessageBytes,
                               // ! no permessage-deflate offer, as the C# client offers none: a
                               // third-party server must not negotiate compression on this side
                               // alone (RFC 7692)
@@ -632,9 +636,9 @@ export const createWebSocketTransportClient = (
                     }
 
                     // * what this side fails the connection for of its own, `ws`'s alone: a protocol
-                    // error, or a message past `maxPayload`, told by the bound and its value; a drop
-                    // emits none, and the global `WebSocket`'s bare `error` cannot be told from one
-                    // (spec 15.1)
+                    // error, or a message past `maximumMessageBytes`, told by the bound and its
+                    // value; a drop emits none, and the global `WebSocket`'s bare `error` cannot be
+                    // told from one (spec 15.1)
                     let failure: Error | undefined;
 
                     socket.onerror = (event) => {
@@ -645,7 +649,7 @@ export const createWebSocketTransportClient = (
                           error.code === WS_TOO_BIG_CODE
                             ? tooBigOf('the connection', {
                                 cause: error,
-                                maximumMessageBytes: maxPayload,
+                                maximumMessageBytes,
                               })
                             : error.code === WS_TOO_MANY_FRAMES_CODE &&
                                 error.message === WS_TOO_MANY_FRAMES_MESSAGE
