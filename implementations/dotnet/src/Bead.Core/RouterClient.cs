@@ -218,7 +218,8 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
     /// <summary>
     /// A client's router over <paramref name="transport"/>, on its transport's clock: one given that
-    /// differs is an <see cref="ArgumentException"/>.
+    /// differs is an <see cref="ArgumentException"/>. Its limits are judged next, the JWT floor
+    /// among them, before its credentials and its intake (spec 12.2).
     /// </summary>
     public RouterClient(IRouterClientTransport transport, RouterClientOptions? options = null)
     {
@@ -226,6 +227,11 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
         var clock = Clocks.Of((options?.Clock, transport.Clock), ("a client's router", "its transport"));
 
+        // * its limits first, the JWT floor among them, before its credentials and its intake: it
+        // takes a JWT by its keys or its key set, and presents one by its default credential (spec 12.2)
+        var limits = (options?.Limits ?? RouterLimits.Default).Validate();
+
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(options?.Credentials, options?.Credential));
         Transport = transport;
         _intake = new RouterIntake(options?.Intake ?? IntakeLimits.Default);
         _callbacks = options?.ResolverScheduler ?? new SerialScheduler();
@@ -234,7 +240,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             new Port(this),
             new RouterCoreOptions
             {
-                Limits = options?.Limits,
+                Limits = limits,
                 ResolverScheduler = options?.ResolverScheduler,
                 Scheduler = options?.Scheduler,
                 Clock = clock,
@@ -243,7 +249,6 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
         // * what a key set's deadline does goes on the router's scheduler, as its other timers' work
         _resolver = new CredentialResolver(options?.Credentials, (clock, _core.Post));
-        CredentialResolver.AssertLimits(_core.Limits, _resolver.TakesJwt);
         Credential = options?.Credential;
         transport.Message += OnMessage;
         transport.Close += OnClose;

@@ -139,12 +139,29 @@ public sealed record HttpTransportServerOptions
         }
     }
 
+    private readonly long _maximumOutboxBytes = 2L * LimitDefaults.MaximumEnvelopeBytes;
+
     /// <summary>
-    /// The bytes one connection's outbox holds: two of the largest envelopes by default; past it, the
-    /// connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
+    /// The bytes one connection's outbox holds: two of the largest envelopes by default, and two of
+    /// its router's under an HTTP server, unless given; past it, the connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
     /// <c>maximumOutboxBytes</c> and its value (spec 15.9).
     /// </summary>
-    public long MaximumOutboxBytes { get; init; } = 2L * LimitDefaults.MaximumEnvelopeBytes;
+    public long MaximumOutboxBytes
+    {
+        get
+        {
+            return _maximumOutboxBytes;
+        }
+        init
+        {
+            _maximumOutboxBytes = value;
+            IsMaximumOutboxBytesGiven = true;
+        }
+    }
+
+    // whether MaximumOutboxBytes was given, its default among what may be, so the HTTP server takes
+    // two of its router's envelopes for none given
+    internal bool IsMaximumOutboxBytesGiven { get; private init; }
 
     private readonly int _minimumSendBytesPerSecond = ServerBounds.MinimumSendBytesPerSecond;
 

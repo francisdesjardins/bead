@@ -63,6 +63,52 @@ public sealed partial class RouterClientTests
         Assert.Null(scripted.Router.Credential);
     }
 
+    // spec 12.2
+    [Fact]
+    public void Judges_its_limits_the_JWT_floor_included_before_its_credentials_and_its_intake()
+    {
+        const string Answering = "MaximumAnsweringCalls is a whole number from 1 to 2147483647, not 0";
+        const string Floor = "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least";
+
+        // keys held to no audience, which its credentials refuse once its limits hold
+        var credentials = new Credentials
+        {
+            Keys =
+            [
+                new JwtKey
+                {
+                    Algorithm = JwtAlgorithm.Hs256,
+                    Issuer = "https://issuer.example",
+                    Jwk = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["k"] = new string('A', 43), ["kty"] = "oct" }),
+                },
+            ],
+        };
+        var answering = RouterLimits.Default with { MaximumAnsweringCalls = 0 };
+        var intake = new IntakeLimits { MaximumUntakenEnvelopes = 0 };
+
+        foreach (var (options, refusal) in new (RouterClientOptions, string)[]
+        {
+            (new RouterClientOptions { Credentials = credentials, Limits = answering }, Answering),
+            (new RouterClientOptions { Credentials = credentials, Limits = RouterLimits.Default with { ChunkBytes = 1_023, MaximumEnvelopeBytes = 1_024, WindowBytes = 2_046 } }, Floor),
+            (new RouterClientOptions { Intake = intake, Limits = answering }, Answering),
+        })
+        {
+            Assert.Equal(refusal, Assert.Throws<ArgumentException>(() =>
+            {
+                return new ScriptedRouter(options);
+            }).Message);
+        }
+
+        // each of the two refused alone
+        foreach (var options in new[] { new RouterClientOptions { Credentials = credentials }, new RouterClientOptions { Intake = intake } })
+        {
+            Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                return new ScriptedRouter(options);
+            });
+        }
+    }
+
     [Fact]
     public async Task Presents_a_default_JWT_on_every_call_that_gives_none_of_its_own_and_hands_a_default_ELSEWHERE_s_carried_value_to_its_transport_with_scheme_3_in_the_block()
     {

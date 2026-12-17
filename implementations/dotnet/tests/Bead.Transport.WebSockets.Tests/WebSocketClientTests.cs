@@ -427,10 +427,10 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         await using var more = new WebSocketClient(new WebSocketClientOptions { Limits = limits, Transport = new WebSocketTransportClientOptions { MaximumMessageBytes = 257 } });
 
         Assert.Equal((RouterLimits.Default.MaximumEnvelopeBytes, 256, 257), (_client.Transport.MaximumMessageBytes, byDefault.Transport.MaximumMessageBytes, more.Transport.MaximumMessageBytes));
-        Assert.Throws<ArgumentException>(() =>
+        Assert.Equal("MaximumMessageBytes is a whole number from 256 to 1073741823, not 255", Assert.Throws<ArgumentException>(() =>
         {
             return new WebSocketClient(new WebSocketClientOptions { Limits = limits, Transport = new WebSocketTransportClientOptions { MaximumMessageBytes = 255 } });
-        });
+        }).Message);
     }
 
     [Fact]

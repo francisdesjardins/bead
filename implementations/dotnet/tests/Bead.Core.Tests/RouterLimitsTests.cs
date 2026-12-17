@@ -210,79 +210,64 @@ public sealed class RouterLimitsTests
 
     // spec 12.2, 15.11
     [Fact]
-    public void Plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_this_side_from()
+    public async Task Plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_this_side_from()
     {
-        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "limits.json")));
-        var rules = new Dictionary<string, string>(StringComparer.Ordinal)
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "limits.json"), TestContext.Current.CancellationToken));
+        var culture = CultureInfo.CurrentCulture;
+        var played = 0;
+
+        await using var transport = new MemoryTransportServer();
+
+        // the router's own cases, their numbers written alike in every culture; the facades' are
+        // Bead.Transport.Http.Tests' LimitsTests'
+        RouterServer Build(JsonElement entry)
         {
-            ["chunkWithinEnvelope"] = "a chunk's envelope is an envelope at most",
-            ["windowOfTwoChunks"] = "a window holds two chunks at least, so a sender waits for no credit it is owed",
-            ["payloadWithinBudget"] = "a payload fits in the budget of the transfers received",
-        };
-        foreach (var entry in file.RootElement.GetProperty("cases").EnumerateArray())
+            var limits = LimitCases.LimitsOf(entry);
+
+            return new RouterServer(transport, new RouterServerOptions
+            {
+                Credentials = LimitCases.TakesJwt(entry) ? LimitCases.JwtCredentials : null,
+                Limits = entry.GetProperty("builder").GetString() == "wholeEnvelope" ? RouterLimits.WholeEnvelopeOf(limits) : limits,
+            });
+        }
+
+        try
         {
-            if (entry.TryGetProperty("differs", out var differs) && differs.EnumerateArray().Any(difference =>
-                {
-                    return difference.GetProperty("language").GetString() == "C#";
-                }))
-            {
-                continue;
-            }
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
 
-            var limits = RouterLimits.Default;
-            foreach (var given in entry.GetProperty("given").EnumerateObject())
+            foreach (var entry in file.RootElement.GetProperty("cases").EnumerateArray())
             {
-                var value = given.Value.GetInt64();
-                limits = given.Name switch
+                if (entry.GetProperty("builder").GetString() is not ("router" or "wholeEnvelope") || LimitCases.IsExcused(entry))
                 {
-                    "bufferedBytesBudget" => limits with { BufferedBytesBudget = value },
-                    "chunkBytes" => limits with { ChunkBytes = checked((int)value) },
-                    "maximumAnsweringCalls" => limits with { MaximumAnsweringCalls = checked((int)value) },
-                    "maximumChunkRuns" => limits with { MaximumChunkRuns = checked((int)value) },
-                    "maximumDetailBytes" => limits with { MaximumDetailBytes = checked((int)value) },
-                    "maximumEnvelopeBytes" => limits with { MaximumEnvelopeBytes = checked((int)value) },
-                    "maximumPayloadBytes" => limits with { MaximumPayloadBytes = checked((int)value) },
-                    "maximumTransfers" => limits with { MaximumTransfers = checked((int)value) },
-                    "windowBytes" => limits with { WindowBytes = checked((int)value) },
-                    "transferInactivityTimeout" => limits with { TransferInactivityTimeout = TimeSpan.FromMilliseconds(value) },
-                    _ => throw new InvalidOperationException(given.Name),
-                };
-            }
-
-            RouterLimits Build()
-            {
-                return (entry.GetProperty("builder").GetString() == "wholeEnvelope" ? RouterLimits.WholeEnvelopeOf(limits) : limits).Validate();
-            }
-
-            var name = entry.GetProperty("name").GetString();
-            if (entry.GetProperty("outcome").GetString() == "taken")
-            {
-                var held = Build();
-                foreach (var expected in entry.GetProperty("held").EnumerateObject())
-                {
-                    var property = char.ToUpperInvariant(expected.Name[0]) + expected.Name[1..];
-                    Assert.True(Convert.ToInt64(typeof(RouterLimits).GetProperty(property)!.GetValue(held), CultureInfo.InvariantCulture) == expected.Value.GetInt64(), name);
+                    continue;
                 }
-            }
-            else
-            {
-                var reason = Record.Exception(() => { _ = Build(); });
-                Assert.True(reason is ArgumentException, name);
-                if (entry.TryGetProperty("rule", out var rule))
+
+                played += 1;
+
+                if (entry.GetProperty("outcome").GetString() == "taken")
                 {
-                    Assert.Equal("the router's limits do not hold together: " + rules[rule.GetString()!], reason.Message);
+                    using var router = Build(entry);
+
+                    foreach (var expected in entry.GetProperty("held").EnumerateObject())
+                    {
+                        Assert.Equal((entry.GetProperty("name").GetString(), expected.Value.GetInt64()), (entry.GetProperty("name").GetString(), LimitCases.ValueOf(router.Limits, expected.Name)));
+                    }
                 }
                 else
                 {
-                    var limit = entry.GetProperty("names").GetString()!;
-                    var property = char.ToUpperInvariant(limit[0]) + limit[1..];
-                    var prefix = entry.GetProperty("builder").GetString() == "wholeEnvelope" && limit == "maximumTransfers"
-                        ? "a transport of whole envelopes carries no transfer: " + property
-                        : property + " is a whole number from ";
-                    Assert.True(reason.Message.StartsWith(prefix, StringComparison.Ordinal), name + ": " + reason.Message);
+                    LimitCases.AssertRefused(file.RootElement, (entry, Record.Exception(() =>
+                    {
+                        using var router = Build(entry);
+                    })));
                 }
             }
         }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        Assert.True(played > 0);
     }
 
     // spec 12.2

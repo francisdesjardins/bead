@@ -6,7 +6,10 @@ public sealed record WebSocketClientOptions
     /// <summary>The transport's options: its clock is every layer's.</summary>
     public WebSocketTransportClientOptions? Transport { get; init; }
 
-    /// <summary>What its router reads, writes and holds by.</summary>
+    /// <summary>
+    /// What its router reads, writes and holds by: judged as the client is built, the JWT floor among
+    /// them, before its message bound and its transport's options (spec 12.2, 15.3).
+    /// </summary>
     public RouterLimits? Limits { get; init; }
     /// <summary>
     /// The credential every call presents by default, which its router keeps as its
@@ -45,21 +48,20 @@ public sealed class WebSocketClient : IClient
 
     /// <summary>
     /// A client, not yet connected. A message is an envelope at most — its limits' — unless its
-    /// transport's options say more; a message limit below its envelope limit is an
-    /// <see cref="ArgumentException"/>: the socket would cut off envelopes the router takes.
+    /// transport's options say more, up to 1,073,741,823 bytes; a message limit below its envelope
+    /// limit, or past that, is an <see cref="ArgumentException"/>: the socket would cut off envelopes
+    /// the router takes.
     /// </summary>
     public WebSocketClient(WebSocketClientOptions? options = null)
     {
-        var limits = options?.Limits ?? RouterLimits.Default;
-        var transport = options?.Transport ?? new WebSocketTransportClientOptions();
-        var maximumMessageBytes = transport.MaximumMessageBytes ?? limits.MaximumEnvelopeBytes;
+        // * its limits judged first, the JWT floor among them, then its message bound, before any
+        // other option of its transport (spec 12.2, 15.3)
+        var limits = (options?.Limits ?? RouterLimits.Default).Validate();
 
-        if (maximumMessageBytes < limits.MaximumEnvelopeBytes)
-        {
-            throw new ArgumentException(
-                $"a message is an envelope's limit at least, {FailureException.ByteCountOf(limits.MaximumEnvelopeBytes)}, not {maximumMessageBytes}",
-                nameof(options));
-        }
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(options?.Credentials, options?.Credential));
+
+        var transport = options?.Transport ?? new WebSocketTransportClientOptions();
+        var maximumMessageBytes = WebSocketConnection.AssertMessageBytes(transport.MaximumMessageBytes ?? limits.MaximumEnvelopeBytes, limits.MaximumEnvelopeBytes);
 
         _client = new Client<WebSocketTransportClient>(
             new WebSocketTransportClient(transport with { MaximumMessageBytes = maximumMessageBytes }),

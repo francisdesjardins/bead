@@ -149,6 +149,16 @@ internal sealed class CredentialResolver
     }
 
     /// <summary>
+    /// Whether a side given <paramref name="credentials"/> and <paramref name="credential"/> takes or
+    /// presents a JWT, which <see cref="AssertLimits"/> holds its limits to: keys or a key set, or a
+    /// default credential of that scheme. Decided from the options alone, before they are judged.
+    /// </summary>
+    public static bool IsJwtSide(Credentials? credentials, Credential? credential)
+    {
+        return (credentials?.TakesJwt ?? false) || credential?.Scheme == CredentialScheme.Jwt;
+    }
+
+    /// <summary>
     /// Whether a token's <c>aud</c> names <paramref name="audience"/>, read without verifying the
     /// token, as section 13.8's step 11 reads it: a token that does not read names none.
     /// </summary>
