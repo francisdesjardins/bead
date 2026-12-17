@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -122,7 +124,7 @@ internal sealed class Notification<TRequest, TResponse, TNotification> : INotifi
     {
         if (made.Dependencies.Window is < 1)
         {
-            throw new ArgumentException($"a window is a whole number above 0, not {made.Dependencies.Window}", nameof(made));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a window is a whole number above 0, not {made.Dependencies.Window}"), nameof(made));
         }
 
         Procedure = procedure;

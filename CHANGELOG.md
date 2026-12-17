@@ -248,6 +248,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a broker participant tells its link down before it settles a server's start
   whose name's subscription that loss ended, when its adapter fails that subscription after
   telling the loss (spec 15.21, 15.24).
+- On the C# side, every refusal writes its numbers alike in every culture: the intake limits
+  `maximumUntakenEnvelopes` and `maximumUntakenBytes` (spec 15.12), the pacing limits, a
+  notification's window, a key set's `MaximumWaitingCalls`, a procedure's payload limit, and each
+  refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
+  cultures, a refused value under zero was written with U+2212, where the TypeScript side writes
+  `-1`.
 
 ### Security
 

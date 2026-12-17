@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -148,7 +150,7 @@ public sealed record CallSession
             case { Scheme: CredentialScheme.Elsewhere }:
                 break;
             case { } toCome:
-                throw new ArgumentException($"a call presents NONE, OPAQUE, JWT or ELSEWHERE, not scheme {(ushort)toCome.Scheme}", nameof(asked));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a call presents NONE, OPAQUE, JWT or ELSEWHERE, not scheme {(ushort)toCome.Scheme}"), nameof(asked));
         }
     }
 

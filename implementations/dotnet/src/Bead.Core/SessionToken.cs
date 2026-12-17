@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Buffers.Text;
+using System.Globalization;
 
 namespace Bead;
 
@@ -28,7 +29,7 @@ public readonly record struct SessionToken
         if (bytes.Length != Bytes)
         {
             throw new ArgumentException(
-                $"a session token is {Bytes} bytes, not all zero; got {bytes.Length}",
+                string.Create(CultureInfo.InvariantCulture, $"a session token is {Bytes} bytes, not all zero; got {bytes.Length}"),
                 nameof(bytes));
         }
 
@@ -37,7 +38,7 @@ public readonly record struct SessionToken
         if (value == UInt128.Zero)
         {
             throw new ArgumentException(
-                $"a session token is {Bytes} bytes, not all zero; got {bytes.Length}",
+                string.Create(CultureInfo.InvariantCulture, $"a session token is {Bytes} bytes, not all zero; got {bytes.Length}"),
                 nameof(bytes));
         }
 

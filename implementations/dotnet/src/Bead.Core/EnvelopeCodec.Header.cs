@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 
 namespace Bead;
@@ -153,7 +154,7 @@ internal static partial class EnvelopeCodec
         if (headerBytes > MaximumHeaderBytes)
         {
             throw new ArgumentException(
-                $"a header is {MaximumHeaderBytes} bytes at most, not {headerBytes}",
+                string.Create(CultureInfo.InvariantCulture, $"a header is {MaximumHeaderBytes} bytes at most, not {headerBytes}"),
                 nameof(header));
         }
 
@@ -162,7 +163,7 @@ internal static partial class EnvelopeCodec
 
     private static string HexadecimalOf(int value)
     {
-        return $"0x{value:x2}";
+        return string.Create(CultureInfo.InvariantCulture, $"0x{value:x2}");
     }
 
     /// <summary>A credential scheme's name, for a detail; <c>scheme</c> and its number for a scheme to come.</summary>
@@ -174,7 +175,7 @@ internal static partial class EnvelopeCodec
             CredentialScheme.Opaque => "OPAQUE",
             CredentialScheme.Jwt => "JWT",
             CredentialScheme.Elsewhere => "ELSEWHERE",
-            _ => $"scheme {(ushort)scheme}",
+            _ => string.Create(CultureInfo.InvariantCulture, $"scheme {(ushort)scheme}"),
         };
     }
 
@@ -199,9 +200,9 @@ internal static partial class EnvelopeCodec
         return scheme switch
         {
             CredentialScheme.None or CredentialScheme.Elsewhere when !held.IsEmpty =>
-                $"{SchemeNameOf(scheme)} holds no byte, not {held.Length}",
+                string.Create(CultureInfo.InvariantCulture, $"{SchemeNameOf(scheme)} holds no byte, not {held.Length}"),
             CredentialScheme.Opaque when held.Length != SessionToken.Bytes =>
-                $"an OPAQUE token is {SessionToken.Bytes} bytes, not {held.Length}",
+                string.Create(CultureInfo.InvariantCulture, $"an OPAQUE token is {SessionToken.Bytes} bytes, not {held.Length}"),
             CredentialScheme.Opaque when !held.ContainsAnyExcept((byte)0) => "an OPAQUE token is never all zero",
             CredentialScheme.Jwt when held.IsEmpty => "a JWT is 1 byte at least",
             _ => null,
@@ -227,7 +228,7 @@ internal static partial class EnvelopeCodec
         {
             throw new ArgumentOutOfRangeException(
                 nameof(value),
-                $"{field} is an integer from 1 to {maximum}, got {value}");
+                string.Create(CultureInfo.InvariantCulture, $"{field} is an integer from 1 to {maximum}, got {value}"));
         }
     }
 
@@ -237,7 +238,7 @@ internal static partial class EnvelopeCodec
         {
             throw new ArgumentOutOfRangeException(
                 nameof(value),
-                $"{field} is a whole number from 0 to 2⁵³ − 1, got {value}");
+                string.Create(CultureInfo.InvariantCulture, $"{field} is a whole number from 0 to 2⁵³ − 1, got {value}"));
         }
     }
 
@@ -348,7 +349,7 @@ internal static partial class EnvelopeCodec
         {
             throw MalformedOf(
                 side,
-                $"a {HexadecimalOf((int)kind)} header of {FailureException.ByteCountOf(headerBytes)} runs past its message of {bytes.Length}");
+                string.Create(CultureInfo.InvariantCulture, $"a {HexadecimalOf((int)kind)} header of {FailureException.ByteCountOf(headerBytes)} runs past its message of {bytes.Length}"));
         }
 
         if ((flags & EnvelopeFlags.Credential) != 0)
@@ -359,7 +360,7 @@ internal static partial class EnvelopeCodec
             {
                 throw MalformedOf(
                     side,
-                    $"a {HexadecimalOf((int)kind)} header of flags {HexadecimalOf((int)flags)} holds its credential's head: {FailureException.ByteCountOf(expected + Credential.HeadBytes)} at least, not {headerBytes}");
+                    string.Create(CultureInfo.InvariantCulture, $"a {HexadecimalOf((int)kind)} header of flags {HexadecimalOf((int)flags)} holds its credential's head: {FailureException.ByteCountOf(expected + Credential.HeadBytes)} at least, not {headerBytes}"));
             }
 
             expected += BlockBytesOf(BinaryPrimitives.ReadUInt16BigEndian(bytes[(expected + 2)..]));
@@ -369,7 +370,7 @@ internal static partial class EnvelopeCodec
         {
             throw MalformedOf(
                 side,
-                $"a {HexadecimalOf((int)kind)} header of flags {HexadecimalOf((int)flags)} is {FailureException.ByteCountOf(expected)}, not {headerBytes} of {bytes.Length}");
+                string.Create(CultureInfo.InvariantCulture, $"a {HexadecimalOf((int)kind)} header of flags {HexadecimalOf((int)flags)} is {FailureException.ByteCountOf(expected)}, not {headerBytes} of {bytes.Length}"));
         }
 
         return (flags, headerBytes);
@@ -518,7 +519,7 @@ internal static partial class EnvelopeCodec
     {
         if (bytes.Length < PrefixBytes)
         {
-            throw MalformedOf(side, $"an envelope is at least {PrefixBytes} bytes, not {bytes.Length}");
+            throw MalformedOf(side, string.Create(CultureInfo.InvariantCulture, $"an envelope is at least {PrefixBytes} bytes, not {bytes.Length}"));
         }
 
         var layout = bytes[0];
@@ -627,7 +628,7 @@ internal static partial class EnvelopeCodec
         if (bytes.Length < headerBytes)
         {
             throw new ArgumentException(
-                $"a {headerBytes}-byte header does not fit in {FailureException.ByteCountOf(bytes.Length)}",
+                string.Create(CultureInfo.InvariantCulture, $"a {headerBytes}-byte header does not fit in {FailureException.ByteCountOf(bytes.Length)}"),
                 nameof(bytes));
         }
 

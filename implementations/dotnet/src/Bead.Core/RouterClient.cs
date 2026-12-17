@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 
 namespace Bead;
 
@@ -1092,7 +1093,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             if (!client._subscriptions.TryGetValue(header.CallId, out var subscription))
             {
                 ListenerGuard.TellError(client.Error, new FailureException(
-                    Failure.OfProtocol(ProtocolCode.SubscriptionUnknown, $"no subscription under call {header.CallId}"),
+                    Failure.OfProtocol(ProtocolCode.SubscriptionUnknown, string.Create(CultureInfo.InvariantCulture, $"no subscription under call {header.CallId}")),
                     new FailureException.Raised(FailureOrigin.Local, RouterSide.Client))
                 {
                     Header = header,

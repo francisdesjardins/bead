@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -112,13 +114,13 @@ public sealed class IntakeLimitsTests
         foreach (var value in new[] { 0, -1, int.MinValue })
         {
             Assert.Equal(
-                $"MaximumUntakenEnvelopes is a whole number above 0, not {value}",
+                string.Create(CultureInfo.InvariantCulture, $"MaximumUntakenEnvelopes is a whole number above 0, not {value}"),
                 Assert.Throws<ArgumentException>(() =>
                 {
                     return new IntakeLimits { MaximumUntakenEnvelopes = value }.Validate();
                 }).Message);
             Assert.Equal(
-                $"MaximumUntakenBytes is a whole number above 0, not {value}",
+                string.Create(CultureInfo.InvariantCulture, $"MaximumUntakenBytes is a whole number above 0, not {value}"),
                 Assert.Throws<ArgumentException>(() =>
                 {
                     return new IntakeLimits { MaximumUntakenBytes = value }.Validate();
@@ -136,5 +138,31 @@ public sealed class IntakeLimitsTests
         {
             return new RouterClient(silent, new RouterClientOptions { Intake = new IntakeLimits { MaximumUntakenEnvelopes = 0 } });
         });
+    }
+
+    // spec 15.12.17, 15.12.18
+    [Fact]
+    public void The_intake_limits_write_a_refused_bound_alike_in_every_culture()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * sv-SE writes a number under zero with its own minus sign, U+2212
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            Assert.Equal("MaximumUntakenEnvelopes is a whole number above 0, not -1", Assert.Throws<ArgumentException>(() =>
+            {
+                return new IntakeLimits { MaximumUntakenEnvelopes = -1 }.Validate();
+            }).Message);
+            Assert.Equal("MaximumUntakenBytes is a whole number above 0, not -1", Assert.Throws<ArgumentException>(() =>
+            {
+                return new IntakeLimits { MaximumUntakenBytes = -1 }.Validate();
+            }).Message);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 }

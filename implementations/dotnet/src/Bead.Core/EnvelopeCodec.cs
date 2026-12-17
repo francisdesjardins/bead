@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 
 namespace Bead;
@@ -126,7 +127,7 @@ internal static partial class EnvelopeCodec
         {
             throw MalformedOf(
                 options.Side,
-                $"a failure's record is {RecordBytes} bytes at least, not {payload.Length}");
+                string.Create(CultureInfo.InvariantCulture, $"a failure's record is {RecordBytes} bytes at least, not {payload.Length}"));
         }
 
         var code = BinaryPrimitives.ReadUInt16BigEndian(payload);
@@ -195,7 +196,7 @@ internal static partial class EnvelopeCodec
                 throw FailureException.OfProtocol(
                     ProtocolCode.EnvelopeTooLarge,
                     side,
-                    $"a {what} is {FailureException.ByteCountOf(chunkBytes)} at most, not {bytes.Length}");
+                    string.Create(CultureInfo.InvariantCulture, $"a {what} is {FailureException.ByteCountOf(chunkBytes)} at most, not {bytes.Length}"));
             }
         }
         else if (bytes.Length > options.MaximumEnvelopeBytes)
@@ -203,7 +204,7 @@ internal static partial class EnvelopeCodec
             throw FailureException.OfProtocol(
                 ProtocolCode.EnvelopeTooLarge,
                 side,
-                $"an envelope is {FailureException.ByteCountOf(options.MaximumEnvelopeBytes)} at most, not {bytes.Length}");
+                string.Create(CultureInfo.InvariantCulture, $"an envelope is {FailureException.ByteCountOf(options.MaximumEnvelopeBytes)} at most, not {bytes.Length}"));
         }
 
         if (ReadHeader(bytes, side) is not var (header, headerBytes))

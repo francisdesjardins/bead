@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -89,7 +91,7 @@ internal sealed class CredentialResolver
             {
                 throw new ArgumentOutOfRangeException(
                     nameof(credentials),
-                    $"a key set's {nameof(JwtKeySet.MaximumWaitingCalls)} is a whole number from 1 to 2³¹ − 1, not {keySet.MaximumWaitingCalls}");
+                    string.Create(CultureInfo.InvariantCulture, $"a key set's {nameof(JwtKeySet.MaximumWaitingCalls)} is a whole number from 1 to 2³¹ − 1, not {keySet.MaximumWaitingCalls}"));
             }
 
             _maximumWaitingCalls = keySet.MaximumWaitingCalls;

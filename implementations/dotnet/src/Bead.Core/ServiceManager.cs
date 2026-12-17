@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -689,7 +691,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 if (known.Procedure != procedure || known.Notification is not INotification<TRequest, TNotification> same)
                 {
                     throw new InvalidOperationException(
-                        $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise");
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification, asked for otherwise"));
                 }
 
                 // ! a window is the subscription's, unpaced and paced two of them: a second caller's
@@ -697,7 +699,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 if (same.Window != dependencies.Window)
                 {
                     throw new InvalidOperationException(
-                        $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(same.Window)}, not {WindowOf(dependencies.Window)}");
+                        string.Create(CultureInfo.InvariantCulture, $"{procedure.ServiceId}/{procedure.ProcedureId} is already a notification with {WindowOf(same.Window)}, not {WindowOf(dependencies.Window)}"));
                 }
 
                 return same;
@@ -914,7 +916,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     // a window, in a refusal's sentence
     private static string WindowOf(int? window)
     {
-        return window is { } given ? $"window {given}" : "no window";
+        return window is { } given ? string.Create(CultureInfo.InvariantCulture, $"window {given}") : "no window";
     }
 
     // the resolver of a notification: the resolver of its procedure, and what it notifies

@@ -287,7 +287,7 @@ internal sealed partial class RouterCore : IDisposable
         // found again by the very header it was handed, never a copy (spec 9.3, 9.4)
         var answering = _answeringCalls.CallOf(header)
             ?? throw new ArgumentException(
-                $"an answer goes only to a request this router dispatched, not to call {callId}",
+                string.Create(CultureInfo.InvariantCulture, $"an answer goes only to a request this router dispatched, not to call {callId}"),
                 nameof(target));
 
         // a call its requester cancelled, its connection took away, or whose call id another request
@@ -810,7 +810,7 @@ internal sealed partial class RouterCore : IDisposable
         if (CallIds.SideOf(callId) == _side)
         {
             Report(
-                ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, $"call {callId} is this side's, which the peer cannot cancel"),
+                ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, string.Create(CultureInfo.InvariantCulture, $"call {callId} is this side's, which the peer cannot cancel")),
                 (connectionHandle, header));
 
             return;
@@ -823,7 +823,7 @@ internal sealed partial class RouterCore : IDisposable
         if (answering is not null)
         {
             EndAnswered(answering, (CallOutcome.Cancelled, null));
-            Abort(answering, new OperationCanceledException($"call {callId} was cancelled by its requester"));
+            Abort(answering, new OperationCanceledException(string.Create(CultureInfo.InvariantCulture, $"call {callId} was cancelled by its requester")));
         }
     }
 
@@ -843,7 +843,7 @@ internal sealed partial class RouterCore : IDisposable
         if (CallIds.SideOf(callId) == _side)
         {
             Report(
-                ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, $"call {callId} is this side's to open, not the peer's"),
+                ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, string.Create(CultureInfo.InvariantCulture, $"call {callId} is this side's to open, not the peer's")),
                 (connectionHandle, header));
 
             return;
@@ -851,7 +851,7 @@ internal sealed partial class RouterCore : IDisposable
 
         if (_answeringCalls.Has(new CallAddress(callId, connectionHandle)) || _port.IsCallIdInUse(callId, connectionHandle))
         {
-            Report(ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, $"call {callId} is open already"), (connectionHandle, header));
+            Report(ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, string.Create(CultureInfo.InvariantCulture, $"call {callId} is open already")), (connectionHandle, header));
 
             return;
         }
@@ -915,7 +915,7 @@ internal sealed partial class RouterCore : IDisposable
         if (header.DestinationId is { } unknown && resolver is null)
         {
             Refuse(
-                ProtocolFailureOf(ProtocolCode.DestinationUnknown, $"this peer relays nothing, to {unknown} or elsewhere"),
+                ProtocolFailureOf(ProtocolCode.DestinationUnknown, string.Create(CultureInfo.InvariantCulture, $"this peer relays nothing, to {unknown} or elsewhere")),
                 dispatched);
 
             return;
@@ -933,8 +933,8 @@ internal sealed partial class RouterCore : IDisposable
         {
             Refuse(
                 IsServiceKnown(header.ServiceId, connectionHandle)
-                    ? ProtocolFailureOf(ProtocolCode.ProcedureUnknown, $"no procedure {header.ProcedureId} in service {header.ServiceId}")
-                    : ProtocolFailureOf(ProtocolCode.ServiceUnknown, $"no service {header.ServiceId}"),
+                    ? ProtocolFailureOf(ProtocolCode.ProcedureUnknown, string.Create(CultureInfo.InvariantCulture, $"no procedure {header.ProcedureId} in service {header.ServiceId}"))
+                    : ProtocolFailureOf(ProtocolCode.ServiceUnknown, string.Create(CultureInfo.InvariantCulture, $"no service {header.ServiceId}")),
                 dispatched);
 
             return;
@@ -1349,7 +1349,7 @@ internal sealed partial class RouterCore : IDisposable
             }
 
             Report(
-                ProtocolFailureOf(ProtocolCode.CreditExceeded, $"bytes from {header.Offset} run past the credit's end of {creditEnd}"),
+                ProtocolFailureOf(ProtocolCode.CreditExceeded, string.Create(CultureInfo.InvariantCulture, $"bytes from {header.Offset} run past the credit's end of {creditEnd}")),
                 (unplaced.ConnectionHandle, header));
 
             return;
@@ -1357,7 +1357,7 @@ internal sealed partial class RouterCore : IDisposable
 
         Report(
             unplaced.IsOpen
-                ? ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, $"call {header.CallId} receives no transfer")
+                ? ProtocolFailureOf(ProtocolCode.EnvelopeMalformed, string.Create(CultureInfo.InvariantCulture, $"call {header.CallId} receives no transfer"))
                 : ProtocolFailureOf(ProtocolCode.CallUnknown),
             (unplaced.ConnectionHandle, header));
     }
@@ -1683,7 +1683,7 @@ internal sealed partial class RouterCore : IDisposable
         if (resolver.MaximumPayloadBytes is < 1)
         {
             throw new ArgumentException(
-                $"{procedure.ProcedureName}'s payload limit is a whole number above 0, not {resolver.MaximumPayloadBytes}",
+                string.Create(CultureInfo.InvariantCulture, $"{procedure.ProcedureName}'s payload limit is a whole number above 0, not {resolver.MaximumPayloadBytes}"),
                 nameof(resolver));
         }
 

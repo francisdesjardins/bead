@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -414,7 +416,7 @@ internal static class ServiceLayer
         if (!procedures.TryAdd(procedure.Procedure.Address, procedure))
         {
             throw new ArgumentException(
-                $"{procedure.Procedure.ProcedureName} is at {procedure.Procedure.ServiceId}/{procedure.Procedure.ProcedureId}, where the service holds another",
+                string.Create(CultureInfo.InvariantCulture, $"{procedure.Procedure.ProcedureName} is at {procedure.Procedure.ServiceId}/{procedure.Procedure.ProcedureId}, where the service holds another"),
                 nameof(procedure));
         }
     }

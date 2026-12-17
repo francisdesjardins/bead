@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 internal sealed partial class RouterCore
@@ -111,7 +113,7 @@ internal sealed partial class RouterCore
                     throw LocalOf(
                         ProtocolFailureOf(
                             ProtocolCode.PayloadTooLarge,
-                            $"an envelope is {FailureException.ByteCountOf(_options.Limits.MaximumEnvelopeBytes)} at most, not {bytes.Length}"),
+                            string.Create(CultureInfo.InvariantCulture, $"an envelope is {FailureException.ByteCountOf(_options.Limits.MaximumEnvelopeBytes)} at most, not {bytes.Length}")),
                         (_side, envelope.Header));
                 }
 
