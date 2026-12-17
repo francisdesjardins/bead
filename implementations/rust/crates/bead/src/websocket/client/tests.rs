@@ -654,6 +654,39 @@ async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_move
     }
 }
 
+// spec 15.15
+#[tokio::test]
+async fn refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+ {
+    let client = client();
+    let signal = CancellationToken::new();
+    signal.cancel();
+
+    assert!(!client.is_secure());
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        signal: Some(signal.clone()),
+        ..WebSocketTransportClientConnectOptions::new("127.0.0.1", 8_080)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Cancelled { .. })),
+        "{refused:?}"
+    );
+    assert!(
+        matches!(&client.reconnect(&TransportClientReconnectOptions {
+            signal: Some(signal),
+            ..TransportClientReconnectOptions::default()
+        }), Err(TransportError::Refused(error)) if error.to_string() == "the transport client was never connected"),
+        "no target a reconnection replays"
+    );
+    assert_eq!(
+        (client.ready_state(), client.is_secure()),
+        (ReadyState::Uninitialized, false)
+    );
+    client.dispose().await.expect("disposed");
+}
+
 // spec 15.15: a port, a u16, is none to refuse
 #[tokio::test]
 async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {

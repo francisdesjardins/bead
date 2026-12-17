@@ -1806,6 +1806,29 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // spec 15.15
     [Fact]
+    public async Task Refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        using var observed = new ObservedRequests(true);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+        using var ended = new CancellationTokenSource();
+        await ended.CancelAsync();
+
+        Assert.False(client.IsSecure);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = 8_080, CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+        var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the transport client was never connected", reconnect.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
+    }
+
+    // spec 15.15
+    [Fact]
     public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
     {
         const string InTheClear = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";

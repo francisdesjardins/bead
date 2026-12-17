@@ -1685,12 +1685,6 @@ impl HttpTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(HttpTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -1698,6 +1692,12 @@ impl HttpTransportClient {
             {
                 return Err(TransportError::cancelled(CANCELLED));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(HttpTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
 
             if state.ready != ReadyState::Reconnecting {
                 state.ready = ReadyState::Connecting;

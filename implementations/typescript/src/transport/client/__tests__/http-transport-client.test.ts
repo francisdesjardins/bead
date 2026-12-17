@@ -4208,6 +4208,22 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
   });
 
   // spec 15.15
+  test('refuses a connect whose signal has already ended before anything moves, its state, its security and its target as they were', async () => {
+    const fake = createFakeFetch();
+    await using client = createHTTPTransportClient({ fetch: fake.fetch, isListening: false });
+    const signal = AbortSignal.abort();
+
+    expect(client.isSecure).toBe(false);
+    await expect(client.connect({ host: '127.0.0.1', port: 8_080, signal })).rejects.toBeInstanceOf(
+      CancelError
+    );
+    await expect(client.reconnect({ signal })).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
+    expect([client.isUninitialized(), client.isSecure, fake.calls]).toEqual([true, false, []]);
+  });
+
+  // spec 15.15
   test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
     const asked: string[] = [];
     const spied: FetchLike = (url, init) => {

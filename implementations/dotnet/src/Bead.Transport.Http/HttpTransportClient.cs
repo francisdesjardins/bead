@@ -1141,11 +1141,11 @@ public sealed class HttpTransportClient : IClientTransport
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-            _lastConnectTarget = target;
-
             // honoured before anything moves, so one cancelled already leaves the state as it was
             token.ThrowIfCancellationRequested();
+
+            _lastConnectOptions = options;
+            _lastConnectTarget = target;
 
             if (!isAttempt)
             {
