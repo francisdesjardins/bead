@@ -100,7 +100,10 @@ pub(crate) fn refused_unless_open(ready: ReadyState) -> RouterError {
             RouterError::ReadyState(ReadyStateError::new(ready, ReadyState::Open))
         }
         // ! open reaches it only with no connection held, which no client keeps: a disconnection
-        ReadyState::Open | ReadyState::Closing | ReadyState::Closed | ReadyState::Reconnecting => {
+        ReadyState::Open => RouterError::Disconnected(
+            "the transport client lost its connection, not open".to_owned(),
+        ),
+        ReadyState::Closing | ReadyState::Closed | ReadyState::Reconnecting => {
             RouterError::Disconnected(format!(
                 "the transport client is {}, not open",
                 ready.said()

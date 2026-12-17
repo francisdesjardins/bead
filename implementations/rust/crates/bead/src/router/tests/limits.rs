@@ -431,3 +431,133 @@ fn refuses_an_envelope_outside_its_range_under_its_own_name_before_it_sets_the_c
         "maximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824"
     );
 }
+
+fn keys_without_audience() -> crate::credentials::Credentials {
+    crate::credentials::Credentials {
+        keys: vec![crate::jwt_verifier::JwtKey {
+            algorithm: crate::jwt_verifier::JwtAlgorithm::Hs256,
+            issuer: "https://issuer.example".to_owned(),
+            jwk:
+                serde_json::json!({"kty":"oct", "k":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
+                    .as_object()
+                    .expect("JWK object")
+                    .clone(),
+        }],
+        ..crate::credentials::Credentials::default()
+    }
+}
+
+#[tokio::test]
+async fn judges_its_limits_the_jwt_floor_included_before_its_credentials_its_pacing_and_its_intake()
+{
+    use crate::router::server::{RouterServer, RouterServerOptions};
+    use std::sync::Arc;
+    let transport: Arc<dyn crate::transport::ServerTransport> = Arc::new(
+        crate::memory::MemoryTransportServer::new(
+            &crate::memory::MemoryTransportServerOptions::default(),
+        )
+        .expect("memory transport"),
+    );
+
+    for kind in 0..7 {
+        let mut options = RouterServerOptions::default();
+        if kind < 2 || kind == 3 {
+            options.credentials = Some(keys_without_audience());
+        }
+        if kind == 0 || kind == 2 || kind == 5 {
+            options.limits = Some(RouterLimitsOptions {
+                maximum_answering_calls: Some(0),
+                ..RouterLimitsOptions::default()
+            });
+        }
+        if kind == 1 {
+            options.limits = Some(RouterLimitsOptions {
+                chunk_bytes: Some(1_023),
+                maximum_envelope_bytes: Some(1_024),
+                window_bytes: Some(2_046),
+                ..RouterLimitsOptions::default()
+            });
+        }
+        if kind == 2 || kind == 4 {
+            options.intake = Some(crate::router::types::IntakeLimitsOptions {
+                maximum_untaken_envelopes: Some(0),
+                ..crate::router::types::IntakeLimitsOptions::default()
+            });
+        }
+        if kind == 5 || kind == 6 {
+            options.pacing = Some(crate::managers::notification::PacingLimitsOptions {
+                maximum_queued_notifications: Some(0),
+                ..crate::managers::notification::PacingLimitsOptions::default()
+            });
+        }
+        let reason = RouterServer::new(Arc::clone(&transport), &options)
+            .expect_err("options refused")
+            .to_string();
+        if kind == 0 || kind == 2 || kind == 5 {
+            assert_eq!(
+                reason,
+                "maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0"
+            );
+        }
+        if kind == 1 {
+            assert_eq!(
+                reason,
+                "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn judges_its_limits_the_jwt_floor_included_before_its_credentials_and_its_intake() {
+    use crate::router::client::{RouterClient, RouterClientOptions};
+    use std::sync::Arc;
+    let transport: Arc<dyn crate::transport::RouterClientTransport> = Arc::new(
+        crate::memory::MemoryTransportClient::new(
+            &crate::memory::MemoryTransportClientOptions::default(),
+        )
+        .expect("memory transport"),
+    );
+
+    for kind in 0..5 {
+        let mut options = RouterClientOptions::default();
+        if kind < 2 || kind == 3 {
+            options.credentials = Some(keys_without_audience());
+        }
+        if kind == 0 || kind == 2 {
+            options.limits = Some(RouterLimitsOptions {
+                maximum_answering_calls: Some(0),
+                ..RouterLimitsOptions::default()
+            });
+        }
+        if kind == 1 {
+            options.limits = Some(RouterLimitsOptions {
+                chunk_bytes: Some(1_023),
+                maximum_envelope_bytes: Some(1_024),
+                window_bytes: Some(2_046),
+                ..RouterLimitsOptions::default()
+            });
+        }
+        if kind == 2 || kind == 4 {
+            options.intake = Some(crate::router::types::IntakeLimitsOptions {
+                maximum_untaken_envelopes: Some(0),
+                ..crate::router::types::IntakeLimitsOptions::default()
+            });
+        }
+        let reason = RouterClient::new(Arc::clone(&transport), &options)
+            .expect_err("options refused")
+            .to_string();
+        if kind == 0 || kind == 2 {
+            assert_eq!(
+                reason,
+                "maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0"
+            );
+        }
+        if kind == 1 {
+            assert_eq!(
+                reason,
+                "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least"
+            );
+        }
+    }
+}

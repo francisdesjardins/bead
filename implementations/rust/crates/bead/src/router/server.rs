@@ -19,7 +19,7 @@ use crate::call_session::{Carriage, connection_session_of, presented_credential_
 use crate::clock::{SharedClock, Timer};
 use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::credentials::{
-    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt,
+    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
 use crate::debug::{DebugDirection, TracedEnvelope};
 use crate::duration::{LONGEST_TIMER, hold};
@@ -1792,6 +1792,9 @@ impl RouterServer {
             below: "its transport",
         })?;
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&options.credentials.clone().unwrap_or_default()) {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let pacing = pacing_limits_of(&options.pacing.clone().unwrap_or_default())?;
         let intake = Intake::new(intake_limits_of(
             &options.intake.clone().unwrap_or_default(),
@@ -1800,11 +1803,6 @@ impl RouterServer {
             &options.credentials.clone().unwrap_or_default(),
             (Arc::clone(&clock), runtime.clone()),
         )?;
-
-        // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
-        if credentials.takes_jwt() {
-            assert_limits_hold_jwt(&limits)?;
-        }
 
         let relay = crate::router::relay::Relay::new(
             (RouterSide::Server, limits),

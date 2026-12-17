@@ -6129,3 +6129,19 @@ async fn dispose_disconnect_cases() -> Vec<(&'static str, String)> {
     }
     refusals
 }
+
+#[tokio::test]
+async fn refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built() {
+    for value in [63, 0, 1_073_741_824] {
+        let options = WebSocketTransportClientOptions {
+            maximum_message_bytes: Some(value),
+            ..WebSocketTransportClientOptions::default()
+        };
+        assert_eq!(
+            WebSocketTransportClient::new(&options)
+                .expect_err("message range")
+                .to_string(),
+            format!("maximumMessageBytes is a whole number from 64 to 1073741823, not {value}")
+        );
+    }
+}
