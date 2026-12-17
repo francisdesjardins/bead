@@ -92,7 +92,10 @@ public sealed record WebSocketTransportClientConnectOptions
     /// <summary>The server's host.</summary>
     public required string Host { get; init; }
 
-    /// <summary>The server's port.</summary>
+    /// <summary>
+    /// The server's port, a whole number from 0 to 65,535; another is an
+    /// <see cref="ArgumentOutOfRangeException"/> at its connect, before anything moves.
+    /// </summary>
     public required int Port { get; init; }
 
     /// <summary>Whether the connection is over TLS.</summary>
@@ -206,6 +209,8 @@ public sealed class WebSocketTransportClient : IClientTransport
     private volatile ReadyState _readyState = ReadyState.Uninitialized;
     // the options of the last connect its guard let through, which a reconnection connects with
     private WebSocketTransportClientConnectOptions? _lastConnectOptions;
+    // the target its last connect read from those options, which it is judged secure by
+    private ConnectTarget? _lastConnectTarget;
     // the socket of a connect under way, taken before anything is awaited: a dispose aborts it
     private ClientWebSocket? _connecting;
     // what ends a connect when its client is disposed
@@ -368,13 +373,15 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// <summary>
     /// Connects to the server; settles once the connection is open. Refused with an
     /// <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
-    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
-    /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with an
-    /// <see cref="ArgumentException"/> for a credential <see cref="WebSocketTransportClientConnectOptions.Credential"/>
-    /// does not take, and with a <see cref="ConnectException"/> for a host the URL Standard's host
-    /// parser fails on, then for a pathname whose written path holds <c>%00</c> (spec 15.40), before
-    /// any socket opens, each of which leaves the state, its security, and the target a reconnection
-    /// replays, as they were; with an <see cref="InvalidOperationException"/> unless
+    /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them,
+    /// then for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
+    /// Standard's host parser fails on or .NET's <see cref="Uri"/> cannot hold, in words that name
+    /// nothing of it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
+    /// 15.40); then with an <see cref="ArgumentException"/> for a credential
+    /// <see cref="WebSocketTransportClientConnectOptions.Credential"/> does not take, judged on the
+    /// host it read; before any socket opens, each of which leaves the state, its security, and the
+    /// target a reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
     /// changed, when its token is cancelled already. Then it throws a <see cref="TimeoutException"/> past its timeout, an
     /// <see cref="OperationCanceledException"/> once its token is cancelled, and the
@@ -426,7 +433,7 @@ public sealed class WebSocketTransportClient : IClientTransport
         {
             lock (_gate)
             {
-                return _lastConnectOptions is { } given && TransportSecurity.IsSecure((given.Secured, given.Host));
+                return _lastConnectOptions is { } given && _lastConnectTarget is { } target && (given.Secured || target.IsLoopback);
             }
         }
     }
@@ -797,20 +804,6 @@ public sealed class WebSocketTransportClient : IClientTransport
         }
     }
 
-    // the host a connect dials, read once as the URL Standard reads it, an IPv6 literal bracketed
-    // (spec 13.4): one that parser fails on is a ConnectException, before anything moves
-    private static string DialedHostOf(WebSocketTransportClientConnectOptions options)
-    {
-        try
-        {
-            return TransportSecurity.DialedHost(options.Host);
-        }
-        catch (ArgumentException reason)
-        {
-            throw new ConnectException(reason.Message, reason);
-        }
-    }
-
     // the path a connect asks, as its pathname writes it (spec 15.40): one that holds %00 is a
     // ConnectException, before anything moves
     private static string PathOf(WebSocketTransportClientConnectOptions options)
@@ -818,14 +811,12 @@ public sealed class WebSocketTransportClient : IClientTransport
         return UrlPath.PathnameOf(options.Pathname) ?? throw new ConnectException(UrlPath.PathnameRefusalOf(options.Pathname));
     }
 
-    // ws://host:port/pathname, or wss://, its host the one it dials and its path the one its
-    // pathname writes
-    private static Uri UriOf(WebSocketTransportClientConnectOptions options)
+    // ws://host:port/pathname, or wss://, its host and its port the target it read and its path the
+    // one its pathname writes
+    private static Uri UriOf(WebSocketTransportClientConnectOptions options, (ConnectTarget Target, string Path) read)
     {
-        var host = DialedHostOf(options);
-
         // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
-        return new Uri($"{(options.Secured ? "wss" : "ws")}://{host}:{options.Port}{PathOf(options)}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+        return new Uri(string.Create(CultureInfo.InvariantCulture, $"{(options.Secured ? "wss" : "ws")}://{read.Target.Host}:{read.Target.Port}{read.Path}"), new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
     }
 
     // what a refused upgrade is named by: its status, then its mark where it has one
@@ -885,10 +876,10 @@ public sealed class WebSocketTransportClient : IClientTransport
         return readyState.ToString().ToLowerInvariant();
     }
 
-    // the credential a connect is given, refused before anything moves: one a field cannot carry as
-    // it is, one beside a provider, and one its upgrade would carry off the machine in the clear
-    // (spec 13.4), the upgrade being where it would cross
-    private static void AssertCredential(WebSocketTransportClientConnectOptions options)
+    // the credential a connect is given, refused before anything moves: one beside a provider, one a
+    // field cannot carry as it is, and one its upgrade would carry off the machine in the clear, judged
+    // on the target it read (spec 13.4), the upgrade being where it would cross
+    private static void AssertCredential(WebSocketTransportClientConnectOptions options, ConnectTarget target)
     {
         if (options.Credential is not null && options.CredentialProvider is not null)
         {
@@ -900,7 +891,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             AssertFieldValue(credential);
         }
 
-        if ((options.Credential is not null || options.CredentialProvider is not null) && !TransportSecurity.IsSecure((options.Secured, options.Host)))
+        if ((options.Credential is not null || options.CredentialProvider is not null) && !(options.Secured || target.IsLoopback))
         {
             throw new ArgumentException(
                 "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback",
@@ -1030,19 +1021,25 @@ public sealed class WebSocketTransportClient : IClientTransport
         }
 
         ArgumentNullException.ThrowIfNull(given);
-        AssertCredential(given);
-        _ = DialedHostOf(given);
-        _ = PathOf(given);
+
+        // * refused in spec 15.15's order, before anything moves: its timeout, its port and its host,
+        // read once, its path, then its credential, judged on the target read
+        var held = Clocks.AssertHeld(("a connect's timeout", nameof(WebSocketTransportClientConnectOptions.Timeout)), given.Timeout);
+        var target = ConnectTarget.Of(given.Host, given.Port);
+        var path = PathOf(given);
+
+        AssertCredential(given, target);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
         var options = given with
         {
-            Timeout = Clocks.AssertHeld(("a connect's timeout", nameof(WebSocketTransportClientConnectOptions.Timeout)), given.Timeout),
+            Timeout = held,
 
             // ! its own connect's, which its call carries: a reconnection replays the rest, never
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+        var uri = UriOf(options, (target, path));
         var (token, isAttempt) = call;
         ClientWebSocket socket;
         CancellationTokenSource disposed;
@@ -1061,6 +1058,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
 
             _lastConnectOptions = options;
+            _lastConnectTarget = target;
 
             // honoured before anything moves, so one cancelled already leaves the state as it was
             token.ThrowIfCancellationRequested();
@@ -1120,7 +1118,7 @@ public sealed class WebSocketTransportClient : IClientTransport
 
                 linked.Token.ThrowIfCancellationRequested();
                 using var upgrading = gate.Upgrading(InvokerOf());
-                var opening = socket.ConnectAsync(UriOf(options), upgrading, linked.Token);
+                var opening = socket.ConnectAsync(uri, upgrading, linked.Token);
                 _ = opening.ContinueWith((completed) => { _ = completed.Exception; }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 await opening.WaitAsync(linked.Token);
             }
@@ -1146,7 +1144,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                 // names the mark
                 throw new WebSocketException(reason.WebSocketErrorCode, $"the server refused the upgrade: {RefusalOf(socket)}", reason);
             }
-            catch (WebSocketException reason) when (_handed is null && TransportSecurity.IsLocalhostName(options.Host) && reason.InnerException is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } cause)
+            catch (WebSocketException reason) when (_handed is null && target.IsLocalhostName && reason.InnerException is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } cause)
             {
                 // * a localhost name's connect that failed says where it went, as its cause says it
                 // (spec 13.4): the platform's own message names no cause

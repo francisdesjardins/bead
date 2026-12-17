@@ -27,9 +27,11 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
 use crate::clock::{Schedule, SharedClock};
-use crate::errors::{ConnectError, TransportError};
+#[cfg(feature = "mqtt")]
+use crate::errors::TransportError;
+#[cfg(feature = "mqtt")]
+use crate::judgement::connect_target::{ConnectTarget, connect_target_of};
 use crate::judgement::security::is_localhost_name;
-use crate::judgement::url_host::url_host_of;
 use crate::platform;
 use crate::router::types::BoxFuture;
 
@@ -140,25 +142,13 @@ async fn attempted(address: SocketAddr) -> io::Result<TcpStream> {
 ///
 /// # Errors
 ///
-/// A [`ConnectError`] for a host no URL can name.
+/// A [`crate::ConnectError`] for a host no URL can name, in words that name nothing of it.
+#[cfg(feature = "mqtt")]
 pub(crate) fn host_of(host: &str) -> Result<(String, String), TransportError> {
-    let bracketed = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    let Some(parsed) = url_host_of(&bracketed) else {
-        return Err(TransportError::Connect(ConnectError::new(format!(
-            "{host} is no host a URL can name"
-        ))));
-    };
-    let bare = parsed
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(&parsed)
-        .to_owned();
+    // the port carried and never judged, so any does: a broker's URL holds its own
+    let ConnectTarget { host, bare, .. } = connect_target_of(host, 0)?;
 
-    Ok((parsed, bare))
+    Ok((host, bare))
 }
 
 /// The loopback's addresses, which a localhost name connects to in this order: IPv4 first.

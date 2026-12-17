@@ -128,6 +128,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   alone was answered 417.
 - Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
   request's body ended, read or not, and keeps its session (spec 15.12).
+- **Breaking:** a connect's refusals come in one order (spec 15.15): its timeout, its port, its host
+  and its path, then its credential, which the C# and Rust WebSocket clients refused before the
+  host. A refused host's words name nothing of it: `the host given is no host a URL can name`.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
@@ -159,6 +162,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   body (spec 15.12).
 - The C# side subscribes again, at its next link, a name its broker granted on a link lost before
   `up`. It reported the name held and served no OPEN to it (spec 15.21).
+- A connect's port outside 0 to 65,535, or one that is no whole number, is refused before anything
+  moves, as its timeout is. The TypeScript HTTP client handed `localhost:65536` to `fetch` and ended
+  closed, and the C# WebSocket client ended `Closed`, judged secure.
+- The C# side reads a host with a label in `xn--` in lower case, as UTS #46 maps it. It judged
+  `XN--LS8H.LOCALHOST` off the loopback and dialed it on the loopback.
+- The C# clients refuse a host .NET's `Uri` cannot hold, `a..localhost`, in the host's words before
+  anything moves. The WebSocket client threw a `UriFormatException` and ended `Closed`, judged
+  secure.
 
 ### Security
 
@@ -169,6 +180,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   information, query or fragment.
 - `semver` 7.8.6 in the TypeScript side and beadc, and 6.3.2 with 7.8.6 in their fuzz harnesses,
   past advisory GHSA-rfgr-cjwv-66j6.
+- The TypeScript transport clients read a connect's host as the URL Standard's host parser reads it,
+  as the C# and Rust sides do. A host holding `/`, `?`, `#`, `\`, `@`, a tab or a line break, or
+  `[::1]:80`, is refused before anything moves. With `ws` and a credential, `dev.localhost/x`
+  reached the platform's resolver judged secure, `localhost/x` dialed port 80, and `user@127.0.0.1`
+  sent `Authorization: Basic`. Each client judges, dials, names and hands on the host it read. In a
+  page, they refuse a host their browser's `URL` writes with `%` or a space: Chromium 159 read `x y`
+  as `x%20y`.
+- The C# side refuses a host outside ASCII where .NET's `IdnMapping` reads it otherwise than
+  UTS #46, under NLS or invariant globalization. Under NLS it read `faß.example` as `fass.example`
+  and connected there.
 
 ## [0.18.3] - 2026-12-14
 

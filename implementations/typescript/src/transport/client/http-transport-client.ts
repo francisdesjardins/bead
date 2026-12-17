@@ -23,6 +23,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../shared/clock';
+import { connectTargetOf, type IConnectTarget } from '../shared/connect-target';
 import { createPromise } from '../shared/create-promise';
 import {
   byteCountOf,
@@ -43,7 +44,7 @@ import {
   loopbackFailureOf,
   resolvesUndici,
 } from '../shared/loopback';
-import { isLoopbackUrl, isSecureUrl, urlHostOf } from '../shared/secure';
+import { isLoopbackUrl } from '../shared/secure';
 import { BARE_ITEM_TYPES, parseItem } from '../shared/structured-fields';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
@@ -350,22 +351,12 @@ const retryDelayOf = (losses: number): number => {
   return Math.floor(delay / 2 + (Math.random() * delay) / 2);
 };
 
-/**
- * A host as a URL's authority names it, an IPv6 literal bracketed, or its colons would read as the
- * port's.
- */
-const authorityOf = (host: string): string => {
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-};
-
-/** The URL a connect reaches at `path`. */
-const urlOf = ({
-  host,
-  path,
-  port,
-  secured = CONNECT_DEFAULTS.secured,
-}: IHTTPTransportClientConnectOptions & { path: string }): string => {
-  return `${secured ? 'https' : 'http'}://${authorityOf(host)}:${String(port)}${path}`;
+/** The URL a connect reaches at `path`, its target's host as it was read. */
+const urlOf = (
+  { host, port }: IConnectTarget,
+  { path, secured }: { path: string; secured: boolean }
+): string => {
+  return `${secured ? 'https' : 'http'}://${host}:${String(port)}${path}`;
 };
 
 // definition
@@ -868,11 +859,9 @@ export const createHTTPTransportClient = (
             throw new ProgrammerError('a connect names the host and the port it reaches');
           }
 
-          // * before anything moves, a host the URL Standard's parser fails on, then a path that
-          // holds %00, opens no socket (spec 13.4, 15.40); the port is read as the connect dials
-          if (urlHostOf(`http://${authorityOf(host)}/`) === undefined) {
-            throw new ConnectError(`${host} is no host a URL can name`);
-          }
+          // * in spec 15.15's order, before anything moves: its port, its host (13.4), then its
+          // path (15.40)
+          connectTargetOf(host, port);
 
           if (pathnameOf(pathname) === undefined) {
             throw new ConnectError(pathnameRefusalOf(pathname));
@@ -895,10 +884,13 @@ export const createHTTPTransportClient = (
             timeout = CONNECT_DEFAULTS.timeout,
           } = { ...CONNECT_DEFAULTS, ...connectOptions };
 
+          // * its target as `assertConnect` read it, which refused any other: everything below is
+          // judged, dialed and handed on from it
+          const target = connectTargetOf(host, port);
           // none only for a pathname its connect refuses
-          const url = urlOf({ host, path: pathnameOf(pathname) ?? '/', port, secured });
+          const url = urlOf(target, { path: pathnameOf(pathname) ?? '/', secured });
 
-          isSecure = isSecureUrl(url);
+          isSecure = secured || target.isLoopback;
           const attempt = { controller: new AbortController(), isDisposed: false };
           let connection: IDrawn | undefined;
           let opened: IDrawn;

@@ -1420,6 +1420,7 @@ crate::json
 crate::json::to_value
   fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, JsonRefusal>
 crate::judgement
+  mod connect_target
   mod handshake
   mod head
   mod hosts
@@ -1428,6 +1429,15 @@ crate::judgement
   mod security
   mod url_host
   mod url_path
+crate::judgement::connect_target
+  struct ConnectTarget #[non_exhaustive]
+    pub host: String
+    pub bare: String
+    pub port: u16
+    pub is_loopback: bool
+    pub is_localhost_name: bool
+    derives Clone, Debug, Eq, PartialEq
+  fn connect_target_of(host: &str, port: u16) -> Result<ConnectTarget, TransportError>
 crate::judgement::handshake
   struct WebSocketRefusals #[non_exhaustive]
     pub busy: &'static str
@@ -3056,6 +3066,7 @@ crate::internal
   use crate::envelope::write_header
   use crate::identity::are_one_name
   use crate::identity::is_procedure_name
+  use crate::judgement::connect_target
   use crate::judgement::handshake
   use crate::judgement::head
   use crate::judgement::hosts

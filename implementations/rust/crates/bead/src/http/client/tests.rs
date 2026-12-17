@@ -15,7 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use super::*;
 use crate::http::peer::{BEARER, HOST, PATIENCE, batch_of, envelope_of, started};
 use crate::http::server::HttpTransportServerOptions;
-use crate::testing::{SteppingClock, patience, rest, spawn};
+use crate::testing::{SteppingClock, is_excused, patience, rest, spawn, vectors};
 
 mod busy;
 mod by_a_name;
@@ -846,6 +846,9 @@ const HOLDING_00: [(&str, &str); 2] = [
 // how long a socket that must not come is waited on: past a loopback accept's milliseconds
 const NO_ACCEPT: Duration = Duration::from_secs(1);
 
+// the words of every host's refusal, which name nothing of it (spec 13.4)
+const NO_HOST: &str = "the host given is no host a URL can name";
+
 // spec 15.40
 #[tokio::test]
 async fn sends_the_path_its_pathname_writes_octet_for_octet_in_its_post_and_its_delete() {
@@ -934,7 +937,12 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
         client.inner.drop_all();
     }
 
-    // * its host refused first
+    assert!(
+        patience(NO_ACCEPT, listener.accept()).await.is_err(),
+        "no socket opened"
+    );
+
+    // * its host refused first; that nothing of it moved is the connect target refusals' player's
     let client = client_of(&not_listening());
     let refused = settled(client.connect(&HttpTransportClientConnectOptions {
         pathname: Some("bead%00path".to_owned()),
@@ -943,15 +951,110 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     .await;
 
     assert!(
-        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "foo.123 is no host a URL can name"),
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST),
         "{refused:?}"
     );
     assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
     client.inner.drop_all();
-    assert!(
-        patience(NO_ACCEPT, listener.accept()).await.is_err(),
-        "no socket opened"
-    );
+}
+
+// spec 13.4, 15.15: on a runtime of its own, whose live tasks show a dial a connect spawned, alive
+// until it ends; read once each refusal returns, with no wait, since the refusal is the bound
+#[test]
+fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+ {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let handle = runtime.handle().clone();
+    let entries: Vec<vectors::ConnectTargetRefusalVector> =
+        vectors::of("connectTargetRefusals").expect("the connect target refusals");
+
+    assert!(!entries.is_empty(), "a group of entries");
+
+    for vector in entries
+        .into_iter()
+        .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
+    {
+        let name = vector.name.as_str();
+        let port = vector
+            .port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .expect("a port a u16 holds: a row excuses every other");
+        let client = client_of(&HttpTransportClientOptions {
+            runtime: Some(handle.clone()),
+            ..not_listening()
+        });
+
+        assert_eq!(handle.metrics().num_alive_tasks(), 0, "{name}: none built");
+
+        let refused = runtime.block_on(client.connect(&HttpTransportClientConnectOptions::new(
+            vector.host.as_str(),
+            port,
+        )));
+
+        assert_eq!(handle.metrics().num_alive_tasks(), 0, "{name}: no dial");
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && std::error::Error::source(error).is_none()),
+            "{name}: {refused:?}"
+        );
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Uninitialized,
+            "{name}: as it was"
+        );
+        assert!(!client.is_secure(), "{name}: not secure");
+        assert!(
+            matches!(&client.reconnect(&TransportClientReconnectOptions::default()), Err(TransportError::Refused(error)) if error.to_string() == "the transport client was never connected"),
+            "{name}: no target a reconnection replays"
+        );
+        runtime.block_on(client.dispose()).expect("disposed");
+    }
+
+    runtime.shutdown_background();
+}
+
+// spec 15.15: a port, a u16, is none to refuse
+#[tokio::test]
+async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
+    let out_of_bounds = hold("a connect's timeout", Duration::ZERO)
+        .expect_err("a timeout out of bounds")
+        .to_string();
+
+    for (given, words) in [
+        // its timeout before its host
+        (
+            HttpTransportClientConnectOptions {
+                timeout: Some(Duration::ZERO),
+                ..HttpTransportClientConnectOptions::new("x y", 8_080)
+            },
+            out_of_bounds.as_str(),
+        ),
+        // its host before its path
+        (
+            HttpTransportClientConnectOptions {
+                pathname: Some("bead%00path".to_owned()),
+                ..HttpTransportClientConnectOptions::new("x y", 8_080)
+            },
+            NO_HOST,
+        ),
+    ] {
+        let client = client_of(&not_listening());
+        let refused = settled(client.connect(&given)).await;
+
+        assert_eq!(
+            (
+                refused.map_err(|error| error.to_string()),
+                client.ready_state()
+            ),
+            (Err(words.to_owned()), ReadyState::Uninitialized),
+            "{words}"
+        );
+        client.inner.drop_all();
+    }
 }
 
 // http::Uri's length bound, 65,534 octets

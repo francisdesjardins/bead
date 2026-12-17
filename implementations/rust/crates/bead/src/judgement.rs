@@ -4,9 +4,12 @@
 //! the character of its Latin-1 code here, as the TypeScript side's platform reads it, so a rule
 //! that refuses an octet past ASCII refuses that character.
 //!
+//! A client's connect is read here too: the target it names, before anything of it moves.
+//!
 //! Always built, whatever the features: the transports judge by it, and the fuzz targets and the
 //! conformance players reach it through `bead::internal`.
 
+pub mod connect_target;
 pub mod handshake;
 pub mod head;
 pub mod hosts;

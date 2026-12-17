@@ -45,8 +45,13 @@ const spanHoldsAt = (text: string, start: number): boolean => {
   return (end === -1 ? rest : rest.slice(0, end)).includes('@');
 };
 
-/** Whether a parsed host is on the loopback: `localhost`, a name in `.localhost`, 127.0.0.0/8, `::1`. */
-const isLoopback = (host: string | undefined): boolean => {
+// definition
+
+/**
+ * Whether a host the URL Standard's host parser read is on the loopback (spec 13.4): `localhost`, a
+ * name in `.localhost`, 127.0.0.0/8 or `[::1]`. None is not.
+ */
+export const isLoopback = (host: string | undefined): boolean => {
   if (host === undefined) {
     return false;
   }
@@ -59,7 +64,25 @@ const isLoopback = (host: string | undefined): boolean => {
   );
 };
 
-// definition
+/**
+ * A host as a URL's authority names it: one that holds `:` and does not open with `[` is an IPv6
+ * address, bracketed, or its colons would read as the port's (RFC 3986 §3.2.2).
+ */
+export const bracketedOf = (host: string): string => {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+};
+
+/**
+ * Whether the URL parser would read `host` otherwise than the host parser does, before either reads
+ * it: it holds a tab, a line break, `/`, `?`, `#`, `\` or `@`, or its authority opens with `[` and
+ * does not end with `]`. Each is a host the host parser fails on, which the URL parser would trim,
+ * cut short or read as user information.
+ */
+export const isAroundAHost = (host: string): boolean => {
+  const bracketed = bracketedOf(host);
+
+  return AROUND_A_HOST.test(host) || (bracketed.startsWith('[') && !bracketed.endsWith(']'));
+};
 
 /**
  * The host `url` names, read once as the WHATWG URL Standard's host parser reads a special scheme's
@@ -181,14 +204,12 @@ export const holdsUserInformation = (url: string): boolean => {
  * space among them, is none.
  */
 export const isLoopbackHost = (host: string): boolean => {
-  const bracketed = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-
-  if (AROUND_A_HOST.test(host) || (bracketed.startsWith('[') && !bracketed.endsWith(']'))) {
+  if (isAroundAHost(host)) {
     return false;
   }
 
   // ! a path after it, so that the URL parser trims nothing off the host's end
-  return isLoopback(urlHostOf(`http://${bracketed}/`));
+  return isLoopback(urlHostOf(`http://${bracketedOf(host)}/`));
 };
 
 /**
