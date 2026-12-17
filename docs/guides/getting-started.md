@@ -653,7 +653,7 @@ second at least, once its first 5 seconds have passed. A connection that breaks 
 using System.Text.Json;
 using Bead;
 using Bead.Transport.WebSockets;
-// ASP.NET Core comes with Bead.Transport.WebSockets, which references its framework
+// ASP.NET Core comes with FrancisDesjardins.Bead.Transport.WebSockets, which references its framework
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -826,9 +826,14 @@ The client registers its answer to `promptOperator` before it connects, since th
 as soon as a call is under way. A call stays curried, `station.getStationStatus(payload)()`: the
 second call sends it, with its options when it has any. The window of 1 credits the next sample
 only once the callback before it has settled, the promise it returns included. It connects by
-`127.0.0.1`, the address the server listens on, since Node's global `WebSocket` resolves
-`localhost` as the platform does
+`127.0.0.1`, the address the server listens on. In Node, the default client connects a `localhost`
+name to the loopback itself, through no proxy and without asking a resolver
 ([the transport](../../implementations/typescript/README.md#the-transport)).
+
+A connect checks its timeout, then its port, its host, its path and its upgrade credential before
+its state changes. Its port is a whole number from 0 to 65,535. A host it cannot read fails with
+`ConnectError`, `the host given is no host a URL can name`, without repeating that host. The target
+it reads is the one it dials and judges secure.
 
 Each piece of a peer's text the client prints goes through `escapedOf`: the server's question, its
 answer, a failure's detail, and each word of a violation. A `PAYLOAD_INVALID`'s violations are read
