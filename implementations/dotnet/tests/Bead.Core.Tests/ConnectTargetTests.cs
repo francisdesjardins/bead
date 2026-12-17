@@ -163,4 +163,16 @@ public sealed class ConnectTargetTests
         // * the port before the host
         AssertPortRefused("x y", -1);
     }
+
+    // spec 13.4; the URL Standard reads each of these hosts, as the TypeScript and Rust sides do
+    [Fact]
+    public void Refuses_a_host_whose_label_holds_a_code_point_NET_s_Uri_refuses_a_b_localhost_among_them_in_the_hosts_words()
+    {
+        AssertNoHost("a*b.localhost", 8_080);
+
+        foreach (var held in "{}\"'`!$&()+,;=~")
+        {
+            AssertNoHost($"a{held}b.localhost", 8_080);
+        }
+    }
 }
