@@ -188,8 +188,12 @@ held at once, and its unsubscription or a stop lets it go at once, its session e
 receiver never given credit (15.33). A sending session that ends refuses each publication it held, the
 link kept, and the next publication begins another; on the sending side the wall is per session: an
 OPEN to a name its client may not call fails each OPEN in flight beside it. A subscription past the
-OPEN's `channel-max` is refused, naming it, before it begins a session. A link of its own whose
-ATTACH is answered with no terminus of its own is refused (spec 15.33; Transport §2.6.3).
+OPEN's `channel-max` is refused, naming it, before it begins a session. A name's first subscription
+not held within `connectTimeout` fails, its session ended and its receiver never given credit, its
+link kept. A first ATTACH holds nothing yet, so its failure is the name's alone; a re-attach's loses
+the link because the participant counts that name held. A session ended counts against channel-max
+until its broker's END comes, since rhea and AMQPNetLite free its channel only then. A link of its
+own whose ATTACH is answered with no terminus of its own is refused (spec 15.33; Transport §2.6.3).
 
 **A subscription is a receiver of its queue, unsettled, `first`, with no `max-message-size`, under
 credit of its own** (spec 15.34): the inbox's `linkCredit`, 1,000 by default, and a name's 1, granted

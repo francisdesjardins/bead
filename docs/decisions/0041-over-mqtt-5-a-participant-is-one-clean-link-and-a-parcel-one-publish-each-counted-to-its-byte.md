@@ -181,7 +181,15 @@ stop lets go of one whose SUBACK has not come, which its broker, reading a link'
 order, installed all the same. An unsubscription awaits its UNSUBACK within `connectTimeout` of its
 UNSUBSCRIBE, past which it fails, its link kept so that no will goes and its filter kept so that its
 adapter's stop lets it go again; its library's request is never cancelled, so that a late UNSUBACK
-is still read.
+is still read. A subscription awaits its SUBACK within `connectTimeout` of its SUBSCRIBE, past which
+it fails, its link kept, and its filter is let go by an UNSUBSCRIBE sent then; its library's request
+is kept, so the late SUBACK is read and holds nothing. Each request keeps its Packet Identifier
+until its answer or the link's end ([MQTT-2.2.1-3]); the C# side's library gives one again 65,535
+requests later, an open difference. A subscription its application gives up still loses its link
+(15.26). Its caller asks that the call leave nothing behind, and only the session's end makes sure
+of that whatever its broker does. The bound's failure leaves 15.27's residual instead, a filter kept
+for the stop where its UNSUBSCRIBE fails too, which a link kept for its other names bears. Within a
+participant only a link attempt gives a subscription up, as it abandons that link.
 
 **A publication is QoS 1, or QoS 0 at most once, RETAIN 0, and carries nothing but a Message Expiry
 Interval** where the core asks one (spec 15.28): a parcel names its connection, an OPEN and an
