@@ -743,8 +743,10 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
     /// <summary>
     /// In its participant's turn: its names subscribed, as it starts, a name refused failing its
-    /// start, and as its participant's link connects again, a name refused then reported and left
-    /// unheld until its participant's next link.
+    /// start, and as its participant's link connects again or a rejoin, a name refused by its broker
+    /// or by its adapter, or failed past its adapter's bound, then reported in its adapter's words and
+    /// left unheld until its next start, its group's next rejoin, or its participant's next link
+    /// (spec 15.21).
     /// </summary>
     internal async Task Relink()
     {
@@ -962,8 +964,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     }
 
     // in its participant's turn: its names subscribed, alone or in its group, all asked at once, each
-    // counted once its broker holds it; refused as it starts, its start fails, and at a link anew or
-    // a rejoin, it is reported and left unheld, the gauge saying so
+    // counted once its broker holds it; refused or failed past its adapter's bound as it starts, its
+    // start fails, and at a link anew or a rejoin, it is reported and left unheld, the gauge saying so
     private async Task Join()
     {
         // * a name its broker holds already is asked nothing, one a let-go of it failed to let go
@@ -1004,7 +1006,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
         catch (Exception reason) when (_life.ReadyState == ReadyState.Open)
         {
-            Report(new IOException($"the name {name} is not served: its broker refused its subscription, {reason.Message}", reason));
+            Report(new IOException($"the name {name} is not served: {reason.Message}", reason));
         }
     }
 

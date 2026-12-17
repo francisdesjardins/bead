@@ -505,7 +505,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// count of codes other than one, loses its link, which it fails with (spec 15.29). Its filter
     /// is its link's as its SUBSCRIBE goes, so that its stop lets it go whether or not its SUBACK
     /// came, until a SUBACK of 0x80 or more says its broker installed none; one whose SUBACK comes as
-    /// its link stops fails with its stop. A group its broker offers none of is refused, naming why;
+    /// its link stops fails with its stop. One whose SUBACK has not come within
+    /// <see cref="MqttBrokerAdapterOptions.ConnectTimeout"/> of its call fails, a
+    /// <see cref="TimeoutException"/> naming it, its link kept so that no will goes: its UNSUBSCRIBE
+    /// goes then, and its request is kept, so that a SUBACK that comes later is read and holds
+    /// nothing (spec 15.27). A group its broker offers none of is refused, naming why;
     /// a link down, an <see cref="InvalidOperationException"/>; a topic that is not of tokens, an
     /// <see cref="ArgumentException"/> naming no topic, nothing sent (spec 15.24).
     /// </summary>
@@ -568,7 +572,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             });
         }
 
-        MqttClientSubscribeResult subscribed;
+        // ! its SUBACK read whenever it comes, a late one among them, so that one past its bound
+        // holds nothing; its wait alone is bounded
+        var answered = SubscribedOf((link, (key, held)), (token, subscribing));
 
         // ! given up once its packet may have gone: its link retired, so nothing it asked enters another
         using (token.Register(() =>
@@ -576,9 +582,29 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             Retire(link);
         }))
         {
-            subscribed = await Asked((link, token), subscribing);
-        }
+            try
+            {
+                await answered.WaitAsync(_options.ConnectTimeout, _platform);
+            }
+            catch (TimeoutException reason)
+            {
+                Observed(answered);
 
+                // * let go at once, as a filter asked before its SUBACK is: its broker reads that
+                // UNSUBSCRIBE after the SUBSCRIBE ([MQTT-3.10.4-2])
+                LetGoPastBound((link, (key, held)));
+
+                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the subscription of {Id} to {held.Filter} had no SUBACK within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
+            }
+        }
+    }
+
+    // a SUBSCRIBE's SUBACK, whenever it comes: QoS 1 granted, held; of 0x80 or more, its filter its
+    // link's no more; any other code a refusal naming it
+    private async Task SubscribedOf((Link Link, (string Key, Held Held) Filter) asked, (CancellationToken Token, Task<MqttClientSubscribeResult> Call) subscribing)
+    {
+        var (link, (key, held)) = asked;
+        var subscribed = await Asked((link, subscribing.Token), subscribing.Call);
         var code = subscribed.Items.Single().ResultCode;
 
         // ! its SUBACK come as its link stops: never held, its stop letting it go
@@ -604,7 +630,38 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             link.IsSharedAvailable = false;
         }
 
-        throw new IOException(string.Create(CultureInfo.InvariantCulture, $"its broker refused the subscription of {Id} to {held.Filter}: SUBACK 0x{(int)code:X2}"));
+        throw new IOException(string.Create(CultureInfo.InvariantCulture, $"the broker of {Id} refused the subscription to {held.Filter}: 0x{(int)code:X2}"));
+    }
+
+    // * a subscription past its bound let go by an UNSUBSCRIBE sent at once, its UNSUBACK read
+    // whenever it comes and forgetting that subscription's filter alone, its failure observed; on a
+    // link that stops or ended, its stop or its end lets it go
+    private void LetGoPastBound((Link Link, (string Key, Held Held) Filter) letting)
+    {
+        var (link, (key, held)) = letting;
+
+        lock (_gate)
+        {
+            if (link.IsStopping || link.IsEnded)
+            {
+                return;
+            }
+        }
+
+        Observed(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
+    }
+
+    // a task whose failure nobody awaits any more, observed
+    private static void Observed(Task task)
+    {
+        _ = task.ContinueWith(
+            (failed) =>
+            {
+                _ = failed.Exception;
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>
@@ -643,14 +700,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         catch (TimeoutException reason)
         {
-            _ = leaving.ContinueWith(
-                (failed) =>
-                {
-                    _ = failed.Exception;
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            Observed(leaving);
 
             throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the subscription of {Id} to {filter} had no UNSUBACK within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
         }
@@ -1038,7 +1088,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         // ! MQTTnet may fail what waits on a link as it goes down before its end is told, or refuse
         // what is asked once it knows itself down: a lost link all the same, failed once its end was
-        // told, so that its participant hears its link down before what failed of it (spec 15.21)
+        // told, its Down raised before, so that its participant, which counts that Down as it is
+        // raised, judges what failed of it on a lost link (spec 15.21, 15.24)
         catch (Exception reason) when (asked.Link.IsEnded || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException)
         {
             await asked.Link.Told.Task;
@@ -1536,7 +1587,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
         }
 
-        // * told first, so that its participant hears its link down before what failed of it
+        // * told first, before Told: its participant counts that Down as it is raised, and judges what
+        // fails of the link after it on a lost link (spec 15.24)
         if (wasUp && down is not null && !link.IsStopping)
         {
             Down?.Invoke(down);

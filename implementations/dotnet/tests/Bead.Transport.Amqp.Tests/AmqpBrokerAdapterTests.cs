@@ -159,6 +159,20 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.True(adapter.IsSecure);
             Assert.True(uri.Port is 5672 or -1);
         }
+
+        // * amqps that names no port dials 5671 (spec 15.33; AMQP 1.0 §5.2.1)
+        using var certificate = Pki.Serving("addressed-server");
+        await using var securedScript = AmqpScript.Start(certificate, port: 5671);
+        await using var secured = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions
+        {
+            Id = Id,
+            Tls = CertifiedOf(false) with { Authorities = Pki.Read("root.pem") },
+            Uri = new Uri("amqps://127.0.0.1:"),
+        });
+        var securedConnection = await Started((secured, securedScript));
+
+        Assert.Equal(Id, securedConnection.Open.ContainerId);
+        await secured.Stop();
     }
 
     [Fact]
@@ -545,6 +559,25 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
 
         throw new Xunit.Sdk.XunitException("it did not fail");
+    }
+
+    // a sender's session its broker ended, its END answered, so that a name's next session takes its
+    // channel, below its inbox's
+    private static async Task Below(ScriptedConnection connection)
+    {
+        var parcels = connection.Links.First((link) =>
+        {
+            return !link.IsReceiver && link.Name.StartsWith("parcels-", StringComparison.Ordinal);
+        });
+        var from = connection.Mark;
+
+        await connection.End(parcels.Channel);
+        await connection.Next(
+            (frame) =>
+            {
+                return frame.Performative is AmqpEnd && frame.Channel == parcels.Channel;
+            },
+            from: from);
     }
 
     // whether a frame is an ATTACH of the adapter's to or from an address
@@ -2548,10 +2581,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             return IsAttachOf(frame, "/queues/bead.s.absent");
         }), new Error(new Symbol("amqp:not-found")) { Description = "no queue 'bead.s.absent' in vhost '/'" });
-        Assert.Contains("amqp:not-found", (await FailureOf(() =>
+        Assert.Equal("the broker of ada refused the subscription to bead.s.absent: amqp:not-found, no queue 'bead.s.absent' in vhost '/'", (await FailureOf(() =>
         {
             return absent;
-        })).Message, StringComparison.Ordinal);
+        })).Message);
 
         // its session ended by its broker, as RabbitMQ refuses a read its permissions deny
         _script.Holding = (frame) =>
@@ -2566,10 +2599,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         });
 
         await connection.End(attaching.Channel, new Error(new Symbol("amqp:unauthorized-access")));
-        Assert.Contains("amqp:unauthorized-access", (await FailureOf(() =>
+        Assert.Equal("the broker of ada refused the subscription to bead.s.denied: amqp:unauthorized-access", (await FailureOf(() =>
         {
             return denied;
-        })).Message, StringComparison.Ordinal);
+        })).Message);
 
         // past what its broker's channel-max of 6 leaves beside its inbox's, its senders' and its
         // management's sessions: three names, the fourth refused before it begins one
@@ -2599,6 +2632,363 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         });
         Assert.Equal((true, 0, 2), (adapter.IsLinked, downs.Count, messages.Count));
         await adapter.Stop();
+
+        // * a channel-max of 4, its inbox and its two senders on channels 0 to 2, two names failed
+        // past their bound on 3 and 4, neither their ATTACH nor their END answered: their sessions
+        // hold their channels until their broker's END, and a third name, the first past channel-max,
+        // is refused before its session begins, its link kept (AMQP 1.0 §2.7.1)
+        _script.ChannelMax = 4;
+
+        await using var bounded = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+        });
+        var (_, boundedDowns) = HeardOf(bounded);
+        var bounding = await LinkUp((bounded, _script));
+
+        _script.Holding = (frame) =>
+        {
+            return IsAttachOf(frame, "/queues/bead.s.first") || IsAttachOf(frame, "/queues/bead.s.second") || frame.Performative is AmqpEnd;
+        };
+
+        foreach (var withheld in new[] { "first", "second" })
+        {
+            Assert.IsType<TimeoutException>(await FailureOf(() =>
+            {
+                return bounded.Subscribe(["bead", "s", withheld]).WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            }));
+        }
+
+        var begins = bounding.Of<Begin>().Count;
+        var past = await FailureOf(() =>
+        {
+            return bounded.Subscribe(["bead", "s", "third"]).WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+        });
+
+        Assert.Contains("Cannot allocate more handles", $"{past.Message} {past.InnerException?.Message}", StringComparison.Ordinal);
+
+        // ! no BEGIN for it: one would have come before the TRANSFER of a publication made after it (AMQP 1.0 §2.4)
+        Assert.Equal(BrokerPublished.Taken, await bounded.Publish(new BrokerPublication { Topic = PeerInbox, Payload = new byte[] { 1 } }).WaitAsync(Patience, Cancelled));
+        Assert.Equal((begins, true, 0), (bounding.Of<Begin>().Count, bounded.IsLinked, boundedDowns.Count));
+        _script.Holding = (_) =>
+        {
+            return false;
+        };
+    }
+
+    [Fact]
+    public async Task Tells_its_link_lost_before_it_fails_a_name_s_subscription_whose_ATTACH_is_pending_its_connection_cut_or_closed_by_its_broker_spec_15_21_15_24_15_33()
+    {
+        static Task Cut(ScriptedConnection connection)
+        {
+            connection.Cut();
+
+            return Task.CompletedTask;
+        }
+
+        // * the cut and a CLOSE naming an error; then the cut, a CLOSE of amqp:connection:forced and
+        // one naming no error with the name's session on a channel below its inbox's, which its
+        // library ends first
+        var legs = new (string Name, bool IsBelow, Func<ScriptedConnection, Task> End)[]
+        {
+            ("cut", false, Cut),
+            ("closed, amqp:internal-error", false, (connection) =>
+            {
+                return connection.Close(new Error(new Symbol("amqp:internal-error")));
+            }),
+            ("cut, below its inbox", true, Cut),
+            ("closed, amqp:connection:forced, below its inbox", true, (connection) =>
+            {
+                return connection.Close(new Error(new Symbol("amqp:connection:forced")));
+            }),
+            ("closed with no error, below its inbox", true, (connection) =>
+            {
+                return connection.Close();
+            }),
+        };
+
+        foreach (var (name, isBelow, end) in legs)
+        {
+            // the adapter alone: its down told before the subscription fails, in the loss's words
+            {
+                await using var adapter = AdapterOf();
+                var (_, downs) = HeardOf(adapter);
+                var connection = await LinkUp((adapter, _script));
+
+                if (isBelow)
+                {
+                    await Below(connection);
+                }
+
+                _script.Holding = (frame) =>
+                {
+                    return IsAttachOf(frame, NameQueue);
+                };
+
+                var subscribing = adapter.Subscribe(Name);
+
+                // ! awaited, never read from a field: a continuation that cannot run inline is queued,
+                // and then races the test's own await
+                var toldAsItFailed = subscribing.ContinueWith(
+                    (_) =>
+                    {
+                        return downs.Count;
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                var attaching = await connection.Next((frame) =>
+                {
+                    return IsAttachOf(frame, NameQueue);
+                });
+
+                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                _script.Holding = (_) =>
+                {
+                    return false;
+                };
+                await end(connection);
+
+                var failure = await FailureOf(() =>
+                {
+                    return subscribing;
+                });
+
+                Assert.IsType<IOException>(failure);
+                Assert.StartsWith("the link of ada was lost: ", failure.Message, StringComparison.Ordinal);
+                Assert.Equal((name, 1, 1), (name, await toldAsItFailed, downs.Count));
+            }
+
+            // * a participant over it: its server's start settles started, nothing is reported, and
+            // its next link serves the name
+            {
+                await using var participant = new BrokerParticipant(AdapterOf(), new BrokerParticipantOptions
+                {
+                    Heartbeat = Timeout.InfiniteTimeSpan,
+                    Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+                });
+                await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+                var reported = new ConcurrentQueue<string>();
+
+                participant.Error += (reason) =>
+                {
+                    reported.Enqueue(reason.Message);
+                };
+                server.Error += (reason, _) =>
+                {
+                    reported.Enqueue(reason.Message);
+                };
+
+                var starting = participant.Start();
+                var connection = await _script.Connection();
+
+                await starting.WaitAsync(Patience, Cancelled);
+
+                if (isBelow)
+                {
+                    await Below(connection);
+                }
+
+                _script.Holding = (frame) =>
+                {
+                    return IsAttachOf(frame, NameQueue);
+                };
+
+                var serving = server.Start();
+                var attaching = await connection.Next((frame) =>
+                {
+                    return IsAttachOf(frame, NameQueue);
+                });
+
+                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                _script.Holding = (_) =>
+                {
+                    return false;
+                };
+                await end(connection);
+                await serving.WaitAsync(Patience, Cancelled);
+
+                var next = await _script.Connection();
+
+                await next.Next((frame) =>
+                {
+                    return IsAttachOf(frame, NameQueue);
+                });
+                await Until(() =>
+                {
+                    return participant.Names.Contains("interop");
+                });
+                Assert.Equal((name, true), (name, participant.Names.Contains("interop")));
+                Assert.Empty(reported);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Fails_a_name_s_subscription_not_held_within_connectTimeout_ends_its_session_and_keeps_its_link_gives_no_credit_to_an_ATTACH_answered_after_that_END_and_lets_that_name_go_at_once_spec_15_34()
+    {
+        const string PastBound = "the subscription of ada to {0} was not held within 1000 ms, its connectTimeout";
+        static AmqpBrokerAdapterOptions OneSecond(AmqpBrokerAdapterOptions options)
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+        }
+
+        // * its ATTACH withheld: past its bound, its session's END, then the late ATTACH, given no
+        // credit, and that END answered; its let-go settles at once, and its link takes another name
+        {
+            await using var adapter = AdapterOf(OneSecond);
+            var (_, downs) = HeardOf(adapter);
+            var connection = await LinkUp((adapter, _script));
+
+            _script.Holding = (frame) =>
+            {
+                return IsAttachOf(frame, NameQueue) || frame.Performative is AmqpEnd;
+            };
+
+            var asked = connection.Mark;
+            var subscribing = adapter.Subscribe(Name);
+            var attaching = await connection.Next((frame) =>
+            {
+                return IsAttachOf(frame, NameQueue);
+            });
+            var failure = await FailureOf(() =>
+            {
+                return subscribing.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            });
+
+            Assert.IsType<TimeoutException>(failure);
+            Assert.Equal(string.Format(CultureInfo.InvariantCulture, PastBound, "bead.s.interop"), failure.Message);
+            await connection.Next(
+                (frame) =>
+                {
+                    return frame.Performative is AmqpEnd && frame.Channel == attaching.Channel;
+                },
+                from: asked);
+            await adapter.Unsubscribe(Name).WaitAsync(Patience, Cancelled);
+
+            var late = connection.Mark;
+
+            await connection.AnswerAttach(attaching);
+            await connection.AnswerEnd(attaching.Channel);
+            _script.Holding = (_) =>
+            {
+                return false;
+            };
+            await adapter.Subscribe(["bead", "s", "second"]).WaitAsync(Patience, Cancelled);
+
+            // ! no FLOW for the late ATTACH: one would have come before the next ATTACH (AMQP 1.0 §2.4)
+            var handle = ((Attach)attaching.Performative!).Handle;
+            var before = connection.Frames.Skip(late).TakeWhile((frame) =>
+            {
+                return !IsAttachOf(frame, "/queues/bead.s.second");
+            }).ToList();
+
+            Assert.True(IsAttachOf(connection.Frames[late + before.Count], "/queues/bead.s.second"));
+            Assert.DoesNotContain(before, (frame) =>
+            {
+                return frame.Performative is Flow { HasHandle: true } flow && frame.Channel == attaching.Channel && flow.Handle == handle;
+            });
+            Assert.Equal((true, 0), (adapter.IsLinked, downs.Count));
+            await adapter.Stop();
+        }
+
+        // * its BEGIN withheld: past its bound, no ATTACH, and its END once its BEGIN came
+        {
+            await using var adapter = AdapterOf(OneSecond);
+            var (_, downs) = HeardOf(adapter);
+            var connection = await LinkUp((adapter, _script));
+
+            _script.Holding = (frame) =>
+            {
+                return frame.Performative is Begin;
+            };
+
+            var asked = connection.Mark;
+            var subscribing = adapter.Subscribe(Name);
+            var beginning = await connection.Next(
+                (frame) =>
+                {
+                    return frame.Performative is Begin;
+                },
+                from: asked);
+            var failure = await FailureOf(() =>
+            {
+                return subscribing.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            });
+
+            Assert.IsType<TimeoutException>(failure);
+            Assert.Equal(string.Format(CultureInfo.InvariantCulture, PastBound, "bead.s.interop"), failure.Message);
+
+            var begun = connection.Mark;
+
+            _script.Holding = (_) =>
+            {
+                return false;
+            };
+            Assert.Single(connection.Frames.Skip(asked), (frame) =>
+            {
+                return frame.Channel == beginning.Channel;
+            });
+            await connection.Send(beginning.Channel, new Begin { RemoteChannel = beginning.Channel, NextOutgoingId = 0, IncomingWindow = 65_536, OutgoingWindow = 65_536, HandleMax = 255 });
+            await connection.Next(
+                (frame) =>
+                {
+                    return frame.Performative is AmqpEnd && frame.Channel == beginning.Channel;
+                },
+                from: begun);
+            await adapter.Subscribe(["bead", "s", "second"]).WaitAsync(Patience, Cancelled);
+            Assert.Equal((true, 0), (adapter.IsLinked, downs.Count));
+            await adapter.Stop();
+        }
+
+        // * a participant's name whose ATTACH is withheld as it links anew: reported in the timeout's
+        // words, then up with its other name
+        {
+            await using var participant = new BrokerParticipant(AdapterOf(OneSecond), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+            });
+            await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["alpha", "beta"] });
+            var states = new ConcurrentQueue<string>();
+            var reported = new ConcurrentQueue<string>();
+
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "link")
+                {
+                    states.Enqueue(debugEvent.State!);
+                }
+            };
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var starting = server.Start();
+            var first = await _script.Connection();
+
+            await starting.WaitAsync(Patience, Cancelled);
+            _script.Holding = (frame) =>
+            {
+                return IsAttachOf(frame, "/queues/bead.s.beta");
+            };
+            first.Cut();
+            await _script.Connection();
+            await Until(
+                () =>
+                {
+                    return states.Count == 3;
+                },
+                TimeSpan.FromSeconds(10));
+            Assert.Equal(["up", "down", "up"], states);
+            Assert.Equal([$"the name beta is not served: {string.Format(CultureInfo.InvariantCulture, PastBound, "bead.s.beta")}"], reported);
+            Assert.Equal(["alpha"], participant.Names);
+            _script.Holding = (_) =>
+            {
+                return false;
+            };
+        }
     }
 
     [Fact]

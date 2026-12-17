@@ -139,9 +139,9 @@ public sealed class ParticipantDebugEventTests
                 }
                 else { await pair.Server.Stop(); }
                 await pair.Scheduler.WhenIdle();
-                var expected = atCapacity
-                    ? (atOnce ? new[] { "let-go", "down", "held", "up" } : ["down", "held", "up"])
-                    : (atOnce ? new[] { "close", "let-go", "down", "up" } : ["close", "down", "up"]);
+                // * a let-go answered once its adapter told the loss its call made is judged on the
+                // lost link, whether or not that loss's turn came: no let-go told
+                string[] expected = atCapacity ? ["down", "held", "up"] : ["close", "down", "up"];
                 var steps = TransitionSteps(pair.ServerEvents.Skip(from));
                 Assert.True(steps.SequenceEqual(expected), string.Join(",", steps));
                 string[] heldNames = atCapacity ? ["interop"] : [];
@@ -1159,6 +1159,155 @@ public sealed class ParticipantDebugEventTests
         await pair.ServerParticipant.Stop();
         Assert.True(completed);
         Assert.Equal(["up", "taken-over"], pair.ServerEvents.Where((item) => { return item.Event == "link"; }).Select((item) => { return item.State; }));
+    }
+
+    [Fact]
+    public async Task Tells_every_name_held_as_its_link_connects_to_a_listener_that_came_before_its_up_in_the_order_its_broker_acknowledged_them_and_no_let_go_of_a_name_it_was_not_told_held_debugging_13_5()
+    {
+        // * both held, b acknowledged first, the listener come between the two acknowledgements: one
+        // server's transport serving both, so that both are asked at once
+        {
+            await using var served = await Served.Of([["a", "b"]]);
+
+            await served.Relinked(2);
+            Assert.True(served.Calling.GrantNameAt(1));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return served.Participant.Names.Contains("b");
+                },
+                "b held");
+            Assert.Equal(["b"], served.Participant.Names);
+
+            var heard = served.Heard();
+
+            Assert.True(served.Calling.GrantName());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return heard.Contains("up");
+                },
+                "its link up");
+            Assert.Equal(["names b held", "names a held", "up"], heard);
+        }
+
+        // * b let go before its up: never told, neither held nor let go. Its participant asks each
+        // server's transport's names after the one before it, so b's serves first, a's after
+        {
+            await using var served = await Served.Of([["b"], ["a"]]);
+
+            await served.Relinked(1);
+            Assert.True(served.Calling.GrantName());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return served.Participant.Names.Contains("b") && served.Calling.Naming == 1;
+                },
+                "b held, a asked");
+
+            var heard = served.Heard();
+            var stopping = served.Servers[0].Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return !served.Participant.Names.Contains("b");
+                },
+                "b let go");
+            Assert.True(served.Calling.GrantName());
+            await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return heard.Contains("up");
+                },
+                "its link up");
+            Assert.Equal(["names a held", "up"], heard);
+        }
+    }
+
+    // a participant whose server's transports serve the names given, each started, no listener of
+    // its trace, linked anew at once once lost
+    private sealed class Served : IAsyncDisposable
+    {
+        private Served(IReadOnlyList<IReadOnlyList<string>> servers)
+        {
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
+
+            Inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+            Calling = new CallingAdapter(Inner);
+            Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions
+            {
+                Scheduler = Scheduler,
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+            });
+            Servers = [.. servers.Select((names) =>
+            {
+                return Participant.Server(new BrokerTransportServerOptions { Names = names });
+            })];
+        }
+
+        public SerialScheduler Scheduler { get; } = new();
+
+        public MemoryBrokerAdapter Inner { get; }
+
+        public CallingAdapter Calling { get; }
+
+        public BrokerParticipant Participant { get; }
+
+        public IReadOnlyList<BrokerTransportServer> Servers { get; }
+
+        public static async Task<Served> Of(IReadOnlyList<IReadOnlyList<string>> servers)
+        {
+            var served = new Served(servers);
+
+            foreach (var server in served.Servers)
+            {
+                await server.Start();
+            }
+
+            return served;
+        }
+
+        // its link lost, and `asked` subscriptions of its names held as it links anew
+        public async Task Relinked(int asked)
+        {
+            Calling.HoldsNames = true;
+            Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return Calling.Naming == asked;
+                },
+                "its names asked anew");
+        }
+
+        // what a listener of its trace, come now, hears of its names and its link
+        public ConcurrentQueue<string> Heard()
+        {
+            var heard = new ConcurrentQueue<string>();
+
+            Participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "names")
+                {
+                    heard.Enqueue($"names {debugEvent.Name} {(debugEvent.IsHeld == true ? "held" : "let go")}");
+                }
+                else if (debugEvent.Event == "link")
+                {
+                    heard.Enqueue(debugEvent.State ?? "");
+                }
+            };
+
+            return heard;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Calling.Unhold();
+            await Participant.DisposeAsync();
+        }
     }
 
     // debugging 13.6, 13.9

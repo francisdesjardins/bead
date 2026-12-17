@@ -28,7 +28,7 @@ internal sealed class AmqpScript : IAsyncDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly X509Certificate2? _certificate;
     private readonly List<ScriptedConnection> _connections = [];
     private readonly List<ScriptedConnection> _every = [];
@@ -42,9 +42,10 @@ internal sealed class AmqpScript : IAsyncDisposable
         _ = new Open();
     }
 
-    private AmqpScript(X509Certificate2? certificate)
+    private AmqpScript(X509Certificate2? certificate, int port)
     {
         _certificate = certificate;
+        _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
     /// <summary>Where it listens: <c>amqp://127.0.0.1:…</c>, or <c>amqps://127.0.0.1:…</c> under a certificate.</summary>
@@ -88,10 +89,10 @@ internal sealed class AmqpScript : IAsyncDisposable
         return false;
     };
 
-    /// <summary>A script on a port of its own, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
-    public static AmqpScript Start(X509Certificate2? certificate = null)
+    /// <summary>A script on a port of its own, or on <paramref name="port"/>, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
+    public static AmqpScript Start(X509Certificate2? certificate = null, int port = 0)
     {
-        var script = new AmqpScript(certificate);
+        var script = new AmqpScript(certificate, port);
 
         script._listener.Start();
         script.Uri = new Uri($"{(certificate is null ? "amqp" : "amqps")}://127.0.0.1:{((IPEndPoint)script._listener.LocalEndpoint).Port}");
