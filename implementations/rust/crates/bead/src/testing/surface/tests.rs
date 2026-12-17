@@ -13,11 +13,16 @@ struct Archives {
 
 impl Archives {
     fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "bead-surface-archives-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        // beside the test binary, in cargo's own build folder, not a temporary folder others share
+        let built = std::env::current_exe().expect("the test binary's path");
+        let directory = built
+            .parent()
+            .expect("the test binary's folder")
+            .join(format!(
+                "bead-surface-archives-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
 
         fs::create_dir_all(&directory).expect("a private archive folder");
 
