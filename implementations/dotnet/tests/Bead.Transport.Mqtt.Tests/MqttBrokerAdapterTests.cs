@@ -544,6 +544,22 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
             Assert.Equal((Id, Id), (link.Connect.ClientId, link.Connect.Username));
         }
+
+        // * mqtts that names no port dials 8883 (spec 15.26; MQTT 5.0 §4.2)
+        await using var securedScript = MqttScript.Start(Certificate.Value, port: 8883);
+
+        securedScript.IsTakingNoCertificate = true;
+
+        await using var secured = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+        {
+            Id = Id,
+            Password = Password,
+            Tls = new TlsOptions { Authorities = SelfSigned.Value.Pem },
+            Uri = new Uri("mqtts://127.0.0.1:"),
+        });
+        var securedLink = await LinkUp((secured, securedScript));
+
+        Assert.Equal((Id, Id), (securedLink.Connect.ClientId, securedLink.Connect.Username));
     }
 
     [Fact]
@@ -1942,6 +1958,94 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             LostUnanswered(("none", TimeSpan.FromSeconds(2), [0x20, 0x03, 0, 0, 0])),
             LostUnanswered(("2 of 30", TimeSpan.FromSeconds(30), [0x20, 0x06, 0, 0, 0x03, 0x13, 0, 2])),
             LostUnanswered(("0", TimeSpan.FromSeconds(2), [0x20, 0x06, 0, 0, 0x03, 0x13, 0, 0])));
+
+        // * a SUBSCRIBE and two QoS 1 PUBLISHes awaiting, one each side of it: its link told down
+        // first, then each failed in the loss's words, none in a refusal's
+        {
+            await using var script = MqttScript.Start();
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = TimeSpan.FromSeconds(1) });
+            var log = new ConcurrentQueue<string>();
+
+            adapter.Down += (_) =>
+            {
+                log.Enqueue("down");
+            };
+
+            var link = await LinkUp((adapter, script));
+
+            Task Logged(Task call)
+            {
+                return call.ContinueWith(
+                    (settled) =>
+                    {
+                        log.Enqueue(settled.Exception is { } failed ? $"failed: {failed.InnerException?.Message}" : "settled");
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+
+            var before = Logged(adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "bob"], Payload = (byte[])[1] }));
+
+            await link.Next<MqttPublishPacket>();
+
+            var subscribing = Logged(adapter.Subscribe(Name));
+
+            await link.Next<MqttSubscribePacket>();
+
+            var after = Logged(adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "bob"], Payload = (byte[])[2] }));
+
+            await link.Next<MqttPublishPacket>();
+            await link.Next<MqttPingReqPacket>(TimeSpan.FromSeconds(4));
+            await Task.WhenAll(before, subscribing, after).WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            Assert.Equal("down", log.First());
+            Assert.Equal(4, log.Count);
+            Assert.All(log.Skip(1), (line) =>
+            {
+                Assert.StartsWith("failed: ", line, StringComparison.Ordinal);
+                Assert.DoesNotContain("refused", line, StringComparison.Ordinal);
+            });
+        }
+
+        // * a server's start on an up link, its SUBACK withheld: told down, then started, nothing
+        // reported
+        {
+            await using var script = MqttScript.Start();
+            await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, KeepAlive = TimeSpan.FromSeconds(1) }), new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
+            await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+            var told = new ConcurrentQueue<string>();
+            var reported = new ConcurrentQueue<string>();
+
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event is "link" or "report")
+                {
+                    told.Enqueue(debugEvent.Event == "link" ? $"link {debugEvent.State}" : $"report {debugEvent.Report}");
+                }
+            };
+            participant.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var linking = participant.Start();
+            var link = await script.Link();
+
+            await link.Send(ScriptedLink.ConnAck());
+            await SubAckOf((link, 1));
+            await linking.WaitAsync(Patience, Cancelled);
+
+            var starting = server.Start();
+
+            await link.Next<MqttSubscribePacket>();
+            await starting.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            Assert.Equal(["link up", "link down"], told);
+            Assert.Empty(reported);
+        }
     }
 
     [Fact]
@@ -2133,10 +2237,10 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             var refused = adapter.Subscribe(["bead", "d", peer]);
 
             await SubAckOf((link, code));
-            Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"SUBACK 0x{code:X2}"), (await FailureOf(() =>
+            Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"the broker of ada refused the subscription to bead/d/{peer}: 0x{code:X2}"), (await FailureOf(() =>
             {
                 return refused;
-            })).Message, StringComparison.Ordinal);
+            })).Message);
         }
 
         Assert.True(adapter.IsLinked);
@@ -2234,6 +2338,289 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal(["bead/s/interop"], LetGoOf(link));
         Assert.Equal(MqttDisconnectReasonCode.NormalDisconnection, (await link.Next<MqttDisconnectPacket>()).ReasonCode);
         Assert.Empty(downs);
+    }
+
+    [Fact]
+    public async Task Fails_a_subscription_whose_SUBACK_has_not_come_within_connectTimeout_its_link_kept_lets_its_filter_go_by_an_UNSUBSCRIBE_sent_then_and_holds_nothing_of_the_late_SUBACK_spec_15_27()
+    {
+        const string PastBound = "the subscription of ada to {0} had no SUBACK within 1000 ms, its connectTimeout";
+        var oneSecond = (Func<MqttBrokerAdapterOptions, MqttBrokerAdapterOptions>)((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+        });
+
+        // its subscription to `topic` failed past its bound, naming it, its link kept, and the
+        // UNSUBSCRIBE that went then
+        async Task<(MqttSubscribePacket Subscribe, MqttUnsubscribePacket Unsubscribe)> PastItsBound((MqttBrokerAdapter Adapter, ScriptedLink Link) on, string[] topic)
+        {
+            var subscribing = on.Adapter.Subscribe(topic);
+            var subscribe = await on.Link.Next<MqttSubscribePacket>();
+            var failure = await FailureOf(() =>
+            {
+                return subscribing.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            });
+
+            Assert.IsType<TimeoutException>(failure);
+            Assert.Equal(string.Format(CultureInfo.InvariantCulture, PastBound, string.Join('/', topic)), failure.Message);
+            Assert.True(on.Adapter.IsLinked);
+
+            return (subscribe, await on.Link.Next<MqttUnsubscribePacket>());
+        }
+
+        // * granted late: read, holding nothing; its UNSUBSCRIBE's UNSUBACK lets it go, and its
+        // stop lets go of nothing more
+        {
+            await using var adapter = AdapterOf(oneSecond);
+            var (_, downs) = HeardOf(adapter);
+            var link = await LinkUp((adapter, _script));
+
+            _script.IsHoldingUnsubscribes = true;
+
+            var (subscribe, unsubscribe) = await PastItsBound((adapter, link), Name);
+
+            Assert.Equal(["bead/s/interop"], unsubscribe.TopicFilters);
+            await link.Send(new MqttSubAckPacket { PacketIdentifier = subscribe.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] });
+            await link.Send(new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] });
+            await Task.Delay(200, Cancelled);
+            _script.IsHoldingUnsubscribes = false;
+
+            // * the same link takes a second subscription, its script granting it
+            var second = adapter.Subscribe(Inbox);
+
+            await SubAckOf((link, 1));
+            await second.WaitAsync(Patience, Cancelled);
+            Assert.True(adapter.IsLinked);
+            Assert.Empty(downs);
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.Equal(["bead/s/interop", "bead/i/ada"], LetGoOf(link));
+            Assert.Equal(MqttDisconnectReasonCode.NormalDisconnection, (await link.Next<MqttDisconnectPacket>()).ReasonCode);
+            Assert.Empty(downs);
+        }
+
+        // * refused late, 0x87: nothing more told
+        {
+            await using var adapter = AdapterOf(oneSecond);
+            var (_, downs) = HeardOf(adapter);
+            var link = await LinkUp((adapter, _script));
+            var (subscribe, _) = await PastItsBound((adapter, link), ["bead", "d", "bob"]);
+
+            await link.Send(new MqttSubAckPacket { PacketIdentifier = subscribe.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.NotAuthorized] });
+
+            var second = adapter.Subscribe(Inbox);
+
+            await SubAckOf((link, 1));
+            await second.WaitAsync(Patience, Cancelled);
+            Assert.True(adapter.IsLinked);
+            Assert.Empty(downs);
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.Equal(["bead/d/bob", "bead/i/ada"], LetGoOf(link));
+        }
+
+        // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the
+        // record its own UNSUBSCRIBE named, so that its stop lets the second go
+        {
+            await using var adapter = AdapterOf(oneSecond);
+            var link = await LinkUp((adapter, _script));
+
+            _script.IsHoldingUnsubscribes = true;
+
+            var (_, unsubscribe) = await PastItsBound((adapter, link), Name);
+            var again = adapter.Subscribe(Name);
+
+            await SubAckOf((link, 1));
+            await again.WaitAsync(Patience, Cancelled);
+            await link.Send(new MqttUnsubAckPacket { PacketIdentifier = unsubscribe.PacketIdentifier, ReasonCodes = [MqttUnsubscribeReasonCode.Success] });
+            await Task.Delay(200, Cancelled);
+            _script.IsHoldingUnsubscribes = false;
+            await adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.Equal(["bead/s/interop", "bead/s/interop"], LetGoOf(link));
+        }
+
+        // * a participant's name whose SUBACK is withheld as it links anew: reported in those
+        // words, then up with its other name
+        {
+            await using var participant = new BrokerParticipant(AdapterOf(oneSecond), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+            });
+            await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["alpha", "beta"] });
+            var states = new ConcurrentQueue<string>();
+            var reported = new ConcurrentQueue<string>();
+
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "link")
+                {
+                    states.Enqueue(debugEvent.State!);
+                }
+            };
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var starting = server.Start();
+            var first = await _script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await SubAckOf((first, 1));
+            await SubAckOf((first, 1));
+            await starting.WaitAsync(Patience, Cancelled);
+            first.Cut();
+
+            var second = await _script.Link();
+
+            await second.Send(ScriptedLink.ConnAck());
+            await SubAckOf((second, 1));
+
+            // * alpha granted, beta's SUBACK withheld
+            foreach (var _ in new[] { 0, 1 })
+            {
+                var subscribe = await second.Next<MqttSubscribePacket>();
+
+                if (subscribe.TopicFilters[0].Topic == "bead/s/alpha")
+                {
+                    await second.Send(new MqttSubAckPacket { PacketIdentifier = subscribe.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] });
+                }
+            }
+
+            await Until(() =>
+            {
+                return states.Count == 3;
+            });
+            Assert.Equal(["up", "down", "up"], states);
+            Assert.Equal([$"the name beta is not served: {string.Format(CultureInfo.InvariantCulture, PastBound, "bead/s/beta")}"], reported);
+            Assert.Equal(["alpha"], participant.Names);
+        }
+
+        // * a participant's inbox whose SUBACK is withheld as it links anew: that attempt fails, its
+        // adapter's stop ending that link, DISCONNECT and all, and the next attempt links
+        {
+            await using var participant = new BrokerParticipant(AdapterOf(oneSecond), new BrokerParticipantOptions
+            {
+                Heartbeat = Timeout.InfiniteTimeSpan,
+                Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+            });
+            var states = new ConcurrentQueue<string>();
+            var reported = new ConcurrentQueue<string>();
+
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "link")
+                {
+                    states.Enqueue(debugEvent.State!);
+                }
+            };
+            participant.Error += (reason) =>
+            {
+                reported.Enqueue(reason.Message);
+            };
+
+            var starting = participant.Start();
+            var first = await _script.Link();
+
+            await first.Send(ScriptedLink.ConnAck());
+            await SubAckOf((first, 1));
+            await starting.WaitAsync(Patience, Cancelled);
+            first.Cut();
+
+            var withheld = await _script.Link();
+
+            await withheld.Send(ScriptedLink.ConnAck());
+            await withheld.Next<MqttSubscribePacket>();
+            Assert.Equal(MqttDisconnectReasonCode.NormalDisconnection, (await withheld.Next<MqttDisconnectPacket>(TimeSpan.FromSeconds(10))).ReasonCode);
+
+            var third = await _script.Link(TimeSpan.FromSeconds(10));
+
+            await third.Send(ScriptedLink.ConnAck());
+            await SubAckOf((third, 1));
+            await Until(() =>
+            {
+                return states.Count == 3;
+            });
+            Assert.Equal(["up", "down", "up"], states);
+            Assert.Empty(reported);
+        }
+    }
+
+    [Fact(Skip = "open: An MQTT 5 request's Packet Identifier, 65,535 requests later (docs/support.md, Differences): MQTTnet 5.2 chooses each identifier itself, and gives one again while a request that took it awaits its answer")]
+    public async Task Keeps_the_Packet_Identifier_of_a_request_its_broker_has_not_answered_out_of_every_later_request_on_its_link_and_fails_a_request_that_finds_none_free_spec_15_27()
+    {
+        // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
+        // acknowledged at once: none takes their identifiers
+        {
+            await using var adapter = AdapterOf((options) =>
+            {
+                return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+            });
+            var link = await LinkUp((adapter, _script));
+
+            _script.IsHoldingUnsubscribes = true;
+
+            var subscribing = adapter.Subscribe(Name);
+            var subscribe = await link.Next<MqttSubscribePacket>();
+
+            Assert.IsType<TimeoutException>(await FailureOf(() =>
+            {
+                return subscribing.WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            }));
+
+            var unsubscribe = await link.Next<MqttUnsubscribePacket>();
+
+            _script.IsAnsweringPublishes = true;
+
+            for (var sent = 0; sent < 65_535; sent += 1_000)
+            {
+                await Task.WhenAll(Enumerable.Range(0, Math.Min(1_000, 65_535 - sent)).Select((_) =>
+                {
+                    return adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "bob"], Payload = (byte[])[1] });
+                }));
+            }
+
+            Assert.DoesNotContain(link.PacketsOf<MqttPublishPacket>(), (publish) =>
+            {
+                return publish.PacketIdentifier == subscribe.PacketIdentifier || publish.PacketIdentifier == unsubscribe.PacketIdentifier;
+            });
+            _script.IsAnsweringPublishes = false;
+            _script.IsHoldingUnsubscribes = false;
+        }
+
+        // * a Receive Maximum of 65,535, nothing answered: one SUBSCRIBE and 65,534 QoS 1 PUBLISHes
+        // awaiting take every identifier, and a further subscription fails at once
+        {
+            await using var adapter = AdapterOf((options) =>
+            {
+                return options with { ConnectTimeout = TimeSpan.FromSeconds(60) };
+            });
+            var link = await LinkUp((adapter, _script), (ConnAckOf(65_535), null));
+            var subscribing = adapter.Subscribe(Name);
+
+            await link.Next<MqttSubscribePacket>();
+
+            var publishing = Enumerable.Range(0, 65_534).Select((_) =>
+            {
+                return adapter.Publish(new BrokerPublication { Topic = ["bead", "i", "bob"], Payload = (byte[])[1] });
+            }).ToList();
+
+            var watch = Stopwatch.StartNew();
+
+            while (link.PacketsOf<MqttPublishPacket>().Count < 65_534 && watch.Elapsed < TimeSpan.FromSeconds(60))
+            {
+                await Task.Delay(50, Cancelled);
+            }
+
+            Assert.Equal("every Packet Identifier of its link awaits an answer", (await FailureOf(() =>
+            {
+                return adapter.Subscribe(["bead", "d", "bob"]).WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
+            })).Message);
+            Assert.False(subscribing.IsCompleted);
+            Assert.DoesNotContain(publishing, (publication) =>
+            {
+                return publication.IsCompleted;
+            });
+        }
     }
 
     [Fact]
@@ -3138,10 +3525,10 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var subscribing = adapter.Subscribe(["bead", "d", "bob"]);
 
         await SubAckOf((link, 0x95));
-        Assert.Contains("SUBACK 0x95", (await FailureOf(() =>
+        Assert.Equal("the broker of ada refused the subscription to bead/d/bob: 0x95", (await FailureOf(() =>
         {
             return subscribing;
-        })).Message, StringComparison.Ordinal);
+        })).Message);
 
         // * an UNSUBACK of 0x95: refused, naming it, its filter kept for its stop
         var held = adapter.Subscribe(Inbox);

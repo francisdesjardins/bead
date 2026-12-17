@@ -364,13 +364,15 @@ impl ServerInner {
     }
 
     /// In its participant's turn, as its link tells `up`: each OPEN it held answered, in the order
-    /// it came, before any that comes later (spec 15.18, 15.21).
+    /// it came, before any that comes later (spec 15.18, 15.21). Its stop called before then, from
+    /// a listener of that `up` among others, leaves them to its stop's body, which refuses them.
     pub(crate) fn answer_held(self: &Arc<Self>, state: &mut ParticipantState) {
-        let waiting = core::mem::take(&mut locked(&self.state).waiting);
-
+        // ! read before they are taken: its stop's body, in a later turn, refuses them 503
         if self.ready() != ReadyState::Open {
             return;
         }
+
+        let waiting = core::mem::take(&mut locked(&self.state).waiting);
 
         for held in waiting {
             self.accept(state, (&held.open, &held.name));
@@ -572,7 +574,7 @@ impl ServerInner {
 
     /// Its names subscribed, as it starts, a name refused failing its start, and as its
     /// participant's link connects again, a name refused then reported and left unheld until its
-    /// participant's next link.
+    /// participant's next link or a rejoin.
     pub(crate) fn relink(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
         let state = locked(&self.state);
 
@@ -791,6 +793,11 @@ impl ServerInner {
                     effects.push(Effect::Answer(subscribing.callers, Ok(())));
                 } else {
                     match subscribed {
+                        // * one its participant's stop met, which its adapter's stop failed: no
+                        // answer, never a refusal, and reported nothing (spec 15.21)
+                        Err(_) if subscribing.record.is_marked() => {
+                            effects.push(Effect::Answer(subscribing.callers, Ok(())));
+                        }
                         Ok(()) => {
                             if !subscribing.record.is_marked() {
                                 if !record.is_held {
@@ -989,9 +996,8 @@ impl ServerInner {
             }
             Effect::Report(reason) => config.report(&RouterError::Other(Arc::new(reason))),
             Effect::Refused(name, reason) => {
-                let error = reported(format!(
-                    "the name {name} is not served: its broker refused its subscription, {reason}"
-                ));
+                // * its adapter's words alone: a refusal of its broker's, or its own bound passed
+                let error = reported(format!("the name {name} is not served: {reason}"));
 
                 config.trace_report(&error, || None);
                 self.report((&error, None));

@@ -678,7 +678,7 @@ public sealed class BrokerTransportServerTests
                 return !reported.IsEmpty;
             },
             "its refusal reported");
-        Assert.Equal(["the name interop is not served: its broker refused its subscription, its broker refused the subscription to bead/s/interop: 0x87"], reported);
+        Assert.Equal(["the name interop is not served: its broker refused the subscription to bead/s/interop: 0x87"], reported);
         // ! the refusal is reported as its server links anew, before the participant calls its
         // link up, on another thread: wait for the link rather than read it at once
         await BrokerPair.Until(
@@ -688,6 +688,75 @@ public sealed class BrokerTransportServerTests
             },
             "its link kept");
         Assert.Equal(0, server.Gauges().Counts["names"]);
+    }
+
+    [Fact]
+    public async Task Refuses_503_each_OPEN_it_holds_when_its_stop_is_called_as_its_participant_s_link_tells_up_spec_15_21()
+    {
+        var broker = new MemoryBroker();
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        var calling = new CallingAdapter(inner);
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+        });
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var peer = await RawPeer.Of((broker, "peer"));
+        var refusals = new ConcurrentQueue<int>();
+        Task? stopping = null;
+
+        server.Refusal += (refusal) =>
+        {
+            refusals.Enqueue(refusal.Status);
+        };
+        await server.Start();
+
+        try
+        {
+            // * an OPEN held as its participant links anew
+            calling.HoldsNames = true;
+            inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Naming == 1;
+                },
+                "its name asked anew");
+            await peer.Open(HalfOf(1));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return server.Gauges().Counts["halfOpen"] == 1;
+                },
+                "its OPEN held");
+            Assert.Empty(peer.Heard);
+
+            // * its stop called as its participant's link tells up
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent is { Event: "link", State: "up" })
+                {
+                    Volatile.Write(ref stopping, Volatile.Read(ref stopping) ?? server.Stop());
+                }
+            };
+            Assert.True(calling.GrantName());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return Volatile.Read(ref stopping) is not null;
+                },
+                "its stop called");
+            await Volatile.Read(ref stopping)!.WaitAsync(BrokerPair.Patience, Cancelled);
+            await peer.Until(1);
+            Assert.Equal([BrokerParcelKinds.Refuse], KindsOf(peer.Heard));
+            Assert.Equal(((int?)503, 503), (peer.Heard.Single().Status, refusals.Single()));
+        }
+        finally
+        {
+            calling.Unhold();
+            await peer.Adapter.Stop();
+        }
     }
 
     [Fact]
@@ -832,7 +901,7 @@ public sealed class BrokerTransportServerTests
         Assert.Equal(
             [
                 "its broker refused to let bead/s/interop go: 0x80",
-                "the name interop is not served: its broker refused its subscription, its broker refused the subscription to $share/interop/bead/s/interop: 0x87",
+                "the name interop is not served: its broker refused the subscription to $share/interop/bead/s/interop: 0x87",
             ],
             reported);
         Assert.Equal(0, server.Gauges().Counts["names"]);

@@ -18,6 +18,7 @@ import rhea, {
   type EventContext,
   type Receiver,
   type Sender,
+  type Session,
 } from 'rhea';
 import { createBrokerTransportServer } from '../../server/broker-transport-server';
 import { createLinkRelay, type ILinkRelay } from '../../server/__tests__/link-relay';
@@ -366,6 +367,25 @@ test.describe('createAmqpBrokerAdapter', () => {
 
       expect(adapter.isSecure).toBe(true);
       await adapter.stop();
+    }
+
+    // * a colon with no port names none: amqps dials its own, 5671 (spec 15.33)
+    await using secured = await createAmqpScript({
+      port: 5671,
+      tls: { ca: TLS_FIXTURE.cert, cert: PKI.addressedServer, key: PKI.addressedServerKey },
+    });
+    const dialed = createAmqpBrokerAdapter({
+      id: ID,
+      tls: { ...CERTIFIED, authorities: PKI.root },
+      url: 'amqps://127.0.0.1:',
+    });
+
+    try {
+      expect((await linkUp({ adapter: dialed, script: secured })).open).toMatchObject({
+        container_id: ID,
+      });
+    } finally {
+      await dialed.stop();
     }
   });
 
@@ -1958,6 +1978,286 @@ test.describe('createAmqpBrokerAdapter', () => {
       await bounded.stop();
     } finally {
       await narrow[Symbol.asyncDispose]();
+    }
+
+    // * sessions it ended whose END its broker never answered hold their channels: two names failed
+    // past their bound, so a third under channel-max 5 is refused before its BEGIN, its link kept
+    const holding = await createAmqpScript({ channelMax: 5 });
+
+    try {
+      const bounded = adapterOf(holding, { connectTimeout: 1_000 });
+      const boundedLink = await inboxUp({ adapter: bounded, script: holding });
+
+      holding.policy.attach = ({ address }) => {
+        return address?.startsWith('/queues/bead.s.') === true ? 'hold' : 'take';
+      };
+      holding.policy.end = () => {
+        return 'hold';
+      };
+
+      for (const queue of ['bead.s.one', 'bead.s.two']) {
+        expect(
+          await Promise.race([
+            settledOf(bounded.subscribe(queue.split('.'))),
+            sleep(10_000, 'no failure'),
+          ]),
+          `ended: ${queue} failed past its bound`
+        ).toMatchObject({
+          message: `the subscription of ada to ${queue} was not held within 1000 ms, its connectTimeout`,
+        });
+      }
+
+      await boundedLink.until(() => {
+        return boundedLink.endsHeld.length === 2;
+      });
+
+      const begun = boundedLink.sessions.length;
+
+      await expect(bounded.subscribe(['bead', 's', 'three'])).rejects.toThrow(
+        'the broker of ada gives 6 sessions a connection, its channel-max 5, so no session for bead.s.three'
+      );
+      // * a BEGIN for it would have come before the next TRANSFER (AMQP 1.0 §2.4)
+      await bounded.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'peer'] });
+      expect(boundedLink.sessions, 'ended: no session began for it').toHaveLength(begun);
+      expect(bounded.isLinked, 'ended: its link kept').toBe(true);
+      await bounded.stop();
+    } finally {
+      await holding[Symbol.asyncDispose]();
+    }
+  });
+
+  test('tells its link lost before it fails a name’s subscription whose ATTACH is pending, its connection cut or closed by its broker (spec 15.21, 15.24, 15.33)', async () => {
+    // * the cut and a CLOSE naming an error; rhea holds its inbox on channel 0 for the whole link,
+    // so no name's session is on a channel below it
+    const legs: [string, (link: IAmqpScriptedLink) => void][] = [
+      [
+        'cut',
+        (link) => {
+          link.cut();
+        },
+      ],
+      [
+        'closed, amqp:internal-error',
+        (link) => {
+          link.connection.close({ condition: 'amqp:internal-error', description: 'scripted' });
+        },
+      ],
+    ];
+
+    for (const [name, end] of legs) {
+      // the adapter alone: its down told before the subscription fails, in the loss's words
+      {
+        const adapter = adapterOf(script);
+        const { downs } = heardOf(adapter);
+        const link = await inboxUp({ adapter, script });
+
+        script.policy.attach = ({ address }) => {
+          return address === NAME_QUEUE ? 'hold' : 'take';
+        };
+
+        const subscribing = adapter.subscribe(NAME);
+        const toldAsItFailed = subscribing.then(
+          () => {
+            return -1;
+          },
+          (error: unknown) => {
+            return { downs: downs.length, message: (error as Error).message };
+          }
+        );
+
+        await link.until(() => {
+          return link.heldAttaches === 1;
+        });
+        script.policy.attach = () => {
+          return 'take';
+        };
+        end(link);
+        expect(await toldAsItFailed, `${name}: its loss told first`).toMatchObject({
+          downs: 1,
+          message: expect.stringMatching(/^the link of ada went down/u),
+        });
+        expect(downs, `${name}: told once`).toHaveLength(1);
+        await adapter.stop();
+      }
+
+      // * a participant over it: its server's start settles started, nothing is reported, and its
+      // next link serves the name
+      {
+        const participant = createBrokerParticipant({
+          adapter: adapterOf(script),
+          heartbeat: Infinity,
+          reconnect: { delay: 0 },
+        });
+        const reported: string[] = [];
+
+        participant.on('error', (error) => {
+          reported.push(error.message);
+        });
+
+        const starting = participant.start();
+        const link = await script.link();
+
+        await starting;
+        script.policy.attach = ({ address }) => {
+          return address === NAME_QUEUE ? 'hold' : 'take';
+        };
+
+        const serving = participant.transportServer({ names: ['interop'] }).start();
+
+        await link.until(() => {
+          return link.heldAttaches === 1;
+        });
+        script.policy.attach = () => {
+          return 'take';
+        };
+        end(link);
+        await serving;
+
+        const next = await script.link();
+
+        await next.attachOf(NAME_QUEUE, { role: 'receiver' });
+        await until(() => {
+          return [...participant.names].includes('interop');
+        });
+        expect([...participant.names], `${name}: its next link serves it`).toEqual(['interop']);
+        expect(reported, `${name}: nothing reported`).toEqual([]);
+        await participant.stop();
+      }
+    }
+  });
+
+  test('fails a name’s subscription not held within connectTimeout, ends its session and keeps its link, gives no credit to an ATTACH answered after that END, and lets that name go at once (spec 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const pastBound = (queue: string): string => {
+      return `the subscription of ada to ${queue} was not held within 1000 ms, its connectTimeout`;
+    };
+
+    // * its ATTACH withheld: past its bound, its session's END, then the late ATTACH, given no
+    // credit, and that END answered; its let-go settles at once, and its link takes another name
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await inboxUp({ adapter, script });
+
+      script.policy.attach = ({ address }) => {
+        return address === NAME_QUEUE ? 'hold' : 'take';
+      };
+      script.policy.end = () => {
+        return 'hold';
+      };
+
+      const subscribing = settledOf(adapter.subscribe(NAME));
+      const failure = await Promise.race([subscribing, sleep(10_000, 'no failure')]);
+
+      expect(failure, 'attach: failed past its bound').toBeInstanceOf(GenericError);
+      expect(failure, 'attach: in its words').toMatchObject({
+        message: pastBound('bead.s.interop'),
+      });
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+      await adapter.unsubscribe(NAME);
+      script.policy.attach = () => {
+        return 'take';
+      };
+      script.policy.end = () => {
+        return 'answer';
+      };
+      link.releaseAttaches();
+      link.releaseEnds();
+      await adapter.subscribe(['bead', 's', 'second']);
+
+      // ! a FLOW for the late ATTACH would have come before the next ATTACH (AMQP 1.0 §2.4)
+      const [late] = attachesOf(link, { address: NAME_QUEUE, role: 'receiver' });
+
+      expect(creditOf(late?.link as Sender), 'attach: no credit').toBe(0);
+      expect(link.pastEnd, 'attach: nothing past its END').toEqual([]);
+      expect([adapter.isLinked, downs], 'attach: its link kept').toEqual([true, []]);
+      await adapter.stop();
+    }
+
+    // * its BEGIN withheld: past its bound, and its END once its BEGIN came
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await inboxUp({ adapter, script });
+
+      script.policy.begin = () => {
+        return 'hold';
+      };
+
+      const subscribing = settledOf(adapter.subscribe(NAME));
+      const failure = await Promise.race([subscribing, sleep(10_000, 'no failure')]);
+
+      expect(failure, 'begin: failed past its bound').toBeInstanceOf(GenericError);
+      expect(failure, 'begin: in its words').toMatchObject({
+        message: pastBound('bead.s.interop'),
+      });
+      script.policy.begin = () => {
+        return 'answer';
+      };
+      // * an END that went would come before this publication's frames (AMQP 1.0 §2.4)
+      await adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'peer'] });
+      expect(
+        link.beginsHeld.flatMap(({ performatives }) => {
+          return performatives;
+        }),
+        'begin: no END before its BEGIN came'
+      ).not.toContain('end');
+
+      const sessions = link.sessions.length;
+
+      link.releaseBegins();
+      await link.until(() => {
+        return link.ended.includes(link.sessions[sessions] as Session);
+      });
+      await adapter.subscribe(['bead', 's', 'second']);
+      expect([adapter.isLinked, downs], 'begin: its link kept').toEqual([true, []]);
+      await adapter.stop();
+    }
+
+    // * a participant's name whose ATTACH is withheld as it links anew: reported in the timeout's
+    // words, then up with its other name
+    {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { connectTimeout: 1_000 }),
+        heartbeat: Infinity,
+        reconnect: { delay: 0 },
+      });
+      const states: string[] = [];
+      const reported: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'link') {
+          states.push(String(event.state));
+        }
+      });
+      participant.on('error', (error) => {
+        reported.push(error.message);
+      });
+
+      const starting = participant.transportServer({ names: ['alpha', 'beta'] }).start();
+      const first = await script.link();
+
+      await starting;
+      script.policy.attach = ({ address }) => {
+        return address === '/queues/bead.s.beta' ? 'hold' : 'take';
+      };
+      first.cut();
+      await script.link();
+      await until(() => {
+        return states.length === 3;
+      }, 10_000);
+      expect(states, 'participant: up again').toEqual(['up', 'down', 'up']);
+      expect(reported, 'participant: reported').toEqual([
+        `the name beta is not served: ${pastBound('bead.s.beta')}`,
+      ]);
+      expect([...participant.names], 'participant: unheld').toEqual(['alpha']);
+      script.policy.attach = () => {
+        return 'take';
+      };
+      await participant.stop();
     }
   });
 

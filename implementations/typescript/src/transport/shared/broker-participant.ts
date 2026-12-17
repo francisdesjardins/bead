@@ -679,6 +679,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   let current = stopRecordOf();
   // its adapter's start under way, which its stop awaits before it stops its adapter
   let starting: Promise<void> | undefined;
+  // * its adapter's stop that ends an attempt failed once its start settled, which its stop awaits
+  // beside its start (spec 15.21)
+  let unlinking: Promise<void> | undefined;
+  // * its own reconnection under way, whose end its stop reports before its `stopped`
+  let reconnection: Promise<void> | undefined;
   // its last stop's end, which every later stop shares until its next link starts
   let stopped: Promise<void> | undefined;
   // its dispose, which every later stop and dispose shares
@@ -845,6 +850,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // * a name held by its broker's word: from its SUBACK, on the link that asked it, unless a let-go
   // met it; asked as it is called, so that a stop before its SUBACK lets it go
   const subscribe = async (name: string, entry: INameEntry): Promise<void> => {
+    // ! the stop current at its call: a refusal its stop's adapter gives is no refusal to report
+    const record = current;
     const subscribing: INameSubscribing = {
       isGranted: false,
       isReleased: false,
@@ -899,6 +906,12 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     if (refusal !== undefined) {
       drain(name, entry);
+
+      // * one its adapter's stop failed had no answer: a stop as its link connects reports nothing
+      // of it (spec 15.21)
+      if (isMarked(record)) {
+        return;
+      }
 
       throw refusal;
     }
@@ -1980,6 +1993,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         : undefined;
 
     const downsBefore = downsAsItLinks;
+    // its adapter's start settled in this attempt: its link is its adapter's to end
+    let isStarted = false;
 
     linkToken += 1;
 
@@ -2023,6 +2038,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           will,
         });
         await starting;
+        isStarted = true;
 
         if (!isMarked(record)) {
           if (token === linkToken && downsAsItLinks === downsBefore) {
@@ -2070,6 +2086,17 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       for (const server of servers()) {
         server.answerHeld();
       }
+    } catch (reason) {
+      // ! failed once its adapter's start settled: its adapter's stop ends that link before it
+      // fails, so that its next attempt or start links anew; a stop called meanwhile waits for it
+      // (spec 15.21)
+      if (isStarted && !isMarked(record) && token === linkToken) {
+        isAdapterUp = false;
+        unlinking = adapter.stop().catch(noop);
+        await unlinking;
+      }
+
+      throw reason;
     } finally {
       // * this link's own exit: a later link's state stays its own
       if (token === linkToken) {
@@ -2359,6 +2386,15 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     linking = relinked;
     linking.catch(noop);
+
+    // * its end, reported in its own settle, which its stop awaits before its `stopped`
+    const reconnecting = relinked.then(noop, noop).finally(() => {
+      if (reconnection === reconnecting) {
+        reconnection = undefined;
+      }
+    });
+
+    reconnection = reconnecting;
   };
 
   // * its link ended in place with what is under way, its adapter stopped once its start under way
@@ -2372,6 +2408,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
             return each.ordinal;
           })
         : undefined;
+
+      // * the reconnection it ends, reported before its `stopped` (spec 15.21; debugging 13.5)
+      const taken = reconnection;
 
       // ! a link up before it is shared by no later call, which links anew
       linking = undefined;
@@ -2415,7 +2454,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       record.ending.abort(new GenericError(`the participant ${id} stopped`));
 
       try {
-        await starting?.catch(noop);
+        await Promise.all([starting?.catch(noop), unlinking]);
         // * its adapter up while its broker lets each name go, or until it hears its link lost: an
         // OPEN it hands meanwhile is refused 503, that REFUSE among what its adapter's stop sends
         await Promise.all(letting);
@@ -2439,6 +2478,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         isNamesQuiet = false;
 
         departures.clear();
+        await taken;
 
         if (!isTakenOver) {
           transition('stopped', ended);
@@ -2593,14 +2633,20 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       let largestPartsBytes = 0;
       let largestUnsentBytes = 0;
       let unsentCeiling = 0;
-      let largestUnsentCeiling = 0;
+      let largestUnsentCeiling = Infinity;
 
       for (const { connection } of connections.values()) {
         halfOpen += connection.isHalfOpen ? 1 : 0;
         unsentBytes += connection.unsentBytes;
         largestPartsBytes = Math.max(largestPartsBytes, connection.partsBytes);
         unsentCeiling += connection.maximumUnsentBytes;
-        if (connection.unsentBytes >= largestUnsentBytes) {
+        // * the connection with the most unsent bytes, the smallest ceiling among those tied
+        // (debugging 13.8)
+        if (
+          connection.unsentBytes > largestUnsentBytes ||
+          (connection.unsentBytes === largestUnsentBytes &&
+            connection.maximumUnsentBytes < largestUnsentCeiling)
+        ) {
           largestUnsentBytes = connection.unsentBytes;
           largestUnsentCeiling = connection.maximumUnsentBytes;
         }

@@ -16,7 +16,7 @@ namespace Bead.Transport.Mqtt.Tests;
 /// test through its own encoder, so that a CONNACK, a PUBACK withheld or a DISCONNECT is the test's
 /// own and nothing a real broker does hides what the adapter sends; each UNSUBSCRIBE answered of
 /// 0x00 for each filter it names, as a broker that held them answers it, unless the test holds
-/// them. The TypeScript side's <c>mqtt-script</c> plays its tests alike.
+/// them; and each QoS 1 PUBLISH acknowledged of 0x00 at once where the test asks it. The TypeScript side's <c>mqtt-script</c> plays its tests alike.
 /// </summary>
 internal sealed class MqttScript : IAsyncDisposable
 {
@@ -41,6 +41,9 @@ internal sealed class MqttScript : IAsyncDisposable
 
     /// <summary>Whether the script answers no UNSUBSCRIBE, the test answering each itself: false unless told.</summary>
     public bool IsHoldingUnsubscribes { get; set; }
+
+    /// <summary>Whether the script answers each QoS 1 PUBLISH with a PUBACK of 0x00 as it reads it: false unless told.</summary>
+    public bool IsAnsweringPublishes { get; set; }
 
     /// <summary>Whether its TLS takes a link that presents no client certificate: false unless told.</summary>
     public bool IsTakingNoCertificate { get; set; }
@@ -399,6 +402,12 @@ internal sealed class ScriptedLink
                         _unread.Add(packet);
                         _heard.TrySetResult();
                         _heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+
+                    // * taken at once, where the test asks it
+                    if (packet is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtLeastOnce } publish && _script.IsAnsweringPublishes)
+                    {
+                        _ = Send(new MqttPubAckPacket { PacketIdentifier = publish.PacketIdentifier, ReasonCode = MqttPubAckReasonCode.Success });
                     }
 
                     // * let go as a broker that held each of its filters answers, unless the test

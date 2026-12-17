@@ -271,7 +271,8 @@ ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start,
 `TimeoutException`, and one a stop meets an `IOException`, whether or not it hears its token, a
 later answer serving nothing; what it throws fails it, an `IOException` its cause. Its start waits
 `ConnectTimeout`, 30 s by default, for its password, where it asks its provider, and its CONNACK;
-its stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
+a subscription, for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept; its
+stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
 The options' string says whether a password or a provider is set, never its value.
 
 Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a
@@ -310,7 +311,8 @@ built given neither, and its password is given, asked and refused as an MQTT 5 l
 `amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused before its scheme when
 it holds user information; its start
 waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
-sessions; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
+sessions; a name's subscription waits it for its session and its ATTACH's answer, past which it
+fails, its session ended and its link kept; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
 RabbitMQ's management on that connection, so that it ends with it, and deleted through it at a
 stop once what it was handed went, the whole stop within its `ConnectTimeout` (`AmqpManagement`); a
 session for

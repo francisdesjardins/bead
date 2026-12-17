@@ -13,12 +13,15 @@ namespace Bead.Tests;
 /// one while <see cref="HoldingStarts"/> holds; and each
 /// start refused as a misuse while <see cref="Refusing"/> holds, as its broker would refuse one while
 /// a link of its id is up, decided before its participant hears a loss, so no thread races it; each
-/// subscription to a server's name made at once, its broker's word held until the test grants or
-/// refuses it, a refusal letting it go again, while <see cref="HoldsNames"/> says so; each
+/// subscription to a server's name made at once, its broker's word held until the test grants,
+/// refuses or fails it, a refusal letting it go again, while <see cref="HoldsNames"/> says so, each
+/// held failed with <see cref="FailsAtStop"/> as its stop is called, where it gives one; each
+/// subscription answered as <see cref="AtSubscribe"/> answers it, where it answers one; each
 /// unsubscription of a server's name held, unmade, until the test settles it, made then or failed as
 /// it says, while <see cref="HoldsUnsubscribes"/> says so, one asked on a link since lost made on
 /// none; each stop held, until the test releases it, where
-/// <see cref="HoldsStops"/> says so; the CLOSE of the opener <see cref="HoldsClose"/> names, when
+/// <see cref="HoldsStops"/> says so, or settled as it is called, its broker's end of it left to
+/// come, where <see cref="StopsAtOnce"/> says so; the CLOSE of the opener <see cref="HoldsClose"/> names, when
 /// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber;
 /// each parcel of a kind <see cref="HoldsKinds"/> names held so too, each of a kind
 /// <see cref="RefusesKinds"/> names refused at once and written down in <see cref="Refused"/>, each
@@ -33,8 +36,10 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     // the stops it holds, unreleased, the first asked first
     private readonly ConcurrentQueue<TaskCompletionSource> _stops = new();
 
-    // the subscriptions to a server's name it holds, ungranted, the first asked first
-    private readonly ConcurrentQueue<TaskCompletionSource> _names = new();
+    // the subscriptions to a server's name it holds, ungranted, the first asked first, under their gate
+    private readonly List<HeldName> _names = [];
+
+    private readonly Lock _naming = new();
 
     // the unsubscriptions of a server's name it holds, unsettled, the first asked first
     private readonly ConcurrentQueue<TaskCompletionSource> _unsubscribing = new();
@@ -82,6 +87,20 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     public bool HoldsStops { get; init; }
 
+    public bool StopsAtOnce { get; init; }
+
+    /// <summary>
+    /// What answers a subscription in its place, its broker asked nothing, where it gives an answer
+    /// for that topic; set by the test from its own thread.
+    /// </summary>
+    public Func<IReadOnlyList<string>, Func<Task>?>? AtSubscribe { get; set; }
+
+    /// <summary>
+    /// What each subscription to a server's name it holds fails with as its stop is called, as an
+    /// adapter whose stop fails what its link awaited; none when null.
+    /// </summary>
+    public Exception? FailsAtStop { get; set; }
+
     public bool HoldsNames
     {
         get
@@ -113,7 +132,10 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         get
         {
-            return _names.Count;
+            lock (_naming)
+            {
+                return _names.Count;
+            }
         }
     }
 
@@ -364,7 +386,44 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>Grants the subscription to a server's name its participant asked first, its broker's word.</summary>
     public bool GrantName()
     {
-        return _names.TryDequeue(out var grant) && grant.TrySetResult();
+        return GrantNameAt(0);
+    }
+
+    /// <summary>
+    /// Grants the subscription to a server's name at <paramref name="index"/> of those it holds, in
+    /// the order its participant asked them, its broker's word.
+    /// </summary>
+    public bool GrantNameAt(int index)
+    {
+        return TakeName(index) is { } held && held.Grant.TrySetResult();
+    }
+
+    /// <summary>
+    /// Fails the subscription to a server's name its participant asked first with
+    /// <paramref name="failure"/>, as its adapter would, its broker asked nothing: on the caller's
+    /// thread, what awaits it going on there where it can.
+    /// </summary>
+    public bool FailName(Exception failure)
+    {
+        return TakeName(0) is { } held && held.Answer.TrySetException(failure);
+    }
+
+    // the subscription to a server's name at `index` of those it holds, held no more; none past them
+    private HeldName? TakeName(int index)
+    {
+        lock (_naming)
+        {
+            if (index >= _names.Count)
+            {
+                return null;
+            }
+
+            var held = _names[index];
+
+            _names.RemoveAt(index);
+
+            return held;
+        }
     }
 
     /// <summary>
@@ -388,7 +447,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>Refuses the subscription to a server's name its participant asked first with <paramref name="failure"/>, its broker's word.</summary>
     public bool RefuseName(Exception failure)
     {
-        return _names.TryDequeue(out var refuse) && refuse.TrySetException(failure);
+        return TakeName(0) is { } held && held.Grant.TrySetException(failure);
     }
 
     /// <summary>
@@ -458,19 +517,43 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         Calls.Enqueue($"subscribe {string.Join('/', topic)}");
 
+        if (AtSubscribe?.Invoke(topic) is { } answered)
+        {
+            return answered();
+        }
+
         if (HoldsNames && topic is [_, "s", _])
         {
-            var grant = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            // * made as it is asked: its broker's word held until the test grants it
+            // * made as it is asked: its broker's word held until the test grants it; what its
+            // participant awaits settled by that word, or failed at once by the test
+            var held = new HeldName();
             var subscribing = inner.Subscribe(topic, subscription);
-            var answer = Granted((grant.Task, subscribing), (topic, Volatile.Read(ref _generation)));
+
+            _ = Granted((held.Grant.Task, subscribing), (topic, Volatile.Read(ref _generation))).ContinueWith(
+                (granted) =>
+                {
+                    if (granted.Exception is { } failed)
+                    {
+                        held.Answer.TrySetException(failed.InnerExceptions);
+                    }
+                    else
+                    {
+                        held.Answer.TrySetResult();
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
 
             // ! its answer listed before the test can see it held, so that what the test awaits is there
-            NameAnswers.Enqueue(answer);
-            _names.Enqueue(grant);
+            NameAnswers.Enqueue(held.Answer.Task);
 
-            return answer;
+            lock (_naming)
+            {
+                _names.Add(held);
+            }
+
+            return held.Answer.Task;
         }
 
         return inner.Subscribe(topic, subscription);
@@ -588,7 +671,38 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         Calls.Enqueue("stop");
 
+        if (FailsAtStop is { } failure)
+        {
+            while (TakeName(0) is { } held)
+            {
+                held.Answer.TrySetException(failure);
+            }
+        }
+
+        if (StopsAtOnce)
+        {
+            _ = inner.Stop().ContinueWith(
+                (stopped) =>
+                {
+                    _ = stopped.Exception;
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            return Task.CompletedTask;
+        }
+
         return HoldsStops ? HeldStop() : inner.Stop();
+    }
+
+    // a subscription to a server's name it holds: the test's grant, and what its participant awaits,
+    // settled in the thread that settles it
+    private sealed class HeldName
+    {
+        public TaskCompletionSource Grant { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Answer { get; } = new();
     }
 
     // * held as it is asked: it goes on once the test releases it

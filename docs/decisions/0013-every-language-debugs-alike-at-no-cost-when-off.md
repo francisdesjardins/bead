@@ -322,7 +322,9 @@ the C# side's threads stay with twin tests.
 
 **A participant traces its parcels** (debugging 13): `parcel`, at the attempt out and once judged
 in, with its verdict; `link`, a completed transition; `names`, a name held or let go; and `report`,
-its own words and its transports'. No event carries payload bytes, credentials or the acceptor's
+its own words and its transports'. A name held as the link connects is told just before `up`, to a
+listener that came meanwhile too, and a reconnection a stop ends is reported before that stop's
+`stopped`. No event carries payload bytes, credentials or the acceptor's
 half, the connection's capability (0038). Levels and bounds are read by pull. Each event is told
 synchronously at its site, on the participant's scheduler on the C# side, ordered per participant;
 each listener is guarded, its error reported through the participant's error event, and later

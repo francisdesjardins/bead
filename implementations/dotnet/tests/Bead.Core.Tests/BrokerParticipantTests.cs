@@ -539,6 +539,35 @@ public sealed class BrokerParticipantTests
         Assert.Equal(new Dictionary<string, long>(held) { ["names"] = 1 }, server.Gauges().Counts);
         Assert.Equal(new Dictionary<string, long> { ["largestPartsBytes"] = 2_048, ["partsBytes"] = 4_096, ["unsentBytes"] = 65_536, ["largestUnsentBytes"] = 65_536 }, participant.Gauges().Ceilings);
         Assert.Equal(new Dictionary<string, long> { ["connections"] = 8, ["halfOpen"] = 8, ["largestPartsBytes"] = 2_048, ["largestUnsentBytes"] = 65_536, ["partsBytes"] = 4_096 }, server.Gauges().Ceilings);
+
+        // * a tie: the most unsent bytes against the smallest ceiling among the connections tied, the
+        // larger held last
+        await using var tied = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "tied" }), new BrokerParticipantOptions { Scheduler = scheduler });
+        await using var small = tied.Server(new BrokerTransportServerOptions { Names = ["small"], MaximumUnsentBytes = 1_000_000 });
+        await using var large = tied.Server(new BrokerTransportServerOptions { Names = ["large"], MaximumUnsentBytes = 2_000_000 });
+        var opener = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "opener" });
+
+        // its inbox subscribed, so that an ACCEPT to it is taken, and nothing ends either connection
+        opener.Message += (message) =>
+        {
+            message.Settle();
+        };
+        await opener.Start();
+        await opener.Subscribe(["bead", "i", "opener"]);
+
+        foreach (var (served, name, half) in new[] { (small, "small", 0xA2_00_00_00_00_00_00_01UL), (large, "large", 0xA2_00_00_00_00_00_00_02UL) })
+        {
+            await served.Start();
+            await opener.Publish(new BrokerPublication
+            {
+                Topic = ["bead", "s", name],
+                Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = half, Sequence = 1, Id = "opener", Incarnation = 0xC0, Bound = 65_536 }),
+            });
+            await scheduler.WhenIdle();
+        }
+
+        Assert.Equal((0L, 2L), (tied.Gauges().Counts["largestUnsentBytes"], tied.Gauges().Counts["halfOpen"]));
+        Assert.Equal((1_000_000L, 3_000_000L), (tied.Gauges().Ceilings["largestUnsentBytes"], tied.Gauges().Ceilings["unsentBytes"]));
     }
 
     [Fact]
@@ -5175,18 +5204,14 @@ public sealed class BrokerParticipantTests
         var incarnation = pair.Participant.Incarnation.ToString("x32", CultureInfo.InvariantCulture);
         var before = pair.Calling.Calls.Count;
 
+        // * its reconnection's end reported before its stopped, the stop settled after both
         await pair.Participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
-        await BrokerPair.Until(
-            () =>
-            {
-                return !pair.Reported.IsEmpty;
-            },
-            "its reconnection's end reported");
+        Assert.Single(pair.Reported);
         await BrokerPair.Drained(pair.Scheduler);
 
-        // * stopped, as the incarnation it drew as it linked anew, then its reconnection's end; no
+        // * its reconnection's end, then stopped, as the incarnation it drew as it linked anew; no
         // name told, and none let go of its own: its adapter's stop ends them
-        Assert.Equal(["link down", "link stopped", "report the link of server went down, and its reconnection ended: the reconnection was cancelled"], ToldSince(pair, mark));
+        Assert.Equal(["link down", "report the link of server went down, and its reconnection ended: the reconnection was cancelled", "link stopped"], ToldSince(pair, mark));
 
         var links = LinkEventsSince(pair, mark);
 
@@ -5277,7 +5302,7 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["the link of server went down, and its reconnection ended: the reconnection was cancelled"], WordsOf(pair.Reported));
         }
 
-        // * c: as b, its relink's inbox SUBSCRIBE held instead
+        // * c: as b, its relink's inbox SUBSCRIBE held instead, until its adapter's stop fails it
         {
             var scheduler = new SerialScheduler();
             var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
@@ -5335,7 +5360,6 @@ public sealed class BrokerParticipantTests
             Assert.True(granting.Stops.TryDequeue(out var release));
             release.SetResult();
             await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
-            await Granted();
             await BrokerPair.Until(
                 () =>
                 {
@@ -5586,6 +5610,466 @@ public sealed class BrokerParticipantTests
         Assert.True(pair.Participant.IsLinked);
     }
 
+    [Fact]
+    public async Task Keeps_an_OPEN_held_as_its_link_connects_when_its_adapter_fails_a_name_s_subscription_after_telling_its_loss_reports_nothing_and_answers_that_OPEN_at_the_next_link_s_up_spec_15_21()
+    {
+        var lost = new IOException("the link of server went down");
+
+        // * its loss told, then its name's subscription failed, in one turn of its participant's, so
+        // that the failure's continuation runs there at once: the next link's up answers the OPEN
+        {
+            await using var pair = await LinkingPair.Of(new LinkingPairOptions());
+            var clients = pair.ClientsOf("client");
+            await using var client = clients.Client();
+            var mark = await pair.Relinking();
+            var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", Timeout = TimeSpan.FromSeconds(60), CancellationToken = Cancelled });
+
+            await pair.UntilOpens(1);
+            await pair.Scheduler.Run(() =>
+            {
+                pair.Inner.Lost(new BrokerDown());
+                Assert.True(pair.Calling.FailName(lost));
+
+                return Task.CompletedTask;
+            });
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "its name asked on its next attempt");
+            await BrokerPair.Drained(pair.Scheduler);
+            Assert.Equal((0L, 1L), HalvesOf(pair.Server));
+            Assert.False(connecting.IsCompleted);
+
+            Assert.True(pair.Calling.GrantName());
+            await connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            await BrokerPair.Drained(pair.Scheduler);
+            Assert.Equal(ReadyState.Open, client.ReadyState);
+            Assert.Equal(["link down", "rx OPEN", "interop held", "link up", "tx ACCEPT"], ToldSince(pair, mark));
+            Assert.Empty(pair.Reported);
+        }
+
+        // * taken over, then its name's subscription failed in the same turn: told taken over, never
+        // up, its takeover alone reported
+        {
+            await using var pair = await LinkingPair.Of(new LinkingPairOptions());
+            var mark = await pair.Relinking();
+            var asked = NamesAsked(pair.Calling).Length;
+
+            await pair.Scheduler.Run(() =>
+            {
+                pair.Inner.Lost(new BrokerDown { IsTakenOver = true });
+                Assert.True(pair.Calling.FailName(lost));
+
+                return Task.CompletedTask;
+            });
+            await BrokerPair.Drained(pair.Scheduler);
+            Assert.Equal(["down", "taken-over"], LinksSince(pair, mark));
+            Assert.Equal(["the link of server was taken over by another link of its id"], WordsOf(pair.Reported));
+            Assert.Equal((0, asked), (pair.Calling.Naming, NamesAsked(pair.Calling).Length));
+        }
+    }
+
+    [Fact]
+    public async Task Ends_its_adapter_s_link_before_an_attempt_fails_on_its_inbox_s_subscription_so_that_its_next_start_and_its_next_attempt_link_anew_spec_15_21()
+    {
+        const string Refusal = "the broker of ada refused the subscription to bead/i/ada: 0x87";
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var adapter = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var refusing = 0;
+        var calling = new CallingAdapter(adapter)
+        {
+            // * its inbox refused while the test says so, its adapter's link left up
+            AtSubscribe = (topic) =>
+            {
+                if (topic is not [_, "i", _] || Interlocked.Decrement(ref refusing) < 0)
+                {
+                    return null;
+                }
+
+                return () =>
+                {
+                    return Task.FromException(new IOException(Refusal));
+                };
+            },
+        };
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions
+        {
+            Scheduler = scheduler,
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = Immediately },
+        });
+        var reported = Hearing(participant);
+        var states = LinksOf(participant);
+
+        // * at its start: its adapter stopped before that start fails, and the next links anew
+        Volatile.Write(ref refusing, 1);
+        Assert.Equal(Refusal, (await Assert.ThrowsAsync<IOException>(participant.Start)).Message);
+        Assert.Equal(["start", "subscribe bead/i/ada", "stop"], calling.Calls);
+        await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.True(participant.IsLinked);
+        Assert.Equal(["start", "subscribe bead/i/ada"], calling.Calls.Skip(3));
+
+        // * as it links anew: its attempt's adapter stopped, and its next attempt links
+        var from = calling.Calls.Count;
+
+        Volatile.Write(ref refusing, 1);
+        adapter.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return states.Contains("down") && participant.IsLinked;
+            },
+            "up again");
+        Assert.Equal(["start", "subscribe bead/i/ada", "stop", "start", "subscribe bead/i/ada"], calling.Calls.Skip(from));
+        Assert.Equal(["up", "down", "up"], states);
+        Assert.Empty(reported);
+    }
+
+    [Fact]
+    public async Task Reports_a_name_whose_subscription_its_adapter_fails_past_its_bound_as_it_links_anew_leaves_it_unheld_tells_up_without_it_and_asks_nothing_of_it_as_a_connection_of_its_server_opens_or_ends_spec_15_21()
+    {
+        const string PastBound = "the subscription of server to bead/s/beta had no SUBACK within 1000 ms, its connectTimeout";
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        var failing = 0;
+        var calling = new CallingAdapter(inner)
+        {
+            // * beta failed once past its adapter's bound, its broker holding nothing of it
+            AtSubscribe = (topic) =>
+            {
+                if (topic is not [_, "s", "beta"] || Interlocked.Exchange(ref failing, 0) != 1)
+                {
+                    return null;
+                }
+
+                return () =>
+                {
+                    return Task.FromException(new TimeoutException(PastBound));
+                };
+            },
+        };
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions
+        {
+            Scheduler = scheduler,
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = Immediately },
+        });
+        var told = new ConcurrentQueue<string>();
+
+        participant.Debug += (debugEvent) =>
+        {
+            var line = debugEvent switch
+            {
+                { Event: "link" } => $"link {debugEvent.State}",
+                { Event: "names" } => $"{debugEvent.Name} {(debugEvent.IsHeld == true ? "held" : "let go")}",
+                { Event: "report" } => "report",
+                _ => null,
+            };
+
+            if (line is not null)
+            {
+                told.Enqueue(line);
+            }
+        };
+
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["alpha", "beta"] });
+        var reported = new ConcurrentQueue<string>();
+
+        server.Error += (reason, _) =>
+        {
+            reported.Enqueue(reason.Message);
+        };
+
+        await using var clientele = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }), new BrokerParticipantOptions
+        {
+            Scheduler = scheduler,
+            Heartbeat = Timeout.InfiniteTimeSpan,
+        });
+
+        await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * its link anew: beta reported in its adapter's words, unheld, and up told without it
+        var from = told.Count;
+        var askedFrom = NamesAsked(calling).Length;
+
+        Volatile.Write(ref failing, 1);
+        inner.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return told.Skip(from).Contains("link up");
+            },
+            "up again");
+        await BrokerPair.Drained(scheduler);
+        Assert.Equal([$"the name beta is not served: {PastBound}"], reported);
+        Assert.Equal(["link down", "report", "alpha held", "link up"], told.Skip(from));
+        Assert.Equal(["alpha"], participant.Names);
+        Assert.Equal(["subscribe bead/s/alpha", "subscribe bead/s/beta"], NamesAsked(calling).Skip(askedFrom));
+
+        // * a connection of its server that opens and ends asks nothing of it
+        var leg = NamesAsked(calling).Length;
+        await using var client = clientele.Client();
+
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "alpha", CancellationToken = Cancelled });
+        await client.CloseConnection();
+        await BrokerPair.Drained(scheduler);
+
+        // ! an ask of beta from that end would reach its adapter before gamma's
+        await using var third = participant.Server(new BrokerTransportServerOptions { Names = ["gamma"] });
+
+        await third.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(["subscribe bead/s/gamma"], NamesAsked(calling).Skip(leg));
+        Assert.Equal(["alpha", "gamma"], participant.Names.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reports_nothing_of_a_name_whose_subscription_its_adapter_s_stop_fails_at_a_stop_as_its_link_connects_spec_15_21()
+    {
+        await using var pair = await LinkingPair.Of(new LinkingPairOptions());
+
+        pair.Calling.FailsAtStop = new IOException("the link of server stopped");
+
+        var mark = await pair.Relinking();
+
+        await pair.Participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+        pair.Calling.FailsAtStop = null;
+        pair.Calling.HoldsNames = false;
+
+        // * whatever its failure told would ride it before its stopped: the next up is past it
+        await pair.Participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        await BrokerPair.Drained(pair.Scheduler);
+        Assert.Equal(["the link of server went down, and its reconnection ended: the reconnection was cancelled"], WordsOf(pair.Reported));
+        Assert.Equal(["link down", "report the link of server went down, and its reconnection ended: the reconnection was cancelled", "link stopped", "interop held", "link up"], ToldSince(pair, mark));
+    }
+
+    [Fact]
+    public async Task Reports_its_reconnection_s_end_before_its_stopped_at_a_stop_in_a_reconnection_s_wait_and_at_one_as_an_attempt_s_start_is_under_way_spec_15_21_debugging_13_5()
+    {
+        const string Ended = "the link of ada went down, and its reconnection ended: the reconnection was cancelled";
+
+        // * in its wait: told ended before its stopped, the stop settled after both
+        {
+            var tapped = new ConcurrentQueue<TimeSpan>();
+            await using var ada = ReconnectingAda.Of(new TransportClientReconnectOptions
+            {
+                Delay = new TransportClientReconnectDelay(TimeSpan.FromSeconds(10)),
+                Tap = (delay, _) =>
+                {
+                    tapped.Enqueue(delay);
+                },
+            });
+
+            await ada.Participant.Start();
+            ada.Calling.Refusing = true;
+            ada.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return tapped.Count == 1;
+                },
+                "wait: its first wait told");
+            await ada.Participant.Stop().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
+            Assert.Equal(["up", "down", $"report: {Ended}", "stopped"], ada.Told);
+        }
+
+        // * as an attempt's start is under way: the same order, though its adapter's stop lets no
+        // other turn in
+        {
+            await using var ada = ReconnectingAda.Of(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.FromSeconds(10)) }, stopsAtOnce: true);
+
+            await ada.Participant.Start();
+            ada.Calling.HoldingStarts = true;
+            ada.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return ada.Calling.Holding == 1;
+                },
+                "attempt: its attempt's start held");
+
+            var stopping = ada.Participant.Stop();
+
+            Assert.True(ada.Calling.Release());
+            await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
+            Assert.Equal(["up", "down", $"report: {Ended}", "stopped"], ada.Told);
+        }
+
+        // * once its reconnection ran out: a stop as a start is under way awaits none, stopped once
+        {
+            await using var ada = ReconnectingAda.Of(new TransportClientReconnectOptions { Delay = Immediately, MaximumAttempts = 1 });
+
+            await ada.Participant.Start();
+            ada.Calling.Refusing = true;
+            ada.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return ada.Told.Count == 3;
+                },
+                "ran out: its end reported");
+            ada.Calling.Refusing = false;
+            ada.Calling.HoldingStarts = true;
+
+            var starting = ada.Participant.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return ada.Calling.Holding == 1;
+                },
+                "ran out: its start held");
+
+            var stopping = ada.Participant.Stop();
+
+            Assert.True(ada.Calling.Release());
+            await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
+            await ada.Participant.Scheduler.WhenIdle();
+            Assert.Equal("the participant ada stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return starting.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
+            })).Message);
+            Assert.Equal(["up", "down", "report: the link of ada went down, and 1 attempts did not bring it back", "stopped"], ada.Told);
+        }
+    }
+
+    [Fact]
+    public async Task Counts_a_peer_s_departure_once_its_broker_holds_that_subscription_never_while_it_is_asked_nor_once_it_is_refused_debugging_13_8()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        var grants = new ConcurrentQueue<TaskCompletionSource>();
+
+        // * peer's withheld until the test grants it; other's refused
+        async Task Withheld(IReadOnlyList<string> topic)
+        {
+            var grant = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            grants.Enqueue(grant);
+            await grant.Task;
+            await inner.Subscribe(topic);
+        }
+
+        var calling = new CallingAdapter(inner)
+        {
+            AtSubscribe = (topic) =>
+            {
+                if (topic is not [_, "d", var id])
+                {
+                    return null;
+                }
+
+                return () =>
+                {
+                    return id == "other" ? Task.FromException(new IOException("the broker of server refused the subscription to bead/d/other: 0x87")) : Withheld(topic);
+                };
+            },
+        };
+        var options = new BrokerParticipantOptions { Scheduler = scheduler, Heartbeat = Timeout.InfiniteTimeSpan };
+        await using var participant = new BrokerParticipant(calling, options);
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" }), options);
+        await using var other = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "other" }), options);
+
+        long Departures()
+        {
+            return participant.Gauges().Counts["departures"];
+        }
+
+        await server.Start();
+        await using var peerClient = peer.Client();
+
+        await peerClient.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        await BrokerPair.Until(
+            () =>
+            {
+                return grants.Count == 1;
+            },
+            "its departure asked");
+        await BrokerPair.Drained(scheduler);
+        Assert.Equal(0, Departures());
+
+        Assert.True(grants.TryDequeue(out var granting) && granting.TrySetResult());
+        await BrokerPair.Drained(scheduler);
+        Assert.Equal(1, Departures());
+
+        await using var otherClient = other.Client();
+
+        await otherClient.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        await BrokerPair.Drained(scheduler);
+        Assert.Equal((1L, 2L), (Departures(), participant.Gauges().Counts["connections"]));
+    }
+
+    // each subscription or let-go of a server's name its participant asked of it, in order
+    private static string[] NamesAsked(CallingAdapter calling)
+    {
+        return [.. calling.Calls.Where((call) =>
+        {
+            return call.StartsWith("subscribe bead/s/", StringComparison.Ordinal) || call.StartsWith("unsubscribe bead/s/", StringComparison.Ordinal);
+        })];
+    }
+
+    // a participant ada over its own memory broker, on one scheduler with it, its starts held or
+    // refused as the test says, reconnecting as it is given: what its trace tells of its link and its
+    // reports, in order
+    private sealed class ReconnectingAda : IAsyncDisposable
+    {
+        private ReconnectingAda((TransportClientReconnectOptions Reconnect, bool StopsAtOnce) given)
+        {
+            var reconnect = given.Reconnect;
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+
+            Inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+            Calling = new CallingAdapter(Inner) { StopsAtOnce = given.StopsAtOnce };
+            Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = scheduler, Heartbeat = Timeout.InfiniteTimeSpan, Reconnect = reconnect });
+            Participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "link")
+                {
+                    Told.Enqueue(debugEvent.State!);
+                }
+                else if (debugEvent.Event == "report")
+                {
+                    Told.Enqueue($"report: {debugEvent.Report}");
+                }
+            };
+            Participant.Error += (_) =>
+            {
+            };
+        }
+
+        public MemoryBrokerAdapter Inner { get; }
+
+        public CallingAdapter Calling { get; }
+
+        public BrokerParticipant Participant { get; }
+
+        public ConcurrentQueue<string> Told { get; } = new();
+
+        // `stopsAtOnce`: its adapter's stop settled as it is called, so that nothing of it lets
+        // another turn in before its stopped
+        public static ReconnectingAda Of(TransportClientReconnectOptions reconnect, bool stopsAtOnce = false)
+        {
+            return new ReconnectingAda((reconnect, stopsAtOnce));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Calling.HoldingStarts = false;
+
+            while (Calling.Release())
+            {
+            }
+
+            await Participant.DisposeAsync();
+        }
+    }
+
     // a connect refused 503 busy, naming it
     private static async Task AssertBusy(Task connecting)
     {
@@ -5828,8 +6312,9 @@ public sealed class BrokerParticipantTests
     }
 
     // an adapter that holds its inbox's SUBSCRIBE until the test grants it, as a SUBACK that came
-    // before its link's loss was read, each stop until the test releases it where it holds them, and
-    // passes every other call on
+    // before its link's loss was read, or until its stop fails it, as an adapter's stop fails what
+    // its link awaits; each stop until the test releases it where it holds them; and passes every
+    // other call on
     private sealed class GrantingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         public ConcurrentQueue<TaskCompletionSource> Inbox { get; } = new();
@@ -5956,6 +6441,11 @@ public sealed class BrokerParticipantTests
 
                 Stops.Enqueue(release);
                 await release.Task;
+            }
+
+            while (Inbox.TryDequeue(out var held))
+            {
+                held.TrySetException(new IOException($"the link of {inner.Id} stopped"));
             }
 
             await inner.Stop();

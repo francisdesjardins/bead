@@ -90,9 +90,9 @@ export interface IMqttBrokerAdapterOptions {
   readonly [PLATFORM]?: IClock | undefined;
   /**
    * How long it waits, in milliseconds: its start, for its password, where it asks its provider,
-   * and its CONNACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed
-   * and its UNSUBACKs, then for its DISCONNECT (spec 15.26, 15.27, 15.30). Defaults to
-   * {@link CONNECT_TIMEOUT}.
+   * and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and
+   * its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT (spec 15.26, 15.27,
+   * 15.30). Defaults to {@link CONNECT_TIMEOUT}.
    */
   connectTimeout?: number | undefined;
   /** At least once by default, each publication of QoS 1; at most once, of QoS 0 (spec 15.28). */
@@ -166,6 +166,12 @@ export interface IMqttBrokerAdapter extends IBrokerAdapter {
   readonly unsettled: number;
 }
 
+/** MQTT.js's provider of Packet Identifiers, which tells whether one is free. */
+interface IPacketIdentifiers extends NonNullable<IClientOptions['messageIdProvider']> {
+  /** Every Packet Identifier taken, each by a request whose answer has not come. */
+  readonly isFull: boolean;
+}
+
 // one network connection, from its CONNECT to its end: every callback of a former one does nothing
 interface IIncarnation {
   readonly client: MqttClient;
@@ -181,6 +187,8 @@ interface IIncarnation {
    * the UNSUBACK of a former one never forgets a later one.
    */
   readonly filters: Map<string, { readonly filter: string }>;
+  /** Its client's Packet Identifiers, each taken until its answer comes or its link ends. */
+  readonly identifiers: IPacketIdentifiers;
   /** Its QoS 1 publications sent and not acknowledged. */
   inFlight: number;
   /** Up, its CONNACK read, and not ended. */
@@ -207,7 +215,7 @@ interface IIncarnation {
 
 // constants
 
-/** How long a start waits for its password, where it asks its provider, and its CONNACK, and a stop for what it was handed and its UNSUBACKs, then for its DISCONNECT, by default: 30 seconds (spec 15.30). */
+/** How long a start waits for its password, where it asks its provider, and its CONNACK, a subscription for its SUBACK, a subscription let go for its UNSUBACK, and a stop for what it was handed and its UNSUBACKs, then for its DISCONNECT, by default: 30 seconds (spec 15.30). */
 export const CONNECT_TIMEOUT = 30_000;
 
 /** Its Keep Alive, by default: 30 seconds, its will inside two heartbeats where its CONNACK names no Server Keep Alive (spec 15.26, 15.30). */
@@ -218,6 +226,11 @@ const LONGEST_KEEP_ALIVE = 65_535_000;
 
 // its inbound quota, the most a broker may hold unacknowledged toward it (MQTT 5.0 §3.1.2.11.3)
 const RECEIVE_MAXIMUM = 65_535;
+
+// the Packet Identifiers of a link, 1 to 65,535 (MQTT 5.0 §2.2.1)
+const PACKET_IDENTIFIERS = 65_535;
+
+const NO_IDENTIFIER_FREE = 'every Packet Identifier of its link awaits an answer';
 
 // the longest life a Message Expiry Interval holds, a Four Byte Integer of seconds
 const LONGEST_LIFE_SECONDS = 4_294_967_295;
@@ -258,6 +271,53 @@ const timerVariantOf = (platform: IClock) => {
       timers.set(id, platform.setInterval(callback, delay));
 
       return id;
+    },
+  };
+};
+
+/**
+ * A client's Packet Identifiers, MQTT.js's own, each taken from its request until its answer comes
+ * or its link ends, never given to another request meanwhile ([MQTT-2.2.1-3]).
+ */
+const packetIdentifiersOf = (): IPacketIdentifiers => {
+  // ! its allocator gives null once every identifier is taken, as the interface says and the class
+  // does not
+  const provider: NonNullable<IClientOptions['messageIdProvider']> =
+    new mqtt.UniqueMessageIdProvider();
+  const taken = new Set<number>();
+
+  return {
+    allocate: () => {
+      const identifier = provider.allocate();
+
+      if (identifier !== null) {
+        taken.add(identifier);
+      }
+
+      return identifier;
+    },
+    clear: () => {
+      provider.clear();
+      taken.clear();
+    },
+    deallocate: (identifier) => {
+      provider.deallocate(identifier);
+      taken.delete(identifier);
+    },
+    getLastAllocated: () => {
+      return provider.getLastAllocated();
+    },
+    get isFull() {
+      return taken.size >= PACKET_IDENTIFIERS;
+    },
+    register: (identifier) => {
+      const isFree = provider.register(identifier);
+
+      if (isFree) {
+        taken.add(identifier);
+      }
+
+      return isFree;
     },
   };
 };
@@ -613,7 +673,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
   // * an incarnation ended: what it awaits failed, what it holds let go, its client discarded with
   // no packet of its own; `down` told once, where it was up
-  const retire = (incarnation: IIncarnation, error: Error): void => {
+  const retire = (
+    incarnation: IIncarnation,
+    error: Error,
+    retireOptions?: { isInCallback?: boolean | undefined }
+  ): void => {
     if (incarnation.isRetired) {
       return;
     }
@@ -638,10 +702,20 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     incarnation.drained?.();
 
     // ! a client whose network connection never opened has no stream to end
-    try {
-      incarnation.client.end(true);
-    } catch {
-      // nothing to end
+    const end = (): void => {
+      try {
+        incarnation.client.end(true);
+      } catch {
+        // nothing to end
+      }
+    };
+
+    // ! inside one of MQTT.js's callbacks, its client ended on a later microtask: its own flush
+    // walks the requests it holds, and a nested one would delete what the outer reads next
+    if (retireOptions?.isInCallback === true) {
+      queueMicrotask(end);
+    } else {
+      end();
     }
 
     if (current === incarnation) {
@@ -652,6 +726,24 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     if (wasLinked) {
       emitter.emit('down', { isTakenOver: incarnation.isTakenOver });
     }
+  };
+
+  // * a call MQTT.js failed with an error and no acknowledgement, its incarnation not retired: its
+  // network connection ended or ending, so its link is lost first, `down` told, then every call it
+  // awaited failed in the loss's words (spec 15.24)
+  const isLostBy = (
+    incarnation: IIncarnation,
+    { answer, error }: { answer: unknown; error: unknown }
+  ): boolean => {
+    if (!isFailure(error) || answer !== undefined || incarnation.isRetired) {
+      return false;
+    }
+
+    retire(incarnation, new GenericError(`the link of ${id} went down`, { cause: error }), {
+      isInCallback: true,
+    });
+
+    return true;
   };
 
   // an operation of `incarnation`, failed as it ends, given up as `signal` aborts: `retiring` where
@@ -1027,6 +1119,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
     // the incarnation its hook hands messages on in, once its client is built
     const hooked: { incarnation?: IIncarnation | undefined } = {};
+    // * one provider for each client built, which its link's requests take their identifiers from
+    const identifiers = packetIdentifiersOf();
     const clientOptions: IClientOptions = {
       autoAssignTopicAlias: false,
       autoUseTopicAlias: false,
@@ -1076,6 +1170,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       keepalive: Math.ceil(keepAlive / 1_000),
       ...(platform === PLATFORM_CLOCK ? {} : { timerVariant: timerVariantOf(platform) }),
       manualConnect: true,
+      messageIdProvider: identifiers,
       properties: {
         maximumPacketSize,
         receiveMaximum: RECEIVE_MAXIMUM,
@@ -1135,6 +1230,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       ending: undefined,
       failures: new Set(),
       filters: new Map(),
+      identifiers,
       inFlight: 0,
       isLinked: false,
       isRetired: false,
@@ -1406,6 +1502,73 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
   };
 
+  // * a topic's subscription let go, one UNSUBSCRIBE naming the filter `record` holds, or the topic
+  // itself where none does
+  const letGoOf = (
+    incarnation: IIncarnation,
+    { key, record }: { key: string; record: { readonly filter: string } | undefined }
+  ): Promise<void> => {
+    const filter = record?.filter ?? key;
+    let timer: TimeoutId | undefined;
+
+    return awaited<void>(incarnation, {
+      begin: ({ reject, resolve }) => {
+        // ! one free, or MQTT.js would queue it unsaid: its filter kept for its stop (spec 15.27)
+        if (incarnation.identifiers.isFull) {
+          reject(new GenericError(NO_IDENTIFIER_FREE));
+
+          return;
+        }
+
+        // * its UNSUBACK awaited within connectTimeout, past which it fails, its link kept so that
+        // no will goes, and its filter kept, which its stop lets go (spec 15.27)
+        timer = platform.setTimeout(
+          () => {
+            reject(
+              new GenericError(
+                `the subscription of ${id} to ${filter} had no UNSUBACK within ${String(connectTimeout)} ms, its connectTimeout`
+              )
+            );
+          },
+          Math.min(connectTimeout, LONGEST_TIMER)
+        );
+        // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
+        incarnation.client.unsubscribe(filter, (error, unsuback) => {
+          if (isLostBy(incarnation, { answer: unsuback, error })) {
+            return;
+          }
+
+          if (isFailure(error)) {
+            reject(toError(error));
+
+            return;
+          }
+
+          // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
+          // it (spec 15.27): its guard trips on any other, so none reaches here
+          const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0] as number;
+
+          if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
+            reject(
+              new GenericError(
+                `the broker of ${id} refused to let the subscription to ${filter} go: ${reasonOf(code)}`
+              )
+            );
+          } else {
+            // ! the record it let go alone: a SUBSCRIBE asked again meanwhile keeps its own
+            if (record !== undefined && incarnation.filters.get(key) === record) {
+              incarnation.filters.delete(key);
+            }
+
+            resolve();
+          }
+        });
+      },
+    }).finally(() => {
+      platform.clearTimeout(timer);
+    });
+  };
+
   const adapter: IMqttBrokerAdapter = {
     capabilities,
     delivery,
@@ -1505,11 +1668,22 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             incarnation.inFlight += 1;
             awaited<BrokerPublished>(incarnation, {
               begin: ({ reject: refuse, resolve: take }) => {
+                // ! one free, or MQTT.js would queue it unsaid (spec 15.27)
+                if (incarnation.identifiers.isFull) {
+                  refuse(new GenericError(NO_IDENTIFIER_FREE));
+
+                  return;
+                }
+
                 incarnation.client.publish(
                   name,
                   payload as never,
                   publishOptions,
                   (error, packet) => {
+                    if (isLostBy(incarnation, { answer: packet, error })) {
+                      return;
+                    }
+
                     // * a code its table names, or one of 0x80 or more its guard handed on as 0x80,
                     // its broker's own given back: any other loses its link first
                     const messageId = (packet as { messageId?: number } | undefined)?.messageId;
@@ -1648,9 +1822,17 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
       const key = topicOf(topic);
       const filter = group === undefined ? key : groupFilterOf(group, topic);
+      let timer: TimeoutId | undefined;
 
       return awaited<void>(incarnation, {
         begin: ({ reject, resolve }) => {
+          // ! one free, or MQTT.js would queue it unsaid (spec 15.27)
+          if (incarnation.identifiers.isFull) {
+            reject(new GenericError(NO_IDENTIFIER_FREE));
+
+            return;
+          }
+
           // * recorded as its SUBSCRIBE goes, so that a stop before its SUBACK lets it go: its
           // broker, reading the link's packets in their order, installs it before that UNSUBSCRIBE
           const record = { filter };
@@ -1660,6 +1842,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             filter,
             { nl: false, qos: 1, rap: false, rh: 2 },
             (...[error, , suback]: [unknown, unknown, { granted?: unknown } | undefined]) => {
+              if (isLostBy(incarnation, { answer: suback, error })) {
+                return;
+              }
+
               // * the SUBACK's one code, its broker's own: MQTT.js gives back what was asked beside
               // a failure, and its guard trips on a count other than one
               const code = (suback?.granted as number[] | undefined)?.[0];
@@ -1692,8 +1878,29 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
               );
             }
           );
+          // * its SUBACK awaited within connectTimeout, past which it fails, its link kept so that no
+          // will goes: its filter let go at once, its request kept, so that a later SUBACK is read and
+          // holds nothing (spec 15.27)
+          timer = platform.setTimeout(
+            () => {
+              reject(
+                new GenericError(
+                  `the subscription of ${id} to ${filter} had no SUBACK within ${String(connectTimeout)} ms, its connectTimeout`
+                )
+              );
+
+              // ! its own record alone, on its link up: one asked again meanwhile keeps its own, and
+              // a stop under way lets it go itself
+              if (incarnation.isLinked && incarnation.filters.get(key) === record) {
+                letGoOf(incarnation, { key, record }).catch(noop);
+              }
+            },
+            Math.min(connectTimeout, LONGEST_TIMER)
+          );
         },
         signal: subscription?.signal,
+      }).finally(() => {
+        platform.clearTimeout(timer);
       });
     },
     unsubscribe: (topic) => {
@@ -1704,55 +1911,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       }
 
       const key = topicOf(topic);
-      const record = incarnation.filters.get(key);
-      const filter = record?.filter ?? key;
-      let timer: TimeoutId | undefined;
 
-      return awaited<void>(incarnation, {
-        begin: ({ reject, resolve }) => {
-          // * its UNSUBACK awaited within connectTimeout, past which it fails, its link kept so that
-          // no will goes, and its filter kept, which its stop lets go (spec 15.27)
-          timer = platform.setTimeout(
-            () => {
-              reject(
-                new GenericError(
-                  `the subscription of ${id} to ${filter} had no UNSUBACK within ${String(connectTimeout)} ms, its connectTimeout`
-                )
-              );
-            },
-            Math.min(connectTimeout, LONGEST_TIMER)
-          );
-          // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
-          incarnation.client.unsubscribe(filter, (error, unsuback) => {
-            if (isFailure(error)) {
-              reject(toError(error));
-
-              return;
-            }
-
-            // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
-            // it (spec 15.27): its guard trips on any other, so none reaches here
-            const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0] as number;
-
-            if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
-              reject(
-                new GenericError(
-                  `the broker of ${id} refused to let the subscription to ${filter} go: ${reasonOf(code)}`
-                )
-              );
-            } else {
-              // ! the record it let go alone: a SUBSCRIBE asked again meanwhile keeps its own
-              if (record !== undefined && incarnation.filters.get(key) === record) {
-                incarnation.filters.delete(key);
-              }
-
-              resolve();
-            }
-          });
-        },
-      }).finally(() => {
-        platform.clearTimeout(timer);
-      });
+      return letGoOf(incarnation, { key, record: incarnation.filters.get(key) });
     },
   };
 

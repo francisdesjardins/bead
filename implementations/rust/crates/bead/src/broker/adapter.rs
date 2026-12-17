@@ -361,12 +361,15 @@ pub trait BrokerAdapter: Send + Sync + fmt::Debug {
     /// A [`BrokerError`] when the options are refused or the broker cannot open the link.
     fn start(&self, options: BrokerStart) -> BoxFuture<Result<(), BrokerError>>;
 
-    /// Holds a subscription to `topic`, alone or in a group; settles once its broker holds it.
+    /// Holds a subscription to `topic`, alone or in a group; settles once its broker holds it, said
+    /// held or refused within a bound of its own (spec 15.24).
     ///
     /// # Errors
     ///
-    /// A [`BrokerError`] for a refused subscription, an acknowledgement failure, or a lost link;
-    /// as it is asked for a topic that is not of tokens, naming none of it (spec 15.16, 15.24).
+    /// A [`BrokerError`] for a refused subscription, an acknowledgement failure, its bound passed,
+    /// past which it asks its broker to let go of what it may have installed, or a lost link, told
+    /// lost before this fails; as it is asked for a topic that is not of tokens, naming none of it
+    /// (spec 15.16, 15.24).
     fn subscribe(
         &self,
         topic: &[String],

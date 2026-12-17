@@ -70,9 +70,23 @@ internal sealed class AmqpManagement
     /// why, an <see cref="IOException"/>, its session ended; <paramref name="token"/> gives it up
     /// alike.
     /// </summary>
-    public static async Task<AmqpManagement> Open(Connection connection, CancellationToken token)
+    public static Task<AmqpManagement> Open(Connection connection, CancellationToken token)
     {
-        var (session, begun) = AmqpEndpoints.Begin(connection);
+        return Open(connection, new AmqpEndpointOptions { CancellationToken = token });
+    }
+
+    /// <summary>
+    /// As <see cref="Open(Connection, CancellationToken)"/>, given up by its options'
+    /// <see cref="AmqpEndpointOptions.CancellationToken"/>, their
+    /// <see cref="AmqpEndpointOptions.BeforeFailing"/> run at the end of its session or of either
+    /// link before what waits on it fails.
+    /// </summary>
+    public static async Task<AmqpManagement> Open(Connection connection, AmqpEndpointOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var token = options.CancellationToken;
+        var (session, begun) = AmqpEndpoints.Begin(connection, options);
         var management = new AmqpManagement(session);
 
         session.AddClosedCallback((_, error) =>
@@ -90,7 +104,7 @@ internal sealed class AmqpManagement
                 sent.TrySetResult(attach);
             });
 
-            management.Watch((sender, sent));
+            management.Watch((sender, sent), options);
             management._sender = sender;
 
             if ((await sent.Task.WaitAsync(token)).Target is null)
@@ -106,7 +120,7 @@ internal sealed class AmqpManagement
                 received.TrySetResult(attach);
             });
 
-            management.Watch((receiver, received));
+            management.Watch((receiver, received), options);
             management._receiver = receiver;
 
             if ((await received.Task.WaitAsync(token)).Source is null)
@@ -202,9 +216,9 @@ internal sealed class AmqpManagement
     }
 
     // a link of the pair whose end fails what it waits on and every request under way
-    private void Watch((Link Link, TaskCompletionSource<Attach> Attached) watched)
+    private void Watch((Link Link, TaskCompletionSource<Attach> Attached) watched, AmqpEndpointOptions options)
     {
-        AmqpEndpoints.FailOnEnd(watched);
+        AmqpEndpoints.FailOnEnd(watched, options);
         watched.Link.AddClosedCallback((_, error) =>
         {
             End(new IOException($"its management's link was detached: {AmqpEndpoints.ReasonOf(error)}"));
