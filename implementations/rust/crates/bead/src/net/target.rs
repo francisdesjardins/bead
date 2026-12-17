@@ -8,22 +8,15 @@ use std::sync::Arc;
 use http::Uri;
 
 use crate::errors::{ConnectError, TransportError};
+use crate::judgement::connect_target::{ConnectTarget, connect_target_of};
 use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
-use crate::net::racing::host_of;
 
-/// What a connect's target is: its URL, and the host it resolves or connects to, bare.
+/// What a connect's target is: its URL, and its host and port as its connect read them.
 pub(crate) struct Target {
     /// Its URL: the scheme, the host as its URL writes it, the port and the written path.
     pub(crate) url: Uri,
-    /// Its host, an IPv6 address without its brackets.
-    #[cfg_attr(
-        not(feature = "websocket"),
-        expect(
-            dead_code,
-            reason = "the WebSocket client's dial reads it; the HTTP client's connector reads its URL"
-        )
-    )]
-    pub(crate) bare: String,
+    /// Its host and port, read once: what its client judges, dials and names.
+    pub(crate) read: ConnectTarget,
 }
 
 /// The target `scheme`, `host`, `port` and `pathname` name: the host read first, then the path
@@ -37,20 +30,24 @@ pub(crate) fn target_of(
     (scheme, host): (&str, &str),
     (port, pathname): (u16, &str),
 ) -> Result<Target, TransportError> {
-    let (host, bare) = host_of(host)?;
+    let read = connect_target_of(host, port)?;
     let Some(path) = pathname_of(pathname) else {
         return Err(TransportError::Connect(ConnectError::new(
             pathname_refusal_of(pathname),
         )));
     };
-    let url = format!("{scheme}://{host}:{port}{path}")
+    let url = format!("{scheme}://{}:{port}{path}", read.host)
         .parse::<Uri>()
         .map_err(|refused| {
             TransportError::Connect(ConnectError::caused(
-                format!("{host} and a path of {} octets make no URL", path.len()),
+                format!(
+                    "{} and a path of {} octets make no URL",
+                    read.host,
+                    path.len()
+                ),
                 Arc::new(refused),
             ))
         })?;
 
-    Ok(Target { url, bare })
+    Ok(Target { url, read })
 }

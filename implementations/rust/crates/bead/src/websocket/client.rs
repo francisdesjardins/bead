@@ -28,7 +28,7 @@ use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{NEVER, hold};
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
-use crate::judgement::security::is_secure;
+use crate::judgement::connect_target::ConnectTarget;
 use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
@@ -250,6 +250,8 @@ struct ClientState {
     ready: ReadyState,
     // the options of the last connect its guard let through, without their signal
     last_connect: Option<WebSocketTransportClientConnectOptions>,
+    // whether the host that connect read is on the loopback, which its security is judged by
+    is_loopback: bool,
     is_attempting: bool,
     attempt: Option<Arc<Attempt>>,
     serial: u64,
@@ -336,10 +338,11 @@ impl fmt::Debug for WebSocketTransportClient {
     }
 }
 
-// a connect's credential, refused before anything moves: one a field cannot carry as it is, one
-// beside a provider, and one its upgrade would carry off the machine in the clear (spec 13.4), the
-// upgrade being where it would cross
+// a connect's credential, refused before anything moves: one beside a provider, one a field cannot
+// carry as it is, and one its upgrade would carry off the machine in the clear (spec 13.4), the
+// upgrade being where it would cross, judged on the host its connect read
 fn assert_credential(
+    target: &ConnectTarget,
     options: &WebSocketTransportClientConnectOptions,
 ) -> Result<(), ProgrammerError> {
     if options.credential.is_some() && options.credential_provider.is_some() {
@@ -355,7 +358,7 @@ fn assert_credential(
     }
 
     if (options.credential.is_some() || options.credential_provider.is_some())
-        && !is_secure(options.secured.unwrap_or(false), Some(&options.host))
+        && !(options.secured.unwrap_or(false) || target.is_loopback)
     {
         return Err(ProgrammerError::new(
             "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback",
@@ -579,7 +582,7 @@ impl ClientInner {
     async fn opening(
         &self,
         (options, signal): (&WebSocketTransportClientConnectOptions, &CancellationToken),
-        Target { url, bare }: &Target,
+        Target { url, read }: &Target,
     ) -> Result<Opened, TransportError> {
         let credential = self.credential_of((options, signal)).await?;
         let is_secured = options.secured.unwrap_or(false);
@@ -613,9 +616,12 @@ impl ClientInner {
         } else {
             None
         };
-        let socket = dial((bare.as_str(), options.port), (&self.racing, tls.as_ref()))
-            .await
-            .map_err(connect_error)?;
+        let socket = dial(
+            (read.bare.as_str(), read.port),
+            (&self.racing, tls.as_ref()),
+        )
+        .await
+        .map_err(connect_error)?;
         // each read of its socket stamped, what its heartbeat counts its silence from (spec 15.3)
         let reads = Reads::new(Arc::clone(&self.platform));
         let mut frames = FrameMeterOptions::new(false);
@@ -1038,6 +1044,7 @@ impl WebSocketTransportClient {
                 state: Mutex::new(ClientState {
                     ready: ReadyState::Uninitialized,
                     last_connect: None,
+                    is_loopback: false,
                     is_attempting: false,
                     attempt: None,
                     serial: 0,
@@ -1053,9 +1060,12 @@ impl WebSocketTransportClient {
 
     /// Connects to its server, started as it is called: open once its upgrade was answered 101.
     ///
-    /// It refuses a host no URL can name (spec 13.4), then a `pathname` whose path holds `%00`
-    /// (spec 15.40), before anything moves. No socket opens, no credential provider is
-    /// asked, and its state, its security and the target a reconnection replays stay as they were.
+    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
+    /// bounds, a host no URL can name (spec 13.4), a `pathname` whose path holds `%00` (spec
+    /// 15.40), then a credential beside a provider, one no field carries, and one it would carry off
+    /// the machine in the clear, judged on the host it read. No socket opens, no credential
+    /// provider is asked, and its state, its security and the target a reconnection replays stay
+    /// as they were.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {
             Ok(outcome) => Connect::of(outcome),
@@ -1072,15 +1082,13 @@ impl WebSocketTransportClient {
         // * its dispose refuses first, before anything moves
         inner.life.admit(locked(&inner.state).is_attempting)?;
 
-        // * held before anything moves or is kept, so a reconnection connects again with them held
-        assert_credential(options)?;
-
         let timeout = hold(
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
-        // * its host, then its path, refused before anything moves: its state, its security and
-        // the target a reconnection replays stay as they were (spec 13.4 and 15.40)
+        // * its host, then its path, then its credential, refused before anything moves in 15.15's
+        // order: its state, its security and the target a reconnection replays stay as they were
+        // (spec 13.4 and 15.40); a port, a u16, is none to refuse
         let scheme = if options.secured.unwrap_or(false) {
             "wss"
         } else {
@@ -1088,6 +1096,9 @@ impl WebSocketTransportClient {
         };
         let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
         let target = target_of((scheme, &options.host), (options.port, pathname))?;
+
+        // * held before anything moves or is kept, so a reconnection connects again with them held
+        assert_credential(&target.read, options)?;
         let attempt = {
             let mut state = locked(&inner.state);
 
@@ -1109,6 +1120,7 @@ impl WebSocketTransportClient {
                 signal: None,
                 ..options.clone()
             });
+            state.is_loopback = target.read.is_loopback;
 
             if options
                 .signal
@@ -1298,13 +1310,15 @@ impl RouterClientTransport for WebSocketTransportClient {
         Arc::clone(&self.inner.clock)
     }
 
-    // * judged from the options of its last connect, never from what its host resolves to (spec
-    // 13.4): `wss`, or a host on the loopback; none before its first connect
+    // * judged from its last connect, never from what its host resolves to (spec 13.4): `wss`, or
+    // the host it read on the loopback; none before its first connect
     fn is_secure(&self) -> bool {
-        locked(&self.inner.state)
+        let state = locked(&self.inner.state);
+
+        state
             .last_connect
             .as_ref()
-            .is_some_and(|given| is_secure(given.secured.unwrap_or(false), Some(&given.host)))
+            .is_some_and(|given| given.secured.unwrap_or(false) || state.is_loopback)
     }
 
     // * the bytes the upgrade of its open connection carried alone, compared in constant time

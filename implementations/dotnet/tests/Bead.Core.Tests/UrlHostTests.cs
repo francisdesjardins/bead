@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -90,6 +92,27 @@ public sealed class UrlHostTests
         ("[::1.2.3.4.5]", null),
     ];
 
+    // the hosts a mapping that reads otherwise than UTS #46 is judged by: three outside ASCII, a
+    // percent-escaped one among them, then three in ASCII
+    private static readonly string[] MappedHosts = ["b\u00FCcher.localhost", "fa\u00DF.example", "b%C3%BCcher.localhost", "localhost", "xn--ls8h.localhost", "XN--LS8H.LOCALHOST"];
+
+    // the platform's mapping, which the seam's stand-ins read by but for their known answers
+    private static readonly IdnMapping Platform = new() { UseStd3AsciiRules = false };
+
+    // helpers
+
+    // NLS's mapping, as Windows' IdnToAscii reads ß: transitionally, as ss
+    private static string NlsOf(string domain)
+    {
+        return domain == "fa\u00DF.example" ? "fass.example" : Platform.GetAscii(domain);
+    }
+
+    // invariant globalization's mapping, which maps no code point and writes each in Punycode
+    private static string InvariantOf(string domain)
+    {
+        return domain == "\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54" ? "xn--mi7cdqncpe6aj" : Platform.GetAscii(domain);
+    }
+
     // definition
 
     [Fact]
@@ -98,6 +121,35 @@ public sealed class UrlHostTests
         Assert.Equal(Hosts, Hosts.Select((row) =>
         {
             return (row.Host, UrlHost.Parse(row.Host));
+        }));
+    }
+
+    // spec 13.4; UTS #46; docs/support.md, A host read under NLS or invariant globalization
+    [Fact]
+    public void Refuses_a_host_outside_ASCII_where_its_IDNA_mapping_reads_otherwise_than_UTS_46()
+    {
+        // * the platform's, ICU's, reads as UTS #46: a host outside ASCII is read
+        Assert.True(UrlHost.ReadsAsUts46(Platform.GetAscii));
+        Assert.Equal("xn--bcher-kva.localhost", UrlHost.Parse("b\u00FCcher.localhost"));
+
+        foreach (var mapping in new Func<string, string>[] { NlsOf, InvariantOf })
+        {
+            Assert.False(UrlHost.ReadsAsUts46(mapping));
+
+            // * a host outside ASCII refused, whatever it maps to, a percent-escaped one among them;
+            // an ASCII one read as before, its label in xn-- lowercased
+            Assert.Equal(
+                [null, null, null, "localhost", "xn--ls8h.localhost", "xn--ls8h.localhost"],
+                MappedHosts.Select((host) =>
+                {
+                    return UrlHost.Parse(host, mapping);
+                }));
+        }
+
+        // a mapping that throws on a known answer is judged as one that reads otherwise
+        Assert.False(UrlHost.ReadsAsUts46((domain) =>
+        {
+            throw new ArgumentException("refused", nameof(domain));
         }));
     }
 }

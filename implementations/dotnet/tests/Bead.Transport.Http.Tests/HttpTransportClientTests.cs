@@ -73,6 +73,9 @@ public sealed partial class HttpTransportClientTests
     // a bearer credential, RFC 6750's own example, its auth-scheme included
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
 
+    // the words of a host's refusal, which name nothing of it (spec 13.4)
+    private const string NoHost = "the host given is no host a URL can name";
+
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     private static readonly TimeSpan Millisecond = TimeSpan.FromMilliseconds(1);
@@ -3990,8 +3993,64 @@ public sealed partial class HttpTransportClientTests
             return named.Connect(new HttpTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
         });
 
-        Assert.Equal("foo.123 is no host a URL can name", host.Message);
+        Assert.Equal(NoHost, host.Message);
         Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Count));
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        foreach (var entry in ConnectTargetRefusals.All)
+        {
+            using var fetch = new Fetch();
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new HttpTransportClientConnectOptions { Host = entry.Host, Port = entry.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * read once the refusal settled: a connect that moved hands its exchange on before it does
+            Assert.True(refused is not null, entry.Name);
+            Assert.Equal(
+                (entry.Name, entry.IsPort ? typeof(ArgumentOutOfRangeException) : typeof(ConnectException), true, null, ReadyState.Uninitialized, false, 0),
+                (entry.Name, refused.GetType(), refused.Message.StartsWith(entry.Words, StringComparison.Ordinal), refused.InnerException, client.ReadyState, client.IsSecure, fetch.Count));
+
+            var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return client.Reconnect(new TransportClientReconnectOptions()).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal((entry.Name, "the transport client was never connected"), (entry.Name, reconnect.Message));
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        (string Case, HttpTransportClientConnectOptions Given, string Refusal)[] cases =
+        [
+            ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
+            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
+            ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
+        ];
+        using var fetch = new Fetch();
+
+        foreach (var (named, given, refusal) in cases)
+        {
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(given with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * an ArgumentException's message ends with .NET's parameter suffix
+            Assert.True(refused is not null, named);
+            Assert.Equal((named, true, ReadyState.Uninitialized), (named, refused.Message.StartsWith(refusal, StringComparison.Ordinal), client.ReadyState));
+        }
+
+        Assert.Equal(0, fetch.Count);
     }
 
     // a socket here is a POST, which draws a connection

@@ -6,6 +6,7 @@ import json
 import math
 import re
 import string
+import unicodedata
 
 import amqp_messages
 from conformance import hexadecimal, nested, text, write_json
@@ -531,6 +532,163 @@ pathname_refusals = [
 
 # ! a written path holds %00 exactly where its pathname is refused
 assert not [given for _, given, path in pathnames if '%00' in path]
+
+
+# ── A connect's target (sections 13.4 and 15.15) ────────────────────────────────────────────────
+
+# the rows of docs/support.md a connect's target crosses
+URI_ROW = "A host .NET's `Uri` refuses"
+PORT_ROW = 'A port outside 0 to 65,535, or not a whole number'
+IDNA_ROW = "A host's IDNA reading"
+
+# what the URL parser reads around a host, where the host parser refuses it: no host read holds one
+AROUND_A_HOST = '\t\n\r/?#\\@'
+
+
+def punycode_of(domain):
+    """A domain as UTS #46 writes it for a name already mapped: each label outside ASCII as xn-- and
+    its Punycode (RFC 3492), the rest as given."""
+    return '.'.join(label if label.isascii() else 'xn--' + label.encode('punycode').decode('ascii')
+                    for label in domain.split('.'))
+
+
+# a connect's host and port, the host as its URL writes it, IPv6 in brackets, and whether 13.4 judges
+# it on the loopback without TLS and connects it by its localhost name; port 8080 unless given
+connect_targets = [
+    ('localhost, read as given', ['13.4.1'], 'localhost', 8080, 'localhost', True, True),
+    ('localhost in upper case, read in lower case', ['13.4.1'], 'LOCALHOST', 8080, 'localhost', True, True),
+    ('a name under .localhost', ['13.4.1'], 'dev.localhost', 8080, 'dev.localhost', True, True),
+    ('127.1, read as 127.0.0.1', ['13.4.1'], '127.1', 8080, '127.0.0.1', True, False),
+    ('127.0.0.1 with a final dot, read as 127.0.0.1', ['13.4.1'], '127.0.0.1.', 8080, '127.0.0.1', True, False),
+    ('an IPv4 address with a hexadecimal part, read as 127.0.0.1', ['13.4.1'], '0x7f.1', 8080, '127.0.0.1', True,
+     False),
+    ('a percent-escaped letter, decoded to localhost', ['13.4.1'], '%6Cocalhost', 8080, 'localhost', True, True),
+    ('the IPv6 loopback without brackets, read in brackets', ['13.4.1'], '::1', 8080, '[::1]', True, False),
+    ('the IPv6 loopback in brackets', ['13.4.1'], '[::1]', 8080, '[::1]', True, False),
+    ('the IPv6 loopback written whole, read compressed', ['13.4.1'], '[0:0:0:0:0:0:0:1]', 8080, '[::1]', True, False),
+    ('the IPv6 address that maps 127.0.0.1, off the loopback', ['13.4.1'], '[::ffff:7f00:1]', 8080, '[::ffff:7f00:1]',
+     False, False),
+    ('localhost with a final dot, kept and off the loopback', ['13.4.1'], 'localhost.', 8080, 'localhost.', False,
+     False),
+    ('a name under .localhost with a final dot, kept and off the loopback', ['13.4.1'], 'dev.localhost.', 8080,
+     'dev.localhost.', False, False),
+    ('a name off the machine', ['13.4.1'], 'evil.example', 8080, 'evil.example', False, False),
+    ('a label in xn-- in upper case, read in lower case as UTS #46 maps it', ['13.4.1'], 'XN--LS8H.LOCALHOST', 8080,
+     'xn--ls8h.localhost', True, True),
+    ('localhost in fullwidth letters, mapped to localhost', ['13.4.1'],
+     'ｌｏｃａｌｈｏｓｔ', 8080, 'localhost', True, True),
+    ('a label outside ASCII under .localhost, written in Punycode', ['13.4.1'], 'bücher.localhost', 8080,
+     'xn--bcher-kva.localhost', True, True),
+    ('port 0, the lowest', ['15.15'], 'localhost', 0, 'localhost', True, True),
+    ('port 65535, the highest', ['15.15'], 'localhost', 65535, 'localhost', True, True),
+]
+
+# a host with an empty label, which the URL Standard takes and .NET's Uri does not
+connect_targets_crossing = [
+    ('an empty label under .localhost, kept', ['13.4.1'], 'a..localhost', 8080, 'a..localhost', True, True,
+     [{'row': URI_ROW, 'language': 'C#'}]),
+]
+
+# * the IDNA candidates: each label read under the URL Standard's flags, CheckHyphens false, CheckBidi
+# true, CheckJoiners true, UseSTD3ASCIIRules false, Transitional_Processing false and VerifyDnsLength
+# false, by the line of Unicode's IdnaTestV2.txt 16.0.0, as idna 1.1.0 ships it, whose status holds
+# for it; the file's lines 75-79 set A4_1 and A4_2 aside without VerifyDnsLength, V2 and V3 without
+# CheckHyphens, and .localhost adds no status. Each crosses the open row of the side that parts
+# under ICU. A read one is lowercase NFC, which UTS #46 maps to itself, so its read is computed:
+#   é then 63 a          read     209, a label past 63 octets, [A4_2], set aside        C#
+#   250 a then é         read     382, a domain past 253 octets, [A4_1], set aside, its
+#                                 label past 63 octets as line 209's, [A4_2], set aside  C#
+#   -aé                  read     2515, -3.xn--fbf115j, [V3], set aside                  C#
+#   aé-                  read     426, ä.b-.c, [V3], set aside                           C#
+#   é. (an empty label)  read     537, a..b, [A4_2], set aside                           C#
+idna_targets = [
+    ('a label past 63 octets, which the URL Standard does not hold to 63', 'é' + 'a' * 63 + '.localhost'),
+    ('a domain past 253 octets, which the URL Standard does not hold to 253', 'a' * 250 + 'é.localhost'),
+    ('a label outside ASCII that opens with a hyphen', '-aé.localhost'),
+    ('a label outside ASCII that ends with a hyphen', 'aé-.localhost'),
+    ('a label outside ASCII before an empty label', 'é..localhost'),
+]
+
+for _, host in idna_targets:
+    assert unicodedata.is_normalized('NFC', host) and host == host.lower(), host
+
+connect_targets_crossing += [(name, ['13.4.1'], host, 8080, punycode_of(host), True, True,
+                              [{'row': IDNA_ROW, 'language': 'C#'}])
+                             for name, host in idna_targets]
+
+
+
+def connect_target(name, clauses, host, port, read, loopback, localhost_name, differs=None):
+    """An entry of connectTargets, its differs where it crosses a row."""
+    return {'name': name, 'clauses': clauses, 'host': host, 'port': port, 'read': read, 'loopback': loopback,
+            'localhostName': localhost_name, **({'differs': differs} if differs else {})}
+
+
+# a host the host parser fails on, which every transport client refuses at its connect
+connect_target_refusals = [
+    ('a name followed by a path', 'dev.localhost/x'),
+    ('a name followed by a query', 'dev.localhost?x'),
+    ('a name followed by a fragment', 'dev.localhost#x'),
+    ('a name followed by a backslash', 'dev.localhost\\x'),
+    ('a tab inside a name', 'local\thost'),
+    ('localhost followed by a path', 'localhost/x'),
+    ('127.0.0.1 followed by a path', '127.0.0.1/x'),
+    ('user information before localhost', 'a@localhost'),
+    ('localhost as user information before a name off the machine', 'localhost@evil.example'),
+    ('a name off the machine followed by a path', 'evil.example/x'),
+    ('the IPv6 loopback followed by a port', '[::1]:80'),
+    ('a space inside a name', 'x y'),
+    ('a name whose last label is a number and no IPv4 address', 'foo.123'),
+    ('user information before 127.0.0.1', 'user@127.0.0.1'),
+    ('user information with a password before 127.0.0.1', 'user:pw@127.0.0.1'),
+    ('a percent-escaped space inside a label', 'x%20.localhost'),
+    ('a percent-escaped slash after a name', 'dev.localhost%2Fx'),
+    ('localhost followed by a port, read as an IPv6 address', 'localhost:80'),
+    ('the IPv6 loopback followed by a colon', '[::1]:'),
+    ('the IPv6 loopback without its closing bracket', '[::1'),
+    ('a line feed inside a name', 'local\nhost'),
+    ('a carriage return inside a name', 'local\rhost'),
+    ('the empty host', ''),
+    ('localhost followed by a space', 'localhost '),
+    ('an IPv6 address with a zone', 'fe80::1%25eth0'),
+]
+
+# * the IDNA candidates refused, by the line of IdnaTestV2.txt 16.0.0 whose status holds, as above:
+#   xn--a          refused  303, xn--a.pt, [V7]                                          TypeScript
+#   xn--           refused  550, xn--, [P4, A4_1, A4_2], P4 kept                         TypeScript
+#   xn--ab--c      refused  302, xn--0.pt, [P4], a Punycode RFC 3492's decoder fails on  TypeScript
+#   \u05D0a        refused  479, \u05D0t\u05EA, [B2], RFC 5893 §2 rule 2                 C#
+idna_refusals = [
+    ('a label in xn-- whose Punycode decodes to a code point UTS #46 disallows', 'xn--a.localhost', 'TypeScript'),
+    ('a label in xn-- with no Punycode after it', 'xn--.localhost', 'TypeScript'),
+    ('a label in xn-- whose Punycode does not decode', 'xn--ab--c.localhost', 'TypeScript'),
+    ('a label that opens with a right-to-left letter and holds a left-to-right one', 'אa.localhost', 'C#'),
+]
+
+# ! xn--ab--c is no Punycode RFC 3492 decodes
+try:
+    b'ab--c'.decode('punycode')
+except UnicodeError:
+    pass
+else:
+    raise AssertionError('xn--ab--c decodes')
+
+# a connect's port outside 0 to 65,535 or no whole number, refused as its timeout is (15.15); the
+# last, of a host refused too, refused for its port, which comes first
+connect_port_refusals = [
+    ('a port under 0', 'localhost', -1, ['Rust']),
+    ('a port past 65535', 'localhost', 65536, ['Rust']),
+    ('a port that is no whole number', 'localhost', 1.5, ['C#', 'Rust']),
+    ('a port past 65535 with a host refused too, refused for its port', 'x y', 65536, ['Rust']),
+]
+
+# ! no host read holds what the URL parser reads around a host
+assert not [host for _, _, host, *_ in connect_targets + connect_targets_crossing
+            if any(character in host for character in AROUND_A_HOST)]
+
+# ! a port refused for itself, but the one that shows the port before the host, goes with a host read
+assert {host for _, host, _, _ in connect_port_refusals} - {'x y'} <= {host for _, _, host, *_ in connect_targets}
+assert 'x y' in [host for _, host in connect_target_refusals]
 
 
 # ── The verdicts of JWTs (section 13.8) ─────────────────────────────────────────────────────────
@@ -1269,6 +1427,9 @@ document = {
         "side is the side that reads: a failure says which side raised it.",
         "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
+        "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver.",
+        "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host that is no host a URL can name, a connect refusal in the words: the host given is no host a URL can name; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+        "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',
         "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
         "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
@@ -1301,6 +1462,17 @@ document = {
                        for name, detail in escaped_details],
     'pathnames': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname, 'path': path} for name, pathname, path in pathnames],
     'pathnameRefusals': [{'name': name, 'clauses': ['15.40'], 'pathname': pathname} for name, pathname in pathname_refusals],
+    'connectTargets': [connect_target(*target) for target in connect_targets + connect_targets_crossing],
+    'connectTargetRefusals': [
+        *[{'name': name, 'clauses': ['13.4.1'], 'host': host, 'port': 8080, 'refused': 'host'}
+          for name, host in connect_target_refusals],
+        *[{'name': name, 'clauses': ['13.4.1'], 'host': host, 'port': 8080, 'refused': 'host',
+           'differs': [{'row': IDNA_ROW, 'language': language}]}
+          for name, host, language in idna_refusals],
+        *[{'name': name, 'clauses': ['15.15'], 'host': host, 'port': port, 'refused': 'port',
+           'differs': [{'row': PORT_ROW, 'language': language} for language in languages]}
+          for name, host, port, languages in connect_port_refusals],
+    ],
     'jwtVerdicts': [{'name': name, 'clauses': [unit if isinstance(unit, str) else f'13.8.{unit}' for unit in units], 'token': token,
                      'keys': keys, 'audience': audience, 'now': instant(now), 'verdict': verdict}
                     for audience, verdicts in ((AUDIENCE, jwt_verdicts), (AUDIENCES, jwt_verdicts_against_a_set))

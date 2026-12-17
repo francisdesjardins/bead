@@ -33,6 +33,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     // a bearer credential, RFC 6750's own example, its auth-scheme included
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
 
+    // the words of a host's refusal, which name nothing of it (spec 13.4)
+    private const string NoHost = "the host given is no host a URL can name";
+
     // a router's largest envelope by default (spec 15.3)
     private const int EnvelopeLimit = 16_778_240;
 
@@ -1032,16 +1035,6 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Throws_on_a_port_no_url_can_hold_ending_closed()
-    {
-        await Assert.ThrowsAsync<UriFormatException>(() =>
-        {
-            return _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = 100_000, CancellationToken = Cancelled });
-        });
-        Assert.Equal(ReadyState.Closed, _client.ReadyState);
-    }
-
-    [Fact]
     public async Task Rejects_with_a_programmer_error_when_connecting_twice()
     {
         await _client.Connect(Target with { CancellationToken = Cancelled });
@@ -1766,17 +1759,88 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
         }
 
-        // * the host is refused first; with no credential, which a host that fails would be
-        // refused for before it
+        // * the host is refused first, and before a credential's own checks
         using var spy = new ObservedRequests(true);
         await using var named = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = spy });
         var host = await Assert.ThrowsAsync<ConnectException>(() =>
         {
-            return named.Connect(new WebSocketTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            return named.Connect(new WebSocketTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", Credential = Bearer, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
         });
 
-        Assert.Equal("foo.123 is no host a URL can name", host.Message);
+        Assert.Equal(NoHost, host.Message);
         Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Uris.Count));
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        foreach (var entry in ConnectTargetRefusals.All)
+        {
+            // * once without a credential, and once with one, which its host or its port refuses first
+            foreach (var credential in new[] { null, Bearer })
+            {
+                var named = $"{entry.Name}, {(credential is null ? "no credential" : "a credential")}";
+                using var observed = new ObservedRequests(true);
+                await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+                var refused = await Record.ExceptionAsync(() =>
+                {
+                    return client.Connect(new WebSocketTransportClientConnectOptions { Host = entry.Host, Port = entry.Port, Credential = credential, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                });
+
+                // * read once the refusal settled: a connect that moved hands its upgrade on before it does
+                Assert.True(refused is not null, named);
+                Assert.Equal(
+                    (named, entry.IsPort ? typeof(ArgumentOutOfRangeException) : typeof(ConnectException), true, null, ReadyState.Uninitialized, false, 0),
+                    (named, refused.GetType(), refused.Message.StartsWith(entry.Words, StringComparison.Ordinal), refused.InnerException, client.ReadyState, client.IsSecure, observed.Uris.Count));
+
+                var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                {
+                    return client.Reconnect(new TransportClientReconnectOptions()).WaitAsync(Patience, Cancelled);
+                });
+
+                Assert.Equal((named, "the transport client was never connected"), (named, reconnect.Message));
+            }
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        const string InTheClear = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
+        var provider = (CancellationToken _) =>
+        {
+            return ValueTask.FromResult(Bearer);
+        };
+        (string Case, WebSocketTransportClientConnectOptions Given, string Refusal)[] cases =
+        [
+            ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
+            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
+            ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
+            ("its path before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
+            ("its host before its credential, which a host refused leaves unjudged", new() { Host = "x y", Port = 8_080, Credential = Bearer }, NoHost),
+            ("a credential and a provider both before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer, CredentialProvider = provider }, "a connect takes a credential or a credential provider, not both"),
+            ("a credential that is no field value before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = $" {Bearer}" }, "a credential holds visible ASCII, spaces and tabs alone, none first or last"),
+            ("a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer }, InTheClear),
+            ("a provider in the clear", new() { Host = "evil.example", Port = 8_080, CredentialProvider = provider }, InTheClear),
+        ];
+        using var observed = new ObservedRequests(true);
+
+        foreach (var (named, given, refusal) in cases)
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(given with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * an ArgumentException's message ends with .NET's parameter suffix
+            Assert.True(refused is not null, named);
+            Assert.Equal((named, true, ReadyState.Uninitialized), (named, refused.Message.StartsWith(refusal, StringComparison.Ordinal), client.ReadyState));
+        }
+
+        Assert.Empty(observed.Uris);
     }
 
     [Fact]

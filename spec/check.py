@@ -748,6 +748,11 @@ def check_crossing(entry, crossings, *names):
 for case in named['transports']:
     check_crossing(f'transports: {case["name"]!r}', case.get('differs', []), case['name'])
 
+# a connect's targets, read and refused, name each row they cross, as the transports' cases do
+for group in ('connectTargets', 'connectTargetRefusals'):
+    for entry in named[group]:
+        check_crossing(f'vectors: {group}, {entry["name"]!r},', entry.get('differs', []), entry['name'])
+
 # the codecs' and the identities' entries name their file beside themselves, as the durations' inputs do
 for whole in ('codecs', 'identities'):
     for group in WHOLE[whole]:

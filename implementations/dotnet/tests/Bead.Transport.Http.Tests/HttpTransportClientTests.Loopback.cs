@@ -134,28 +134,60 @@ public sealed partial class HttpTransportClientTests
             Assert.Empty(resolver.Asked);
         }
 
-        // spec 13.4; RFC 3696 §2
+        // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
         [Fact]
-        public async Task Refuses_a_host_the_URL_Standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()
+        public async Task Judges_dials_names_and_hands_on_the_host_it_read_XN_LS8H_LOCALHOST_as_xn_ls8h_localhost_on_the_loopback()
         {
+            const string Written = "XN--LS8H.LOCALHOST";
+            const string Read = "xn--ls8h.localhost";
             using var resolver = new StandInResolver();
-            await using var proxy = new StandInProxy();
+            await using var started = await Started.Start();
+            using var closed = new ClosedPort();
+            var taken = Channel.CreateUnbounded<string?>();
 
-            foreach (var host in new[] { "foo.123", "x%20.localhost" })
+            started.Server.Message += (message, _) =>
             {
-                await using var client = new HttpTransportClient(NotListening);
-                var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+                taken.Writer.TryWrite(message.Credential);
+            };
+
+            // * judged on the loopback, so its credential goes, and dialed there by its localhost
+            // name, asking no resolver
+            await using var client = new HttpTransportClient(NotListening);
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Written, Port = started.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            await client.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (1, 0)), false) { Credential = Bearer }).WaitAsync(Patience, Cancelled);
+
+            var opened = (client.IsSecure, await Next(taken));
+
+            await client.CloseConnection().WaitAsync(Patience, Cancelled);
+
+            // * handed on as it was read, to a handler given, its credential beside it
+            using var fetch = new Fetch((call) =>
+            {
+                return call.Method == HttpMethod.Post && call.Body is { Length: 0 } ? DrawnOf(false) : new Answer { Status = 204 };
+            });
+            await using var given = new HttpTransportClient(NotListening with { Handler = fetch });
+
+            await given.Connect(new HttpTransportClientConnectOptions { Host = Written, Port = 8_080, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            await given.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (1, 0)), false) { Credential = Bearer }).WaitAsync(Patience, Cancelled);
+
+            // * named as it was read where every attempt failed
+            await using var failing = new HttpTransportClient(NotListening);
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return failing.Connect(new HttpTransportClientConnectOptions { Host = Written, Port = closed.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal((true, Bearer), opened);
+            Assert.Equal(
+                [($"http://{Read}:8080/bead", null), ($"http://{Read}:8080/bead", Bearer)],
+                fetch.Calls.Take(2).Select((call) =>
                 {
-                    return client.Connect(new HttpTransportClientConnectOptions { Host = host, Port = 9, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-                });
-
-                Assert.Equal($"{host} is no host a URL can name", refused.Message);
-                Assert.Equal((ReadyState.Uninitialized, false), (client.ReadyState, client.IsSecure));
-            }
-
+                    return (call.Uri, call.Authorization);
+                }));
+            Assert.True(given.IsSecure);
+            Assert.Contains($"{Read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked", refused.Message, StringComparison.Ordinal);
             Assert.Empty(resolver.Asked);
-            Assert.Empty(proxy.Asked);
-            Assert.Empty(proxy.Listener.Heads);
         }
 
         // spec 13.4.2; RFC 7301

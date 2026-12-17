@@ -217,36 +217,50 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
     }
 }
 
-// spec 13.4
+// spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
 #[tokio::test]
-async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()
+async fn judges_dials_names_and_hands_on_the_host_it_read_xn_ls8h_localhost_as_xn_ls8h_localhost_on_the_loopback()
  {
+    const WRITTEN: &str = "XN--LS8H.LOCALHOST";
+    const READ: &str = "xn--ls8h.localhost";
     let fake = fake().await;
+    let closed = crate::testing::closed_port::closed_port().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
 
-    for host in ["foo.123", "x%20.localhost"] {
-        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-        let client = resolving_client(&asked, &not_listening());
-        let failed =
-            settled(client.connect(&HttpTransportClientConnectOptions::new(host, fake.port))).await;
+    // * judged on the loopback, and dialed there by its localhost name, asking no resolver; its
+    // URL handed on as it was read
+    let client = resolving_client(&asked, &not_listening());
+    let connecting = client.connect(&HttpTransportClientConnectOptions::new(WRITTEN, fake.port));
+    let call = fake.call_of(0).await;
 
-        assert!(
-            matches!(&failed, Err(TransportError::Connect(error)) if error.message() == format!("{host} is no host a URL can name")),
-            "{host}: {failed:?}"
-        );
-        assert_eq!(*locked(&asked), Vec::<String>::new(), "{host}: none asked");
-        assert_eq!(
-            client.ready_state(),
-            ReadyState::Uninitialized,
-            "{host}: as it was"
-        );
-        assert!(!client.is_secure(), "{host}: not secure");
-        client.inner.drop_all();
-    }
+    call.answer(&drawn(false));
+    settled(connecting).await.unwrap();
 
-    assert!(
-        fake.makes_no_call_of(0).await,
-        "no socket opened to its server"
+    let opened = (client.is_secure(), call.field("host").map(str::to_owned));
+
+    client.inner.drop_all();
+
+    // * named as it was read where every attempt failed
+    let failing = resolving_client(&asked, &not_listening());
+    let failed = settled(failing.connect(&HttpTransportClientConnectOptions::new(
+        WRITTEN,
+        closed.port(),
+    )))
+    .await;
+    let sentence =
+        format!("{READ} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked");
+
+    assert_eq!(
+        opened,
+        (true, Some(format!("{READ}:{}", fake.port))),
+        "secure, its Host as read"
     );
+    assert!(
+        matches!(&failed, Err(TransportError::Connect(error)) if error.message().contains(&sentence)),
+        "{failed:?}"
+    );
+    assert_eq!(*locked(&asked), Vec::<String>::new(), "none asked");
+    failing.inner.drop_all();
 }
 
 // spec 13.4.2; RFC 7301: its socket raced, the TLS and ALPN laid over it are what an IP literal's are

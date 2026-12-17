@@ -222,10 +222,14 @@ A client connects a host it judges on the loopback to the loopback itself, throu
 one connects, a connect given up ending them all, and asks no resolver. It reads a host once, as the
 WHATWG URL Standard reads a special scheme's host whatever its URL's scheme: `127.0.0.1.` and `127.1`
 connect to `127.0.0.1`, and a host the parser fails on, `foo.123` say, is refused before any socket
-opens. Its request names the host as its URL serializes it, in its `Host` and in its TLS server name. A
-connect that fails says where it went: "…; api.localhost names the loopback: connected to 127.0.0.1
-and ::1, no resolver asked". In Node, a `ws` given, the MQTT 5 adapter and the AMQP 1.0 adapter
-connect so; the MQTT 5 adapter then goes through no SOCKS proxy that `MQTTJS_SOCKS_PROXY` names.
+opens. A transport client reads its connect's whole target once, before anything moves: its port, a
+whole number from 0 to 65,535, and its host, which it judges, dials, names and hands on as it read
+it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`. Its refusals come in spec 15.15's order, and a
+refused host's words name nothing of it. Its request names the host as its URL serializes it, in
+its `Host` and in its TLS server name. A connect that fails says where it went: "…; api.localhost
+names the loopback: connected to 127.0.0.1 and ::1, no resolver asked". In Node, a `ws` given, the
+MQTT 5 adapter and the AMQP 1.0 adapter connect so; the MQTT 5 adapter then goes through no SOCKS
+proxy that `MQTTJS_SOCKS_PROXY` names.
 With undici installed, a client's default WebSocket and `fetch`, and a gateway's caller's, connect
 so too, through undici's own `WebSocket` and `fetch` and an `Agent` of the client's. Without it,
 Node's global `fetch` and `WebSocket` resolve a localhost name as the platform does, and, under

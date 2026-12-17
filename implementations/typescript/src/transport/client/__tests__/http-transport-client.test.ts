@@ -56,6 +56,7 @@ import type { ITransportMessage } from '../../shared/types';
 import type { ITransportClientInternal } from '../types';
 import { createFakeFetch, type IFakeCall, responseOf } from './fake-fetch';
 import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
   PROBE,
@@ -75,6 +76,25 @@ const host = '127.0.0.1';
 
 /** A bearer credential, RFC 6750's own example, its auth-scheme included. */
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
+
+/** The words of a host's refusal, which name nothing of it (spec 13.4). */
+const NO_HOST = 'the host given is no host a URL can name';
+
+/** The connect target refusals of the vectors this side plays: those no row excuses it from. */
+const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
+  return !(
+    differs?.some(({ language }) => {
+      return language === 'TypeScript';
+    }) === true
+  );
+});
+
+/** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
+const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
+  return refused === 'port'
+    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    : [ConnectError, NO_HOST];
+};
 
 /** A `pathname`, and the path it writes, octet for octet (spec 15.40), as every side's twin plays it. */
 const PATHS_WRITTEN = [
@@ -4154,25 +4174,71 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ).toEqual(new Set([`127.0.0.1:${String(server.port)}`]));
   });
 
-  // spec 13.4; RFC 3696 §2
-  test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', async () => {
-    using resolver = watchResolver();
+  // spec 13.4, 15.15
+  test('refuses each connect target refusal of the vectors before anything moves, its state, its security and its target as they were', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
 
-    for (const written of ['foo.123', 'x%20.localhost']) {
-      await using client = createHTTPTransportClient({ isListening: false });
-      const refused = await settledOf(() => {
-        return client.connect({ host: written, port: 1 });
-      });
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
 
-      expect([
-        refused instanceof ConnectError,
-        (refused as Error).message,
-        client.isUninitialized(),
-        client.isSecure,
-      ]).toEqual([true, `${written} is no host a URL can name`, true, false]);
+    for (const entry of CONNECT_TARGET_REFUSALS) {
+      await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+      const refused = (await settledOf(() => {
+        return client.connect({ host: entry.host, port: entry.port });
+      })) as Error;
+
+      // * read once the refusal settled: a connect that moved hands its URL on before it does
+      expect(
+        [
+          refused.constructor,
+          refused.message,
+          refused.cause,
+          client.isUninitialized(),
+          client.isSecure,
+          asked,
+        ],
+        entry.name
+      ).toEqual([...connectRefusalOf(entry), undefined, true, false, []]);
+      await expect(client.reconnect(), entry.name).rejects.toThrow(
+        'the transport client was never connected'
+      );
+    }
+  });
+
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
+
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
+
+    for (const [given, refusal] of [
+      // its timeout before its port
+      [
+        { host: 'localhost', port: 65_536, timeout: 0 },
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its port before its host
+      [
+        { host: 'x y', port: 65_536 },
+        "a connect's port is a whole number from 0 to 65535, not 65536",
+      ],
+      // its host before its path
+      [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, NO_HOST],
+    ] as const) {
+      await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+      const refused = (await settledOf(() => {
+        return client.connect(given);
+      })) as Error;
+
+      expect([refused.message, client.isUninitialized()]).toEqual([refusal, true]);
     }
 
-    expect(resolver.asked).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   // spec 13.4, 15.40
@@ -4196,7 +4262,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         'bead%00path',
         'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
       ],
-      ['foo.123', 'bead%00path', 'foo.123 is no host a URL can name'],
+      ['foo.123', 'bead%00path', NO_HOST],
     ] as const) {
       await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
       const refused = await settledOf(() => {
@@ -4343,6 +4409,74 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
       `${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
     );
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+  test('judges, dials, names and hands on the host it read: XN--LS8H.LOCALHOST as xn--ls8h.localhost on the loopback', async () => {
+    const written = 'XN--LS8H.LOCALHOST';
+    const read = 'xn--ls8h.localhost';
+    await using server = await startDrawing();
+    await using closed = await closedPort();
+    using resolver = replaceResolver();
+
+    // * judged on the loopback, and dialed there by its localhost name, asking no resolver
+    await using client = createHTTPTransportClient({ isListening: false });
+
+    await client.connect({ host: written, port: server.port });
+    await client.send({
+      credential: BEARER,
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+    });
+    const opened = [client.isSecure, client.socket];
+    await client.disconnect({ isQuick: true });
+
+    // * handed on as it was read, to a fetch given, its credential beside it
+    const fake = createFakeFetch(() => {
+      return fake.calls.length === 1
+        ? responseOf({ headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 })
+        : responseOf({ isBodiless: true, status: 204 });
+    });
+    await using given = createHTTPTransportClient({ fetch: fake.fetch, isListening: false });
+
+    await given.connect({ host: written, port: 8_080 });
+    await given.send({
+      credential: BEARER,
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+    });
+
+    // * named as it was read where every attempt failed
+    await using failing = createHTTPTransportClient({ isListening: false });
+    const refused = (await settledOf(() => {
+      return failing.connect({ host: written, port: closed.port });
+    })) as Error;
+
+    expect([
+      opened,
+      server.heard.slice(0, 2).map(({ authorization, host: named }) => {
+        return [named, authorization];
+      }),
+      resolver.asked,
+      fake.calls.slice(0, 2).map(({ init, url }) => {
+        return [url, init.headers['authorization']];
+      }),
+      given.isSecure,
+      refused.message.includes(
+        `${read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+      ),
+    ]).toEqual([
+      [true, { url: `http://${read}:${String(server.port)}/bead` }],
+      [
+        [`${read}:${String(server.port)}`, undefined],
+        [`${read}:${String(server.port)}`, BEARER],
+      ],
+      [],
+      [
+        [`http://${read}:8080/bead`, undefined],
+        [`http://${read}:8080/bead`, BEARER],
+      ],
+      true,
+      true,
+    ]);
   });
 
   test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {

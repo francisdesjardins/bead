@@ -931,17 +931,20 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    reads a special scheme's host whatever its URL's scheme, `mqtt` and `amqp` among them, and
    judges, connects and names the host it read: `127.0.0.1.` and `127.1`, which the parser reads as
    127.0.0.1, are on the loopback, connected to 127.0.0.1 and named so, and ask no resolver. A
-   transport client's path is written alike, once, as section 15.40 writes it. A host that parser
-   fails on, one followed by a space among them, is refused before any socket opens: by a broker
-   adapter or a caller as it is built, by a transport client at its connect. The transport client
-   refuses it before anything moves: its state, its security and the target a reconnection replays
-   stay as they were. Nor is `localhost.` on the loopback, nor a name that ends in `.localhost.`,
-   which it keeps as given. These two are Bead's departures from Secure Contexts, which takes both:
-   every server refuses them, since it compares a host as it comes (section 15.12), and a client and
-   a server read one set of names. Any other host leaves the machine in the clear. A server cannot
-   tell what stands in front of it: its application MAY say so, and is then believed whatever the
-   server listens on — TLS terminated before it, which makes it secure, or a proxy that serves the
-   network in the clear, which leaves it in the clear.
+   transport client's host that holds a `:` and does not open with `[` is an IPv6 address, read in
+   brackets as a URL writes one
+   ([RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)); `localhost:80` is then
+   no host. A transport client's path is written alike, once, as section 15.40 writes it. A host
+   that parser fails on, one followed by a space among them, is refused before any socket opens: by
+   a broker adapter or a caller as it is built, by a transport client at its connect. The transport
+   client refuses it before anything moves: its state, its security and the target a reconnection
+   replays stay as they were. Nor is `localhost.` on the loopback, nor a name that ends in
+   `.localhost.`, which it keeps as given. These two are Bead's departures from Secure Contexts,
+   which takes both: every server refuses them, since it compares a host as it comes (section
+   15.12), and a client and a server read one set of names. Any other host leaves the machine in the
+   clear. A server cannot tell what stands in front of it: its application MAY say so, and is then
+   believed whatever the server listens on — TLS terminated before it, which makes it secure, or a
+   proxy that serves the network in the clear, which leaves it in the clear.
 
 2. A client connects a host it judges on the loopback to the loopback itself, through no proxy, its
    own or its platform's. It connects `localhost` and a name that ends in `.localhost` to
@@ -2309,6 +2312,8 @@ own: one port for two transports comes from a proxy in front of them.
 
 ### A connect
 
+_Vectors: `connectTargets`, `connectTargetRefusals`._
+
 15.15. A client's connect ends in one of four ways: its connection opens; it is cancelled; its time,
 `transportClient.connectTimeout`, runs out; or its application disposes of its client, ending the
 attempt under way. Each of the last three ends what it awaits at once: its credential, its server's
@@ -2331,7 +2336,16 @@ participant's does (section 15.21). A disconnect its dispose finds still waiting
 on the answer to its `DELETE` or to its socket's close, is cut short: its close is told once, as
 that disconnect asked, before the dispose settles, and nothing its server answers after is told.
 A disconnect whose own end came first tells its own close, once. Once its dispose settles, failed
-or not, a client is closed, whatever its state before it, one never connected among them.
+or not, a client is closed, whatever its state before it, one never connected among them. A
+transport client over HTTP or over a WebSocket judges these before anything of its connect moves,
+in this order, and the first that fails refuses it: its dispose; its timeout (section 1.4); its
+port, a whole number from 0 to 65,535, refused as its timeout is; its host (section 13.4); its path
+(section 15.40); over a WebSocket, a credential and a credential provider both, then a credential
+that is no field value (section 15.5), then a credential or a provider it would carry off the
+machine in the clear, judged on the host it read; a credential its platform's WebSocket cannot
+write ([`docs/support.md`](../docs/support.md), "Differences"); then its state; then a signal that
+has already ended it. A refusal of its host names nothing of it, nor carries a reading of it as its
+cause, as no refusal of a broker's URL does (section 15.26).
 
 ### Broker
 

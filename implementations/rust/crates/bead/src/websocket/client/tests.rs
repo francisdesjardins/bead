@@ -15,7 +15,9 @@ use tungstenite::protocol::Message;
 
 use super::*;
 use crate::testing::closed_port::{closed_port, started_alone_on};
-use crate::testing::{Instant, SteppingClock, patience, platform_clock, spawn, yield_now};
+use crate::testing::{
+    Instant, SteppingClock, is_excused, patience, platform_clock, spawn, vectors, yield_now,
+};
 use crate::transport::TransportServerStartOptions;
 use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
 use crate::{ServerTransport, TransportServerAddress};
@@ -28,6 +30,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 // a bearer credential, as RFC 6750 §2.1 writes one
 const BEARER: &str = "Bearer mF_9.B5f-4.1JqM";
+// the words of every host's refusal, which name nothing of it (spec 13.4)
+const NO_HOST: &str = "the host given is no host a URL can name";
 
 // the refusals a server answers an upgrade with: one of the transport's own, marked, and one
 // unmarked
@@ -585,20 +589,158 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
         client.inner.drop_all();
     }
 
-    // * its host refused first; with no provider, which a host off the loopback would refuse
+    // * its host refused first, before its credential's own checks, and before its provider is
+    // asked
     let client = client();
     let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
         pathname: Some("bead%00path".to_owned()),
+        credential_provider: Some(counting(&asked)),
         ..WebSocketTransportClientConnectOptions::new("foo.123", server.port)
     }))
     .await;
 
     assert!(
-        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "foo.123 is no host a URL can name"),
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST),
         "{refused:?}"
     );
     assert!(is_state(&client, ReadyState::Uninitialized), "as it was");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
     client.inner.drop_all();
+}
+
+// spec 13.4, 15.15: its credential provider, which its attempt asks first, never asked; read once
+// each refusal returns, with no wait, since the refusal is the bound
+#[tokio::test]
+async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+ {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let entries: Vec<vectors::ConnectTargetRefusalVector> =
+        vectors::of("connectTargetRefusals").expect("the connect target refusals");
+
+    assert!(!entries.is_empty(), "a group of entries");
+
+    for vector in entries
+        .into_iter()
+        .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
+    {
+        let name = vector.name.as_str();
+        let port = vector
+            .port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .expect("a port a u16 holds: a row excuses every other");
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            credential_provider: Some(counting(&asked)),
+            ..WebSocketTransportClientConnectOptions::new(vector.host.as_str(), port)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
+            "{name}: {refused:?}"
+        );
+        assert!(
+            is_state(&client, ReadyState::Uninitialized),
+            "{name}: as it was"
+        );
+        assert!(!client.is_secure(), "{name}: not secure");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{name}: none asked");
+        assert!(
+            matches!(&client.reconnect(&TransportClientReconnectOptions::default()), Err(TransportError::Refused(error)) if error.to_string() == "the transport client was never connected"),
+            "{name}: no target a reconnection replays"
+        );
+        client.inner.drop_all();
+    }
+}
+
+// spec 15.15: a port, a u16, is none to refuse
+#[tokio::test]
+async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
+    const IN_THE_CLEAR: &str = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
+    const HOLDING_00: &str =
+        "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes";
+    let asked = Arc::new(AtomicUsize::new(0));
+    let out_of_bounds = hold("a connect's timeout", Duration::ZERO)
+        .expect_err("a timeout out of bounds")
+        .to_string();
+    let to = WebSocketTransportClientConnectOptions::new;
+
+    for (given, words) in [
+        // its timeout before its host
+        (
+            WebSocketTransportClientConnectOptions {
+                timeout: Some(Duration::ZERO),
+                ..to("x y", 8_080)
+            },
+            out_of_bounds.as_str(),
+        ),
+        // its host before its path
+        (
+            WebSocketTransportClientConnectOptions {
+                pathname: Some("bead%00path".to_owned()),
+                ..to("x y", 8_080)
+            },
+            NO_HOST,
+        ),
+        // its path before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                pathname: Some("bead%00path".to_owned()),
+                credential: Some(BEARER.to_owned()),
+                ..to("evil.example", 8_080)
+            },
+            HOLDING_00,
+        ),
+        // its host before its credential, which a host refused leaves unjudged
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(BEARER.to_owned()),
+                ..to("x y", 8_080)
+            },
+            NO_HOST,
+        ),
+        // a credential and a provider both before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(BEARER.to_owned()),
+                credential_provider: Some(counting(&asked)),
+                ..to("evil.example", 8_080)
+            },
+            "a connect takes a credential or a credential provider, not both",
+        ),
+        // a credential that is no field value before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(format!(" {BEARER}")),
+                ..to("evil.example", 8_080)
+            },
+            NO_FIELD_VALUE,
+        ),
+        // a credential in the clear, judged on the host it read
+        (
+            WebSocketTransportClientConnectOptions {
+                credential_provider: Some(counting(&asked)),
+                ..to("evil.example", 8_080)
+            },
+            IN_THE_CLEAR,
+        ),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&given)).await;
+
+        assert_eq!(
+            (
+                refused.map_err(|error| error.to_string()),
+                is_state(&client, ReadyState::Uninitialized)
+            ),
+            (Err(words.to_owned()), true),
+            "{words}"
+        );
+        client.inner.drop_all();
+    }
+
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
 }
 
 // http::Uri's length bound, 65,534 octets: its credential provider never asked
@@ -2270,6 +2412,75 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
+// spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+#[tokio::test]
+async fn judges_dials_names_and_hands_on_the_host_it_read_xn_ls8h_localhost_as_xn_ls8h_localhost_on_the_loopback()
+ {
+    const WRITTEN: &str = "XN--LS8H.LOCALHOST";
+    const READ: &str = "xn--ls8h.localhost";
+    let server = hearing(None).await;
+    let closed = closed_port().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+
+    // * judged on the loopback, so its credential goes, and dialed there by its localhost name,
+    // asking no resolver; its URL handed on as it was read
+    let client = resolving_client(&asked);
+
+    settled(client.connect(&WebSocketTransportClientConnectOptions {
+        credential: Some(BEARER.to_owned()),
+        ..WebSocketTransportClientConnectOptions::new(WRITTEN, server.port)
+    }))
+    .await
+    .unwrap();
+
+    let opened = (client.is_secure(), client.carries(BEARER));
+
+    client.inner.drop_all();
+
+    // * named as it was read where every attempt failed
+    let failing = resolving_client(&asked);
+    let failed = settled(
+        failing.connect(&WebSocketTransportClientConnectOptions::new(
+            WRITTEN,
+            closed.port(),
+        )),
+    )
+    .await;
+    let sentence =
+        format!("{READ} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked");
+    let upgrade = server
+        .heard
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| {
+            ["host", "authorization"].map(|field| {
+                request
+                    .headers()
+                    .get(field)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned)
+            })
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(opened, (true, true), "secure, its credential carried");
+    assert_eq!(
+        upgrade,
+        [[
+            Some(format!("{READ}:{}", server.port)),
+            Some(BEARER.to_owned())
+        ]],
+        "its upgrade's Host as read"
+    );
+    assert!(
+        matches!(&failed, Err(TransportError::Connect(error)) if error.message().contains(&sentence)),
+        "{failed:?}"
+    );
+    assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
+    failing.inner.drop_all();
+}
+
 // spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
@@ -2302,45 +2513,6 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
         );
         client.inner.drop_all();
     }
-}
-
-// spec 13.4
-#[tokio::test]
-async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()
- {
-    let server = hearing(None).await;
-
-    for host in ["foo.123", "x%20.localhost"] {
-        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-        let client = resolving_client(&asked);
-        let failed = settled(client.connect(&WebSocketTransportClientConnectOptions::new(
-            host,
-            server.port,
-        )))
-        .await;
-
-        assert!(
-            matches!(&failed, Err(TransportError::Connect(error)) if error.message() == format!("{host} is no host a URL can name")),
-            "{host}: {failed:?}"
-        );
-        assert_eq!(
-            *asked.lock().unwrap(),
-            Vec::<String>::new(),
-            "{host}: none asked"
-        );
-        assert!(
-            is_state(&client, ReadyState::Uninitialized),
-            "{host}: as it was"
-        );
-        assert!(!client.is_secure(), "{host}: not secure");
-    }
-
-    crate::testing::rest(Duration::from_millis(50)).await;
-    assert_eq!(
-        server.accepted.load(Ordering::SeqCst),
-        0,
-        "no socket opened to its server"
-    );
 }
 
 // ── A raw server ─────────────────────────────────────────────────────────────────────────────

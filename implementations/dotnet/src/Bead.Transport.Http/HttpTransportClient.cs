@@ -92,7 +92,10 @@ public sealed record HttpTransportClientConnectOptions
     /// <summary>The server's host.</summary>
     public required string Host { get; init; }
 
-    /// <summary>The server's port.</summary>
+    /// <summary>
+    /// The server's port, a whole number from 0 to 65,535; another is an
+    /// <see cref="ArgumentOutOfRangeException"/> at its connect, before anything moves.
+    /// </summary>
     public required int Port { get; init; }
 
     /// <summary>Whether the connection is over TLS.</summary>
@@ -188,6 +191,9 @@ public sealed class HttpTransportClient : IClientTransport
 
     // the options of the last connect its guard let through, which a reconnection connects with
     private HttpTransportClientConnectOptions? _lastConnectOptions;
+
+    // the target its last connect read from those options, which it is judged secure by
+    private ConnectTarget? _lastConnectTarget;
 
     // what aborts a connect under way: a dispose does
     private CancellationTokenSource? _connecting;
@@ -336,12 +342,13 @@ public sealed class HttpTransportClient : IClientTransport
     /// <summary>
     /// Connects: the server draws a connection, and its token is kept here, never shown. Refused with
     /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
-    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
-    /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with a
-    /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, then for a
-    /// pathname whose written path holds <c>%00</c> (spec 15.40), before any socket opens, each of
-    /// which leaves the state, its security, and the target a reconnection replays, as they were;
-    /// with an <see cref="InvalidOperationException"/> unless
+    /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, then
+    /// for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
+    /// Standard's host parser fails on or .NET's <see cref="Uri"/> cannot hold, in words that name
+    /// nothing of it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
+    /// 15.40), before any socket opens, each of which leaves the state, its security, and the target
+    /// a reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
     /// changed, when its token is cancelled already.
     /// Then it throws a <see cref="TimeoutException"/> past its timeout, an
@@ -375,7 +382,7 @@ public sealed class HttpTransportClient : IClientTransport
         {
             lock (_gate)
             {
-                return _lastConnectOptions is { } given && TransportSecurity.IsSecure((given.Secured, given.Host));
+                return _lastConnectOptions is { } given && _lastConnectTarget is { } target && (given.Secured || target.IsLoopback);
             }
         }
     }
@@ -803,27 +810,17 @@ public sealed class HttpTransportClient : IClientTransport
         return readyState.ToString().ToLowerInvariant();
     }
 
-    // http://host:port/pathname, or https://, its host read once as the URL Standard reads it, an
-    // IPv6 literal bracketed (spec 13.4), and its path as its pathname writes it (spec 15.40): a
-    // host that parser fails on, then a path that holds %00, is a ConnectException, before anything
-    // moves
-    private static Uri UriOf(HttpTransportClientConnectOptions options)
+    // http://host:port/pathname, or https://, its host and its port read once (spec 13.4, 15.15), an
+    // IPv6 literal bracketed, and its path as its pathname writes it (spec 15.40): a port out of
+    // range, then a host the URL Standard fails on, then a path that holds %00, refused before
+    // anything moves
+    private static (ConnectTarget Target, Uri Uri) TargetOf(HttpTransportClientConnectOptions options)
     {
-        string host;
-
-        try
-        {
-            host = TransportSecurity.DialedHost(options.Host);
-        }
-        catch (ArgumentException reason)
-        {
-            throw new ConnectException(reason.Message, reason);
-        }
-
+        var target = ConnectTarget.Of(options.Host, options.Port);
         var path = UrlPath.PathnameOf(options.Pathname) ?? throw new ConnectException(UrlPath.PathnameRefusalOf(options.Pathname));
 
         // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
-        return new Uri($"{(options.Secured ? "https" : "http")}://{host}:{options.Port}{path}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+        return (target, new Uri(string.Create(CultureInfo.InvariantCulture, $"{(options.Secured ? "https" : "http")}://{target.Host}:{target.Port}{path}"), new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }));
     }
 
     // the media type of a response, parameters aside
@@ -1128,7 +1125,7 @@ public sealed class HttpTransportClient : IClientTransport
             CancellationToken = CancellationToken.None,
         };
         var (token, isAttempt) = call;
-        var uri = UriOf(options);
+        var (target, uri) = TargetOf(options);
         CancellationTokenSource connecting;
 
         lock (_gate)
@@ -1145,6 +1142,7 @@ public sealed class HttpTransportClient : IClientTransport
             }
 
             _lastConnectOptions = options;
+            _lastConnectTarget = target;
 
             // honoured before anything moves, so one cancelled already leaves the state as it was
             token.ThrowIfCancellationRequested();

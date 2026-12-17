@@ -268,7 +268,9 @@ that meets the Tenth Man:
 - what
   [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)
   keeps ahead of a path: one rule on every side for the path of a gateway caller's base URL, which
-  the C# side canonicalizes and the others keep as given, by a round of its own;
+  the C# side canonicalizes and the others keep as given, by a round of its own; and of a connect: a
+  host's IDNA reading alike on every side, and a subprotocol that is no token refused before
+  anything moves;
 - what
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and

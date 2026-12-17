@@ -12,6 +12,12 @@ namespace Bead;
 /// </summary>
 internal static class TransportSecurity
 {
+    /// <summary>
+    /// The words of a host's refusal, which name nothing of it: one that holds <c>@</c> may carry a
+    /// password.
+    /// </summary>
+    public const string NoHost = "the host given is no host a URL can name";
+
     /// <summary>Whether a transport given these is secure: under TLS, or its host on the loopback.</summary>
     public static bool IsSecure((bool IsTls, string? Host) given)
     {
@@ -30,12 +36,16 @@ internal static class TransportSecurity
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        var bracketed = host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[') ? $"[{host}]" : host;
+        return UrlHost.Parse(BracketedOf(host)) is { } parsed && IsLoopbackRead(parsed);
+    }
 
-        if (UrlHost.Parse(bracketed) is not { } parsed)
-        {
-            return false;
-        }
+    /// <summary>
+    /// Whether a host the URL Standard's host parser has read, <see cref="DialedHost"/>'s, is on the
+    /// loopback, as <see cref="IsLoopback"/> judges it: read again by nothing.
+    /// </summary>
+    public static bool IsLoopbackRead(string parsed)
+    {
+        ArgumentNullException.ThrowIfNull(parsed);
 
         var parts = parsed.Split('.');
         var isIPv4 = parts.Length == 4 && parts.All((part) =>
@@ -50,25 +60,29 @@ internal static class TransportSecurity
     }
 
     /// <summary>
+    /// A host as the URL Standard's host parser takes it: one that holds a <c>:</c> and does not open
+    /// with <c>[</c> is an IPv6 address, read in brackets (RFC 3986 §3.2.2).
+    /// </summary>
+    public static string BracketedOf(string host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        return host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[') ? $"[{host}]" : host;
+    }
+
+    /// <summary>
     /// The host a client dials, judges and names, read once as the URL Standard's host parser reads
     /// a special scheme's host, whatever its URL's scheme (spec 13.4), an IPv6 one bracketed first
     /// when it is bare: <c>127.0.0.1.</c> and <c>127.1</c> read as <c>127.0.0.1</c>,
     /// <c>LOCALHOST</c> as <c>localhost</c>, a percent-escaped host decoded. A host the parser fails
-    /// on, <c>foo.123</c> or <c>x%20.localhost</c> among them, is an <see cref="ArgumentException"/>,
-    /// <c>&lt;host&gt; is no host a URL can name</c>.
+    /// on, <c>foo.123</c> or <c>x%20.localhost</c> among them, is an <see cref="ArgumentException"/>
+    /// in the words <see cref="NoHost"/>, which name nothing of it.
     /// </summary>
     public static string DialedHost(string host)
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        var bracketed = host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[') ? $"[{host}]" : host;
-
-        if (UrlHost.Parse(bracketed) is not { } parsed)
-        {
-            throw new ArgumentException($"{host} is no host a URL can name");
-        }
-
-        return parsed;
+        return UrlHost.Parse(BracketedOf(host)) ?? throw new ArgumentException(NoHost);
     }
 
     /// <summary>
@@ -81,10 +95,16 @@ internal static class TransportSecurity
     {
         ArgumentNullException.ThrowIfNull(host);
 
-        if (UrlHost.Parse(host) is not { } parsed)
-        {
-            return false;
-        }
+        return UrlHost.Parse(host) is { } parsed && IsLocalhostNameRead(parsed);
+    }
+
+    /// <summary>
+    /// Whether a host the URL Standard's host parser has read is a localhost name, as
+    /// <see cref="IsLocalhostName"/> judges it: read again by nothing.
+    /// </summary>
+    public static bool IsLocalhostNameRead(string parsed)
+    {
+        ArgumentNullException.ThrowIfNull(parsed);
 
         return parsed == "localhost" || parsed.EndsWith(".localhost", StringComparison.Ordinal);
     }

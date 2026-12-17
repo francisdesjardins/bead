@@ -69,6 +69,7 @@ import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
 import { createFakeWebSocket } from './fake-websocket';
 import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
   PROBE,
@@ -257,6 +258,42 @@ const RECONNECTION_CANCELLED = Object.freeze({
 
 // a bearer credential, as RFC 6750 §2.1 writes one
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
+
+// the words of a host's refusal, which name nothing of it (spec 13.4)
+const NO_HOST = 'the host given is no host a URL can name';
+
+// the connect target refusals of the vectors this side plays: those no row excuses it from
+const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
+  return !(
+    differs?.some(({ language }) => {
+      return language === 'TypeScript';
+    }) === true
+  );
+});
+
+/** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
+const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
+  return refused === 'port'
+    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    : [ConnectError, NO_HOST];
+};
+
+/** `WebSocket`, its every construction noted by the URL it is given and the options beside it. */
+const constructionsOf = (WebSocket: IWebSocketConstructor) => {
+  const handed: { options: Record<string, unknown> | undefined; url: string }[] = [];
+  const Spied = new Proxy(WebSocket, {
+    construct: (target, given: unknown[]) => {
+      handed.push({
+        options: given[2] as Record<string, unknown> | undefined,
+        url: String(given[0]),
+      });
+
+      return Reflect.construct(target, given) as object;
+    },
+  });
+
+  return { handed, Spied };
+};
 
 const nextEvent = <K extends TRANSPORT_CLIENT_EVENTS>(
   client: WebSocketTransportClient,
@@ -662,11 +699,6 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
           }
         });
       }
-
-      test('rejects with a ConnectError on a port no URL can hold', async () => {
-        await expect(client.connect({ host, port: 100_000 })).rejects.toBeInstanceOf(ConnectError);
-        expect(client.isClosed()).toBe(true);
-      });
 
       test('throws what its socket threw when nothing listens, ending closed, and can connect again', async () => {
         await using closed = await closedPort();
@@ -5011,29 +5043,97 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     ]);
   });
 
-  // spec 13.4; RFC 3696 §2
-  test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', async () => {
-    using resolver = watchResolver();
+  // spec 13.4, 15.15
+  test('refuses each connect target refusal of the vectors before anything moves, its state, its security and its target as they were', async () => {
+    const { handed, Spied } = constructionsOf(WsClient);
 
-    for (const written of ['foo.123', 'x%20.localhost']) {
-      for (const client of [
-        createWebSocketTransportClient(),
-        createWebSocketTransportClient({ WebSocket: WsClient as unknown as IWebSocketConstructor }),
-      ]) {
-        const refused = await settledOf(() => {
-          return client.connect({ host: written, port: 1 });
-        });
+    for (const entry of CONNECT_TARGET_REFUSALS) {
+      // * once without a credential, and once with one, which its host or its port refuses first
+      for (const credential of [undefined, BEARER]) {
+        await using client = createWebSocketTransportClient({ WebSocket: Spied });
+        const refused = (await settledOf(() => {
+          return client.connect({
+            host: entry.host,
+            port: entry.port,
+            ...(credential === undefined ? {} : { credential }),
+          });
+        })) as Error;
+        const named = `${entry.name}, ${credential === undefined ? 'no credential' : 'a credential'}`;
 
-        expect([
-          refused instanceof ConnectError,
-          (refused as Error).message,
-          client.isUninitialized(),
-          client.isSecure,
-        ]).toEqual([true, `${written} is no host a URL can name`, true, false]);
+        // * read once the refusal settled: a connect that moved constructs its socket before it does
+        expect(
+          [
+            refused.constructor,
+            refused.message,
+            refused.cause,
+            client.isUninitialized(),
+            client.isSecure,
+            handed,
+          ],
+          named
+        ).toEqual([...connectRefusalOf(entry), undefined, true, false, []]);
+        await expect(client.reconnect(), named).rejects.toThrow(
+          'the transport client was never connected'
+        );
       }
     }
+  });
 
-    expect(resolver.asked).toEqual([]);
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const ws = constructionsOf(WsClient);
+    const platform = constructionsOf(WebSocket);
+    const IN_THE_CLEAR =
+      'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback';
+
+    for (const [given, Constructor, refusal] of [
+      // its timeout before its port
+      [
+        { host: 'localhost', port: 65_536, timeout: 0 },
+        ws.Spied,
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its port before its host
+      [
+        { host: 'x y', port: 65_536 },
+        ws.Spied,
+        "a connect's port is a whole number from 0 to 65535, not 65536",
+      ],
+      // its host before its path
+      [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, ws.Spied, NO_HOST],
+      // its path before a credential in the clear
+      [
+        { credential: BEARER, host: 'evil.example', pathname: 'bead%00path', port: 8_080 },
+        ws.Spied,
+        'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      // its host before its credential, which a host refused leaves unjudged
+      [{ credential: BEARER, host: 'x y', port: 8_080 }, ws.Spied, NO_HOST],
+      // a credential and a provider both before a credential in the clear
+      [
+        {
+          credential: BEARER,
+          credentialProvider: () => {
+            return BEARER;
+          },
+          host: 'evil.example',
+          port: 8_080,
+        },
+        ws.Spied,
+        'a connect takes a credential or a credential provider, not both',
+      ],
+      // a credential in the clear before a constructor without ws's shape
+      [{ credential: BEARER, host: 'evil.example', port: 8_080 }, platform.Spied, IN_THE_CLEAR],
+    ] as const) {
+      await using client = createWebSocketTransportClient({ WebSocket: Constructor });
+      const refused = (await settledOf(() => {
+        return client.connect(given);
+      })) as Error;
+
+      expect([refused.message, client.isUninitialized()]).toEqual([refusal, true]);
+    }
+
+    expect([ws.handed, platform.handed]).toEqual([[], []]);
   });
 
   // spec 13.4, 15.40
@@ -5063,7 +5163,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
         'bead%00path',
         'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
       ],
-      ['foo.123', 'bead%00path', 'foo.123 is no host a URL can name'],
+      ['foo.123', 'bead%00path', NO_HOST],
     ] as const) {
       for (const client of [
         createWebSocketTransportClient(),
@@ -5085,7 +5185,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       }
     }
 
-    // * after a credential's own checks, which pass here, and before its provider is asked
+    // * before a credential's own checks, and before its provider is asked
     const provided: string[] = [];
     await using credited = createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) });
     const refused = await settledOf(() => {
@@ -5166,6 +5266,60 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     }
 
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+  test('judges, dials, names and hands on the host it read: XN--LS8H.LOCALHOST as xn--ls8h.localhost on the loopback', async () => {
+    const written = 'XN--LS8H.LOCALHOST';
+    const read = 'xn--ls8h.localhost';
+    const server = await startServer();
+    const upgrades: (string | undefined)[][] = [];
+    await using closed = await closedPort();
+    using resolver = replaceResolver();
+    const { handed, Spied } = constructionsOf(WsClient);
+
+    server.on('connection', (_socket, request) => {
+      upgrades.push([request.headers.host, request.headers.authorization]);
+    });
+
+    try {
+      // * judged on the loopback, so its credential goes, and dialed there by its localhost name,
+      // asking no resolver
+      const client = createWebSocketTransportClient({ WebSocket: Spied });
+
+      await client.connect({ credential: BEARER, host: written, port: portOf(server) });
+      const opened = [client.isSecure, client.carries(BEARER)];
+      await client.disconnect();
+
+      // * named as it was read where every attempt failed
+      await using failing = createWebSocketTransportClient({ WebSocket: Spied });
+      const refused = (await settledOf(() => {
+        return failing.connect({ host: written, port: closed.port });
+      })) as Error;
+
+      expect([
+        opened,
+        upgrades,
+        resolver.asked,
+        handed.map(({ options, url }) => {
+          return [url, typeof options?.['createConnection']];
+        }),
+        refused.message.includes(
+          `${read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+        ),
+      ]).toEqual([
+        [true, true],
+        [[`${read}:${String(portOf(server))}`, BEARER]],
+        [],
+        [
+          [`ws://${read}:${String(portOf(server))}/`, 'function'],
+          [`ws://${read}:${String(closed.port)}/`, 'function'],
+        ],
+        true,
+      ]);
+    } finally {
+      await stopServer(server);
+    }
   });
 
   test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {

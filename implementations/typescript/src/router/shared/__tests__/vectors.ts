@@ -170,9 +170,39 @@ export interface IParcelRefusalVector extends INamed {
   refused: 'does-not-read' | 'no-parcel';
 }
 
+/** A row of `docs/support.md` an entry crosses, with the side whose player plays what it states. */
+export interface IVectorDiffers {
+  language: string;
+  row: string;
+}
+
+/** A connect's host and port, and the target a transport client reads of them (spec 13.4). */
+export interface IConnectTargetVector {
+  clauses: string[];
+  differs?: IVectorDiffers[];
+  host: string;
+  localhostName: boolean;
+  loopback: boolean;
+  name: string;
+  port: number;
+  read: string;
+}
+
+/** A connect's host and port, which a transport client refuses for one of them (spec 15.15). */
+export interface IConnectTargetRefusalVector {
+  clauses: string[];
+  differs?: IVectorDiffers[];
+  host: string;
+  name: string;
+  port: number;
+  refused: 'host' | 'port';
+}
+
 export interface IVectors {
   amqpMessages: IAmqpMessageVector[];
   amqpPublishBounds: IAmqpPublishBoundVector[];
+  connectTargetRefusals: IConnectTargetRefusalVector[];
+  connectTargets: IConnectTargetVector[];
   credentialRefusals: ICredentialRefusalVector[];
   envelopeRefusals: IRefusalVector[];
   envelopes: (INamed & { chunkBytes?: number; envelope: IEnvelopeVector })[];

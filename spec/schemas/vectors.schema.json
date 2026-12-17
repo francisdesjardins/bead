@@ -17,6 +17,8 @@
     "escapedDetails",
     "pathnames",
     "pathnameRefusals",
+    "connectTargets",
+    "connectTargetRefusals",
     "jwtVerdicts",
     "credentialRefusals",
     "parcels",
@@ -204,6 +206,44 @@
           "name": { "$ref": "common.schema.json#/$defs/name" },
           "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
           "pathname": { "type": "string" }
+        }
+      }
+    },
+    "connectTargets": {
+      "description": "A connect's host and port, read once as section 13.4 reads a host: the host as its URL writes it, whether it is on the loopback without TLS, and whether its client connects it by its localhost name (sections 13.4 and 15.15).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "host", "port", "read", "loopback", "localhostName"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "host": { "type": "string" },
+          "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "read": { "type": "string", "minLength": 1 },
+          "loopback": { "type": "boolean" },
+          "localhostName": { "type": "boolean" },
+          "differs": { "$ref": "common.schema.json#/$defs/differs" }
+        }
+      }
+    },
+    "connectTargetRefusals": {
+      "description": "A connect's host or port that a transport client over HTTP or over a WebSocket refuses before anything of its connect moves, the first of section 15.15's order that fails: its port, then its host (sections 13.4 and 15.15).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "host", "port", "refused"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
+          "host": { "type": "string" },
+          "port": { "type": "number" },
+          "refused": { "enum": ["host", "port"] },
+          "differs": { "$ref": "common.schema.json#/$defs/differs" }
         }
       }
     },

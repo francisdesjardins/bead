@@ -100,28 +100,58 @@ public sealed partial class WebSocketTransportClientTests
             Assert.Empty(resolver.Asked);
         }
 
-        // spec 13.4; RFC 3696 §2
+        // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
         [Fact]
-        public async Task Refuses_a_host_the_URL_Standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()
+        public async Task Judges_dials_names_and_hands_on_the_host_it_read_XN_LS8H_LOCALHOST_as_xn_ls8h_localhost_on_the_loopback()
         {
+            const string Written = "XN--LS8H.LOCALHOST";
+            const string Read = "xn--ls8h.localhost";
             using var resolver = new StandInResolver();
-            await using var proxy = new StandInProxy();
+            await using var listener = new HeadListener();
+            using var closed = new ClosedPort();
 
-            foreach (var host in new[] { "foo.123", "x%20.localhost" })
+            // * judged on the loopback, so its credential goes, and dialed there by its localhost
+            // name, asking no resolver; the listener answers nothing
+            await using var client = new WebSocketTransportClient();
+
+            await Assert.ThrowsAnyAsync<Exception>(() =>
             {
-                await using var client = new WebSocketTransportClient();
-                var refused = await Assert.ThrowsAsync<ConnectException>(() =>
-                {
-                    return client.Connect(new WebSocketTransportClientConnectOptions { Host = host, Port = 9, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-                });
+                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Written, Port = listener.Port, Credential = Bearer, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
 
-                Assert.Equal($"{host} is no host a URL can name", refused.Message);
-                Assert.Equal((ReadyState.Uninitialized, false), (client.ReadyState, client.IsSecure));
-            }
+            var heads = await listener.Next();
 
+            // * handed on as it was read, to a handler given
+            using var observed = new ObservedRequests(true);
+            await using var handed = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+
+            await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return handed.Connect(new WebSocketTransportClientConnectOptions { Host = Written, Port = 8_080, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * named as it was read where every attempt failed
+            await using var failing = new WebSocketTransportClient();
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return failing.Connect(new WebSocketTransportClientConnectOptions { Host = Written, Port = closed.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.True(client.IsSecure);
+            Assert.All(heads, (head) =>
+            {
+                Assert.Contains($"Host: {Read}:{listener.Port}\r\n", head, StringComparison.Ordinal);
+                Assert.Contains($"Authorization: {Bearer}\r\n", head, StringComparison.Ordinal);
+            });
+
+            // ! by its text: the Uri it hands on keeps its path as written, and so equals no Uri parsed
+            // the platform's way
+            Assert.Equal([$"ws://{Read}:8080/"], observed.Uris.Select((uri) =>
+            {
+                return uri.ToString();
+            }));
+            Assert.Contains($"{Read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked", refused.Message, StringComparison.Ordinal);
             Assert.Empty(resolver.Asked);
-            Assert.Empty(proxy.Asked);
-            Assert.Empty(proxy.Listener.Heads);
         }
     }
 }
