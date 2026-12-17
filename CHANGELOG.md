@@ -242,6 +242,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a connect waiting on a broker participant's link fails with a
   `ConnectError` when that link's reconnection ends, in the words its end is reported in, as on the
   C# and Rust sides. It failed with a `GenericError` (spec 15.21).
+- On the C# side, a broker participant tells its link down before it settles a server's start
+  whose name's subscription that loss ended, when its adapter fails that subscription after
+  telling the loss (spec 15.21, 15.24).
 
 ### Security
 

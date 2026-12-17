@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -12,8 +13,10 @@ using Amqp.Framing;
 using Amqp.Types;
 using Bead.Tests;
 using AmqpClose = Amqp.Framing.Close;
+using AmqpConnection = Amqp.Connection;
 using AmqpEnd = Amqp.Framing.End;
 using AmqpMessage = Amqp.Message;
+using AmqpSession = Amqp.Session;
 using AmqpTransfer = Amqp.Framing.Transfer;
 
 namespace Bead.Transport.Amqp.Tests;
@@ -561,10 +564,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         throw new Xunit.Sdk.XunitException("it did not fail");
     }
 
-    // a sender's session its broker ended, its END answered, so that a name's next session takes its
-    // channel, below its inbox's
-    private static async Task Below(ScriptedConnection connection)
+    // a sender's session its broker ended, its END answered and its channel freed, so that a name's
+    // next session takes that channel, below its inbox's
+    private static async Task Below((ScriptedConnection Connection, AmqpBrokerAdapter Adapter) below)
     {
+        var (connection, adapter) = below;
         var parcels = connection.Links.First((link) =>
         {
             return !link.IsReceiver && link.Name.StartsWith("parcels-", StringComparison.Ordinal);
@@ -578,6 +582,25 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 return frame.Performative is AmqpEnd && frame.Channel == parcels.Channel;
             },
             from: from);
+
+        // ! its library frees that channel only once its END went and its close callbacks ran: a
+        // session begun before then takes a channel above its inbox's
+        await Until(() =>
+        {
+            return IsFreed((adapter, parcels.Channel));
+        });
+    }
+
+    // whether the library beneath an adapter's link holds no session on a channel of its own, read
+    // from its connection's private table: nothing public tells it
+    private static bool IsFreed((AmqpBrokerAdapter Adapter, ushort Channel) freed)
+    {
+        const BindingFlags Fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        var link = typeof(AmqpBrokerAdapter).GetField("_link", Fields)!.GetValue(freed.Adapter)!;
+        var connection = (AmqpConnection)link.GetType().GetProperty("Connection")!.GetValue(link)!;
+        var sessions = (AmqpSession?[])typeof(AmqpConnection).GetField("localSessions", Fields)!.GetValue(connection)!;
+
+        return freed.Channel >= sessions.Length || sessions[freed.Channel] is null;
     }
 
     // whether a frame is an ATTACH of the adapter's to or from an address
@@ -2717,7 +2740,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
                 if (isBelow)
                 {
-                    await Below(connection);
+                    await Below((connection, adapter));
                 }
 
                 _script.Holding = (frame) =>
@@ -2762,7 +2785,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             // * a participant over it: its server's start settles started, nothing is reported, and
             // its next link serves the name
             {
-                await using var participant = new BrokerParticipant(AdapterOf(), new BrokerParticipantOptions
+                var adapter = AdapterOf();
+                await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions
                 {
                     Heartbeat = Timeout.InfiniteTimeSpan,
                     Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
@@ -2786,7 +2810,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
 
                 if (isBelow)
                 {
-                    await Below(connection);
+                    await Below((connection, adapter));
                 }
 
                 _script.Holding = (frame) =>

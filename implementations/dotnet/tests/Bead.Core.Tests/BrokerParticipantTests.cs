@@ -5422,6 +5422,57 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public async Task Tells_its_link_down_before_a_server_s_start_settles_whose_subscription_its_adapter_failed_after_telling_that_loss_spec_15_21_15_24()
+    {
+        await using var pair = await LinkingPair.Of(new LinkingPairOptions());
+
+        // * its server stopped, then started again from a turn of its participant's, its name's
+        // subscription held
+        await pair.Server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+        pair.Calling.HoldsNames = true;
+
+        var mark = pair.Events.Count;
+        var toldAsItStarted = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serving = await pair.Scheduler.Run(() =>
+        {
+            var started = pair.Server.Start();
+
+            // ! read as the start settles, in the turn that settles it
+            _ = started.ContinueWith(
+                (_) =>
+                {
+                    toldAsItStarted.TrySetResult(LinksSince(pair, mark));
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            return Task.FromResult(started);
+        });
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return pair.Calling.Naming == 1;
+            },
+            "its start's subscription asked");
+
+        // ! its adapter tells the loss, then fails that subscription in the loss's words, in one turn,
+        // as an adapter reads its library's failure once its end was told: the participant's turn on
+        // that loss comes behind it
+        pair.Inner.Down += (_) =>
+        {
+            pair.Calling.FailName(new IOException("the link of server was lost"));
+        };
+        pair.Inner.Lose();
+
+        Assert.Equal(["down"], await toldAsItStarted.Task.WaitAsync(BrokerPair.Patience, Cancelled));
+        await serving.WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Empty(pair.Reported);
+    }
+
+
+    [Fact]
     public async Task Subscribes_again_at_its_next_link_a_name_its_broker_granted_on_a_link_lost_before_it_was_up()
     {
         await using var pair = await LinkingPair.Of(new LinkingPairOptions { Names = ["alpha", "beta"] });

@@ -6009,6 +6009,50 @@ test.describe('broker participant', () => {
     }
   });
 
+  test('tells its link down before a server’s start settles whose subscription its adapter failed after telling that loss (spec 15.21, 15.24)', async () => {
+    const control = createNameControl();
+    const linking = await linkingOf(control);
+    const { adapter, participant, reported, server, told } = linking;
+
+    try {
+      // * its server stopped, then started again, its name's subscription held
+      await server.stop();
+      control.isHoldingSubscribes = true;
+
+      const from = told.length;
+      let toldAsItStarted: string[] | undefined;
+      const starting = server.start().then(() => {
+        // ! read as the start settles, in the first reaction it runs
+        toldAsItStarted = toldOf(told, { from, prefix: 'link' });
+      });
+
+      await until(() => {
+        return control.subscribes.length === 1;
+      }, 'its start’s subscription asked');
+
+      // ! its adapter tells the loss, then fails that subscription in the loss's words, in one
+      // call, its participant's listener told first
+      let failed = 0;
+
+      adapter.on('down', () => {
+        if (failed === 0) {
+          failed += 1;
+          control.subscribes[0]?.refuse(new GenericError('the link of server was lost'));
+        }
+      });
+      adapter.lose();
+      await starting;
+      expect(failed, 'its start’s subscription failed').toBe(1);
+      expect(toldAsItStarted, 'its link told down as its start settled').toEqual(['link down']);
+      await idle();
+      expect(wordsOf(reported), 'nothing reported').toEqual([]);
+    } finally {
+      answerAll(control);
+      passAll(control);
+      await participant.stop();
+    }
+  });
+
   test('subscribes again at its next link a name its broker granted on a link lost before it was up (spec 15.21)', async () => {
     const control = createNameControl();
     const linking = await linkingOf(control, { names: ['alpha', 'beta'] });

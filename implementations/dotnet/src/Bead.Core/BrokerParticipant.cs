@@ -1411,6 +1411,19 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
+    // whether its adapter told a loss whose turn has not come yet: that turn is queued, and a turn
+    // asked from now on comes behind it
+    private bool IsLossUntaken
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _downsHeard != _downsTaken;
+            }
+        }
+    }
+
     // in its turn: whether a subscription or a let-go of the name is under way on its link
     private bool IsUnderWay(NameRecord record)
     {
@@ -1442,6 +1455,17 @@ public sealed class BrokerParticipant : IAsyncDisposable
         catch (Exception reason)
         {
             failure = reason;
+        }
+
+        // ! an answer read once its adapter told its link lost, that loss's turn not come yet: judged
+        // behind that turn, so that its link is told down before what this settles (spec 15.21,
+        // 15.24; debugging 13.5)
+        if (IsLossUntaken)
+        {
+            await _scheduler.RunBehind(() =>
+            {
+                return Task.CompletedTask;
+            });
         }
 
         _awaited.Remove(asked.Released);
