@@ -289,8 +289,10 @@ their order:
 A declaration refused declares nothing.
 
 7.4. A side's client families name `maximumProcedures` procedures at most, its server families as
-many, and its notification families as many: 1,000 by default. `_OTHER`'s series are its router's,
-and count against none.
+many, and its notification families as many: 1,000 by default, a whole number from 1 to
+2,147,483,647, as `spec.md` 12.2 holds a count. A side MUST refuse one outside that range as the
+registry is made, naming `maximumProcedures`, its range and the value. `_OTHER`'s series are its
+router's, and count against none.
 
 7.5. Every series is made before it counts. As a procedure is declared, the registry makes its
 series at 0 in each family it is declared to, under the `type` its router gives it (section 8.2):

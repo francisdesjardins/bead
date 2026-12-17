@@ -732,17 +732,22 @@ in this order, each against its whole range: `bufferedBytesBudget`, `chunkBytes`
 `maximumAnsweringCalls`, `maximumChunkRuns`, `maximumDetailBytes`, `maximumEnvelopeBytes`,
 `maximumPayloadBytes`, `maximumTransfers`, `windowBytes`. Then come the rules below in their
 order, then `transferInactivityTimeout` by section 1.4, then, on a side that takes or presents a
-`JWT`, the floor below. It refuses the first that fails. A payload, an envelope and a chunk stay
-under 2³⁰ bytes, so a side holds each in one buffer, well under the 2 GiB protobuf allows a
+`JWT`, the floor below. It refuses the first that fails. A router MUST judge its limits so before
+its credentials, its pacing and its intake. A server or a client that takes its router's limits
+beside its transport's options in one call, over HTTP or a WebSocket, MUST judge its limits so as it
+is built, then its message bound (section 15.3), then its transport's options. It MUST derive no
+option of its transport from a limit before it has judged them. A payload, an envelope and a chunk
+stay under 2³⁰ bytes, so a side holds each in one buffer, well under the 2 GiB protobuf allows a
 message. A detail is read into a string and escaped into its error's message (section 7.7), so its
 ceiling is lower. The budget is a sum of totals, up to section 1.2's 2⁵³ − 1.
 
 They MUST hold together: a chunk within an envelope; a window of two chunks at least, so a sender
-never waits for a credit it is owed; a payload within the budget; a timeout section 1.4 allows,
-never without end, so a transfer's call id comes free. A side that takes or presents a `JWT` — given its keys, or one to
-present by default — sets `chunkBytes` and `maximumEnvelopeBytes` to 1,024 bytes at least besides,
-past the 1,021 that a header of 1,020 bytes (section 4.3) and the byte of payload an opening carries
-(section 12.3) need. Under 1,024 bytes, its limits do not hold together.
+never waits for a credit it is owed; a payload within the budget. `transferInactivityTimeout` is one
+section 1.4 allows, never without end, so a transfer's call id comes free. A side that takes or
+presents a `JWT` — given its keys, or one to present by default — sets `chunkBytes` and
+`maximumEnvelopeBytes` to 1,024 bytes at least besides, past the 1,021 that a header of 1,020 bytes
+(section 4.3) and the byte of payload an opening carries (section 12.3) need. Under 1,024 bytes, its
+limits do not hold together.
 
 12.3. The opening is the request or the result itself, with the TRANSFER block: the payload's total
 on 8 bytes, and its first bytes, one at least, as many as fill the envelope to `chunkBytes`, sent
@@ -1548,8 +1553,12 @@ connection; a 426 names `upgrade` in its `Connection`.
 writing where its platform lets it, and reads on, dropping what comes unparsed, the peer's close
 among it, until the peer ends the connection or its close timeout passes, then ends it, its close
 unclean whatever code the peer answers with; a side reports it, naming the bound and its value
-(section 15.1). A side judges each frame at its head, where its platform lets it read heads: a
-head that announces a length taking its message past `maximumMessageBytes`, a continuation's among
+(section 15.1). `maximumMessageBytes` is a whole number up to 1,073,741,823, section 12.2's largest
+envelope: `maximumEnvelopeBytes` at least where its router's limits are given beside it, and 64 at
+least, section 12.2's smallest envelope, on a transport built alone. A side MUST refuse one outside
+that range as its transport is built, naming the bound, its range and the value, after its router's
+limits (section 12.2). A side judges each frame at its head, where its platform lets it read heads:
+a head that announces a length taking its message past `maximumMessageBytes`, a continuation's among
 them, fails the connection with 1009 at its head, without waiting for its payload; the head of a
 frame that takes its message past `maximumMessageFrames` — 16,384 by default, and never without
 end — frames each counting, an empty one among them, fails it with 1008
@@ -1828,6 +1837,18 @@ reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 `maximumWait`, `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod` are never without end.
 
 Past the first four it answers 429 or 503, as section 15.6's table says.
+
+A server or a client built with its router takes its message bound, over a WebSocket, or its body
+bound, over HTTP, over that router's limits; an HTTP server takes `maximumWaitingExchanges` and
+`maximumOutboxBytes` over them too, and a WebSocket server `maximumUnsentBytes`. Its
+`bodyBytesBudget` and `messageBytesBudget` keep their defaults. Where a bound's default names a
+limit of section 12.2, a transport built alone, a broker participant's among them (section 15.23),
+takes that limit's default whatever router is then built on it: `maximumMessageBytes`,
+`maximumBodyBytes` and `maximumEnvelopePartsBytes` 16,778,240, `maximumWaitingExchanges` 64,
+`maximumOutboxBytes` 33,556,480, and `maximumUnsentBytes` and `maximumHeldEnvelopeBytes`
+184,551,424. An application that raises its router's limits SHOULD give its transport these bounds
+over them, and SHOULD give a `bodyBytesBudget` or a `messageBytesBudget` at least as large as the
+body or message bound it gives or its facade derives.
 
 A server holds what waits to go out on each connection — what it handed its socket that the socket
 has not yet taken: at a WebSocket's address, every envelope; over HTTP, an exchange's answer — to a

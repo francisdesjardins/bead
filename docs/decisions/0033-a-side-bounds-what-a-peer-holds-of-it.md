@@ -183,14 +183,17 @@ at once — the answers to the calls it has answered and the server's own comman
 `maximumAnsweringCalls` × `chunkBytes` each, the transfers it receives, `maximumTransfers` ×
 `windowBytes`, and two envelopes of the server's own, as an HTTP outbox holds: 2 × 64 × 1,048,576 +
 4 × 4,194,304 + 2 × 16,778,240 = 184,551,424 at the defaults, the WebSocket facades deriving it from
-their router's limits as they derive the message limit. An envelope that would take what waits past
-it drops the connection. The heartbeat stays as 15.3 has it: its ping goes ahead of what the side
-holds unsent, behind the message under way and what its socket holds, so it judges a reader that
-stops and sends nothing, and keeps one that reads what its socket holds within a heartbeat, however
-long its backlog. Such a reader's allowance at the pace runs long. A reader that keeps sending is
-never pinged, and the pace and the bound alone judge it. The pace and the bound stand beside the
-heartbeat, because the heartbeat is the platform's ping, .NET's `KeepAliveTimeout` on the C# side.
-Bead cannot make that ping finer, and the heartbeat may be never.
+their router's limits as they derive the message limit, and the HTTP facades their outbox; a
+transport built alone, a broker participant among them, and the gateway take each bound whose
+default names a router limit at that limit's default, 184,551,424 for this one, and an application
+that raises its router's limits gives them their bounds and their budgets. An envelope that would
+take what waits past it drops the connection. The heartbeat stays as 15.3 has it: its ping goes
+ahead of what the side holds unsent, behind the message under way and what its socket holds, so it
+judges a reader that stops and sends nothing, and keeps one that reads what its socket holds within
+a heartbeat, however long its backlog. Such a reader's allowance at the pace runs long. A reader
+that keeps sending is never pinged, and the pace and the bound alone judge it. The pace and the
+bound stand beside the heartbeat, because the heartbeat is the platform's ping, .NET's
+`KeepAliveTimeout` on the C# side. Bead cannot make that ping finer, and the heartbeat may be never.
 
 **A WebSocket's heartbeat takes the echo of its ping alone; a broker's takes any parcel.** RFC 6455
 lets a side take either as alive: a ping verifies that its peer is responsive, an unsolicited pong

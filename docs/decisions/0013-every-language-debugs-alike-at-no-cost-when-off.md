@@ -251,9 +251,9 @@ has its reason:
   is refused as it is made, as a resolver registered twice is, never on a call; one of its service
   at another revision takes the same series, since no label carries a revision and Prometheus
   identifies a series by its name and its labels (debugging 7.3);
-- **each family's procedures have a ceiling**, `maximumProcedures`, 1,000 by default, and a
-  declaration past it is refused as it is made, so `_OTHER` means a value not known, never a bound
-  reached (debugging 7.4);
+- **each family's procedures have a ceiling**, `maximumProcedures`, 1,000 by default, from 1 to
+  2,147,483,647, and a declaration past it is refused as it is made, so `_OTHER` means a value not
+  known, never a bound reached (debugging 7.4);
 - **every series is made before it counts**, at 0, for each code its family's exits can end with: an
   alert reads a series from its start, a rate sees the first increment, and a constrained side
   counts into tables it allocated once (debugging 7.5 to 7.7);

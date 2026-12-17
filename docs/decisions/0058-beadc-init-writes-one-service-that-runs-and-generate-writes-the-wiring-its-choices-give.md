@@ -511,25 +511,24 @@ Its options hold a record of services and a record of transports, both required,
 the transports required, and its keys under `server` and `client` alone. Where it serves, the
 wiring also takes the server's options as the optional member `server`, less their clock on the
 TypeScript side, and passes them to the server. Their limits bound the router alone: main sets
-each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold
-waiting, and the gateway's limits and body bound beside them. HTTP carries no transfer, so over
-HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default.
-To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the
-chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec
-12.2). A service takes its server's options, a factory of its `<Name>Resolvers` over its server
-class, a factory of its
-`<Name>CommandResolvers` over its client class where its client holds a command, and its client's
-options. On the TypeScript side, `createWiring<Data>(options: IWiringOptions<Data>):
-IWiring<Data>`, an `AsyncDisposable` holding `server`, `services`, `clients`, `start` and `stop`. On
-the C# side, `new BeadWiring<TData>(BeadWiringOptions<TData>)` holds `Server`, `Services`, `Clients`,
-`Start()`, `Stop()` and `DisposeAsync()`. Its service and transport records are sealed classes of
-`required` members. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a
-`::bead::ProgrammerError`; `start`, which gives a `WiringStartError`, `Start` a server transport's,
-the gateway's or the in-memory transport's `RouterError`, or `Connect` a client's
-`TransportError`; and `stop`, which gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`,
-made by `const fn new(services, transports)`; a service's factories are
-`Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>` and the same over `&HelloClient`;
-every option type taken by `&` is `Clone`.
+each socket transport's message, body, outbox and unsent bounds, the exchanges an HTTP connection
+may hold waiting, and the gateway's limits, body bound and unsent bound beside them. HTTP carries no
+transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1
+MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the
+window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other
+transports alike (spec 12.2). A service takes its server's options, a factory of its
+`<Name>Resolvers` over its server class, a factory of its `<Name>CommandResolvers` over its client
+class where its client holds a command, and its client's options. On the TypeScript side,
+`createWiring<Data>(options: IWiringOptions<Data>): IWiring<Data>`, an `AsyncDisposable` holding
+`server`, `services`, `clients`, `start` and `stop`. On the C# side, `new
+BeadWiring<TData>(BeadWiringOptions<TData>)` holds `Server`, `Services`, `Clients`, `Start()`,
+`Stop()` and `DisposeAsync()`. Its service and transport records are sealed classes of `required`
+members. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a `::bead::ProgrammerError`;
+`start`, which gives a `WiringStartError`, `Start` a server transport's, the gateway's or the
+in-memory transport's `RouterError`, or `Connect` a client's `TransportError`; and `stop`, which
+gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`, made by `const fn new(services,
+transports)`; a service's factories are `Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>`
+and the same over `&HelloClient`; every option type taken by `&` is `Clone`.
 
 The records, by kind. `<Key>` is the key in PascalCase, and `?` marks an optional member: C#'s
 nullable without `required`, TypeScript's optional property, Rust's plain field with its
