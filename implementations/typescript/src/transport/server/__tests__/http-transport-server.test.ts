@@ -74,6 +74,7 @@ import {
   NO_LISTENING_ADDRESSES,
 } from './addresses';
 import { createFakeHTTPServer } from './fake-http-server';
+import { NO_HOST_FORMS } from './no-host-forms';
 import {
   HEADERS_NEVER_WHOLE,
   idleEndsOverHTTP2,
@@ -2289,48 +2290,21 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         told.push(refusal);
       });
 
-      // ! Node's client sends no field in two lines, nor a request without :authority beside them
-      const rawOf = (fields: readonly (readonly [string, string])[]) => {
-        return rawResetOverHTTP2(port, fields, { authority: null });
-      };
-      const resets = await Promise.all([
-        // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
-        // with no port, after a name and after a literal, a space, and an empty name before a port,
-        // with a port and with 0; then an empty one
-        ...[
-          'a%41.test',
-          'a*b.test',
-          'a;b=c',
-          'a+b.test',
-          '[v1.bead]',
-          'localhost:',
-          '[::1]:',
-          'bad host',
-          ':8080',
-          ':0',
-          '',
-        ].map((authority) => {
-          return answerOverHTTP2(session, { ':authority': authority });
-        }),
-        answerOverHTTP2(session, { ':authority': '', host: '' }),
-        // a host alone, of no grammar and empty, then in two lines
-        answerOverHTTP2(session, { host: 'a*b.test' }),
-        answerOverHTTP2(session, { host: '' }),
-        rawOf([
-          ['host', 'localhost'],
-          ['host', 'localhost'],
-        ]),
-        rawOf([
-          ['host', 'localhost'],
-          ['host', ''],
-        ]),
-        // * an empty array omits :authority and suppresses Node's default authority
-        answerOverHTTP2(session, { ':authority': [] }),
-        // and beside an Expect it does not meet: no 417
-        answerOverHTTP2(session, { ':authority': '', expect: 'foo' }),
-        answerOverHTTP2(session, { host: '', expect: 'foo' }),
-        answerOverHTTP2(session, { ':authority': [], expect: 'foo' }),
-      ]);
+      const resets = await Promise.all(
+        NO_HOST_FORMS.map(({ authority, fields }) => {
+          const headers = Object.fromEntries(fields);
+
+          // ! Node's client sends no host in two lines
+          if (Object.keys(headers).length !== fields.length) {
+            return rawResetOverHTTP2(port, fields, { authority });
+          }
+          if (authority === null && Object.hasOwn(headers, 'host')) {
+            return answerOverHTTP2(session, headers);
+          }
+          // * an empty array omits :authority and suppresses Node's default authority
+          return answerOverHTTP2(session, { ':authority': authority ?? [], ...headers });
+        })
+      );
 
       expect(resets, String(hosts)).toEqual(
         Array.from({ length: 20 }, () => {

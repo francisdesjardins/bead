@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bead::testing::wire::{Exchange, ExchangeOptions, Response};
-use bead::testing::{patience, rest};
+use bead::testing::{no_host_forms, patience, rest};
 use bead::{
     ConnectionHandle, GatewayAuthorization, HttpGatewayBody, HttpGatewayOptions, ServerListener,
     ServerTransport,
@@ -6241,48 +6241,6 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     fixture.dispose().await.expect("disposed");
 }
 
-// the requests that name no host over HTTP/2, each reset whatever the hosts (spec 15.12), as the
-// other sides' twins send them, in their order
-fn no_host_forms() -> Vec<Vec<(&'static str, &'static str)>> {
-    // an :authority alone: a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture
-    // literal, a colon with no port, after a name and after a literal, a space, an empty name
-    // before a port, with a port and with 0, and an empty one
-    let mut forms: Vec<Vec<(&str, &str)>> = [
-        "a%41.test",
-        "a*b.test",
-        "a;b=c",
-        "a+b.test",
-        "[v1.bead]",
-        "localhost:",
-        "[::1]:",
-        "bad host",
-        ":8080",
-        ":0",
-        "",
-    ]
-    .into_iter()
-    .map(|authority| vec![(":authority", authority)])
-    .collect();
-
-    forms.extend([
-        // an empty :authority beside an empty host
-        vec![(":authority", ""), ("host", "")],
-        // a host alone, where :authority is absent, in one line: no host, and an empty one
-        vec![("host", "a*b.test")],
-        vec![("host", "")],
-        // a host in two lines, which no list holds (RFC 9110 §7.2)
-        vec![("host", "localhost"), ("host", "localhost")],
-        vec![("host", "localhost"), ("host", "")],
-        // neither
-        vec![],
-        // beside an Expect it does not meet: the reset first, no 417
-        vec![(":authority", ""), ("expect", "foo")],
-        vec![("host", ""), ("expect", "foo")],
-        vec![("expect", "foo")],
-    ]);
-    forms
-}
-
 // the gateway's own answer over HTTP/2 to `GET /v1/books/2` on `port`, its own authority: its
 // status and its body
 async fn own_book_over_http_2(port: u16) -> (u16, String) {
@@ -6312,7 +6270,14 @@ async fn own_book_over_http_2(port: u16) -> (u16, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
  {
-    let forms = no_host_forms();
+    let forms: Vec<Vec<(&str, &str)>> = no_host_forms()
+        .into_iter()
+        .map(|form| {
+            form.into_iter()
+                .map(|field| (field.name, field.value))
+                .collect()
+        })
+        .collect();
 
     assert_eq!(forms.len(), 20, "the twins' 20 forms");
 

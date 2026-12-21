@@ -54,6 +54,7 @@ import {
   expectingListenerOf,
 } from '../../transport/server/__tests__/http-transport-server-fixtures';
 import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
+import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
 import {
   idleEndsOverHTTP2,
   PREFACE_AND_SETTINGS,
@@ -3142,63 +3143,11 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
       drawn += 1;
     });
 
-    // ! Node's client sends no field in two lines, nor a request without :authority beside them:
-    // each written as it is, its :authority the one given, none for `null`
-    const rawOf = (
-      fields: readonly (readonly [string, string])[],
-      authority: string | null
-    ): Promise<number | undefined> => {
-      return rawResetOverHTTP2(port, fields, { authority, path: '/v1/books/2' });
-    };
-    const resets = await Promise.all([
-      // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
-      // with no port, after a name and after a literal, a space, and an empty name before a port,
-      // with a port and with 0; then an empty one, alone and beside an empty host
-      ...[
-        'a%41.test',
-        'a*b.test',
-        'a;b=c',
-        'a+b.test',
-        '[v1.bead]',
-        'localhost:',
-        '[::1]:',
-        'bad host',
-        ':8080',
-        ':0',
-        '',
-      ].map((authority) => {
-        return rawOf([], authority);
-      }),
-      rawOf([['host', '']], ''),
-      // a host alone, of no grammar and empty, then in two lines, then neither
-      rawOf([['host', 'a*b.test']], null),
-      rawOf([['host', '']], null),
-      rawOf(
-        [
-          ['host', 'localhost'],
-          ['host', 'localhost'],
-        ],
-        null
-      ),
-      rawOf(
-        [
-          ['host', 'localhost'],
-          ['host', ''],
-        ],
-        null
-      ),
-      rawOf([], null),
-      // and beside an Expect it does not meet: no 417
-      rawOf([['expect', 'foo']], ''),
-      rawOf(
-        [
-          ['host', ''],
-          ['expect', 'foo'],
-        ],
-        null
-      ),
-      rawOf([['expect', 'foo']], null),
-    ]);
+    const resets = await Promise.all(
+      NO_HOST_FORMS.map(({ authority, fields }) => {
+        return rawResetOverHTTP2(port, fields, { authority, path: '/v1/books/2' });
+      })
+    );
 
     expect(resets, String(hosts)).toEqual(
       Array.from({ length: 20 }, () => {
