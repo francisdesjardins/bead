@@ -24,7 +24,8 @@ repeating it. Commands run from the repository's root unless a step names a fold
 Each gate is a command that fails. CI runs the jobs a change reaches: on a feature branch and a pull
 request into `develop`, those `tools/ci-scope.mjs` maps its changed paths to; on `develop`, `main`,
 a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of them
-([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)).
+([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)). A failed `scope` or `commits` job
+cancels the whole run: its push has to be made again.
 
 | Gate                     | Command                                                                                                            | What it refuses                                                                                                                                                                                                                      | CI job                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
