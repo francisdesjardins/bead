@@ -462,8 +462,11 @@ to what every side does met it in a round at xhigh effort shared with
 whose fourteen objections are all here, each naming the record whose rule it touches: twelve
 accepted, two in part, none refused. A request's `Expect` met it in three rounds of its own, at
 xhigh effort: eleven objections in the first, eight accepted and three in part, twelve in the
-second, eleven accepted and one in part, and twenty in the third, fifteen accepted and five in
-part. Its objections, each with the answer that holds:
+second, eleven accepted and one in part, and twenty in the third, fifteen accepted and five in part;
+and 15.12's `Expect` leveling met it in two rounds at xhigh effort shared with
+[0024](0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md), which keeps
+their other objections: one objection in each, accepted. Its objections, each with the answer that
+holds:
 
 ### On a refusal told and the default listening address
 
@@ -678,3 +681,24 @@ route is sent, with their probes; in the second, their revision and its probes; 
 `docs/support.md`, record 0026, `tools/names.tsv`, `tools/check-names.mjs`, the TypeScript, C# and
 Rust sources of `develop` at `f5f5c7f4`, Kestrel 10.0.16, hyper 1.13.1, h2 0.4.21 and Node 26.15.0
 and 24.9.0. Dissent: Opus 5.5 (`claude-opus-5-5`), xhigh.
+
+### On 15.12's Expect leveling
+
+The proposal: 15.12 cites the "Leveled down" row on `100-continue` in a list, with its reason, and
+two conformance steps that Rust plays put `Expect: foo` beside a target fault Bead judges.
+
+| Objection                                                                                                                                                                                            | Answer                                                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The new sentence "So is a list or two field lines, even of `100-continue` alone" stands on its own, and reads as taking in an `Expect` of commas alone, which 15.12 serves two sentences before (T6) | Accepted. The sentence reads "So is `100-continue` in a list or across two field lines, repeated or beside an empty element", and "Any other `Expect`" keeps a list of other members |
+
+Judged: the same files as record 0024's round on an empty authority over HTTP/2, with which this
+round is shared. The dissent: Opus 5.5 (`claude-opus-5-5`), effort xhigh.
+
+### On 15.12's Expect leveling, a second round
+
+| Objection                                                                                                                                                                                                                                                                                  | Answer                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Four Rust tests titled `serves_…`, such as `serves_a_target_that_holds_a_hash_cut_at_it_as_hyper_hands_it_on`, would hold a request answered 417, and the Differences cells on a `#` in a target and on a `Content-Length` beside a `Transfer-Encoding` would cite them for that 417 (T16) | Accepted. The four tests keep their titles and bodies. Two Rust tests titled for the 417, one at a server and one at a gateway, hold it, and the two cells cite them. `tools/twins.tsv` cites two of the four titles in its reasons, which a retitle would have moved |
+
+Judged: the same files as record 0024's second round on an empty authority over HTTP/2, with which
+this round is shared. The dissent: Opus 5.5 (`claude-opus-5-5`), effort xhigh.
