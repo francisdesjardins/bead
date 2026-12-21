@@ -258,7 +258,13 @@ describe('versions, texts and modes', () => {
     for (const ref of ['main', 'refs/heads/main', 'refs/tags/v0.2.0']) {
       assert.equal(modeOf({ ref }), MODES.released, ref);
     }
-    for (const ref of ['develop', 'feature/x', 'fix/x', 'refs/heads/develop', 'refs/pull/3/merge']) {
+    for (const ref of [
+      'develop',
+      'feature/x',
+      'fix/x',
+      'refs/heads/develop',
+      'refs/pull/3/merge',
+    ]) {
       assert.equal(modeOf({ ref }), MODES.develop, ref);
     }
     assert.equal(modeOf({ ref: 'release/0.2.0', base: 'main' }), MODES.release);
