@@ -403,13 +403,16 @@ public sealed class HttpGateway : IAsyncDisposable
         // ASCII, which Kestrel takes, a Content-Length beside a Transfer-Encoding, or a
         // Transfer-Encoding that lists a coding before its chunked or anything after its first, or
         // that an HTTP/1.0 request carries, its connection closed behind it over HTTP/1.x, and a
-        // connection-specific field over HTTP/2, which Kestrel hands on; over HTTP/2 its stream reset
+        // connection-specific field over HTTP/2, which Kestrel hands on, and an HTTP/2 request that
+        // names no host, with neither :authority nor host or an empty one, whatever its hosts, *
+        // among them; over HTTP/2 its stream reset
         if (!HasVisibleFields(request)
             || !IsVisibleTarget(context)
             || !IsTakenTarget(context)
             || IsLengthBesideTransferEncoding(request)
             || !RequestFields.IsTransferEncodingFramed(request.Protocol, request.Headers.TransferEncoding)
-            || HasConnectionSpecificFields(request))
+            || HasConnectionSpecificFields(request)
+            || RequestFields.NamesNoHostOverHttp2(request.Protocol, request.Headers.Host))
         {
             if (!ResetMalformed(context))
             {

@@ -2489,6 +2489,8 @@ public sealed class HttpGatewayTests
     [Fact]
     public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_PROTOCOL_ERROR_nothing_written()
     {
+        (string, string)[] route = [(":method", "GET"), (":path", "/v1/books/2")];
+
         foreach (var hosts in new[] { new[] { "bead.test" }, new[] { "*" } })
         {
             await using var service = await TranscodingService.Start();
@@ -2500,19 +2502,70 @@ public sealed class HttpGatewayTests
 
             await using (application)
             {
-                // ! Kestrel resets each before the gateway reads the request, whatever its Hosts
-                foreach (var authority in new[] { ":8080", ":0", "bad host" })
-                {
-                    var answer = await Http2Over(port, [(":method", "GET"), (":path", "/v1/books/2"), (":authority", authority)]);
+                await using var sameSession = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+                var answers = new List<(string Form, TlsAnswer Answer)>();
+                var first = true;
 
-                    Assert.Equal((authority, new TlsAnswer(null, null, 0x1)), (authority, answer));
+                Task<TlsAnswer> Answer(IReadOnlyList<(string Name, string Value)> fields)
+                {
+                    if (first)
+                    {
+                        first = false;
+
+                        return sameSession.Ask(fields);
+                    }
+
+                    return sameSession.AskNext(fields);
                 }
 
+                // ! Kestrel resets an authority off its grammar and two host lines before the gateway
+                // reads the request, whatever its Hosts; the gateway resets an empty Host and a
+                // missing one itself, an unmet Expect beside them among them, before its 417
+                foreach (var form in NoHostForms.All)
+                {
+                    answers.Add((form.Name, await Answer([.. route, .. form.Fields])));
+                }
+
+                // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn
+                Assert.Equal(20, answers.Count);
+                Assert.All(answers, (answer) =>
+                {
+                    Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
+                });
                 Assert.Equal(0, Volatile.Read(ref drawn));
 
-                // its own authority, an IP literal every hosts takes
-                Assert.Equal(new TlsAnswer(200, null, null), await Http2Over(port, [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")]));
+                // its own authority, an IP literal every hosts takes, on the same session
+                Assert.Equal(new TlsAnswer(200, null, null), await Answer([.. route, (":authority", $"127.0.0.1:{port}")]));
                 Assert.Equal(1, Volatile.Read(ref drawn));
+                await application.StopAsync(Cancelled);
+            }
+        }
+    }
+
+    // spec 15.12; transcoding 10.1: the row "An empty `:authority` beside a `host`, over HTTP/2" of
+    // docs/support.md
+    [Fact]
+    public async Task Reads_over_HTTP_2_at_a_gateway_a_request_whose_empty_authority_comes_beside_a_host_by_that_host_as_Kestrel_hands_it_on()
+    {
+        (string, string)[] route = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", "")];
+
+        foreach (var hosts in new[] { new[] { "*" }, new[] { "bead.test" } })
+        {
+            await using var service = await TranscodingService.Start();
+            await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Hosts = hosts });
+            var (application, port) = await MountedOverTls(gateway);
+
+            await using (application)
+            {
+                // ! Kestrel drops an empty :authority and hands the request on with the host beside it
+                // alone, which the gateway judges as any Host; Node's HTTP/2 and h2 reset its stream
+                Assert.Equal((hosts[0], new TlsAnswer(200, null, null)), (hosts[0], await Http2Over(port, [.. route, ("host", "localhost")])));
+
+                if (hosts[0] == "bead.test")
+                {
+                    Assert.Equal(new TlsAnswer(403, "host-refused", null), await Http2Over(port, [.. route, ("host", "elsewhere.test")]));
+                }
+
                 await application.StopAsync(Cancelled);
             }
         }

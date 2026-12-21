@@ -77,6 +77,21 @@ internal static class RequestFields
     }
 
     /// <summary>
+    /// Whether an HTTP/2 request names no host as spec 15.12 reads it: no <c>Host</c>, more than one
+    /// line, or one empty. Kestrel writes a non-empty <c>:authority</c> into <c>Host</c>, drops an
+    /// empty one, keeping a <c>host</c> beside it, and resets two <c>host</c> lines with no
+    /// <c>:authority</c>.
+    /// </summary>
+    public static bool NamesNoHostOverHttp2(string protocol, IReadOnlyList<string?> host)
+    {
+        ArgumentNullException.ThrowIfNull(protocol);
+        ArgumentNullException.ThrowIfNull(host);
+
+        return string.Equals(protocol, "HTTP/2", StringComparison.OrdinalIgnoreCase)
+            && (host.Count != 1 || string.IsNullOrEmpty(host[0]));
+    }
+
+    /// <summary>
     /// Whether a request's <c>Expect</c>, its field lines as they came, is one spec 15.12 answers 417:
     /// over HTTP/1.1 and HTTP/2, lines that, joined by <c>, </c> (RFC 9110 §5.3), hold a member, a
     /// character other than OWS and commas (RFC 9110 §5.6.1.2), and are not, trimmed of OWS,
