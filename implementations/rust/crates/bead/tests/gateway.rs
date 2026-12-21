@@ -5276,6 +5276,32 @@ async fn serves_over_http_1_1_a_route_whose_request_carries_a_content_length_bes
     fixture.dispose().await.expect("disposed");
 }
 
+// spec 15.12: a target that holds a `#`, and a Content-Length beside a Transfer-Encoding, which
+// hyper hands on cut or dropped, come to no refusal of HTTP's own before an unmet `Expect`; each is
+// answered its 417, as on the sides whose HTTP refuses them first
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_417_at_a_gateway_to_an_unmet_expect_beside_a_target_that_holds_a_hash_or_a_content_length_beside_a_transfer_encoding_as_hyper_hands_them_on()
+ {
+    let fixture = started().await;
+    let port = fixture.port;
+    let drawn = drawn_by(&fixture);
+    let hashed =
+        format!("GET /v1/books/2#x HTTP/1.1\r\nhost: {HOST}:{port}\r\nexpect: foo\r\n\r\n");
+    // its chunked body, which the Content-Length covers too
+    let body = "2\r\n{}\r\n0\r\n\r\n";
+    let framed = format!(
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: foo\r\ncontent-length: {}\r\ntransfer-encoding: chunked\r\n\r\n{body}",
+        body.len()
+    );
+
+    for (octets, what) in [(hashed, "a # in its target"), (framed, "both framings")] {
+        assert_expectation_failed(&exchanged(port, octets.as_bytes()).await, what);
+    }
+
+    assert_eq!(drawn.count.load(Ordering::SeqCst), 0, "no route served");
+    fixture.dispose().await.expect("disposed");
+}
+
 // what the gateway answers an echo of the version and the fields given, its host and its
 // Transfer-Encoding, on a socket it asks kept alive, a GET pipelined behind its chunked body:
 // everything that came, to the socket's close

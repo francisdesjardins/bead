@@ -14972,6 +14972,40 @@
             "body": ""
           },
           "on": "j"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/2?tags=Ã© HTTP/1.1\r\nhost: {host}\r\nexpect: foo\r\nconnection: close\r\n\r\n"
+          },
+          "on": "k"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null
+            },
+            "body": ""
+          },
+          "on": "k"
+        },
+        {
+          "send": {
+            "head": "GET /v1/books/a\"b HTTP/1.1\r\nhost: {host}\r\nexpect: foo\r\nconnection: close\r\n\r\n"
+          },
+          "on": "l"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "content-type": null
+            },
+            "body": ""
+          },
+          "on": "l"
         }
       ]
     },
