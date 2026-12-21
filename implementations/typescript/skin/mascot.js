@@ -178,6 +178,10 @@ const REDUCED_TOTALITY_MS = 3000;
 /** The eclipse's length: until the last bead is back where it was. */
 export const ECLIPSE_MS = RETURN_AT + (BEADS.length - 1) * RETURN_STEP + RETURN_MS;
 
+const eclipseDuration = (reduced) => {
+  return reduced ? REDUCED_TOTALITY_MS : ECLIPSE_MS;
+};
+
 const AT_REST = Object.freeze({
   beads: Object.freeze(
     BEADS.map(() => {
@@ -196,18 +200,17 @@ const AT_REST = Object.freeze({
  * smallest first, until the largest alone flares, the diamond ring; at totality the corona opens
  * and the face goes serene; then the three beads come back one after another where they were. It
  * adds no bead of its own, and the flare never comes back with them. A bead's light is its size, so
- * nothing shows through it; the rim ends where the lit beads end, drawing back to the largest as the
- * others go out, and growing back from it as the corona closes. Each changes smoothly, from the
+ * nothing shows through it. The rim draws back to the largest bead as the others go out, then
+ * fills from the first to the last as they return. Each changes smoothly, from the
  * mark at rest to the mark at rest. With reduced motion, it is the corona alone.
  */
 export const eclipseAt = (elapsed, options = {}) => {
-  if (!(elapsed >= 0 && elapsed < ECLIPSE_MS)) {
+  const reduced = options.reduced === true;
+  if (!(elapsed >= 0 && elapsed < eclipseDuration(reduced))) {
     return AT_REST;
   }
-  if (options.reduced === true) {
-    const corona = elapsed < REDUCED_TOTALITY_MS ? 1 : 0;
-    const rim = corona === 1 ? { from: 0.5, to: 0.5 } : AT_REST.rim;
-    return { ...AT_REST, rim, corona, serene: corona };
+  if (reduced) {
+    return { ...AT_REST, rim: { from: 0.5, to: 0.5 }, corona: 1, serene: 1 };
   }
   const flare = clamp((elapsed - 1500) / 300) * (1 - clamp((elapsed - 1950) / 250));
   const shut = clamp((elapsed - 4100) / 400);
@@ -224,10 +227,12 @@ export const eclipseAt = (elapsed, options = {}) => {
     const back = clamp((elapsed - (RETURN_AT + index * RETURN_STEP)) / RETURN_MS);
     return { light: twinkle * (1 - gone) + back * gone };
   });
-  // the rim's ends as shares of its length: its middle is the largest bead's
+  // move both ends of the empty rim back to the first bead as the corona closes
+  const rimShift = 0.5 * shut;
+  const rimReturn = clamp((elapsed - RETURN_AT) / (ECLIPSE_MS - RETURN_AT));
   const rim = {
-    from: 0.5 * ((goes[0] ?? 1) - shut),
-    to: 1 - 0.5 * ((goes[BEADS.length - 1] ?? 1) - shut),
+    from: 0.5 * (goes[0] ?? 1) - rimShift,
+    to: 1 - 0.5 * (goes[BEADS.length - 1] ?? 1) - rimShift + rimReturn,
   };
   // the click's wink, gone before totality
   const mischief = smooth(clamp(elapsed / FADE_MS)) * (1 - smooth(clamp((elapsed - 1250) / 650)));
@@ -959,7 +964,7 @@ export const mountMascot = (options = {}) => {
       } else if (eclipse.mischief >= 0.5) {
         named = 'mischief';
       }
-      if (since < ECLIPSE_MS) {
+      if (since < eclipseDuration(reduced)) {
         isMoving = true;
       } else {
         eclipseStart = null;

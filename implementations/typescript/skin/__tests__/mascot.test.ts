@@ -227,7 +227,7 @@ test.describe('the mascot', () => {
         1, 1, 1, 0, 1,
       ]);
     }
-    expect(lightsOf(eclipseAt(3000, { reduced: true }))).toEqual([1, 1, 1, 0, 0]);
+    expect(eclipseAt(3000, { reduced: true })).toEqual(eclipseAt(-1));
   });
 
   test('lights every bead and the rim without a jump, sampled every 2 ms from rest to rest', () => {
@@ -250,16 +250,33 @@ test.describe('the mascot', () => {
     }
   });
 
-  test('draws the rim back to the largest bead as the end beads go out, and grows it back as the corona closes', () => {
+  test('draws the rim back to the largest bead, then fills it from the first bead to the last as they return', () => {
     expect(eclipseAt(-1).rim).toEqual({ from: 0, to: 1 });
     // the last bead out, the rim ends at the largest
     expect(eclipseAt(1250).rim).toEqual({ from: 0, to: 0.5 });
     // the first out too: the rim drawn back to nothing, before the corona opens
     expect(eclipseAt(1500).rim).toEqual({ from: 0.5, to: 0.5 });
     expect(eclipseAt(3000).rim).toEqual({ from: 0.5, to: 0.5 });
-    // the corona shut, the rim whole again, the beads not yet back
-    expect(eclipseAt(4500).rim).toEqual({ from: 0, to: 1 });
+    // the corona shut, the rim still empty until the first bead returns
+    expect(eclipseAt(4300).rim).toEqual({ from: 0.25, to: 0.25 });
+    expect(eclipseAt(4500).rim).toEqual({ from: 0, to: 0 });
     expect(lightsOf(eclipseAt(4500)).slice(0, 3)).toEqual([0, 0, 0]);
+    expect(eclipseAt(5500).rim).toEqual({ from: 0, to: 0 });
+    const first = eclipseAt(5600);
+    expect(lightsOf(first).slice(0, 3)).toEqual([0.286, 0, 0]);
+    expect(first.rim).toEqual({ from: 0, to: expect.closeTo(0.14) });
+    const middle = eclipseAt(5855);
+    expect(lightsOf(middle).slice(0, 3)).toEqual([1, 0.5, 0]);
+    expect(middle.rim).toEqual({ from: 0, to: 0.5 });
+    const last = eclipseAt(6035);
+    expect(lightsOf(last).slice(0, 3)).toEqual([1, 1, 0.5]);
+    expect(last.rim).toEqual({ from: 0, to: expect.closeTo(0.75) });
+    const beforeRest = eclipseAt(ECLIPSE_MS - 1);
+    expect(beforeRest.rim.to).toBeLessThan(1);
+    expect(beforeRest.beads[2]?.light).toBeLessThan(1);
+    const rest = eclipseAt(ECLIPSE_MS);
+    expect(rest.rim).toEqual({ from: 0, to: 1 });
+    expect(lightsOf(rest).slice(0, 3)).toEqual([1, 1, 1]);
     // with reduced motion, gone while the corona is open
     expect(eclipseAt(1000, { reduced: true }).rim).toEqual({ from: 0.5, to: 0.5 });
     expect(eclipseAt(3000, { reduced: true }).rim).toEqual({ from: 0, to: 1 });
