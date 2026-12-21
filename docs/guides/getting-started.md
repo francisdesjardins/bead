@@ -834,9 +834,9 @@ using a proxy or a name resolver
 A connect checks whether the client is disposed, then checks the timeout, port, host, path and
 upgrade credential, in that order. It checks the client's state next and the caller's signal last.
 If the signal has already ended, the connect leaves the saved target and security unchanged.
-The port is a whole number from 0 to 65,535. A host it cannot read fails with `ConnectError`,
-`the host given is no host a URL can name`, without repeating that host. The target it reads is the
-one it dials and judges secure.
+The port is a whole number from 0 to 65,535. A host it cannot read, or one outside a host name,
+fails with `ConnectError`, `the host given is no host name a client dials`, without repeating that
+host. The target it reads is the one it dials and judges secure.
 
 Each piece of a peer's text the client prints goes through `escapedOf`: the server's question, its
 answer, a failure's detail, and each word of a violation. A `PAYLOAD_INVALID`'s violations are read

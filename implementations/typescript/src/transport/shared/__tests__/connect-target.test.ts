@@ -6,7 +6,7 @@ import { ConnectError, ProgrammerError } from '../errors';
 // constants
 
 // the words of every host's refusal (spec 13.4)
-const NO_HOST = 'the host given is no host a URL can name';
+const NO_HOST = 'the host given is no host name a client dials';
 
 // helpers
 
@@ -85,7 +85,7 @@ test('refuses a port outside 0 to 65,535 or not a whole number, in the port’s 
 
 // * a page reads its host by its browser's `URL`, which Chromium 159 percent-encodes where the URL
 // Standard writes no domain: its readings given here to Node's, for the test's length
-test('refuses a host its platform’s URL writes with % or a space, as Chromium 159 writes x y and a*b.localhost', () => {
+test('refuses a host a page’s browser reads outside a host name, as Chromium 159 reads x y and a*b.localhost', () => {
   const PlatformUrl = globalThis.URL;
   const CHROMIUM = new Map([
     ['x y', 'x%20y'],
@@ -110,8 +110,14 @@ test('refuses a host its platform’s URL writes with % or a space, as Chromium 
     }
   }
 
-  // Node reads a*b.localhost as the URL Standard does, and never meets the check
-  expect(connectTargetOf('a*b.localhost', 8_080).host).toBe('a*b.localhost');
+  // Node reads a*b.localhost as the URL Standard does, outside a host name all the same
+  const read = refusalOf('a*b.localhost', 8_080);
+
+  expect([read instanceof ConnectError, read?.message, read?.cause]).toEqual([
+    true,
+    NO_HOST,
+    undefined,
+  ]);
 
   globalThis.URL = ChromiumUrl;
 

@@ -1061,7 +1061,7 @@ impl WebSocketTransportClient {
     /// Connects to its server, started as it is called: open once its upgrade was answered 101.
     ///
     /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
-    /// bounds, a host no URL can name (spec 13.4), a `pathname` whose path holds `%00` (spec
+    /// bounds, a host no host name holds (spec 13.4), a `pathname` whose path holds `%00` (spec
     /// 15.40), then a credential beside a provider, one no field carries, and one it would carry off
     /// the machine in the clear, judged on the host it read. No socket opens, no credential
     /// provider is asked, and its state, its security and the target a reconnection replays stay

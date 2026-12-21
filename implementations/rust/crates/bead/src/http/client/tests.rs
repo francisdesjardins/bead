@@ -847,7 +847,7 @@ const HOLDING_00: [(&str, &str); 2] = [
 const NO_ACCEPT: Duration = Duration::from_secs(1);
 
 // the words of every host's refusal, which name nothing of it (spec 13.4)
-const NO_HOST: &str = "the host given is no host a URL can name";
+const NO_HOST: &str = "the host given is no host name a client dials";
 
 // spec 15.40
 #[tokio::test]
@@ -958,9 +958,9 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     client.inner.drop_all();
 }
 
-// spec 15.15: the host is judged before the path, in the host's words and with no cause
+// spec 13.4, 15.15: the host is judged before the path, in the host's words and with no cause
 #[tokio::test]
-async fn refuses_a_host_its_uri_cannot_hold_before_judging_its_path() {
+async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
     for (host, pathname) in [
         ("a{b.localhost", None),
         (r#"a"b.localhost"#, Some("bead%00path")),
@@ -1138,49 +1138,43 @@ async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
     );
 }
 
-#[tokio::test]
-async fn refuses_a_tls_name_with_an_empty_label_after_its_loopback_socket_connects() {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .expect("a listener");
-    let port = listener.local_addr().expect("bound").port();
-    let client = HttpTransportClient::new(&HttpTransportClientOptions {
-        client_config: Some(crate::testing::tls::client_config().expect("a client config")),
-        ..HttpTransportClientOptions::default()
-    })
-    .expect("a client");
-    let mut options = HttpTransportClientConnectOptions::new("a..localhost", port);
-    options.secured = Some(true);
-    let refused = client
-        .connect(&options)
-        .await
-        .expect_err("rustls refuses an empty DNS label");
-    let mut causes = Vec::new();
-    let mut error: &(dyn std::error::Error + 'static) = &refused;
-    let mut is_invalid_input = false;
-    loop {
-        causes.push(error.to_string());
-        is_invalid_input |= error
-            .downcast_ref::<io::Error>()
-            .is_some_and(|error| error.kind() == io::ErrorKind::InvalidInput);
-        let Some(source) = error.source() else {
-            break;
-        };
-        error = source;
+// spec 13.4, 15.15: on a runtime of its own, whose live tasks show a dial a connect spawned; read
+// once each refusal returns, with no wait, since the refusal is the bound
+#[test]
+fn refuses_a_secured_connect_to_a_host_no_tls_server_name_holds_before_anything_moves_as_a_localhost()
+ {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let handle = runtime.handle().clone();
+
+    for host in ["-a.localhost", "a..localhost"] {
+        let client = client_of(&HttpTransportClientOptions {
+            runtime: Some(handle.clone()),
+            client_config: Some(crate::testing::tls::client_config().expect("a client config")),
+            ..not_listening()
+        });
+        let mut options = HttpTransportClientConnectOptions::new(host, 8_080);
+
+        options.secured = Some(true);
+        assert_eq!(handle.metrics().num_alive_tasks(), 0, "{host}: none built");
+
+        let refused = runtime.block_on(client.connect(&options));
+
+        assert_eq!(handle.metrics().num_alive_tasks(), 0, "{host}: no dial");
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && std::error::Error::source(error).is_none()),
+            "{host}: {refused:?}"
+        );
+        assert_eq!(
+            client.ready_state(),
+            ReadyState::Uninitialized,
+            "{host}: as it was"
+        );
+        runtime.block_on(client.dispose()).expect("disposed");
     }
-    assert!(is_invalid_input, "{causes:?}");
-    assert_eq!(client.ready_state(), ReadyState::Closed);
-    let (mut socket, _) = patience(PATIENCE, listener.accept())
-        .await
-        .expect("a connection within patience")
-        .expect("accepted");
-    let mut byte = [0];
-    assert_eq!(
-        socket
-            .read(&mut byte)
-            .await
-            .expect("closed without a TLS handshake"),
-        0
-    );
-    client.dispose().await.expect("disposed");
+
+    runtime.shutdown_background();
 }

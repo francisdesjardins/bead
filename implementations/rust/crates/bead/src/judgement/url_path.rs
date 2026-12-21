@@ -6,8 +6,8 @@
 //! single-dot or double-dot path segment is resolved, `%2e` in any ASCII case among its spellings.
 //! Each code point of the path percent-encode set is written as the percent-encoding of its UTF-8
 //! octets, in upper case (RFC 3986 §2.1). `|` is written `%7C` as well: the URL Standard keeps it,
-//! but a Chromium page writes it `%7C`, so every side writes what every page sends. Every other
-//! character is kept as given, a `%` among them.
+//! but a Chromium page writes it `%7C`, so a server that kept it would be reached by no Chromium
+//! page. Every other character is kept as given, a `%` among them.
 //!
 //! The other sides port the same rule by hand: the TypeScript side's `pathnameOf` and the C#
 //! side's `UrlPath`. No side calls its platform's setter.

@@ -107,6 +107,21 @@ test('refuses a URL of another scheme or with user information, a query or a fra
   }).not.toThrow();
 });
 
+// spec 13.4
+test('refuses a URL whose host is no host name as it is built, as -a.example', () => {
+  for (const scheme of ['http', 'https']) {
+    for (const host of ['-a.example', `${'a'.repeat(64)}.example`]) {
+      expect(() => {
+        return createHTTPCaller([], `${scheme}://${host}`);
+      }, host).toThrow(
+        new ProgrammerError(
+          'an HTTP client URL uses HTTP or HTTPS without user information, query or fragment'
+        )
+      );
+    }
+  }
+});
+
 test('presents its credential or the call’s own, and none when empty or omitted', async () => {
   const presented: (string | null)[] = [];
   const client = new TranscodingHttpClient('http://localhost', {

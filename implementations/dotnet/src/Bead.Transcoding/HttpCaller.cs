@@ -100,7 +100,8 @@ public sealed class HttpCaller : IDisposable
         }
 
         // * its host read once, as the URL Standard reads it (spec 13.4): judged, dialed and named as
-        // read, one that parser fails on refused as it is built, in the words of any URL it refuses
+        // read, one that parser fails on or reads outside a host name refused as it is built, in the
+        // words of any URL it refuses
         string host;
 
         try
@@ -108,6 +109,11 @@ public sealed class HttpCaller : IDisposable
             host = TransportSecurity.DialedHost(url.Host);
         }
         catch (ArgumentException)
+        {
+            throw new ArgumentException(UrlRefused, nameof(url));
+        }
+
+        if (!UrlHost.IsHostName(host))
         {
             throw new ArgumentException(UrlRefused, nameof(url));
         }

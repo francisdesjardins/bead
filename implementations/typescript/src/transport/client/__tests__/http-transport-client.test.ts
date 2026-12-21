@@ -78,7 +78,7 @@ const host = '127.0.0.1';
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
 
 /** The words of a host's refusal, which name nothing of it (spec 13.4). */
-const NO_HOST = 'the host given is no host a URL can name';
+const NO_HOST = 'the host given is no host name a client dials';
 
 /** The connect target refusals of the vectors this side plays: those no row excuses it from. */
 const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
@@ -4205,6 +4205,30 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         'the transport client was never connected'
       );
     }
+  });
+
+  // spec 13.4, 15.15
+  test('refuses a secured connect to a host no TLS server name holds before anything moves, as -a.localhost', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
+
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
+    await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+    const refused = (await settledOf(() => {
+      return client.connect({ host: '-a.localhost', port: 8_443, secured: true });
+    })) as Error;
+
+    // * read once the refusal settled: the host is judged before a dial or a state moves
+    expect([
+      refused.constructor,
+      refused.message,
+      refused.cause,
+      client.isUninitialized(),
+      client.isSecure,
+      asked,
+    ]).toEqual([ConnectError, NO_HOST, undefined, true, false, []]);
   });
 
   // spec 15.15

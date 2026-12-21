@@ -28,7 +28,7 @@ internal sealed record ConnectTargetRefusal
         {
             return IsPort
                 ? string.Create(CultureInfo.InvariantCulture, $"a connect's port is a whole number from 0 to 65535, not {Port}")
-                : "the host given is no host a URL can name";
+                : "the host given is no host name a client dials";
         }
     }
 }
@@ -36,8 +36,7 @@ internal sealed record ConnectTargetRefusal
 /// <summary>
 /// The connect targets of <c>spec/vectors.json</c> this side refuses: each entry of
 /// <c>connectTargetRefusals</c> no row of the support matrix excuses it from, then each entry of
-/// <c>connectTargets</c> its row says this side refuses, a host .NET's <c>Uri</c> cannot hold and
-/// one <c>IdnMapping</c> refuses under ICU among them.
+/// <c>connectTargets</c> its row says this side refuses.
 /// </summary>
 internal static class ConnectTargetRefusals
 {

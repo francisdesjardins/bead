@@ -312,6 +312,15 @@ pub(crate) fn serving_config_of(given: &Arc<ServerConfig>) -> Arc<ServerConfig> 
     Arc::new(config)
 }
 
+// the name a handshake gives for `host`: a name without its final dot, as rustls sends it (RFC 6066
+// §3), or an IP address
+fn server_name_of(host: &str) -> std::io::Result<ServerName<'static>> {
+    let name = host.strip_suffix('.').unwrap_or(host);
+
+    ServerName::try_from(name.to_owned())
+        .map_err(|refused| std::io::Error::new(std::io::ErrorKind::InvalidInput, refused))
+}
+
 /// `socket` under TLS, its handshake done with `host`, a name in ASCII or an IP address, bare.
 ///
 /// # Errors
@@ -321,8 +330,7 @@ pub(crate) async fn connect_tls(
     (socket, host): (TcpStream, &str),
     config: &Arc<ClientConfig>,
 ) -> std::io::Result<TlsStream<TcpStream>> {
-    let name = ServerName::try_from(host.to_owned())
-        .map_err(|refused| std::io::Error::new(std::io::ErrorKind::InvalidInput, refused))?;
+    let name = server_name_of(host)?;
 
     TlsConnector::from(Arc::clone(config))
         .connect(name, socket)

@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   close of a disconnect interrupted by disposal (spec 15.15).
 - `node tools/cargo-lock-align.mjs --check` checks whether the Cargo locks can use fewer
   dependency versions. Run it without `--check` to apply the alignment.
+- The version gate checks that beadc, the site and the TypeScript examples declare the runtime's
+  Node floor. Site CI also checks the build and deployment tests on Node 24.9.
 
 ### Changed
 
@@ -66,8 +68,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   upgrade credential, client state and cancellation in that order. The port must be a whole number
   from 0 to 65,535. An invalid target leaves the client's state, security and reconnect target
   untouched. TypeScript throws `ProgrammerError` for an invalid port. C# throws
-  `ArgumentOutOfRangeException`. A refused host gives the message `the host given is no host a URL
-  can name` (spec 15.15).
+  `ArgumentOutOfRangeException`. A refused host gives the message
+  `the host given is no host name a client dials` (spec 15.15).
 - **Breaking:** each C# package's ID is qualified by its owner, as record 0008 has it: `Bead.Core`
   ships as `FrancisDesjardins.Bead.Core`, and so on for the eight. Assemblies and namespaces keep
   their names. An application renames its `PackageReference`s and its `nuget.config`'s pattern,
@@ -119,6 +121,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the pending head or one 100 response if the application has yet to send a head.
 - Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
   request's body ended, read or not, and keeps its session (spec 15.12).
+- **Breaking:** every client holds the host it reads to a host name (spec 13.4): an IPv6 address,
+  or labels of letters, digits, `-` and `_`, each 1 to 63 octets with no `-` at either end, in at
+  most 253 octets besides a final dot, a label in `xn--` holding Punycode that decodes to a valid
+  label. A transport client refuses any other host before anything of its connect moves, in a
+  host's words. A broker adapter and an HTTP caller refuse it as they are built, in their URL's
+  words. The TypeScript and Rust sides dialed hosts .NET's `Uri` refuses, `a!b.localhost`,
+  `a*b.localhost` and `a..localhost` among them. Every side dialed `-a.localhost` and a label
+  past 63 octets, which rustls and .NET on Linux cannot name under TLS, and the TypeScript side
+  dialed `xn--a.localhost`. `spec/vectors.json` moves eight entries from `connectTargets` to
+  `connectTargetRefusals`, `a!b.localhost` and `-aé.localhost` among them, and both groups gain
+  the grammar's edges.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
@@ -188,6 +201,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   start (spec 15.21 and 15.24).
 - C# writes numbers in refusals and failure details using the same form in every culture. This
   includes limits, durations, counts, call numbers and codes.
+- The spec names 12.2's three rules in its check order, and the JWT floor's condition names a
+  key set given alone. 15.21 says a participant that links anew after a loss holds its inbox and
+  asks its names again before anything goes, and cites MQTT 5.0's and AMQP 1.0's end of a session
+  beside the close. 15.40 writes a lone surrogate as U+FFFD first, and gives `|` its reason: a
+  Chromium page writes it `%7C`. No side changes.
 
 ### Security
 

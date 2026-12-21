@@ -34,7 +34,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
 
     // the words of a host's refusal, which name nothing of it (spec 13.4)
-    private const string NoHost = "the host given is no host a URL can name";
+    private const string NoHost = "the host given is no host name a client dials";
 
     // a router's largest envelope by default (spec 15.3)
     private const int EnvelopeLimit = 16_778_240;
