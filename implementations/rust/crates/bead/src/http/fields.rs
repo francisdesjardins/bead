@@ -350,16 +350,23 @@ impl Request<'_> {
 
     /// Its authority (spec 15.12): over HTTP/1, as `authority_of` reads its `Host` and `target`;
     /// over HTTP/2, its `:authority`, a `host` beside it ignored, or its `host` where it has none
-    /// (RFC 9113 §8.3.1), of spec 15.12's grammar. None for what HTTP refuses of its own, over HTTP/2
-    /// a request that names no authority among it.
+    /// and it comes in exactly one line (RFC 9113 §8.3.1, RFC 9110 §7.2), of spec 15.12's grammar.
+    /// None for what HTTP refuses of its own, over HTTP/2 a request that names no authority among
+    /// it, an empty one, or a `host` in two lines or more.
     pub(crate) fn authority<'t>(&'t self, target: &'t str) -> Option<Authority<'t>> {
         if !self.is_http1 {
             return self
                 .uri
                 .authority()
                 .map(::http::uri::Authority::as_str)
-                .or_else(|| self.first_line_of("host"))
-                .filter(|authority| is_authority(authority))
+                // ! a `host` is no list (RFC 9110 §7.2): two lines name no host, whatever the first
+                .or_else(|| match self.lines_of("host").as_slice() {
+                    [line] => Some(*line),
+                    _ => None,
+                })
+                // an empty authority is no host over HTTP/2, which has no configured default to
+                // put in its place (RFC 9112 §3.3 gives HTTP/1.1 alone one)
+                .filter(|authority| !authority.is_empty() && is_authority(authority))
                 .map(|authority| Authority {
                     authority: Some(authority),
                 });
