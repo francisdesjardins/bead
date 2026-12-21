@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@bufbuild/protobuf-floor": "npm:@bufbuild/protobuf@2.13.0",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/node": "^24.19.5",
     "@types/ws": "^8.18.2",
     "c8": "12.0.0",
