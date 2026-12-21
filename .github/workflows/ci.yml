@@ -56,6 +56,9 @@ jobs:
     name: Scope
     runs-on: ubuntu-26.04
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: write
     outputs:
       areas: ${{ steps.areas.outputs.areas }}
     steps:
@@ -69,6 +72,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node tools/ci-scope.mjs --github
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Spec ─────────────────────────────────────────────────────────────────────
   # The conformance files are what their generators write: regenerated, they must come out
@@ -1609,6 +1618,9 @@ jobs:
     name: Commits
     runs-on: ubuntu-26.04
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1761,6 +1773,12 @@ jobs:
           --exclude spec/pki/server.key --exclude spec/pki/stranger-client.key
           --exclude spec/pki/stranger-server.key --exclude spec/pki/named-server.key
           --exclude spec/pki/addressed-server.key
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Site ─────────────────────────────────────────────────────────────────────
   # The page beadproto.dev serves and its not-found page, as committed, laid out in Chromium by
