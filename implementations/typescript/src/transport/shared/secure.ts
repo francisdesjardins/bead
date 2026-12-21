@@ -21,6 +21,33 @@ const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/u;
 // what ends an authority: a path, a query or a fragment
 const PAST_AN_AUTHORITY = /[/?#]/u;
 
+// a host name's label as the host parser writes it: 1 to 63 octets of letters, digits, `-` and `_`,
+// no `-` at either end (RFC 1123 §2.1, RFC 2181 §11)
+const LABEL = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/u;
+
+// the octets of a host name, its final dot left out (RFC 2181 §11)
+const LONGEST_NAME = 253;
+
+// the prefix of a label that holds Punycode (RFC 5890 §2.3.2.5)
+const ACE_PREFIX = 'xn--';
+
+// RFC 3492 §5's parameters for IDNA
+const PUNYCODE = Object.freeze({
+  base: 36,
+  damp: 700,
+  initialBias: 72,
+  initialN: 0x80,
+  skew: 38,
+  tMax: 26,
+  tMin: 1,
+});
+
+// the bound RFC 3492 §6.2 checks its integers' overflow against
+const MAXIMUM_INTEGER = 0x7f_ff_ff_ff;
+
+// the highest Unicode code point
+const HIGHEST_CODE_POINT = 0x10_ff_ff;
+
 // helpers
 
 /**
@@ -45,7 +72,172 @@ const spanHoldsAt = (text: string, start: number): boolean => {
   return (end === -1 ? rest : rest.slice(0, end)).includes('@');
 };
 
+/** RFC 3492 §6.1's bias adaptation. */
+const adaptedOf = (delta: number, options: { firstTime: boolean; points: number }): number => {
+  const { base, damp, skew, tMax, tMin } = PUNYCODE;
+  let scaled = Math.floor(options.firstTime ? delta / damp : delta / 2);
+  let k = 0;
+
+  scaled += Math.floor(scaled / options.points);
+
+  while (scaled > ((base - tMin) * tMax) / 2) {
+    scaled = Math.floor(scaled / (base - tMin));
+    k += base;
+  }
+
+  return k + Math.floor(((base - tMin + 1) * scaled) / (scaled + skew));
+};
+
+/** A Punycode digit's value (RFC 3492 §5), or the base where the character is none. */
+const digitOf = (code: number): number => {
+  if (code >= 0x30 && code <= 0x39) {
+    return code - 22;
+  }
+
+  if (code >= 0x41 && code <= 0x5a) {
+    return code - 0x41;
+  }
+
+  if (code >= 0x61 && code <= 0x7a) {
+    return code - 0x61;
+  }
+
+  return PUNYCODE.base;
+};
+
+/**
+ * What Punycode decodes `encoded` to, by RFC 3492 §6.2: none where it holds a character outside
+ * its digits, ends inside a number, overflows or names no code point. A page has no `punycode`
+ * module, so this side decodes by its own.
+ */
+const decodedPunycodeOf = (encoded: string): string | undefined => {
+  const { base, initialBias, initialN, tMax, tMin } = PUNYCODE;
+  const delimiter = encoded.lastIndexOf('-');
+  const output: number[] = [];
+  let n: number = initialN;
+  let i = 0;
+  let bias: number = initialBias;
+  // ! a delimiter that opens the input copies nothing and is read as a digit, which fails
+  let at = delimiter > 0 ? delimiter + 1 : 0;
+
+  // the basic code points before the last delimiter, copied as they are
+  for (let copied = 0; copied < delimiter; copied += 1) {
+    const code = encoded.charCodeAt(copied);
+
+    if (code >= initialN) {
+      return undefined;
+    }
+
+    output.push(code);
+  }
+
+  while (at < encoded.length) {
+    const before = i;
+    let weight = 1;
+
+    for (let k = base; ; k += base) {
+      if (at >= encoded.length) {
+        return undefined;
+      }
+
+      const digit = digitOf(encoded.charCodeAt(at));
+
+      at += 1;
+
+      if (digit >= base || digit > Math.floor((MAXIMUM_INTEGER - i) / weight)) {
+        return undefined;
+      }
+
+      i += digit * weight;
+
+      const threshold = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
+
+      if (digit < threshold) {
+        break;
+      }
+
+      if (weight > Math.floor(MAXIMUM_INTEGER / (base - threshold))) {
+        return undefined;
+      }
+
+      weight *= base - threshold;
+    }
+
+    const points = output.length + 1;
+
+    bias = adaptedOf(i - before, { firstTime: before === 0, points });
+
+    if (Math.floor(i / points) > MAXIMUM_INTEGER - n) {
+      return undefined;
+    }
+
+    n += Math.floor(i / points);
+    i %= points;
+
+    // ! `String.fromCodePoint` throws past the highest code point
+    if (n > HIGHEST_CODE_POINT) {
+      return undefined;
+    }
+
+    output.splice(i, 0, n);
+    i += 1;
+  }
+
+  return String.fromCodePoint(...output);
+};
+
 // definition
+
+/**
+ * Whether a host the URL Standard's host parser read, in ASCII lower case, is a host name a client
+ * dials (spec 13.4): an IPv6 address, in brackets, or labels joined by `.` with at most one final
+ * `.`, an IPv4 address among them. Each label is 1 to 63 octets of letters, digits, `-` and `_`,
+ * with no `-` at either end (RFC 1123 §2.1, RFC 2181 §11), and the name is at most 253 octets, its
+ * final dot left out. A label in `xn--` holds Punycode (RFC 3492) that decodes to a label with no
+ * `-` at either end, and the host parser reads the name so decoded back to the reading.
+ */
+export const isHostName = (read: string): boolean => {
+  if (read.startsWith('[')) {
+    return true;
+  }
+
+  const name = read.endsWith('.') ? read.slice(0, -1) : read;
+  const labels = name.split('.');
+
+  if (
+    name.length === 0 ||
+    name.length > LONGEST_NAME ||
+    !labels.every((label) => {
+      return LABEL.test(label);
+    })
+  ) {
+    return false;
+  }
+
+  if (
+    !labels.some((label) => {
+      return label.startsWith(ACE_PREFIX);
+    })
+  ) {
+    return true;
+  }
+
+  const decoded = labels.map((label) => {
+    return label.startsWith(ACE_PREFIX) ? decodedPunycodeOf(label.slice(ACE_PREFIX.length)) : label;
+  });
+
+  if (
+    decoded.some((label) => {
+      return label === undefined || label.startsWith('-') || label.endsWith('-');
+    })
+  ) {
+    return false;
+  }
+
+  // ! the global `URL`, looked up at each call, so a page reads by its browser's: Node and a page
+  // read a label in `xn--` as written, and only its decoded name read back holds it to Punycode
+  return URL.parse(`http://${decoded.join('.')}/`)?.hostname === name;
+};
 
 /**
  * Whether a host the URL Standard's host parser read is on the loopback (spec 13.4): `localhost`, a

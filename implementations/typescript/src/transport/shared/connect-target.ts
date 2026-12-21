@@ -3,7 +3,7 @@
 // dependencies
 
 import { ConnectError, ProgrammerError } from './errors';
-import { bracketedOf, isAroundAHost, isLoopback } from './secure';
+import { bracketedOf, isAroundAHost, isHostName, isLoopback } from './secure';
 import { writtenOf } from './written-of';
 
 // interfaces
@@ -27,13 +27,9 @@ export interface IConnectTarget {
 
 // constants
 
-// what the URL Standard never writes in a domain, and a page's browser may: Chromium 159 writes
-// `x y` as `x%20y` and `a*b.localhost` as `a%2Ab.localhost`
-const NEVER_IN_A_DOMAIN = /[% ]/u;
-
 // the words of every host's refusal, which name nothing of it: one that holds `@` may carry a
 // password
-const NO_HOST = 'the host given is no host a URL can name';
+const NO_HOST = 'the host given is no host name a client dials';
 
 // the highest port, TCP's 16-bit field (RFC 9293 §3.1)
 const HIGHEST_PORT = 65_535;
@@ -46,7 +42,8 @@ const HIGHEST_PORT = 65_535;
  * host that holds `:` and does not open with `[` is an IPv6 address, read in brackets (RFC 3986
  * §3.2.2). A port out of that range or not whole is a {@link ProgrammerError}, as a connect's
  * timeout is. A host the parser fails on is a {@link ConnectError} that names nothing of it and
- * carries no cause, and so is a host its platform's `URL` writes with `%` or a space.
+ * carries no cause, and so is a host read outside a host name (spec 13.4), the `%` or space a page's
+ * browser may write among them.
  */
 export const connectTargetOf = (host: string, port: number): IConnectTarget => {
   if (!Number.isInteger(port) || port < 0 || port > HIGHEST_PORT) {
@@ -70,7 +67,9 @@ export const connectTargetOf = (host: string, port: number): IConnectTarget => {
     throw new ConnectError(NO_HOST);
   }
 
-  if (NEVER_IN_A_DOMAIN.test(read)) {
+  // a page's browser may write `%` or a space in a domain, which no host name holds: Chromium 159
+  // writes `x y` as `x%20y` and `a*b.localhost` as `a%2Ab.localhost`
+  if (!isHostName(read)) {
     throw new ConnectError(NO_HOST);
   }
 

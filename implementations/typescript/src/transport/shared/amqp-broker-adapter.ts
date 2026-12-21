@@ -47,6 +47,7 @@ import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } fr
 import { isConnectFailure, isLocalhostName, loopbackSentenceOf, raceLoopback } from './loopback';
 import {
   holdsUserInformation,
+  isHostName,
   isBrokerUrlWellFormed,
   isSecureUrl,
   schemeOf,
@@ -553,7 +554,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   const read = urlHostOf(url);
 
-  if ((parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') || read === undefined) {
+  if (
+    (parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') ||
+    read === undefined ||
+    !isHostName(read)
+  ) {
     throw new ProgrammerError(
       'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
     );

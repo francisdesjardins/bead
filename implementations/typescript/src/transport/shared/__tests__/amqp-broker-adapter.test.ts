@@ -316,6 +316,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
+  // spec 13.4, 15.26
+  test('refuses an AMQP 1.0 URL whose host is no host name as it is built, as -a.example', () => {
+    const words = 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host';
+
+    for (const scheme of ['amqp', 'amqps']) {
+      for (const host of ['-a.example', `${'a'.repeat(64)}.example`]) {
+        const error = refusalOf(() => {
+          return createAmqpBrokerAdapter({ id: ID, url: `${scheme}://${host}` });
+        });
+
+        expect(
+          [error instanceof ProgrammerError, (error as Error).message, (error as Error).cause],
+          host
+        ).toEqual([true, words, undefined]);
+      }
+    }
+  });
+
   test('refuses an AMQP 1.0 URL in words that name nothing of it', async () => {
     const words = 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host';
     const urls = [

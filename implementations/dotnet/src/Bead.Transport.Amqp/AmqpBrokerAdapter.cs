@@ -118,6 +118,11 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", nameof(options));
         }
 
+        if (!UrlHost.IsHostName(host))
+        {
+            throw new ArgumentException("an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host", nameof(options));
+        }
+
         if (Tls.IsGiven(options.Tls) && options.Uri.Scheme is not ("amqps"))
         {
             throw new ArgumentException("an adapter's tls is carried over amqps", nameof(options));

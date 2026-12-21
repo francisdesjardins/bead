@@ -600,7 +600,8 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   parser reads a special scheme's host, whatever its URL's scheme: `127.0.0.1.` and `127.1` connect
   to `127.0.0.1`. A host the parser fails on, `foo.123` say, is refused before any socket opens: by
   a broker adapter or a gateway's `HttpCaller` as it is built, by a transport client at its
-  connect. The broker adapters' and the `HttpCaller`'s URLs are .NET's `Uri`, which refuses a
+  connect. So is a host it reads outside a host name, `-a.localhost` or `a!b.localhost` say
+  (spec 13.4). The broker adapters' and the `HttpCaller`'s URLs are .NET's `Uri`, which refuses a
   percent-escaped host as it parses it. A transport client's host is a string, and a
   percent-escaped one is read decoded. Its
   request names the host it read, in its `Host` and in its TLS server name. A connect that fails

@@ -345,8 +345,8 @@ public sealed class HttpTransportClient : IClientTransport
     /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, then
     /// for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
-    /// Standard's host parser fails on or .NET's <see cref="Uri"/> cannot hold, in words that name
-    /// nothing of it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
+    /// Standard's host parser fails on or reads outside a host name, in words that name nothing of it
+    /// (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
     /// 15.40), before any socket opens, each of which leaves the state, its security, and the target
     /// a reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
@@ -812,8 +812,8 @@ public sealed class HttpTransportClient : IClientTransport
 
     // http://host:port/pathname, or https://, its host and its port read once (spec 13.4, 15.15), an
     // IPv6 literal bracketed, and its path as its pathname writes it (spec 15.40): a port out of
-    // range, then a host the URL Standard fails on, then a path that holds %00, refused before
-    // anything moves
+    // range, then a host the URL Standard fails on or reads outside a host name, then a path that
+    // holds %00, refused before anything moves
     private static (ConnectTarget Target, Uri Uri) TargetOf(HttpTransportClientConnectOptions options)
     {
         var target = ConnectTarget.Of(options.Host, options.Port);

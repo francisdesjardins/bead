@@ -1329,12 +1329,35 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
         "https://foo.123/api",
     ] {
         let refused = HttpCaller::new(url, &HttpCallerOptions::default())
-            .expect_err("a host no URL can name");
+            .expect_err("a host the parser fails on");
 
         assert_eq!(
             refused.message(),
             URL_REFUSED,
             "{url}: refused as it is built"
         );
+    }
+}
+
+// spec 13.4: a host the parser reads outside a host name, refused in the URL's words
+#[tokio::test]
+async fn refuses_a_url_whose_host_is_no_host_name_as_it_is_built_as_a_example() {
+    let past_63 = format!(
+        "{}.example",
+        core::iter::repeat_n('a', 64).collect::<String>()
+    );
+
+    for scheme in ["http", "https"] {
+        for host in ["-a.example", past_63.as_str()] {
+            let url = format!("{scheme}://{host}/api");
+            let refused = HttpCaller::new(&url, &HttpCallerOptions::default())
+                .expect_err("a host no host name holds");
+
+            assert_eq!(
+                refused.message(),
+                URL_REFUSED,
+                "{url}: refused as it is built"
+            );
+        }
     }
 }

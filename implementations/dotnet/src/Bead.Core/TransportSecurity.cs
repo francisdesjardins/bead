@@ -16,7 +16,7 @@ internal static class TransportSecurity
     /// The words of a host's refusal, which name nothing of it: one that holds <c>@</c> may carry a
     /// password.
     /// </summary>
-    public const string NoHost = "the host given is no host a URL can name";
+    public const string NoHost = "the host given is no host name a client dials";
 
     /// <summary>Whether a transport given these is secure: under TLS, or its host on the loopback.</summary>
     public static bool IsSecure((bool IsTls, string? Host) given)

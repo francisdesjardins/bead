@@ -939,14 +939,25 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    transport client's host that holds a `:` and does not open with `[` is an IPv6 address, read in
    brackets as a URL writes one
    ([RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)); `localhost:80` is then
-   no host. A transport client's path is written alike, once, as section 15.40 writes it. A host
-   that parser fails on, one followed by a space among them, is refused before any socket opens: by
-   a broker adapter or a caller as it is built, by a transport client at its connect. The transport
-   client refuses it before anything moves: its state, its security and the target a reconnection
-   replays stay as they were. Nor is `localhost.` on the loopback, nor a name that ends in
-   `.localhost.`, which it keeps as given. These two are Bead's departures from Secure Contexts,
-   which takes both: every server refuses them, since it compares a host as it comes (section
-   15.12), and a client and a server read one set of names. Any other host leaves the machine in the
+   no host. A transport client's path is written alike, once, as section 15.40 writes it. A client
+   holds the host it read to a host name: an IPv6 address, or labels joined by `.`, an IPv4 address
+   among them. Each label is 1 to 63 octets of letters, digits, `-` and `_`, with no `-` at either
+   end, and the name is at most 253 octets, a final dot left out of the count. Letters, digits and
+   `-` are [RFC 1123 §2.1](https://www.rfc-editor.org/rfc/rfc1123#section-2.1)'s; `_` and the
+   lengths are [RFC 2181 §11](https://www.rfc-editor.org/rfc/rfc2181#section-11)'s. A label in
+   `xn--` holds Punycode ([RFC 3492](https://www.rfc-editor.org/rfc/rfc3492)) that decodes to a
+   label with no `-` at either end, and that parser reads the name so decoded back to the host read.
+   This is the URL Standard's strict reading of a domain, with `_` taken and `-` checked at a
+   label's ends alone. A server takes more (section 15.12): it answers peers other than Bead's
+   clients, browsers among them, and judges a host by the names it serves. A host that parser fails
+   on, one followed by a space among them, is refused before any socket opens, and so is one it
+   reads outside a host name, `a!b.localhost`, `-a.localhost` or `xn--a.localhost`: by a broker
+   adapter or a caller as it is built, by a transport client at its connect. The transport client
+   refuses it before anything moves: its state, its security and the target a reconnection replays
+   stay as they were. Nor is `localhost.` on the loopback, nor a name that ends in `.localhost.`,
+   which it keeps as given. These two are Bead's departures from Secure Contexts, which takes both:
+   every server refuses them, since it compares a host as it comes (section 15.12), and a client
+   judges a name as a server compares it. Any other host leaves the machine in the
    clear. A server cannot tell what stands in front of it: its application MAY say so, and is then
    believed whatever the server listens on — TLS terminated before it, which makes it secure, or a
    proxy that serves the network in the clear, which leaves it in the clear.

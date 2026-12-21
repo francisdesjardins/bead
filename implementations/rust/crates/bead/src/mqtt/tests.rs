@@ -1116,6 +1116,31 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
     }
 }
 
+// spec 13.4, 15.26: a host the parser reads outside a host name, refused in the URL's words
+#[tokio::test]
+async fn refuses_an_mqtt_5_url_whose_host_is_no_host_name_as_it_is_built_as_a_example() {
+    const WORDS: &str =
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
+    let past_63 = format!(
+        "{}.example",
+        core::iter::repeat_n('a', 64).collect::<String>()
+    );
+
+    for scheme in ["mqtt", "mqtts", "ws", "wss"] {
+        for host in ["-a.example", past_63.as_str()] {
+            let url = format!("{scheme}://{host}/");
+            let error = MqttBrokerAdapter::new(&MqttBrokerAdapterOptions::new(&url, ID))
+                .expect_err("a host no host name holds");
+
+            assert_eq!(error.message(), WORDS, "{url}");
+            assert!(
+                std::error::Error::source(&error).is_none(),
+                "{url}: no cause"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn fails_its_start_over_tls_where_its_brokers_certificate_chains_to_no_authority_it_trusts() {
     let secured_options = MqttScriptOptions {
@@ -5944,7 +5969,7 @@ async fn refuses_a_password_or_its_provider_over_mqtt_or_ws_off_the_loopback_aft
         "none"
     );
 
-    // and after its host's: one no URL can name is refused in words of its own, never the secret
+    // and after its host's: one no host name holds is refused in words of its own, never the secret
     let unnamed = refusal_of(&given("mqtt://foo.123:1883", false)).unwrap();
 
     assert_ne!(unnamed, IN_THE_CLEAR, "its host refused first");

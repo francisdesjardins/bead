@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use http::{Uri, uri::Authority};
+use http::Uri;
 
 use crate::errors::{ConnectError, TransportError};
-use crate::judgement::connect_target::{ConnectTarget, NO_HOST, connect_target_of};
+use crate::judgement::connect_target::{ConnectTarget, connect_target_of};
 use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
 
 /// What a connect's target is: its URL, and its host and port as its connect read them.
@@ -24,16 +24,13 @@ pub(crate) struct Target {
 ///
 /// # Errors
 ///
-/// A [`ConnectError`] for a host no URL can name, for a path that holds `%00`, and for a URL past
-/// `http::Uri`'s length bound.
+/// A [`ConnectError`] for a host no host name holds, for a path that holds `%00`, and for a URL
+/// past `http::Uri`'s length bound.
 pub(crate) fn target_of(
     (scheme, host): (&str, &str),
     (port, pathname): (u16, &str),
 ) -> Result<Target, TransportError> {
     let read = connect_target_of(host, port)?;
-    if Authority::try_from(read.host.as_str()).is_err() {
-        return Err(TransportError::Connect(ConnectError::new(NO_HOST)));
-    }
 
     let Some(path) = pathname_of(pathname) else {
         return Err(TransportError::Connect(ConnectError::new(

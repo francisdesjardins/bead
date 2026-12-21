@@ -8,9 +8,13 @@
 use std::borrow::Cow;
 
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 
 #[cfg(test)]
 mod tests;
+
+// every printable ASCII mark a label of a host name does not hold: all but `-`, `.` and `_`
+const NOT_IN_A_NAME: AsciiDenyList = AsciiDenyList::new(true, "!\"#$%&'()*+,/:;<=>?@[\\]^`{|}~");
 
 // the largest an IPv4 number need be told from: past it, every address it is part of fails
 const PAST: u64 = 1 << 40;
@@ -361,4 +365,27 @@ pub fn url_host_of(input: &str) -> Option<String> {
     } else {
         Some(domain)
     }
+}
+
+/// Whether `read`, a host as [`url_host_of`] reads it, is a host name, the only host a client dials
+/// (spec 13.4).
+///
+/// An IPv6 address, which the reading writes in brackets, is one. So are labels joined by `.`, an
+/// IPv4 address among them, with at most one final `.`. Each label is 1 to 63 octets of letters,
+/// digits, `-` and `_`, with no `-` at either end, and the name is at most 253 octets without its
+/// final dot: RFC 1123 §2.1's letters, digits and `-`, and RFC 2181 §11's `_` and lengths. A label
+/// in `xn--` decodes to a label with no `-` at either end, and the name decoded reads back to
+/// `read`. This is UTS #46's `ToASCII` run strict, with `_` taken and `-` checked at a label's ends
+/// alone.
+#[must_use]
+pub fn is_host_name(read: &str) -> bool {
+    read.starts_with('[')
+        || Uts46::new()
+            .to_ascii(
+                read.as_bytes(),
+                NOT_IN_A_NAME,
+                Hyphens::CheckFirstLast,
+                DnsLength::VerifyAllowRootDot,
+            )
+            .is_ok_and(|ascii| ascii == read)
 }

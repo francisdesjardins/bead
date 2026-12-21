@@ -208,9 +208,10 @@ asks no resolver: `127.0.0.1` first, then `::1` 250 ms later or once the first f
 scheme. It reads a host once, as the URL Standard's host parser reads a special scheme's host:
 `127.0.0.1.` and `127.1` connect to `127.0.0.1` and are named so. A host the parser fails on,
 `foo.123` say, is refused before any socket opens: by the MQTT 5 adapter and the caller as they are
-built, by a transport client at its connect (spec 13.4). A transport client reads its connect's
-whole target once, before anything moves: its port, a `u16` from 0 to 65,535, and its host, which
-it judges, dials, names and hands on as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`.
+built, by a transport client at its connect (spec 13.4). So is a host it reads outside a host name,
+`-a.localhost` or `a!b.localhost` say. A transport client reads its connect's whole target once,
+before anything moves: its port, a `u16` from 0 to 65,535, and its host, which it judges, dials,
+names and hands on as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`.
 Its refusals come in spec 15.15's order, and a refused host's words name nothing of it. Its request
 names the host it read, in its `Host` and in its TLS server name. It reads no proxy, for any host. A
 connect that fails says the name went to the loopback

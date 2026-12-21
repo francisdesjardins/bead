@@ -260,7 +260,7 @@ const RECONNECTION_CANCELLED = Object.freeze({
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
 
 // the words of a host's refusal, which name nothing of it (spec 13.4)
-const NO_HOST = 'the host given is no host a URL can name';
+const NO_HOST = 'the host given is no host name a client dials';
 
 // the connect target refusals of the vectors this side plays: those no row excuses it from
 const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {

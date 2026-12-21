@@ -31,7 +31,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 // a bearer credential, as RFC 6750 §2.1 writes one
 const BEARER: &str = "Bearer mF_9.B5f-4.1JqM";
 // the words of every host's refusal, which name nothing of it (spec 13.4)
-const NO_HOST: &str = "the host given is no host a URL can name";
+const NO_HOST: &str = "the host given is no host name a client dials";
 
 // the refusals a server answers an upgrade with: one of the transport's own, marked, and one
 // unmarked
@@ -608,9 +608,9 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     client.inner.drop_all();
 }
 
-// spec 15.15: the host is judged before the path, in the host's words and with no cause
+// spec 13.4, 15.15: the host is judged before the path, in the host's words and with no cause
 #[tokio::test]
-async fn refuses_a_host_its_uri_cannot_hold_before_judging_its_path() {
+async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
     for (host, pathname) in [
         ("a{b.localhost", None),
         (r#"a"b.localhost"#, Some("bead%00path")),

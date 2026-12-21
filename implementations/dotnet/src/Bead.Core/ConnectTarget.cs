@@ -48,7 +48,7 @@ internal sealed class ConnectTarget
     /// (spec 13.4), one that holds a <c>:</c> and does not open with <c>[</c> read in brackets as an
     /// IPv6 address (RFC 3986 §3.2.2). A port out of that range is an
     /// <see cref="ArgumentOutOfRangeException"/>, as a connect's timeout is. A host the parser fails
-    /// on, or one .NET's <see cref="Uri"/> cannot hold, <c>a..localhost</c> among them, is a
+    /// on, or one outside a host name (spec 13.4), <c>a..localhost</c> among them, is a
     /// <see cref="ConnectException"/> that names nothing of it and carries no inner exception.
     /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -66,8 +66,7 @@ internal sealed class ConnectTarget
 
         // ! a fresh refusal, never the reading's: an ArgumentException that named the host would
         // carry a password written before an @
-        if (UrlHost.Parse(TransportSecurity.BracketedOf(host)) is not { } read
-            || !Uri.TryCreate($"http://{read}:{port.ToString(CultureInfo.InvariantCulture)}/", UriKind.Absolute, out _))
+        if (UrlHost.Parse(TransportSecurity.BracketedOf(host)) is not { } read || !UrlHost.IsHostName(read))
         {
             throw new ConnectException(TransportSecurity.NoHost);
         }

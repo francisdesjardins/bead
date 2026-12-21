@@ -57,6 +57,23 @@ public sealed partial class HttpCallerTests
     }
 
     [Fact]
+    public void Refuses_a_URL_whose_host_is_no_host_name_as_it_is_built_as_a_example()
+    {
+        foreach (var scheme in new[] { "http", "https" })
+        {
+            foreach (var host in new[] { "-a.example", new string('a', 64) + ".example" })
+            {
+                // * .NET's Uri builds both: the refusal is the caller's own
+                var url = new Uri($"{scheme}://{host}");
+                var refused = Assert.Throws<ArgumentException>(() => { return new TranscodingHttpClient(url); });
+                Assert.Equal(
+                    (url.OriginalString, "an HTTP client URL uses HTTP or HTTPS without user information, query or fragment (Parameter 'url')", "url", null),
+                    (url.OriginalString, refused.Message, refused.ParamName, refused.InnerException));
+            }
+        }
+    }
+
+    [Fact]
     public async Task Presents_its_credential_or_the_call_s_own_and_none_when_empty_or_omitted()
     {
         var presented = new List<string?>();
