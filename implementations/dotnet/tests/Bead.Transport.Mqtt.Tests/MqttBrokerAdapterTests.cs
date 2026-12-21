@@ -1430,6 +1430,40 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Loses_its_link_over_an_MQTT_WebSocket_while_its_answer_to_the_broker_s_close_waits_to_be_written()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var adapter = WebSocketAdapterOf(listener);
+        var (_, downs) = HeardOf(adapter);
+        using var upgraded = await LinkedOf((adapter, listener));
+        var stream = upgraded.Peer.GetStream();
+        var link = FieldOf<object>(adapter, "_link");
+        var factory = (GuardedAdapterFactory)link.GetType().GetProperty("Adapters")!.GetValue(link)!;
+        var wire = FieldOf<WebSocketWire>(factory.WebSocket!, "_wire");
+        var writing = FieldOf<SemaphoreSlim>(wire, "_writing");
+        var close = CloseOf((1001, "going away"));
+
+        await writing.WaitAsync(Cancelled);
+        try
+        {
+            await stream.WriteAsync(close, Cancelled);
+            await Until(() => { return !downs.IsEmpty; });
+            Assert.Equal([new BrokerDown()], downs);
+            Assert.False(adapter.IsLinked);
+        }
+        finally
+        {
+            writing.Release();
+        }
+
+        Assert.Equal((8, Convert.ToHexString(close[2..])), await NextFrameOf(stream));
+        Assert.Empty(await FramesToEndOf(stream));
+        upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+        Assert.Equal([new BrokerDown()], downs);
+    }
+
+    [Fact]
     public async Task Ends_its_MQTT_WebSocket_five_seconds_after_its_broker_s_close_its_broker_keeping_the_connection_open()
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
@@ -6340,6 +6374,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
         stopped.Upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
         await stopping.WaitAsync(Patience, Cancelled);
+    }
+
+    // what the test holds without putting a gate in the adapter's public surface
+    private static T FieldOf<T>(object instance, string name)
+    {
+        return (T)instance.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(instance)!;
     }
 
     // the next client frame, its opcode and its payload unmasked, in hex; none at its connection's

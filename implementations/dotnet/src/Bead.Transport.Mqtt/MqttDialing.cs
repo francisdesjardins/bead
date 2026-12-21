@@ -507,6 +507,20 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
                 return;
             }
 
+            bool isDisconnecting;
+            lock (_gate)
+            {
+                isDisconnecting = _isDisconnecting;
+            }
+
+            // * its broker's close is answered here, apart from the read that tells MQTTnet its
+            // link ended. Its stop, or a close with no status, is answered with 1000 (§5.5.1).
+            var code = socket.CloseStatus;
+            var answer = isDisconnecting || code is null or WebSocketCloseStatus.Empty
+                ? NormalClose
+                : (code.Value, socket.CloseStatusDescription ?? "");
+            await Close(answer, bounded.Token).ConfigureAwait(false);
+
             // * both closes passed: its writing ended where it holds its TCP socket, as RFC 6455
             // §7.1.1's shutdown(SHUT_WR) does
             if (!IsSecureConnection)
@@ -595,7 +609,9 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     // a read of its socket, its failure observed whoever awaits it
     private Task<ValueWebSocketReceiveResult> Receive(Memory<byte> buffer)
     {
-        var receiving = _receiving = Received(buffer);
+        // ! never MQTTnet's token: ClientWebSocket aborts a socket whose read is cancelled, and
+        // MQTTnet cancels its reads before its disconnect, which would then send no close
+        var receiving = _receiving = Connected.ReceiveAsync(buffer, CancellationToken.None).AsTask();
 
         _ = receiving.ContinueWith(
             (failed) =>
@@ -609,32 +625,6 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         return receiving;
     }
 
-    private async Task<ValueWebSocketReceiveResult> Received(Memory<byte> buffer)
-    {
-        var socket = Connected;
-
-        // ! never MQTTnet's token: ClientWebSocket aborts a socket whose read is cancelled, and
-        // MQTTnet cancels its reads before its disconnect, which would then send no close
-        var received = await socket.ReceiveAsync(buffer, CancellationToken.None).ConfigureAwait(false);
-
-        if (received.MessageType == WebSocketMessageType.Close)
-        {
-            bool isDisconnecting;
-
-            lock (_gate)
-            {
-                isDisconnecting = _isDisconnecting;
-            }
-
-            // * answered at once with its code and reason (RFC 6455 §5.5.1): 1000 where it has
-            // none, or once its stop asked for its DISCONNECT
-            var code = socket.CloseStatus;
-
-            await Close(isDisconnecting || code is null or WebSocketCloseStatus.Empty ? NormalClose : (code.Value, socket.CloseStatusDescription ?? ""), CancellationToken.None).ConfigureAwait(false);
-        }
-
-        return received;
-    }
 }
 
 /// <summary>
