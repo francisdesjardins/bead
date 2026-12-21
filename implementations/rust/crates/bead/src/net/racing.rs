@@ -142,7 +142,7 @@ async fn attempted(address: SocketAddr) -> io::Result<TcpStream> {
 ///
 /// # Errors
 ///
-/// A [`crate::ConnectError`] for a host no URL can name, in words that name nothing of it.
+/// A [`crate::ConnectError`] for a host no host name holds, in words that name nothing of it.
 #[cfg(feature = "mqtt")]
 pub(crate) fn host_of(host: &str) -> Result<(String, String), TransportError> {
     // the port carried and never judged, so any does: a broker's URL holds its own

@@ -140,6 +140,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             throw new ArgumentException("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", nameof(options));
         }
 
+        if (!UrlHost.IsHostName(host))
+        {
+            throw new ArgumentException("an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host", nameof(options));
+        }
+
         if (Tls.IsGiven(options.Tls) && options.Uri.Scheme is not ("mqtts" or "wss"))
         {
             throw new ArgumentException("an adapter's tls is carried over mqtts or wss", nameof(options));

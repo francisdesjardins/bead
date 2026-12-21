@@ -17,12 +17,11 @@ public sealed class ConnectTargetTests
     private const string Language = "C#";
 
     // the rows of docs/support.md an entry's differs names this side under
-    private const string UriRow = "A host .NET's `Uri` refuses";
     private const string IdnaRow = "A host's IDNA reading";
     private const string PortRow = "A port outside 0 to 65,535, or not a whole number";
 
     // the words of every host's refusal (spec 13.4)
-    private const string NoHost = "the host given is no host a URL can name";
+    private const string NoHost = "the host given is no host name a client dials";
 
     // helpers
 
@@ -94,9 +93,8 @@ public sealed class ConnectTargetTests
         var port = entry.GetProperty("port").GetInt32();
         var row = RowOf(entry);
 
-        // * a host .NET's Uri cannot hold, and one IdnMapping refuses under ICU, are refused in the
-        // host's words, before anything moves
-        if (row is UriRow or IdnaRow)
+        // * a host IdnMapping refuses under ICU is refused in the host's words, before anything moves
+        if (row is IdnaRow)
         {
             AssertNoHost(host, port);
             return;
@@ -162,17 +160,5 @@ public sealed class ConnectTargetTests
 
         // * the port before the host
         AssertPortRefused("x y", -1);
-    }
-
-    // spec 13.4; the URL Standard reads each of these hosts, as the TypeScript and Rust sides do
-    [Fact]
-    public void Refuses_a_host_whose_label_holds_a_code_point_NET_s_Uri_refuses_a_b_localhost_among_them_in_the_hosts_words()
-    {
-        AssertNoHost("a*b.localhost", 8_080);
-
-        foreach (var held in "{}\"'`!$&()+,;=~")
-        {
-            AssertNoHost($"a{held}b.localhost", 8_080);
-        }
     }
 }

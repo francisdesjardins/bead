@@ -16,6 +16,10 @@ internal static class UrlHost
     // the largest an IPv4 number need be told from: past it, every address it is part of fails
     private const long Past = 1L << 40;
 
+    // the longest a host name's label is, and the name itself, its final dot left out (RFC 2181 §11)
+    private const int LongestLabel = 63;
+    private const int LongestName = 253;
+
     // what no host holds, and what no domain holds besides (URL Standard, "forbidden host code
     // point", "forbidden domain code point")
     private const string ForbiddenInAHost = "\0\t\n\r #/:<>?@[\\]^|";
@@ -479,5 +483,43 @@ internal static class UrlHost
         }
 
         return EndsInANumber(domain) ? IPv4Of(domain) : domain;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="read"/>, a host as <see cref="Parse(string)"/> reads it, is a host
+    /// name, which a client holds the host it read to (spec 13.4): an IPv6 address, or labels joined
+    /// by <c>.</c>, an IPv4 address among them, with at most one final <c>.</c>. Each label is 1 to
+    /// 63 octets of ASCII letters, digits, <c>-</c> and <c>_</c>, with no <c>-</c> at either end,
+    /// and the name is at most 253 octets, its final dot left out. The ASCII part alone is checked
+    /// here: <see cref="Parse(string)"/> has already held every label in <c>xn--</c>, and every
+    /// domain outside ASCII, to <see cref="IdnMapping"/>, which refuses each label in <c>xn--</c>
+    /// that this rule refuses.
+    /// </summary>
+    public static bool IsHostName(string read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+
+        if (read.StartsWith('['))
+        {
+            return true;
+        }
+
+        var name = read.EndsWith('.') ? read[..^1] : read;
+
+        if (name.Length is 0 or > LongestName)
+        {
+            return false;
+        }
+
+        return name.Split('.').All((label) =>
+        {
+            return label.Length is > 0 and <= LongestLabel
+                && label[0] != '-'
+                && label[^1] != '-'
+                && label.All((character) =>
+                {
+                    return char.IsAsciiLetterOrDigit(character) || character is '-' or '_';
+                });
+        });
     }
 }

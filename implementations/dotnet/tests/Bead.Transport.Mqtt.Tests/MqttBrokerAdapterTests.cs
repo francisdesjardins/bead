@@ -562,6 +562,28 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((Id, Id), (securedLink.Connect.ClientId, securedLink.Connect.Username));
     }
 
+    // spec 13.4, 15.26
+    [Fact]
+    public void Refuses_an_MQTT_5_URL_whose_host_is_no_host_name_as_it_is_built_as_a_example()
+    {
+        const string Words = "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host (Parameter 'options')";
+
+        foreach (var scheme in new[] { "mqtt", "mqtts", "ws", "wss" })
+        {
+            foreach (var host in new[] { "-a.example", new string('a', 64) + ".example" })
+            {
+                // * .NET's Uri builds both: the refusal is the adapter's own
+                var uri = new Uri($"{scheme}://{host}");
+                var error = Assert.Throws<ArgumentException>(() =>
+                {
+                    return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+                });
+
+                Assert.Equal((uri.OriginalString, Words, null), (uri.OriginalString, error.Message, error.InnerException));
+            }
+        }
+    }
+
     [Fact]
     public async Task Refuses_simultaneous_invalid_MQTT_options_in_one_order()
     {

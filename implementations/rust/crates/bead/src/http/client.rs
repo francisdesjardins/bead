@@ -1638,8 +1638,8 @@ impl HttpTransportClient {
     /// answering 201 with its token.
     ///
     /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
-    /// bounds, a host no URL can name (spec 13.4), then a `pathname` whose path holds `%00` (spec
-    /// 15.40). No socket opens, and its state, its security and the target a reconnection replays
+    /// bounds, a host no host name holds (spec 13.4), then a `pathname` whose path holds `%00`
+    /// (spec 15.40). No socket opens, and its state, its security and the target a reconnection replays
     /// stay as they were.
     pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {

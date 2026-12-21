@@ -49,6 +49,7 @@ import {
 import { noop } from './noop';
 import {
   holdsUserInformation,
+  isHostName,
   isBrokerUrlWellFormed,
   isLoopbackUrl,
   isSecureUrl,
@@ -599,7 +600,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   const protocol = parsed.protocol;
   const read = urlHostOf(url);
 
-  if (!['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(protocol) || read === undefined) {
+  if (
+    !['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(protocol) ||
+    read === undefined ||
+    !isHostName(read)
+  ) {
     throw new ProgrammerError(
       'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
     );

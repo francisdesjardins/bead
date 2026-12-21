@@ -74,7 +74,7 @@ public sealed partial class HttpTransportClientTests
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
 
     // the words of a host's refusal, which name nothing of it (spec 13.4)
-    private const string NoHost = "the host given is no host a URL can name";
+    private const string NoHost = "the host given is no host name a client dials";
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -4023,6 +4023,22 @@ public sealed partial class HttpTransportClientTests
 
             Assert.Equal((entry.Name, "the transport client was never connected"), (entry.Name, reconnect.Message));
         }
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_a_secured_connect_to_a_host_no_TLS_server_name_holds_before_anything_moves_as_a_localhost()
+    {
+        using var fetch = new Fetch();
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = "-a.localhost", Port = 8_080, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        // * read once the refusal settled: the target is judged before anything moves
+        Assert.Equal((NoHost, null), (refused.Message, refused.InnerException));
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, fetch.Count));
     }
 
     // spec 15.15

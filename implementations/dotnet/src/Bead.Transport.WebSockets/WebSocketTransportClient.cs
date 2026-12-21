@@ -380,8 +380,8 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
     /// <see cref="WebSocketTransportClientConnectOptions.Timeout"/> does not take, zero among them,
     /// then for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
-    /// Standard's host parser fails on or .NET's <see cref="Uri"/> cannot hold, in words that name
-    /// nothing of it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
+    /// Standard's host parser fails on or reads outside a host name, in words that name nothing of
+    /// it (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
     /// 15.40); then with an <see cref="ArgumentException"/> for a credential
     /// <see cref="WebSocketTransportClientConnectOptions.Credential"/> does not take, judged on the
     /// host it read; before any socket opens, each of which leaves the state, its security, and the

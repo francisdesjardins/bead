@@ -23,9 +23,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
   `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
   tests on that floor, Node 24.9, too.
-- `spec/vectors.json`'s `connectTargets` holds `a!b.localhost` and `a~b.localhost`, which the
-  URL Standard reads as written and .NET's `Uri` refuses, so every side's player meets the row
-  "A host .NET's `Uri` refuses" of `docs/support.md`.
 
 ### Changed
 
@@ -184,7 +181,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   0 to 65,535 or is not a whole number before it changes the client or dials. TypeScript throws
   `ProgrammerError` and C# throws `ArgumentOutOfRangeException`. C# and Rust WebSocket clients
   checked the credential before the host. A refused host's words name nothing of it:
-  `the host given is no host a URL can name`.
+  `the host given is no host name a client dials`.
+- **Breaking:** every client holds the host it reads to a host name (spec 13.4): an IPv6 address,
+  or labels of letters, digits, `-` and `_`, each 1 to 63 octets with no `-` at either end, in at
+  most 253 octets besides a final dot, a label in `xn--` holding Punycode that decodes to a valid
+  label. A transport client refuses any other host before anything of its connect moves, in a
+  host's words. A broker adapter and an HTTP caller refuse it as they are built, in their URL's
+  words. The TypeScript and Rust sides dialed hosts .NET's `Uri` refuses, `a!b.localhost`,
+  `a*b.localhost` and `a..localhost` among them. Every side dialed `-a.localhost` and a label
+  past 63 octets, which rustls and .NET on Linux cannot name under TLS, and the TypeScript side
+  dialed `xn--a.localhost`. `spec/vectors.json` moves eight entries from `connectTargets` to
+  `connectTargetRefusals`, `a!b.localhost` and `-aé.localhost` among them, and both groups gain
+  the grammar's edges.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,

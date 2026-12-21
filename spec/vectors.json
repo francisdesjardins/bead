@@ -11,7 +11,7 @@
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
     "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
     "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver.",
-    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host that is no host a URL can name, a connect refusal in the words: the host given is no host a URL can name; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
     "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
@@ -3054,140 +3054,48 @@
       "localhostName": true
     },
     {
-      "name": "an empty label under .localhost, kept",
+      "name": "an underscore that opens a label, kept",
       "clauses": [
         "13.4.1"
       ],
-      "host": "a..localhost",
+      "host": "_a.localhost",
       "port": 8080,
-      "read": "a..localhost",
+      "read": "_a.localhost",
       "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host .NET's `Uri` refuses",
-          "language": "C#"
-        }
-      ]
+      "localhostName": true
     },
     {
-      "name": "an exclamation mark in a label under .localhost, kept",
+      "name": "a label of 63 octets, the longest",
       "clauses": [
         "13.4.1"
       ],
-      "host": "a!b.localhost",
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
       "port": 8080,
-      "read": "a!b.localhost",
+      "read": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
       "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host .NET's `Uri` refuses",
-          "language": "C#"
-        }
-      ]
+      "localhostName": true
     },
     {
-      "name": "a tilde in a label under .localhost, kept",
+      "name": "a name of 253 octets, the longest",
       "clauses": [
         "13.4.1"
       ],
-      "host": "a~b.localhost",
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
       "port": 8080,
-      "read": "a~b.localhost",
+      "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
       "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host .NET's `Uri` refuses",
-          "language": "C#"
-        }
-      ]
+      "localhostName": true
     },
     {
-      "name": "a label past 63 octets, which the URL Standard does not hold to 63",
+      "name": "a name of 253 octets and a final dot, the longest with one",
       "clauses": [
         "13.4.1"
       ],
-      "host": "éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost.",
       "port": 8080,
-      "read": "xn--aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-9qf.localhost",
-      "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "C#"
-        }
-      ]
-    },
-    {
-      "name": "a domain past 253 octets, which the URL Standard does not hold to 253",
-      "clauses": [
-        "13.4.1"
-      ],
-      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé.localhost",
-      "port": 8080,
-      "read": "xn--aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-fzv.localhost",
-      "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "C#"
-        }
-      ]
-    },
-    {
-      "name": "a label outside ASCII that opens with a hyphen",
-      "clauses": [
-        "13.4.1"
-      ],
-      "host": "-aé.localhost",
-      "port": 8080,
-      "read": "xn---a-cja.localhost",
-      "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "C#"
-        }
-      ]
-    },
-    {
-      "name": "a label outside ASCII that ends with a hyphen",
-      "clauses": [
-        "13.4.1"
-      ],
-      "host": "aé-.localhost",
-      "port": 8080,
-      "read": "xn--a--bja.localhost",
-      "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "C#"
-        }
-      ]
-    },
-    {
-      "name": "a label outside ASCII before an empty label",
-      "clauses": [
-        "13.4.1"
-      ],
-      "host": "é..localhost",
-      "port": 8080,
-      "read": "xn--9ca..localhost",
-      "loopback": true,
-      "localhostName": true,
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "C#"
-        }
-      ]
+      "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost.",
+      "loopback": false,
+      "localhostName": false
     }
   ],
   "connectTargetRefusals": [
@@ -3417,19 +3325,274 @@
       "refused": "host"
     },
     {
+      "name": "an empty label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a..localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an exclamation mark in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a!b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a quotation mark in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a\"b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a dollar sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a$b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an ampersand in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a&b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an apostrophe in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a'b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a left parenthesis in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a(b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a right parenthesis in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a)b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an asterisk in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a*b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a plus sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a+b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a comma in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a,b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a semicolon in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a;b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an equals sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a=b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a grave accent in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a`b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a left curly bracket in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a{b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a right curly bracket in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a}b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a tilde in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a~b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a percent-escaped asterisk in a label, decoded to an asterisk",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a%2Ab.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a fullwidth asterisk in a label, mapped to an asterisk",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a＊b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "-a.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label that ends with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a-.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label of 64 octets, past 63",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name of 254 octets, past 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.alocalhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name of 254 octets and a final dot, past 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.alocalhost.",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label past 63 octets, which the URL Standard does not hold to 63",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a domain past 253 octets, which the URL Standard does not hold to 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "-aé.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII that ends with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aé-.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII before an empty label",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "é..localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
       "name": "a label in xn-- whose Punycode decodes to a code point UTS #46 disallows",
       "clauses": [
         "13.4.1"
       ],
       "host": "xn--a.localhost",
       "port": 8080,
-      "refused": "host",
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "TypeScript"
-        }
-      ]
+      "refused": "host"
     },
     {
       "name": "a label in xn-- with no Punycode after it",
@@ -3438,13 +3601,7 @@
       ],
       "host": "xn--.localhost",
       "port": 8080,
-      "refused": "host",
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "TypeScript"
-        }
-      ]
+      "refused": "host"
     },
     {
       "name": "a label in xn-- whose Punycode does not decode",
@@ -3453,13 +3610,25 @@
       ],
       "host": "xn--ab--c.localhost",
       "port": 8080,
-      "refused": "host",
-      "differs": [
-        {
-          "row": "A host's IDNA reading",
-          "language": "TypeScript"
-        }
-      ]
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode decodes to a label that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn---a-cja.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode decodes to code points UTS #46 maps",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn--8i7caa.localhost",
+      "port": 8080,
+      "refused": "host"
     },
     {
       "name": "a label that opens with a right-to-left letter and holds a left-to-right one",

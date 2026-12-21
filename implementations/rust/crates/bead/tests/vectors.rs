@@ -463,7 +463,7 @@ fn connect_target_refusals() -> Result<Vec<Trial>, String> {
 
                     // * the words name nothing of the host, and no reading of it is their cause
                     hold(
-                        error.message() == "the host given is no host a URL can name",
+                        error.message() == "the host given is no host name a client dials",
                         || format!("said {:?}", error.message()),
                     )?;
                     hold(std::error::Error::source(error).is_none(), || {

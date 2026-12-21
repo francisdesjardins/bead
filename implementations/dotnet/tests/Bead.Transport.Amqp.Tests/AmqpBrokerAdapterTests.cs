@@ -95,6 +95,28 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
+    // spec 13.4, 15.33
+    [Fact]
+    public void Refuses_an_AMQP_1_0_URL_whose_host_is_no_host_name_as_it_is_built_as_a_example()
+    {
+        const string Words = "an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host (Parameter 'options')";
+
+        foreach (var scheme in new[] { "amqp", "amqps" })
+        {
+            foreach (var host in new[] { "-a.example", new string('a', 64) + ".example" })
+            {
+                // * .NET's Uri builds both: the refusal is the adapter's own
+                var uri = new Uri($"{scheme}://{host}");
+                var error = Assert.Throws<ArgumentException>(() =>
+                {
+                    return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Uri = uri, Password = Password });
+                });
+
+                Assert.Equal((uri.OriginalString, Words, null), (uri.OriginalString, error.Message, error.InnerException));
+            }
+        }
+    }
+
     [Fact]
     public async Task Refuses_an_AMQP_1_0_URL_in_words_that_name_nothing_of_it()
     {
