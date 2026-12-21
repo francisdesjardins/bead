@@ -235,9 +235,6 @@ const ACKNOWLEDGED = Object.freeze({
 
 const ALL_CAPABILITIES = Object.freeze({ expiry: true, will: true });
 
-// MQTT.js's word on an acknowledgement of a kind its pending request takes none of, read whole
-const UNANSWERED_ACK = /^Protocol error: \w+ does not answer /u;
-
 const encoder = new TextEncoder();
 
 // helpers
@@ -265,13 +262,6 @@ const timerVariantOf = (platform: IClock) => {
 // whether a library's callback came with a failure: MQTT.js gives `null`, or nothing, for none
 const isFailure = (error: unknown): error is Error => {
   return error instanceof Error;
-};
-
-// ! its parser's refusal of a packet, which leaves its stream standing and its parser astray
-// (MQTT 5.0 §4.13.1): every other `error` MQTT.js tells of a link up ends its stream first, but its
-// word on an acknowledgement read whole; a bump of MQTT.js re-reads each `emit('error'`
-const isUnreadable = (client: MqttClient, error: Error): boolean => {
-  return !client.stream.destroyed && !UNANSWERED_ACK.test(error.message);
 };
 
 // ! a new object for each link, never frozen, which MQTT.js writes a `wss` link's TLS options into:
@@ -1198,26 +1188,26 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       }
     });
 
-    // a packet its client cannot read before its CONNACK put its link up, which then loses it
-    let unreadable: Error | undefined;
-
-    // * a packet its client cannot read closes its network connection, no DISCONNECT, its link
-    // lost once its CONNACK put it up, and at its stop alike, its stop ended (spec 15.26, 15.29)
-    client.on('error', (error) => {
-      if (held.isRetired || !isUnreadable(client, error)) {
+    // * a packet its client cannot read ends its link, no DISCONNECT, its start failed before its
+    // CONNACK, and its stop ended at its stop (spec 15.26, 15.29): retired as MQTT.js asks for its
+    // DISCONNECT of 0x81, before a byte of it goes and before MQTT.js fails what that link awaits
+    client.on('packetsend', (packet: Packet) => {
+      if (
+        held.isRetired ||
+        packet.cmd !== 'disconnect' ||
+        packet.reasonCode !== REASON.MALFORMED_PACKET
+      ) {
         return;
       }
 
-      const lost = new GenericError(
-        `the link of ${id} went down: its broker sent a packet its client cannot read: ${error.message}`,
-        { cause: error }
+      // ! its will goes (docs/support.md, "Leveled down"); a bump of MQTT.js re-reads
+      // _onParserError, and _writePacket, which tells packetsend before it writes
+      retire(
+        held,
+        new GenericError(
+          `the link of ${id} went down: its broker sent a packet its client cannot read`
+        )
       );
-
-      if (held.isLinked || held.ending !== undefined) {
-        retire(held, lost);
-      } else {
-        unreadable ??= lost;
-      }
     });
 
     try {
@@ -1367,17 +1357,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
 
           resolve();
-
-          // ! its parser tells its refusal of a packet as it reads it, ahead of the CONNACK it read
-          // before in that read, which MQTT.js handles after: its link up, then lost once MQTT.js
-          // handled that CONNACK, which would otherwise arm its Keep Alive on an ended client
-          const lost = unreadable;
-
-          if (lost !== undefined) {
-            queueMicrotask(() => {
-              retire(held, lost);
-            });
-          }
         });
         client.connect();
         guardPackets(client.stream, {
@@ -1724,15 +1703,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           );
           // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
           incarnation.client.unsubscribe(filter, (error, unsuback) => {
-            if (isFailure(error)) {
+            // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
+            // it (spec 15.27): its guard trips on any other, so none reaches here; read before
+            // MQTT.js's own failure, which it gives beside a code of 0x80 or more and names no code
+            const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0];
+
+            if (code === undefined) {
               reject(toError(error));
 
               return;
             }
-
-            // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
-            // it (spec 15.27): its guard trips on any other, so none reaches here
-            const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0] as number;
 
             if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
               reject(
