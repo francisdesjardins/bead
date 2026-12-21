@@ -6420,6 +6420,26 @@
             }
           },
           "on": "encoded"
+        },
+        {
+          "send": {
+            "head": "POST /bead?Ã© HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\nexpect: foo\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "expected"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "expected"
         }
       ]
     },
@@ -6655,6 +6675,26 @@
             "body": ""
           },
           "on": "elsewhere"
+        },
+        {
+          "send": {
+            "head": "POST /be\"ad HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/prs.bead\r\nexpect: foo\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+          },
+          "on": "expected"
+        },
+        {
+          "expect": {
+            "status": 400,
+            "fields": {
+              "bead-refusal": null,
+              "cache-control": null,
+              "x-content-type-options": null,
+              "vary": null,
+              "access-control-allow-origin": null
+            },
+            "body": ""
+          },
+          "on": "expected"
         }
       ]
     },

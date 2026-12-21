@@ -4353,7 +4353,14 @@ EXCHANGES = [
               answered(result('Book', {'name': 'a' + chr(1) + 'b', 'title': 'A tale'}), on='i'),
               send('GET', '/v1/books/a"b', on='j'),
               {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
-               'on': 'j'}]),
+               'on': 'j'},
+              # before an Expect HTTP answers 417; é and " as hyper hands them on
+              send('GET', '/v1/books/2?tags=' + chr(0xC3) + chr(0xA9), ['expect: foo'], on='k'),
+              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
+               'on': 'k'},
+              send('GET', '/v1/books/a"b', ['expect: foo'], on='l'),
+              {'expect': {'status': 400, 'fields': {'bead-refusal': None, 'content-type': None}, 'body': ''},
+               'on': 'l'}]),
     # ! two exchanges, the # apart from its %23, so that a side that cannot see a # (hyper's Uri cuts a
     # target there, the row A # in a target) is excused by its differs from the first alone and plays the
     # second: no form of a request-target carries a fragment (spec 15.12, RFC 9112 §3.2), so a # anywhere

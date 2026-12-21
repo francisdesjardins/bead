@@ -1336,6 +1336,50 @@ async fn serves_over_http_1_1_a_request_carrying_a_content_length_beside_a_trans
     started.stop().await;
 }
 
+// spec 15.12: a target that holds a `#`, and a Content-Length beside a Transfer-Encoding, which
+// hyper hands on cut or dropped, come to no refusal of HTTP's own before an unmet `Expect`; each is
+// answered its 417, as on the sides whose HTTP refuses them first
+#[tokio::test]
+async fn answers_417_to_an_unmet_expect_beside_a_target_that_holds_a_hash_or_a_content_length_beside_a_transfer_encoding_as_hyper_hands_them_on()
+ {
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let bead = format!("Content-Type: {BEAD_MEDIA_TYPE}");
+    let hashed = head_of(
+        ("POST", "/bead#x"),
+        (port, &[&bead, "Expect: foo", "Content-Length: 0"]),
+    );
+    // its chunked body's end, which the Content-Length covers too
+    let framed = format!(
+        "{}0\r\n\r\n",
+        head_of(
+            ("POST", "/bead"),
+            (
+                port,
+                &[
+                    &bead,
+                    "Expect: foo",
+                    "Content-Length: 5",
+                    "Transfer-Encoding: chunked"
+                ]
+            ),
+        )
+    );
+
+    for (request, what) in [(hashed, "a # in its target"), (framed, "both framings")] {
+        let answer = exchange_of(port, request.as_bytes())
+            .await
+            .response(PATIENCE)
+            .await
+            .unwrap_or_else(|failed| panic!("{what}: {failed}"));
+
+        assert_expectation_failed(&answer, what);
+    }
+
+    assert!(started.server.clients().is_empty(), "nothing drawn");
+    started.stop().await;
+}
+
 // spec 15.12: hyper refuses an HTTP/1.0 request carrying a Transfer-Encoding 400, unmarked, and
 // closes its connection before the transport reads it (`proto/h1/role.rs`, 280-283)
 #[tokio::test]

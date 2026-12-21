@@ -921,10 +921,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * `:authority`, else its `Host` (spec 15.12). Any other, an empty one and none are refused 403
    * before anything else is read, which a page that rebinds its name to this server's address
    * cannot pass: a server a browser, a proxy that keeps `Host`, or a service reaches by a name names
-   * it here. Each entry is a host without its port, compared by the request's host on any port,
-   * ASCII case-insensitively, an IDN host in punycode. `[]`, or none, is those every server takes
-   * alone; `['*']` takes every host and makes none of their origins its own, so a page that rebinds
-   * its name passes this check and is refused by `origins`'. An entry with a port, an empty one, one
+   * it here. Over HTTP/2 an empty authority and none are reset first. Each entry is a host without
+   * its port, compared by the request's host on any port, ASCII case-insensitively, an IDN host in
+   * punycode. `[]`, or none, is those every server takes alone; `['*']` takes every host and makes
+   * none of their origins its own, so a page that rebinds its name passes this check and is refused by `origins`'. An entry with a port, an empty one, one
    * that is no host, or `*` beside another is a {@link ProgrammerError} as the server is built. A refusal is told on the wire, to an HTTP client, and by the server's
    * `refusal`. An HTTP/1.1 request without a `Host`, with two, or with an authority that is no host is answered
    * 400 before it, unmarked, as HTTP answers it (RFC 9112 §3.2); over HTTP/2, its stream is reset,

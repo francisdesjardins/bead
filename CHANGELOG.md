@@ -86,6 +86,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   gateway reset its stream `PROTOCOL_ERROR`. They took it under `hosts: ['*']` and refused it 403
   `host-refused` otherwise. The C# side's Kestrel already answered it so. `spec/transports.json`
   and `spec/transcoding.json` hold the HTTP/1 answers.
+- **Breaking:** over HTTP/2, spec 15.12 reads an empty authority as no host, in an `:authority` or
+  in a `host` where no `:authority` comes, as RFC 9110 §4.2.1 asks, and reads a `host` in two
+  lines there as none. Every server and gateway resets the stream of such a request,
+  `PROTOCOL_ERROR` and whatever its hosts, before it would answer an unmet `Expect` 417. The one
+  exception is an empty `:authority` beside a non-empty `host` on the C# side: Kestrel hands that
+  request on as one with the `host` alone, which is then judged. The Rust and C# servers and
+  gateways answered an empty `host` 403 `host-refused`, took it under `hosts: ['*']`, and answered
+  it 417 beside an unmet `Expect`. An HTTP/2 proxy may forward such a request when the HTTP/1.1
+  request it carries has an empty `Host` (RFC 9113 §8.3.1). The Rust ones read two `host` lines by
+  the first. The C# gateway refused a request with neither field, or with an empty `:authority`
+  alone, 403, took it under `*`, and answered it 417 beside an unmet `Expect`. The TypeScript
+  side's Node already reset each.
 - **Breaking:** a broker adapter's id is a token, as a participant's is (spec 15.16): an
   adapter is refused as it is built given one that is not, on every side. Its URL takes one form
   on every side: a scheme followed by `://`, no `\`, an authority, and a port of digits from 1 to

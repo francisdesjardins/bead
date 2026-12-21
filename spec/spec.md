@@ -2015,10 +2015,27 @@ authority that is no host, before it reads anything else of it
 ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2)): no refusal of the
 transport's own, unmarked. The `Host` beside a target in absolute-form is judged as one field line
 alone, which an HTTP/1.0 request may leave out. Over HTTP/2, it resets the stream of a request that
-names no host, with neither `:authority` nor `host`, whatever its hosts, `*` among them
-([RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)), or whose
-authority is no host, `PROTOCOL_ERROR`, no response written
-([RFC 9113 §8.1.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.1.1)). A field value that holds
+names no host, whatever its hosts, `*` among them, or whose authority is no host, `PROTOCOL_ERROR`,
+no response written ([RFC 9113 §8.1.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.1.1)). A
+request with neither `:authority` nor `host` names no host
+([RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1)). Nor does one whose `host`
+comes in more than one field line where no `:authority` comes: `Host` is one `uri-host` and an
+optional port, which no list holds
+([RFC 9110 §7.2](https://www.rfc-editor.org/rfc/rfc9110#section-7.2),
+[§5.3](https://www.rfc-editor.org/rfc/rfc9110#section-5.3)). An empty authority is no host, in an
+`:authority` or in a `host` where no `:authority` comes. It gives an `http` or `https` target URI an
+empty host, which a recipient rejects as invalid
+([RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1),
+[§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2)), and HTTP/2 has no configured
+default to put in its place, which
+[RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) gives HTTP/1.1 alone. One
+platform's HTTP/2 hands on a request whose empty `:authority` comes beside a `host` as one with that
+`host` alone, and its server judges it by that `host` (`docs/support.md`, "Differences"). A `host`
+beside an `:authority` names no authority, whether it names another one or none, and its value is
+judged as any field's, by the rule that follows. One platform's HTTP/2 resets the stream of a
+request whose `host` beside its `:authority` is empty or comes in two lines, and drops one holding a
+character outside its authority set; another's never shows that `host` to its server
+(`docs/support.md`, "Differences"). A field value that holds
 a control character other than HTAB, or an octet past US-ASCII, is answered alike, 400 unmarked over
 HTTP/1.1, with none of the fields every response on the path carries, as an HTTP server writes its
 own before the transport reads the request, and its stream reset over HTTP/2, before anything else
@@ -2066,15 +2083,20 @@ and HTTP/2, a request whose `Expect` is `100-continue` alone, in any case, is ju
 every gate that comes before its body: a refusal one of them gives is answered with no 100
 before it, and a request they admit is sent 100 as its body's first byte is awaited, unless it
 declares no body ([RFC 9110 §10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1)).
-Over HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. Any
-other `Expect` over HTTP/1.1 or HTTP/2, a list or two field lines among them, even of
-`100-continue`, is answered 417 as HTTP refuses of its own, the last of those refusals, before
-its host ([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)); a
-client that reads it repeats its request without the expectation. An HTTP/1.0 request's
-`Expect` is ignored, and no 1xx is sent to it
-([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)). At a WebSocket's
-address, section 15.2 says what `Expect` does.
-An empty authority, which an empty `Host` carries, names an empty host, which
+Over HTTP/2, a stream its HEADERS frame ended, or a `Content-Length` of 0, declares none. Any other
+`Expect` over HTTP/1.1 or HTTP/2 is answered 417 as HTTP refuses of its own, the last of those
+refusals, before its host
+([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)); a client that reads
+it repeats its request without the expectation. So is `100-continue` in a list or across two field
+lines, repeated or beside an empty element, as `100-continue,` or two lines of it, which
+[RFC 9110 §5.3](https://www.rfc-editor.org/rfc/rfc9110#section-5.3) and
+[§5.6.1.2](https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.2) read as one `100-continue`
+expectation, and which [§10.1.1](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1) lets a
+server answer with a final status. Every side answers it 417, since not every platform's HTTP reads
+`Expect` as a list (`docs/support.md`, "Leveled down"). An HTTP/1.0 request's `Expect` is ignored,
+and no 1xx is sent to it ([RFC 9110 §15.2](https://www.rfc-editor.org/rfc/rfc9110#section-15.2)). At
+a WebSocket's address, section 15.2 says what `Expect` does. Over HTTP/1, an empty authority, which
+an empty `Host` carries, names an empty host, which
 [RFC 9112 §3.3](https://www.rfc-editor.org/rfc/rfc9112#section-3.3) leaves a server to reject or to
 take by its configuration; a name of invalid punycode is a host. It takes the hosts a request may
 name besides those every server takes, `hosts`, and the origins an exchange may come from besides
@@ -2226,14 +2248,15 @@ written as one, nor to a localhost name where its resolver answers it with the l
 servers; a user agent that sends one on to a resolver that does not is the residual. `hosts` takes
 those it lists besides, each a host without its port, none when it lists none or is not given, and
 `*`, alone in it, takes every host, an empty one and none, and makes none of their origins its own.
-Any other host, an empty one and none are refused 403, `host-refused` (section 15.6). A server is
+Any other host, an empty one and none are refused 403, `host-refused` (section 15.6). Over HTTP/2
+neither an empty authority nor none comes to be judged: its stream is reset first. A server is
 refused as it is built a `hosts` entry with a port, an empty one, one that is no host, or `*` beside
 another; and an `origins` entry that is `*` or `null`, or not an origin as
-[RFC 6454 §6.2](https://www.rfc-editor.org/rfc/rfc6454#section-6.2) serializes it. Since a page
-that rebinds its name to the server's address names its own `Host`, `hosts` is what refuses it,
-and, under `*`, the origin's test, which takes no origin as the server's own by a host it did not
-name: a server a browser reaches by a name names it in `hosts`. A WebSocket server takes both alike
-on an upgrade (section 15.2).
+[RFC 6454 §6.2](https://www.rfc-editor.org/rfc/rfc6454#section-6.2) serializes it. Since a page that
+rebinds its name to the server's address names its own `Host`, `hosts` is what refuses it, and,
+under `*`, the origin's test, which takes no origin as the server's own by a host it did not name: a
+server a browser reaches by a name names it in `hosts`. A WebSocket server takes both alike on an
+upgrade (section 15.2).
 
 A client's address is its socket's, an IPv4 address an IPv6 socket carries mapped read as that IPv4
 address ([RFC 4291 §2.5.5.2](https://www.rfc-editor.org/rfc/rfc4291#section-2.5.5.2)). A server,

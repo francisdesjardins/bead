@@ -1,4 +1,4 @@
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect as connectTcp, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,9 +11,12 @@ import {
   LISTEN_HEADER,
   REFUSAL_HEADER,
   WAIT_HEADER,
+  type HTTPRequestListener,
   type HTTPTransportServer,
+  type IHTTPServerLike,
   type IHTTPTransportServerOptions,
 } from '../http-transport-server';
+import { routeExpectations } from '../http-server-fields';
 import type {
   IHTTPRequestLike,
   ITransportServerRefusal,
@@ -224,10 +227,41 @@ export const refusalOf = async (answered: Promise<Response>) => {
   return [response.status, response.headers.get(REFUSAL_HEADER)];
 };
 
-/** A scripted transport server, listening, with the events it emitted. */
-export const startScripted = async (options?: Partial<IHTTPTransportServerOptions>) => {
+/**
+ * A listener that hands each request on to `listener` as Node's server does, one that carries an
+ * `Expect` through `checkExpectation`, which `routeExpectations` takes: the transport or the gateway
+ * judges its `Expect` only then.
+ */
+export const expectingListenerOf = (listener: HTTPRequestListener): HTTPRequestListener => {
+  const server = new EventEmitter();
+
+  server.on('request', listener);
+  routeExpectations(server as unknown as IHTTPServerLike);
+
+  return (request, response) => {
+    server.emit(
+      request.headers['expect'] === undefined ? 'request' : 'checkExpectation',
+      request,
+      response
+    );
+  };
+};
+
+/**
+ * A scripted transport server, listening, with the events it emitted; `isExpecting`, its requests
+ * handed on by {@link expectingListenerOf}.
+ */
+export const startScripted = async ({
+  isExpecting = false,
+  ...options
+}: Partial<IHTTPTransportServerOptions> & { isExpecting?: boolean } = {}) => {
   const fake = createFakeHTTPServer();
-  const server = createHTTPTransportServer({ createServer: fake.createServer, ...options });
+  const server = createHTTPTransportServer({
+    createServer: (listener, address) => {
+      return fake.createServer(isExpecting ? expectingListenerOf(listener) : listener, address);
+    },
+    ...options,
+  });
   const starting = server.start({ address: host, port: 4_321 });
 
   fake.listen();

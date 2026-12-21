@@ -801,7 +801,12 @@ A request names its authority by its target when the target is in absolute-form,
 as one field line alone, which an HTTP/1.0 request may leave out (RFC 9112 §3.2.2), for which both
 servers set Kestrel's `AllowHostHeaderOverride` and read the authority from the target as it came,
 never as Kestrel's `Uri` normalizes it; over HTTP/2, by its `:authority`, a `host` beside it
-ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Spec 15.12
+ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Over HTTP/2,
+an empty authority and a `host` in two lines name no host, and the transport and the gateway reset
+their stream. Kestrel hands on an empty `:authority` beside a `host` as a request with that `host`
+alone, which both servers judge by it: a row of
+[`docs/support.md`](../../docs/support.md#differences), "An empty `:authority` beside a `host`,
+over HTTP/2". Spec 15.12
 reads an absolute-form target's scheme, `http` or `https`, in any case (RFC 3986 §3.1); Kestrel
 reads one in lower case alone, `http://` or `https://`, and answers any other 400 before the
 transport runs, and `HostsAndOrigins.TargetAuthorityOf` reads it alike, a row of

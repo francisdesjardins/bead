@@ -2910,6 +2910,16 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var own = $"{Host}:{_port}";
         var bead = ("content-type", HttpTransport.MediaType);
 
+        // a host beside :authority, empty or in two lines, the second one it would refuse, ignored
+        // as any: Kestrel writes the :authority over the Host, nothing told
+        Assert.Equal(
+            [new TlsAnswer(201, null, null), new TlsAnswer(201, null, null)],
+            [
+                await Http2Of((":authority", own), ("host", ""), bead),
+                await Http2Of((":authority", own), ("host", own), ("host", "rebind.example:8080"), bead),
+            ]);
+        Assert.Empty(_refusals);
+
         // :authority names the host and the own origin, a host beside it ignored; a host alone names
         // it where :authority is absent. Without either field, the request is malformed over HTTP/2;
         // its stream resets with PROTOCOL_ERROR (RFC 9113 §§8.1.1, 8.3.1)
@@ -2949,6 +2959,56 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 await Http2Of((":authority", "bead.test:8443"), ("host", "rebind.example:8443"), bead, ("origin", "https://bead.test:8443")),
                 await Http2Of((":authority", "bead.test:8443"), ("host", "rebind.example:8443"), bead, ("origin", "https://rebind.example:8443")),
             ]);
+    }
+
+    // spec 15.12: the row "An empty `:authority` beside a `host`, over HTTP/2" of docs/support.md
+    [Fact]
+    public async Task Reads_over_HTTP_2_a_request_whose_empty_authority_comes_beside_a_host_by_that_host_as_Kestrel_hands_it_on()
+    {
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        // ! Kestrel drops an empty :authority and hands the request on with the host beside it alone,
+        // which the transport judges as any Host; Node's HTTP/2 and h2 reset its stream
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["*"] });
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of((":authority", ""), ("host", "localhost"), bead));
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["localhost"] });
+        Assert.Equal(
+            [new TlsAnswer(201, null, null), new TlsAnswer(403, HttpRefusals.Host, null)],
+            [
+                await Http2Of((":authority", ""), ("host", "localhost"), bead),
+                await Http2Of((":authority", ""), ("host", "elsewhere.test"), bead),
+            ]);
+
+        await Until(() =>
+        {
+            return !_refusals.IsEmpty;
+        });
+
+        Assert.Equal([(HttpRefusals.Host, "elsewhere.test")], _refusals.Select((refusal) =>
+        {
+            return (refusal.Reason, refusal.Authority);
+        }));
+    }
+
+    // spec 15.12: the row "A `host` beside HTTP/2's `:authority` that a platform resets, drops or
+    // hides" of docs/support.md
+    [Fact]
+    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_in_UTF_8_as_Kestrel_hides_it()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var own = (":authority", $"{Host}:{_port}");
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        // ! Kestrel writes the :authority over the Host, so the field rule never sees that host:
+        // padded, or é in UTF-8, each of its two octets one character, each served by its :authority
+        foreach (var host in (string[])[" localhost", "localhost ", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
+        {
+            Assert.Equal((host, new TlsAnswer(201, null, null)), (host, await Http2Of(own, ("host", host), bead)));
+        }
+
+        Assert.Empty(_refusals);
     }
 
     // spec 15.12: each field read as over HTTP/1.1, its lines joined, a type in one line alone
@@ -3017,11 +3077,11 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         {
             await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = hosts });
 
-            var answers = new List<(string Authority, TlsAnswer Answer)>();
+            var answers = new List<(string Form, TlsAnswer Answer)>();
             await using var sameSession = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
             var first = true;
 
-            Task<TlsAnswer> Answer(params (string Name, string Value)[] fields)
+            Task<TlsAnswer> Answer(IReadOnlyList<(string Name, string Value)> fields)
             {
                 if (first)
                 {
@@ -3033,24 +3093,23 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 return sameSession.AskNext(fields);
             }
 
-            foreach (var authority in new[] { "a*b.test", "a%41.test", "a;b=c", "a+b.test", "[v1.bead]", "localhost:", "[::1]:", "bad host", ":8080", ":0" })
+            // ! Kestrel resets an authority off its grammar and two host lines itself; the transport
+            // resets an empty authority and a missing one, an unmet Expect beside them among them,
+            // before its 417
+            foreach (var form in NoHostForms.All)
             {
-                answers.Add((authority, await Answer((":authority", authority), bead)));
+                answers.Add((form.Name, await Answer([.. form.Fields, bead])));
             }
 
-            // a host alone, where :authority is absent, judged as it would be
-            answers.Add(("host a*b.test", await Answer(("host", "a*b.test"), bead)));
-
-            answers.Add(("no authority or host", await Answer(bead)));
-
-            // PROTOCOL_ERROR (RFC 9113 §7)
+            // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn or told
+            Assert.Equal(20, answers.Count);
             Assert.All(answers, (answer) =>
             {
-                Assert.Equal((answer.Authority, new TlsAnswer(null, null, 0x1)), answer);
+                Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
             });
             Assert.Equal(drawn, _connections.Count);
 
-            Assert.Equal(new TlsAnswer(201, null, null), await Answer((":authority", "localhost"), bead));
+            Assert.Equal(new TlsAnswer(201, null, null), await Answer([(":authority", "localhost"), bead]));
             drawn += 1;
             Assert.Equal(drawn, _connections.Count);
             Assert.Empty(_refusals);

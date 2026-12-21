@@ -53,6 +53,8 @@
     <Compile Include="../Shared/SendRefusals.cs" Link="SendRefusals.cs" />
     <!-- the connect targets of the conformance vectors a client refuses before anything moves -->
     <Compile Include="../Shared/ConnectTargetRefusals.cs" Link="ConnectTargetRefusals.cs" />
+    <!-- the requests over HTTP/2 that name no host, which the server and the gateway reset alike -->
+    <Compile Include="../Shared/NoHostForms.cs" Link="NoHostForms.cs" />
   </ItemGroup>
 
   <ItemGroup>

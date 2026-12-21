@@ -51,7 +51,9 @@ import {
   settled,
   statusesOf,
   takenUntilStalled,
+  expectingListenerOf,
 } from '../../transport/server/__tests__/http-transport-server-fixtures';
+import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
 import {
   idleEndsOverHTTP2,
   PREFACE_AND_SETTINGS,
@@ -438,7 +440,7 @@ const bookOn = async (
 
 /** A gateway under TLS, HTTP/2 and HTTP/1.1 on one port, over the transcoding service. */
 const startSecureTranscoding = (
-  options: { headersTimeout?: number; maximumBodyBytes?: number } = {}
+  options: { headersTimeout?: number; hosts?: readonly string[]; maximumBodyBytes?: number } = {}
 ): Promise<ITranscodingFixture> => {
   return startTranscoding({
     createServer: (listener) => {
@@ -3131,71 +3133,163 @@ test('resets over HTTP/2 the stream of a request whose target or a field holds a
 
 test('resets over HTTP/2 at a gateway the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
   for (const hosts of [['bead.test'], ['*']]) {
-    await using fixture = await startTranscoding();
-    await using gateway = createHTTPGateway({
-      createServer: (listener) => {
-        return createHTTP2Server((request, response) => {
-          listener(request, response);
-        });
-      },
-      hosts,
-      routes: HTTP_ROUTES,
-      transport: fixture.memory,
-    });
-    const { port } = await gateway.start({ address: '127.0.0.1' });
-    const session = connectHTTP2(`http://127.0.0.1:${String(port)}`);
+    await using fixture = await startSecureTranscoding({ hosts });
+    const { gateway, port } = fixture;
+    const reported = reportedBy(gateway);
     let drawn = 0;
 
     fixture.memory.on('connection', () => {
       drawn += 1;
     });
-    session.on('error', () => {});
 
-    // its status and body, or the code its stream was reset with when none came
-    const answerOf = (authority: string) => {
-      return new Promise<[number, string] | number>((resolve) => {
-        const stream = session.request({
-          ':authority': authority,
-          ':method': 'GET',
-          ':path': '/v1/books/2',
-        });
-        let status: number | undefined;
-        const body: Buffer[] = [];
-
-        stream.once('response', (response) => {
-          status = response[':status'];
-        });
-        stream.on('data', (bytes: Buffer) => {
-          body.push(bytes);
-        });
-        stream.on('error', () => {});
-        stream.once('close', () => {
-          resolve(
-            status === undefined ? stream.rstCode : [status, Buffer.concat(body).toString('utf8')]
-          );
-        });
-        stream.end();
-      });
+    // ! Node's client sends no field in two lines, nor a request without :authority beside them:
+    // each written as it is, its :authority the one given, none for `null`
+    const rawOf = (
+      fields: readonly (readonly [string, string])[],
+      authority: string | null
+    ): Promise<number | undefined> => {
+      return rawResetOverHTTP2(port, fields, { authority, path: '/v1/books/2' });
     };
+    const resets = await Promise.all([
+      // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
+      // with no port, after a name and after a literal, a space, and an empty name before a port,
+      // with a port and with 0; then an empty one, alone and beside an empty host
+      ...[
+        'a%41.test',
+        'a*b.test',
+        'a;b=c',
+        'a+b.test',
+        '[v1.bead]',
+        'localhost:',
+        '[::1]:',
+        'bad host',
+        ':8080',
+        ':0',
+        '',
+      ].map((authority) => {
+        return rawOf([], authority);
+      }),
+      rawOf([['host', '']], ''),
+      // a host alone, of no grammar and empty, then in two lines, then neither
+      rawOf([['host', 'a*b.test']], null),
+      rawOf([['host', '']], null),
+      rawOf(
+        [
+          ['host', 'localhost'],
+          ['host', 'localhost'],
+        ],
+        null
+      ),
+      rawOf(
+        [
+          ['host', 'localhost'],
+          ['host', ''],
+        ],
+        null
+      ),
+      rawOf([], null),
+      // and beside an Expect it does not meet: no 417
+      rawOf([['expect', 'foo']], ''),
+      rawOf(
+        [
+          ['host', ''],
+          ['expect', 'foo'],
+        ],
+        null
+      ),
+      rawOf([['expect', 'foo']], null),
+    ]);
 
-    try {
-      // an empty name before a port, with a port and with 0, and a space, each reset before its
-      // hosts are read
-      expect(await Promise.all([':8080', ':0', 'bad host'].map(answerOf)), String(hosts)).toEqual(
-        Array.from({ length: 3 }, () => {
-          return http2Constants.NGHTTP2_PROTOCOL_ERROR;
-        })
-      );
-      expect(drawn).toBe(0);
-      // its own authority, an IP literal every hosts takes
-      expect(await answerOf(`127.0.0.1:${String(port)}`)).toEqual([
-        200,
-        '{"name":"2","title":"A tale"}',
-      ]);
-      expect(drawn).toBe(1);
-    } finally {
-      session.close();
-    }
+    expect(resets, String(hosts)).toEqual(
+      Array.from({ length: 20 }, () => {
+        return http2Constants.NGHTTP2_PROTOCOL_ERROR;
+      })
+    );
+    expect(drawn).toBe(0);
+    // its own authority, an IP literal every hosts takes
+    expect(await bookOverHTTP2(port)).toBe(200);
+    expect(drawn).toBe(1);
+
+    // ! Node resets each over the socket before the gateway reads it: the request as Node's server
+    // would hand it over, so the gateway's own reading and its order are held
+    const fake = createFakeHTTPServer();
+
+    fake.createServer(
+      expectingListenerOf((request, response) => {
+        gateway.listener(request, response);
+      }),
+      { address: '127.0.0.1' }
+    );
+
+    expect(
+      [
+        { ':authority': '' },
+        { ':authority': '', host: '' },
+        { host: '' },
+        { host: ['localhost', 'localhost'] },
+        { host: ['localhost', ''] },
+        {},
+        { ':authority': '', expect: 'foo' },
+        { host: '', expect: 'foo' },
+        { expect: 'foo' },
+      ].map((headers) => {
+        const { response } = fake.exchange({
+          headers,
+          httpVersionMajor: 2,
+          method: 'GET',
+          url: '/v1/books/2',
+        });
+
+        return [response.status, response.isDestroyed];
+      }),
+      String(hosts)
+    ).toEqual(
+      Array.from({ length: 9 }, () => {
+        return [undefined, true];
+      })
+    );
+    expect(drawn).toBe(1);
+    expect(reported).toEqual([]);
+  }
+});
+
+test('resets over HTTP/2 at a gateway the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
+  for (const hosts of [['bead.test'], ['*']]) {
+    await using fixture = await startSecureTranscoding({ hosts });
+    const { gateway, port } = fixture;
+    let drawn = 0;
+
+    fixture.memory.on('connection', () => {
+      drawn += 1;
+    });
+
+    expect(
+      await rawResetOverHTTP2(port, [['host', 'bead.test']], {
+        authority: '',
+        path: '/v1/books/2',
+      }),
+      String(hosts)
+    ).toBe(http2Constants.NGHTTP2_PROTOCOL_ERROR);
+
+    // ! Node resets it before the gateway reads it: the request as Node's server would hand it over
+    const fake = createFakeHTTPServer();
+
+    fake.createServer(
+      (request, response) => {
+        gateway.listener(request, response);
+      },
+      { address: '127.0.0.1' }
+    );
+
+    const { response } = fake.exchange({
+      headers: { ':authority': '', host: 'bead.test' },
+      httpVersionMajor: 2,
+      method: 'GET',
+      url: '/v1/books/2',
+    });
+
+    expect([response.status, response.isDestroyed], String(hosts)).toEqual([undefined, true]);
+    expect(drawn).toBe(0);
   }
 });
 

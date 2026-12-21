@@ -5046,6 +5046,25 @@ fn framed(head: &FrameHead, payload: &[u8]) -> Vec<u8> {
 // unless `fields` carries one, which takes its place among the pseudo-fields, before every other
 // field
 async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32> {
+    let own = format!("{HOST}:{port}");
+    let authority = fields
+        .iter()
+        .find(|(name, _)| *name == ":authority")
+        .map_or(own.as_str(), |(_, value)| value);
+    let mut written = vec![(":authority", authority)];
+
+    written.extend(fields.iter().filter(|(name, _)| *name != ":authority"));
+    reset_over_http_2_written(port, &written).await
+}
+
+// as `reset_over_http_2_of`, with no `:authority` but one `fields` carries
+async fn reset_over_http_2_without_authority_of(port: u16, fields: &[(&str, &str)]) -> Option<u32> {
+    reset_over_http_2_written(port, fields).await
+}
+
+// how the gateway on `port` ends a GET over HTTP/2 of `:method`, `:scheme` and `:path`, then the
+// fields given, in their order, a pseudo-field among them first (RFC 9113 §8.3)
+async fn reset_over_http_2_written(port: u16, fields: &[(&str, &str)]) -> Option<u32> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let mut config = rustls::ClientConfig::clone(
@@ -5064,11 +5083,6 @@ async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32>
         )
         .await
         .expect("its handshake");
-    let own = format!("{HOST}:{port}");
-    let authority = fields
-        .iter()
-        .find(|(name, _)| *name == ":authority")
-        .map_or(own.as_str(), |(_, value)| value);
     let mut block = Vec::new();
 
     // each field a literal never indexed nor Huffman-coded (RFC 7541 §6.2.2), shorter than 127
@@ -5076,11 +5090,10 @@ async fn reset_over_http_2_of(port: u16, fields: &[(&str, &str)]) -> Option<u32>
     for (name, value) in [
         (":method", "GET"),
         (":scheme", "https"),
-        (":authority", authority),
         (":path", "/v1/books/2"),
     ]
     .iter()
-    .chain(fields.iter().filter(|(name, _)| *name != ":authority"))
+    .chain(fields)
     {
         block.push(0x10);
         block.push(u8::try_from(name.len()).expect("a short name"));
@@ -5278,6 +5291,32 @@ async fn serves_over_http_1_1_a_route_whose_request_carries_a_content_length_bes
         assert_eq!(came.matches("HTTP/1.1 ").count(), 1, "one answer: {came}");
     }
 
+    fixture.dispose().await.expect("disposed");
+}
+
+// spec 15.12: a target that holds a `#`, and a Content-Length beside a Transfer-Encoding, which
+// hyper hands on cut or dropped, come to no refusal of HTTP's own before an unmet `Expect`; each is
+// answered its 417, as on the sides whose HTTP refuses them first
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_417_at_a_gateway_to_an_unmet_expect_beside_a_target_that_holds_a_hash_or_a_content_length_beside_a_transfer_encoding_as_hyper_hands_them_on()
+ {
+    let fixture = started().await;
+    let port = fixture.port;
+    let drawn = drawn_by(&fixture);
+    let hashed =
+        format!("GET /v1/books/2#x HTTP/1.1\r\nhost: {HOST}:{port}\r\nexpect: foo\r\n\r\n");
+    // its chunked body, which the Content-Length covers too
+    let body = "2\r\n{}\r\n0\r\n\r\n";
+    let framed = format!(
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{port}\r\n{JSON}\r\nexpect: foo\r\ncontent-length: {}\r\ntransfer-encoding: chunked\r\n\r\n{body}",
+        body.len()
+    );
+
+    for (octets, what) in [(hashed, "a # in its target"), (framed, "both framings")] {
+        assert_expectation_failed(&exchanged(port, octets.as_bytes()).await, what);
+    }
+
+    assert_eq!(drawn.count.load(Ordering::SeqCst), 0, "no route served");
     fixture.dispose().await.expect("disposed");
 }
 
@@ -6202,13 +6241,84 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     fixture.dispose().await.expect("disposed");
 }
 
+// the requests that name no host over HTTP/2, each reset whatever the hosts (spec 15.12), as the
+// other sides' twins send them, in their order
+fn no_host_forms() -> Vec<Vec<(&'static str, &'static str)>> {
+    // an :authority alone: a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture
+    // literal, a colon with no port, after a name and after a literal, a space, an empty name
+    // before a port, with a port and with 0, and an empty one
+    let mut forms: Vec<Vec<(&str, &str)>> = [
+        "a%41.test",
+        "a*b.test",
+        "a;b=c",
+        "a+b.test",
+        "[v1.bead]",
+        "localhost:",
+        "[::1]:",
+        "bad host",
+        ":8080",
+        ":0",
+        "",
+    ]
+    .into_iter()
+    .map(|authority| vec![(":authority", authority)])
+    .collect();
+
+    forms.extend([
+        // an empty :authority beside an empty host
+        vec![(":authority", ""), ("host", "")],
+        // a host alone, where :authority is absent, in one line: no host, and an empty one
+        vec![("host", "a*b.test")],
+        vec![("host", "")],
+        // a host in two lines, which no list holds (RFC 9110 §7.2)
+        vec![("host", "localhost"), ("host", "localhost")],
+        vec![("host", "localhost"), ("host", "")],
+        // neither
+        vec![],
+        // beside an Expect it does not meet: the reset first, no 417
+        vec![(":authority", ""), ("expect", "foo")],
+        vec![("host", ""), ("expect", "foo")],
+        vec![("expect", "foo")],
+    ]);
+    forms
+}
+
+// the gateway's own answer over HTTP/2 to `GET /v1/books/2` on `port`, its own authority: its
+// status and its body
+async fn own_book_over_http_2(port: u16) -> (u16, String) {
+    let mut session = http2_session(port).await.ready().await.expect("ready");
+    let request = http::Request::builder()
+        .method("GET")
+        .uri(format!("https://{HOST}:{port}/v1/books/2"))
+        .body(())
+        .expect("a request");
+    let (response, _) = session.send_request(request, true).expect("sent");
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("answered in time")
+        .expect("its answer");
+    let status = response.status().as_u16();
+    let mut body = response.into_body();
+    let mut read = Vec::new();
+
+    while let Some(data) = body.data().await {
+        read.extend_from_slice(&data.expect("its data"));
+    }
+
+    (status, String::from_utf8(read).expect("UTF-8"))
+}
+
 // spec 15.12
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
  {
-    // * its own listener under TLS, HTTP/2 by ALPN, whatever its hosts, * among them: an empty name
-    // before a port, with a port and with 0, and a space, each reset before its hosts are read,
-    // nothing drawn; then its own authority, an IP literal every `hosts` takes, answered
+    let forms = no_host_forms();
+
+    assert_eq!(forms.len(), 20, "the twins' 20 forms");
+
+    // * its own listener under TLS, HTTP/2 by ALPN, whatever its hosts, * among them: each form
+    // reset before its hosts are read, nothing drawn, no 417; then its own authority, an IP
+    // literal every `hosts` takes, answered
     for hosts in ["bead.test", "*"] {
         let fixture = started_with((
             move |options: &mut HttpGatewayOptions| {
@@ -6222,11 +6332,17 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
         let port = fixture.port;
         let drawn = drawn_by(&fixture);
 
-        for authority in [":8080", ":0", "bad host"] {
+        for form in &forms {
+            let reset = if form.iter().any(|(name, _)| *name == ":authority") {
+                reset_over_http_2_of(port, form).await
+            } else {
+                reset_over_http_2_without_authority_of(port, form).await
+            };
+
             assert_eq!(
-                reset_over_http_2_of(port, &[(":authority", authority)]).await,
+                reset,
                 Some(u32::from(h2::Reason::PROTOCOL_ERROR)),
-                "{authority} under {hosts}"
+                "{form:?} under {hosts}"
             );
         }
 
@@ -6235,28 +6351,8 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
             0,
             "nothing drawn under {hosts}"
         );
-
-        let mut session = http2_session(port).await.ready().await.expect("ready");
-        let request = http::Request::builder()
-            .method("GET")
-            .uri(format!("https://{HOST}:{port}/v1/books/2"))
-            .body(())
-            .expect("a request");
-        let (response, _) = session.send_request(request, true).expect("sent");
-        let response = patience(PATIENCE, response)
-            .await
-            .expect("answered in time")
-            .expect("its answer");
-        let status = response.status().as_u16();
-        let mut body = response.into_body();
-        let mut read = Vec::new();
-
-        while let Some(data) = body.data().await {
-            read.extend_from_slice(&data.expect("its data"));
-        }
-
         assert_eq!(
-            (status, String::from_utf8(read).expect("UTF-8")),
+            own_book_over_http_2(port).await,
             (200, "{\"name\":\"2\",\"title\":\"A tale\"}".to_owned()),
             "its own authority under {hosts}"
         );
@@ -6264,6 +6360,44 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
             drawn.count.load(Ordering::SeqCst),
             1,
             "one drawn under {hosts}"
+        );
+
+        fixture.dispose().await.expect("disposed");
+    }
+}
+
+// the Rust cell of docs/support.md's row "An empty `:authority` beside a `host`, over HTTP/2": h2
+// resets it before the gateway reads the request, as Node does
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_empty_authority_comes_beside_a_host_protocol_error_nothing_written()
+ {
+    for hosts in ["bead.test", "*"] {
+        let fixture = started_with((
+            move |options: &mut HttpGatewayOptions| {
+                options.tls =
+                    Some(bead::testing::tls::server_config().expect("the server's config"));
+                options.hosts = Some(vec![hosts.to_owned()]);
+            },
+            true,
+        ))
+        .await;
+        let port = fixture.port;
+        let drawn = drawn_by(&fixture);
+
+        assert_eq!(
+            reset_over_http_2_of(port, &[(":authority", ""), ("host", "bead.test")]).await,
+            Some(u32::from(h2::Reason::PROTOCOL_ERROR)),
+            "under {hosts}"
+        );
+        assert_eq!(
+            drawn.count.load(Ordering::SeqCst),
+            0,
+            "nothing drawn under {hosts}"
+        );
+        assert_eq!(
+            own_book_over_http_2(port).await.0,
+            200,
+            "its own authority under {hosts}"
         );
 
         fixture.dispose().await.expect("disposed");
