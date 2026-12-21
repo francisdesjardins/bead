@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   close of a disconnect interrupted by disposal (spec 15.15).
 - `node tools/cargo-lock-align.mjs --check` checks whether the Cargo locks can use fewer
   dependency versions. Run it without `--check` to apply the alignment.
+- The version gate checks a `fix/<version>-*` branch against the matching release, including its
+  guide pins.
 - The version gate checks that beadc, the site and the TypeScript examples declare the runtime's
   Node floor. Site CI also checks the build and deployment tests on Node 24.9.
 
@@ -38,7 +40,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `maximumEnvelopeBytes` to 1,073,741,823 bytes, with a minimum of 64 bytes for a standalone
   transport. The default HTTP server `maximumOutboxBytes` is twice its router's envelope limit. A
   metrics registry's `maximumProcedures` is a whole number from 1 to 2,147,483,647 (spec 12.2,
-  15.3 and 15.12, debugging 7.4).
+  15.3 and 15.12, debugging 7.4). Generated server wiring documents the HTTP outbox bound and the
+  gateway's unsent bound.
 - **Breaking:** In TypeScript, use `maximumMessageBytes` in place of `maxPayload` on WebSocket
   transports and facades. Bead passes the value as `maxPayload` on paths that use `ws`.
 - **Breaking:** C# changes `RouterLimits.BufferedBytesBudget` to `long`. Rebuild assemblies that
@@ -93,6 +96,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   immediately on takeover or when reconnection ends. On the TypeScript side, reconnection ending
   fails the connect with `ConnectError`, using the reported reason. A participant start during
   automatic relink shares the first start's outcome (spec 15.18, 15.21, debugging 13.5 and 13.8).
+- The TypeScript and Rust MQTT 5 adapters limit in-flight QoS 1 publications to the broker's
+  CONNACK Receive Maximum. Publications that wait keep their order (spec 15.27).
 - A broker subscription fails if it exceeds the adapter's `connectTimeout`. MQTT 5 sends
   UNSUBSCRIBE at the deadline and ignores a late SUBACK for that subscription. AMQP 1.0 ends the
   ungranted name's session without giving its receiver credit. A refused or timed-out name fails a
@@ -167,6 +172,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it (spec 15.15).
 - The C# HTTP client lets a disconnect's pending DELETE finish within its own deadline when the
   transport is disposed (spec 15.15).
+- The TypeScript WebSocket and C# HTTP client transports tell a quick disconnect's close during
+  that disconnect, before a subsequent disposal settles.
 - The C# transport closes its connection in stages behind a preflight whose request declares a
   body (spec 15.12).
 - The C# side subscribes again, at its next link, a name its broker granted on a link lost before
@@ -198,7 +205,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lost its connection, not open.
 - On C#, a broker link lost during subscription replay fails before the participant can tell `up`
   or accept a held OPEN. A loss that ends a pending server start tells `down` before settling that
-  start (spec 15.21 and 15.24).
+  start (spec 15.21 and 15.24). A link lost during replay reports no name as refused on that link.
 - C# writes numbers in refusals and failure details using the same form in every culture. This
   includes limits, durations, counts, call numbers and codes.
 - The spec names 12.2's three rules in its check order, and the JWT floor's condition names a
