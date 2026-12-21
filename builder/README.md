@@ -407,10 +407,10 @@ applied first, and the wiring sets its own members again over what it gives. The
 port, host, TLS, credential, name or limit: each is an option `main` gives. A wiring that serves
 takes the server's options as its member `server` (`Server` on the C# side), less their clock on
 the TypeScript side, and passes them to its server; left out, the server takes the runtime's
-defaults. Their limits bound the router alone. Each socket transport's message, body and unsent
-bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound
-are that part's own options, which `main` sets beside them. HTTP carries no transfer, so over HTTP
-the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To
+defaults. Their limits bound the router alone. `main` sets each part's own bounds beside them.
+These include the socket transports' message, body and unsent bounds, the HTTP transport's outbox
+and waiting exchanges, and the gateway's limits, body and unsent bounds. HTTP carries no transfer,
+so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To
 carry more over HTTP, `main` raises the chunk to the envelope's bound and the window to twice the
 chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec
 12.2). A transport added to `beadc.yaml` adds a member its options require, so `main` stops

@@ -1314,11 +1314,12 @@ exchange's query is read. The client reads a batch as it comes and hears each en
 whole, bounded alone by its envelope limit, as a socket's frames are: no batch is bounded as a
 whole, and none is declared, as HTTP/2 bounds its frames and never its streams. What a listen lost
 or cut carried past what was heard comes again to the next, so nothing is lost and nothing heard
-twice. An outbox past `maximumOutboxBytes`, two envelopes' worth, drops its connection, reported on
-`error` as it closes, naming the bound and its value; a paced subscription queues on the server what
-its client has not credited, so that never reaches the outbox. The client listens from its connect
-on, asking a `wait` of 25 seconds; a listen lost is listened again from where it was, as EventSource
-reconnects: at once, then after 1, 2, 4 seconds and on to 30, each wait drawn between half of it and
+twice. An outbox past `maximumOutboxBytes` drops its connection and reports the bound and its value
+on `error`. A standalone HTTP server transport defaults to 33,556,480 bytes. The HTTP server facade
+defaults to twice its router's configured envelope limit. An explicit transport value takes
+precedence. A paced subscription queues on the server what its client has not credited, so that
+never reaches the outbox. The client listens from its connect on, asking a `wait` of 25 seconds; a
+listen lost is listened again from where it was, as EventSource reconnects: at once, then after 1, 2, 4 seconds and on to 30, each wait drawn between half of it and
 all of it, so the clients one restart dropped come back apart. A listen that reaches the server ends
 the losses; a short outage costs nothing — the same connection, its session, its subscriptions, and
 what came meanwhile, in order. Past `inactivityTimeout` of losses — 5 minutes, the server's own —
@@ -1471,11 +1472,15 @@ routers and its listeners kept, and a RESET goes to each peer whose CLOSE its br
 Its `[Symbol.asyncDispose]()` stops it and ends it for good, its adapter's listeners and its DevTools
 announcement let go: its `start()`, or a connect, reconnect or server's start over it, made after it,
 is refused as a misuse, a `ProgrammerError`, before anything moves. A participant no longer in use is
-disposed, by `await using` or that call. A server's transport starts once its broker holds each
-name it serves, failing on one refused, and stops once it let each go, its gauge `names` counting a
-name from its subscription's acknowledgement to its release's. Where the adapter offers a message's
-life, an OPEN lives in its broker its connect's time left, and a DATA that carries a credential
-twice `heartbeat`; nothing else has a life.
+disposed, by `await using` or that call. While its link is up, a server transport waits for the
+broker to acknowledge each subscription at start and each release at stop. Its start fails if a
+subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
+gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+If the link is lost or the participant stops, a pending start can settle with a name still wanted
+for the next link, and a pending stop can settle without a release acknowledgement.
+
+Where the adapter offers a message's life, an OPEN lives in its broker its connect's time left,
+and a DATA that carries a credential twice `heartbeat`; nothing else has a life.
 
 #### MQTT 5
 
