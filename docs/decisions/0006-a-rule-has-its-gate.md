@@ -118,12 +118,13 @@ among its seeds. A target passes what a row of the support matrix states of its 
 more.
 
 **A release's benches run in CI, never as a gate.** `.github/workflows/bench.yml` measures each side
-on every push to a release or hotfix branch, and by hand, on a runner of its own: the candidate and
-the newest `v*` tag's checkout in turn, process by process, by `tools/bench-release.mjs --tree`,
-then `tools/bench-compare.mjs` at 25%. A regression is a warning on the run, which stays green; a
-refused comparison or a failed measure fails its job. `tools/release.mjs prepare` lists the run on
-the release's branch among what a release owes by hand, and a regression is read once and judged
-from its report, never chased by a rerun ([the root README](../../README.md#measurement)).
+on every push to a release or hotfix branch that changes what a bench measures, and by hand, on a
+runner of its own: the candidate and the newest `v*` tag's checkout in turn, process by process, by
+`tools/bench-release.mjs --tree`, then `tools/bench-compare.mjs` at 25%. A regression is a warning
+on the run, which stays green; a refused comparison or a failed measure fails its job.
+`tools/release.mjs prepare` lists the run on the release's branch among what a release owes by hand,
+and a regression is read once and judged from its report, never chased by a rerun ([the root
+README](../../README.md#measurement)).
 
 **A release's image is published, never as a gate.** `.github/workflows/image.yml` builds beadc's
 image at a release's tag, each platform natively, its test stage first, and pushes it under beadc's

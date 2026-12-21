@@ -524,7 +524,8 @@ A hotfix starts from `main` with `git flow hotfix start X.Y.Z` and follows the s
 
 ### The benches, compared
 
-`bench.yml` measures each side on every push to a release or hotfix branch, against the newest
+`bench.yml` measures each side on every push to a release or hotfix branch that changes what a
+bench measures, against the newest
 `v*` tag, and compares the two at 25% ([Measurement](../README.md#measurement)):
 
 ```sh

@@ -464,12 +464,12 @@ parcel's seeded mutations of `spec/vectors.json` in the suite, from `bead::testi
 generator every side shares; `mqtt_packets_fuzz.rs` feeds the MQTT 5 packets' reader seeded
 mutations of its own packets, and `mqtt_websocket_frames_fuzz.rs` the WebSocket's frame reader
 seeded mutations of its own frames; `websocket_frames_fuzz.rs` holds the frame meter to the
-`websocket-frames` target's properties over seeded mutations of a client's frames.
-`node ../../tools/bench-release.mjs rust` runs bead-bench in fresh processes, from its release
-build: the envelope's codec, a request written and read back, calls on one in-memory connection
-kept, exchanges, each a client and its connection drawn, called once and closed, and protobuf's
-JSON read and written by Bead's mapping beside Buffa's own;
-[`bench.yml`](../../.github/workflows/bench.yml) compares it with the last release's on every push
-to a release or hotfix branch. `cargo run --release --locked --manifest-path benches/Cargo.toml --
---scale` measures instead a message's cost through a router alone and through a `Server`, each
-holding 1, 1,000 and 10,000 connections, and fails unless it holds flat.
+`websocket-frames` target's properties over seeded mutations of a client's frames. `node
+../../tools/bench-release.mjs rust` runs bead-bench in fresh processes, from its release build: the
+envelope's codec, a request written and read back, calls on one in-memory connection kept,
+exchanges, each a client and its connection drawn, called once and closed, and protobuf's JSON read
+and written by Bead's mapping beside Buffa's own; [`bench.yml`](../../.github/workflows/bench.yml)
+compares it with the last release's on every push to a release or hotfix branch that changes what a
+bench measures. `cargo run --release --locked --manifest-path benches/Cargo.toml -- --scale`
+measures instead a message's cost through a router alone and through a `Server`, each holding 1,
+1,000 and 10,000 connections, and fails unless it holds flat.

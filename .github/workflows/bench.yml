@@ -1,15 +1,31 @@
 name: Bench
 
-# Each side's bench against the last release, on every push to a release or hotfix branch and by
-# hand, never a gate (README.md, "Measurement"): one runner a side measures the candidate and the
-# baseline tag's checkout in turn, process by process in ABBA order, by tools/bench-release.mjs
-# --tree, so that both meet the same machine; then tools/bench-compare.mjs judges each measure at
-# the README's 25%. A regression is advisory: a warning on the run, its report in the summary and
-# the artifact, read once and judged, never chased by a rerun. Only a refused comparison or a
-# failed measure fails a job. `tools/release.mjs prepare` owes its reading to every release.
+# Each side's bench against the last release, on every push to a release or hotfix branch that
+# changes what a bench measures, and by hand, never a gate (README.md, "Measurement"): one runner a
+# side measures the candidate and the baseline tag's checkout in turn, process by process in ABBA
+# order, by tools/bench-release.mjs --tree, so that both meet the same machine; then
+# tools/bench-compare.mjs judges each measure at the README's 25%. A regression is advisory: a
+# warning on the run, its report in the summary and the artifact, read once and judged, never chased
+# by a rerun. Only a refused comparison or a failed measure fails a job. `tools/release.mjs prepare`
+# owes its reading to every release.
 on:
   push:
     branches: ['release/**', 'hotfix/**']
+    # ! only what cannot move a measure: a path missing here costs a bench, never a measure
+    paths-ignore:
+      - '**/*.md'
+      - '**/__tests__/**'
+      - '**/tests/**'
+      - '**/tests.rs'
+      - 'docs/**'
+      - 'site/**'
+      - 'builder/**'
+      - 'examples/**'
+      - 'implementations/typescript/demo/**'
+      - 'implementations/typescript/devtools/**'
+      - 'implementations/typescript/skin/**'
+      - 'implementations/typescript/playwright*.ts'
+      - '.claude/**'
   workflow_dispatch:
     inputs:
       baseline:
