@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use crate::platform::JoinHandle;
-use crate::testing::Instant;
+use crate::testing::{Instant, no_host_forms};
 
 // the options of a server under the fixture's TLS
 fn under_tls(options: &HttpTransportServerOptions) -> HttpTransportServerOptions {
@@ -526,48 +526,6 @@ async fn takes_over_http_2_a_head_of_300_fields_its_size_its_one_bound() {
     }
     assert_eq!(started.recorder.told().connections.len(), 2, "each drawn");
     started.stop().await;
-}
-
-// the requests that name no host over HTTP/2, each reset whatever the hosts (spec 15.12), as the
-// other sides' twins send them, in their order
-fn no_host_forms() -> Vec<Vec<(&'static str, &'static str)>> {
-    // an :authority alone: a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture
-    // literal, a colon with no port, after a name and after a literal, a space, an empty name
-    // before a port, with a port and with 0, and an empty one
-    let mut forms: Vec<Vec<(&str, &str)>> = [
-        "a%41.test",
-        "a*b.test",
-        "a;b=c",
-        "a+b.test",
-        "[v1.bead]",
-        "localhost:",
-        "[::1]:",
-        "bad host",
-        ":8080",
-        ":0",
-        "",
-    ]
-    .into_iter()
-    .map(|authority| vec![(":authority", authority)])
-    .collect();
-
-    forms.extend([
-        // an empty :authority beside an empty host
-        vec![(":authority", ""), ("host", "")],
-        // a host alone, where :authority is absent, in one line: no host, and an empty one
-        vec![("host", "a*b.test")],
-        vec![("host", "")],
-        // a host in two lines, which no list holds (RFC 9110 §7.2)
-        vec![("host", "localhost"), ("host", "localhost")],
-        vec![("host", "localhost"), ("host", "")],
-        // neither
-        vec![],
-        // beside an Expect it does not meet: the reset first, no 417
-        vec![(":authority", ""), ("expect", "foo")],
-        vec![("host", ""), ("expect", "foo")],
-        vec![("expect", "foo")],
-    ]);
-    forms
 }
 
 #[tokio::test]

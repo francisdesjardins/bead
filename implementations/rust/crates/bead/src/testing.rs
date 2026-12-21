@@ -61,6 +61,49 @@ pub(crate) use platform::blocking;
 pub use platform::{Instant, patience, platform_clock, rest, spawn, wall_now, yield_now};
 pub use reading_clock::ReadingClock;
 
+#[cfg(feature = "http")]
+/// The requests that name no host over HTTP/2 (spec 15.12), in the order the reset twins send them.
+#[must_use]
+pub fn no_host_forms() -> Vec<Vec<(&'static str, &'static str)>> {
+    // an :authority alone: a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture
+    // literal, a colon with no port, after a name and after a literal, a space, an empty name
+    // before a port, with a port and with 0, and an empty one
+    let mut forms: Vec<Vec<(&str, &str)>> = [
+        "a%41.test",
+        "a*b.test",
+        "a;b=c",
+        "a+b.test",
+        "[v1.bead]",
+        "localhost:",
+        "[::1]:",
+        "bad host",
+        ":8080",
+        ":0",
+        "",
+    ]
+    .into_iter()
+    .map(|authority| vec![(":authority", authority)])
+    .collect();
+
+    forms.extend([
+        // an empty :authority beside an empty host
+        vec![(":authority", ""), ("host", "")],
+        // a host alone, where :authority is absent, in one line: no host, and an empty one
+        vec![("host", "a*b.test")],
+        vec![("host", "")],
+        // a host in two lines, which no list holds (RFC 9110 §7.2)
+        vec![("host", "localhost"), ("host", "localhost")],
+        vec![("host", "localhost"), ("host", "")],
+        // neither
+        vec![],
+        // beside an Expect it does not meet: the reset first, no 417
+        vec![(":authority", ""), ("expect", "foo")],
+        vec![("host", ""), ("expect", "foo")],
+        vec![("expect", "foo")],
+    ]);
+    forms
+}
+
 /// The language a row of the support matrix names when it excuses this side from an entry.
 pub const LANGUAGE: &str = "Rust";
 
