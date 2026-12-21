@@ -4,8 +4,8 @@
 //! binary message, one frame, never fragmented, masked (§5.3); what it reads is each binary frame's
 //! payload as its bytes come, handed to the packet reader as a TCP read is, so a packet across
 //! messages or fragments is read whole, several in one frame each read, and no message is bounded
-//! but by the packets it holds (spec 15.29). A ping is answered with its pong, a close with a close,
-//! and a text frame, or any frame RFC 6455 refuses, fails the link.
+//! but by the packets it holds (spec 15.29). A ping is answered with its pong, a close with its
+//! echo (RFC 6455 §5.5.1), and a text frame, or any frame RFC 6455 refuses, fails the link.
 
 #[cfg(test)]
 mod tests;
@@ -39,8 +39,8 @@ pub enum MqttFrameEvent {
     Ping(Bytes),
     /// A pong.
     Pong,
-    /// A close, its body not judged: the link ends either way.
-    Close,
+    /// A close, its body as it came, judged only as its answer is written: the link ends either way.
+    Close(Bytes),
 }
 
 /// A frame a client refuses from its server, MQTT 5 over a WebSocket negotiating no extension
@@ -178,7 +178,7 @@ impl MqttFrameReader {
                     return match control {
                         Control::Ping => Ok(Some(MqttFrameEvent::Ping(payload))),
                         Control::Pong => Ok(Some(MqttFrameEvent::Pong)),
-                        Control::Close => Ok(Some(MqttFrameEvent::Close)),
+                        Control::Close => Ok(Some(MqttFrameEvent::Close(payload))),
                         Control::Reserved(opcode) => Err(MqttFrameRefusal::ReservedOpcode(opcode)),
                     };
                 }
@@ -441,7 +441,38 @@ pub(crate) fn pong_of(payload: Bytes) -> io::Result<Vec<u8>> {
     frame_of(OpCode::Control(Control::Pong), payload)
 }
 
-/// A close of no body.
-pub(crate) fn close_of() -> io::Result<Vec<u8>> {
-    frame_of(OpCode::Control(Control::Close), Bytes::new())
+/// The close of `body`: a status code and its reason, or none (RFC 6455 §5.5.1).
+pub(crate) fn close_of(body: Bytes) -> io::Result<Vec<u8>> {
+    frame_of(OpCode::Control(Control::Close), body)
+}
+
+// the body of a close of 1000, a normal closure, its reason empty (RFC 6455 §7.4.1)
+const NORMAL_CLOSURE: [u8; 2] = [0x03, 0xE8];
+
+/// The body of a close of 1000, its reason empty.
+pub(crate) const fn normal_closure() -> Bytes {
+    Bytes::from_static(&NORMAL_CLOSURE)
+}
+
+/// The body that answers a close of `payload` (RFC 6455 §5.5.1): its own where its code is one an
+/// endpoint sends and its reason UTF-8 (§7.4.1, §7.4.2, IANA's WebSocket Close Code Number
+/// Registry), 1000 where it has none, and no body for any other.
+pub(crate) fn echo_of(payload: &Bytes) -> Bytes {
+    if payload.is_empty() {
+        return normal_closure();
+    }
+
+    let Some((code, reason)) = payload.split_first_chunk::<2>() else {
+        return Bytes::new();
+    };
+    let is_sent = matches!(
+        u16::from_be_bytes(*code),
+        1_000..=1_003 | 1_007..=1_014 | 3_000..=4_999
+    );
+
+    if is_sent && core::str::from_utf8(reason).is_ok() {
+        payload.clone()
+    } else {
+        Bytes::new()
+    }
 }

@@ -28,7 +28,15 @@
 //! awaits each PUBACK, fails what has not gone by then, sends an UNSUBSCRIBE for each filter its
 //! link asked or holds, one filter a packet, all at once, and awaits their UNSUBACKs, all within
 //! one connect timeout of its call, then sends a DISCONNECT of 0x00 within a connect timeout of its
-//! own, so that no will goes. Its leg is secure under TLS or to the loopback.
+//! own, so that no will goes; nothing read after it is handed on or acknowledged. Its leg is secure
+//! under TLS or to the loopback.
+//!
+//! Over a WebSocket, once its 101 was read, each connection sends one close (spec 15.26): its
+//! broker's echoed where its broker closed first (RFC 6455 §5.5.1), 1000 on every other end but a
+//! failed read or write, or a broker's end with no close, which reset it. Its broker's close loses
+//! its link as it is read. Once its close went, it reads on, handing nothing on, to its broker's
+//! close and end, its writing ended once both closes passed (§7.1.1), for 5 seconds at most; only
+//! its stop waits for that.
 //!
 //! Its state is one owner's (decision 0044): each operation posts its job as it is made, and its
 //! future only waits; its network connection's reads and its end come back to that owner as jobs
@@ -40,6 +48,7 @@ use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
 use std::sync::Arc;
 
 use bytes::{Buf, Bytes, BytesMut};
@@ -70,6 +79,7 @@ use crate::mqtt::packets::{
     write_pingreq, write_puback, write_publish, write_subscribe, write_unsubscribe,
 };
 use crate::mqtt::quota::{Queued, SendQuota};
+use crate::mqtt::websocket::{echo_of, normal_closure};
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::tls::{ClientTls, TlsOptions, read_tls};
@@ -81,7 +91,8 @@ use crate::transport::{Listeners, caught, caught_future};
 /// How long an MQTT 5 adapter waits, by default: 30 seconds (spec 15.30).
 ///
 /// Its start waits that long for its password, where it asks its provider, and its CONNACK, and its
-/// stop for what it was handed and its UNSUBACKs, then for its DISCONNECT. The TypeScript side exports it as its module's `CONNECT_TIMEOUT`; the root's
+/// stop for what it was handed and its UNSUBACKs, then for its DISCONNECT and, over a WebSocket, its
+/// closing handshake. The TypeScript side exports it as its module's `CONNECT_TIMEOUT`; the root's
 /// [`crate::CONNECT_TIMEOUT`] is the transport client's.
 pub const MQTT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -97,6 +108,10 @@ const LONGEST_KEEP_ALIVE: Duration = Duration::from_secs(65_535);
 
 // a quota a CONNACK that names none gives (MQTT 5.0 §3.2.2.3.3)
 const RECEIVE_MAXIMUM: u16 = 65_535;
+
+// how long a WebSocket's closing handshake runs at most, from its close or its broker's it answered,
+// no option changing it (spec 15.26; RFC 6455 §7.1.1)
+const MQTT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD: &str = "a password is a non-empty string holding no NUL";
@@ -154,8 +169,8 @@ pub struct MqttBrokerAdapterOptions {
     pub keep_alive: Option<Duration>,
     /// How long it waits: its start, for its password and its CONNACK; a subscription, for its
     /// SUBACK; a subscription let go, for its UNSUBACK; its stop, for what it was handed and its
-    /// UNSUBACKs, then for its DISCONNECT (spec 15.26, 15.27, 15.30): [`MQTT_CONNECT_TIMEOUT`] when
-    /// none.
+    /// UNSUBACKs, then for its DISCONNECT and, over a WebSocket, its closing handshake (spec 15.26,
+    /// 15.27, 15.30): [`MQTT_CONNECT_TIMEOUT`] when none.
     pub connect_timeout: Option<Duration>,
     /// At least once by default, each publication of `QoS` 1; at most once, of `QoS` 0 (spec 15.28).
     pub delivery: Option<BrokerDelivery>,
@@ -470,6 +485,7 @@ impl MqttBrokerAdapter {
             starts: 0,
             asking: None,
             link: None,
+            closing: HashMap::new(),
             serial: 0,
             keys: 0,
             identifiers: 1,
@@ -659,8 +675,10 @@ enum Outgoing {
     // over a WebSocket, the pong of a ping's payload, which dates no Keep Alive: MQTT 5.0
     // §3.1.2.10 counts Control Packets
     Pong(Bytes),
-    // its side ended once what was written went, then told
-    Close,
+    // over a WebSocket, its close of this body, once, then told: nothing goes after it
+    Close(Bytes),
+    // its writing ended once what was written went, then told
+    Shutdown,
 }
 
 // the first of `work` and `ended`; none once `ended` is cancelled
@@ -682,7 +700,8 @@ struct Tasked {
     ended: CancellationToken,
 }
 
-// what comes on the connection, handed to its owner as it comes, until it ends or is let go
+// what comes on the connection, handed to its owner as it comes, until it ends or is let go: past
+// its broker's close too, read on to its end (RFC 6455 §7.1.1)
 async fn reading(mut reader: Reader, tasked: Tasked) {
     let Tasked {
         owner,
@@ -703,12 +722,10 @@ async fn reading(mut reader: Reader, tasked: Tasked) {
                     state.pinged((serial, payload));
                 }));
             }
-            Some(Ok(Some(Incoming::Close))) => {
+            Some(Ok(Some(Incoming::Close(body)))) => {
                 owner.offer(Box::new(move |state: &mut State| {
-                    state.closed_by_its_broker(serial);
+                    state.closed_by_its_broker((serial, body));
                 }));
-
-                return;
             }
             Some(Ok(None)) => {
                 owner.offer(Box::new(move |state: &mut State| {
@@ -730,16 +747,37 @@ async fn reading(mut reader: Reader, tasked: Tasked) {
     }
 }
 
-// what the owner writes, in its order, until it closes or the connection is let go
-async fn writing(
-    (mut writer, mut outgoing): (Writer, mpsc::UnboundedReceiver<Outgoing>),
-    tasked: Tasked,
-) {
+// a write its writer failed, told its owner
+fn tell_write_failed((owner, serial): (&WeakOwner<State>, u64), error: &io::Error) {
+    let reason = error.to_string();
+
+    owner.offer(Box::new(move |state: &mut State| {
+        state.write_failed((serial, reason));
+    }));
+}
+
+// what a connection's writer writes with: its half, what it is handed, and what drops each packet
+// and pong it has not begun
+struct Writing {
+    writer: Writer,
+    outgoing: mpsc::UnboundedReceiver<Outgoing>,
+    closing: CancellationToken,
+}
+
+// what the owner writes, in its order, until its writing ends or the connection is let go: over a
+// WebSocket, one close at most, and nothing after it
+async fn writing(writing: Writing, tasked: Tasked) {
+    let Writing {
+        mut writer,
+        mut outgoing,
+        closing,
+    } = writing;
     let Tasked {
         owner,
         serial,
         ended: aborted,
     } = tasked;
+    let mut is_closed = false;
 
     loop {
         let next = match unless_ended(outgoing.recv(), &aborted).await {
@@ -748,6 +786,10 @@ async fn writing(
         };
 
         match next {
+            // ! judged as each write begins: what its link queued before it retired never goes, nor
+            // anything after its close (RFC 6455 §5.5.1); a write begun may go whole
+            Outgoing::Packet { .. } | Outgoing::Pong(_) | Outgoing::Close(_) if is_closed => {}
+            Outgoing::Packet { .. } | Outgoing::Pong(_) if closing.is_cancelled() => {}
             Outgoing::Packet {
                 packet,
                 publication,
@@ -759,11 +801,7 @@ async fn writing(
                     state.written((serial, publication));
                 })),
                 Some(Err(error)) => {
-                    let reason = error.to_string();
-
-                    owner.offer(Box::new(move |state: &mut State| {
-                        state.lost((serial, reason));
-                    }));
+                    tell_write_failed((&owner, serial), &error);
 
                     return;
                 }
@@ -772,18 +810,29 @@ async fn writing(
                 None => return,
                 Some(Ok(())) => {}
                 Some(Err(error)) => {
-                    let reason = error.to_string();
-
-                    owner.offer(Box::new(move |state: &mut State| {
-                        state.lost((serial, reason));
-                    }));
+                    tell_write_failed((&owner, serial), &error);
 
                     return;
                 }
             },
-            Outgoing::Close => {
-                unless_ended(writer.close(), &aborted).await;
-                owner.offer(Box::new(move |state: &mut State| state.closed(serial)));
+            Outgoing::Close(body) => match unless_ended(writer.close(body), &aborted).await {
+                None => return,
+                Some(Ok(())) => {
+                    is_closed = true;
+                    owner.offer(Box::new(move |state: &mut State| {
+                        state.close_written(serial);
+                    }));
+                }
+                Some(Err(error)) => {
+                    tell_write_failed((&owner, serial), &error);
+
+                    return;
+                }
+            },
+            Outgoing::Shutdown => {
+                if unless_ended(writer.shutdown(), &aborted).await.is_some() {
+                    owner.offer(Box::new(move |state: &mut State| state.closed(serial)));
+                }
 
                 return;
             }
@@ -891,6 +940,71 @@ enum Phase {
     },
 }
 
+// where a WebSocket's own close is
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnClose {
+    Open,
+    // handed to its writer, behind its stop's DISCONNECT
+    Queued,
+    Written,
+}
+
+// over a WebSocket, its closing handshake (RFC 6455 §7.1)
+struct Handshake {
+    // ! cancelled as its link retires, before its close is queued: its writer then drops each
+    // packet and pong it has not begun, its close alone going
+    closing: CancellationToken,
+    close: OwnClose,
+    // its stop's close bound, armed as its close is written
+    timer: Option<Arc<dyn Timer>>,
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.cancel();
+        }
+    }
+}
+
+// which of a connection's tasks ended: its reader at its broker's end or a failed read, its writer
+// once its writing ended or failed
+#[derive(Clone, Copy, Default)]
+struct Out {
+    is_read: bool,
+    is_written: bool,
+}
+
+impl Out {
+    const fn is_whole(self) -> bool {
+        self.is_read && self.is_written
+    }
+}
+
+// a connection retired over a WebSocket, its closing handshake run on apart from its link's state:
+// its handles, until both its tasks end or its close bound passes, which lets both go, no reset
+// (RFC 6455 §7.1.1)
+struct Closing {
+    outgoing: mpsc::UnboundedSender<Outgoing>,
+    ended: CancellationToken,
+    aborted: CancellationToken,
+    // ! held to its end: a handle on its socket keeps it open
+    _resetter: Option<socket2::Socket>,
+    timer: Option<Arc<dyn Timer>>,
+    out: Out,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.cancel();
+        }
+
+        self.ended.cancel();
+        self.aborted.cancel();
+    }
+}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -900,6 +1014,9 @@ struct Link {
     ended: CancellationToken,
     aborted: CancellationToken,
     resetter: Option<socket2::Socket>,
+    // over a WebSocket, its closing handshake; none over TCP
+    websocket: Option<Handshake>,
+    out: Out,
     buffer: BytesMut,
     // its CONNACK's Maximum Packet Size, the bound of what it publishes
     maximum_packet_size: u32,
@@ -994,14 +1111,46 @@ impl Link {
     const fn is_up(&self) -> bool {
         matches!(self.phase, Phase::Linked)
     }
+
+    // over a WebSocket, its stop's close handed to its writer
+    fn is_closing(&self) -> bool {
+        self.websocket
+            .as_ref()
+            .is_some_and(|handshake| handshake.close != OwnClose::Open)
+    }
+
+    const fn is_disconnecting(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Stopping {
+                step: StopStep::Disconnecting,
+                ..
+            }
+        )
+    }
 }
 
 // how an incarnation ends
 struct End {
     // what its awaited operations fail with
     reason: BrokerError,
+    ending: Ending,
+}
+
+// what ends its connection
+enum Ending {
+    // a clean end: over a WebSocket its close of 1000, over TCP its writing ended once what was
+    // written went
+    Closed,
+    // over a WebSocket, its broker's close answered with this body (RFC 6455 §5.5.1)
+    Answered(Bytes),
+    // what it read, or its Keep Alive, failed it: over a WebSocket its close of 1000, over TCP its
+    // socket reset
+    Failed,
     // its socket reset at once, no clean end
-    reset: bool,
+    Reset,
+    // its stop's close went and its bound passed: its connection ended at once, no reset
+    Ended,
 }
 
 struct State {
@@ -1012,6 +1161,8 @@ struct State {
     // the start under way, its number and its ask, which its stop cancels
     asking: Option<(u64, CancellationToken)>,
     link: Option<Link>,
+    // over a WebSocket, each retired connection whose closing handshake runs on, by its incarnation
+    closing: HashMap<u64, Closing>,
     serial: u64,
     keys: u64,
     // ! the next Packet Identifier, carried from one incarnation to the next, so that an answer a
@@ -1020,6 +1171,15 @@ struct State {
 }
 
 impl Owned for State {}
+
+// a connection's handles, its reader and its writer at work
+struct Working {
+    outgoing: mpsc::UnboundedSender<Outgoing>,
+    ended: CancellationToken,
+    aborted: CancellationToken,
+    resetter: Option<socket2::Socket>,
+    websocket: Option<Handshake>,
+}
 
 // what settles a start: its answer, then its provider's signal cancelled in a later turn, outside
 // the turn that settles it, linked or not
@@ -1377,32 +1537,13 @@ impl State {
         self.serial = self.serial.saturating_add(1);
 
         let serial = self.serial;
-        let (outgoing, queue) = mpsc::unbounded_channel();
-        let ended = CancellationToken::new();
-        let aborted = CancellationToken::new();
-        let Opened {
-            reader,
-            writer,
+        let Working {
+            outgoing,
+            ended,
+            aborted,
             resetter,
-        } = opened;
-
-        self.owner.cover(reading(
-            reader,
-            Tasked {
-                owner: self.owner.clone(),
-                serial,
-                ended: ended.clone(),
-            },
-        ));
-        self.owner.cover(writing(
-            (writer, queue),
-            Tasked {
-                owner: self.owner.clone(),
-                serial,
-                ended: aborted.clone(),
-            },
-        ));
-
+            websocket,
+        } = self.set_to_work((serial, opened));
         let timer = self.after(deadline.saturating_sub(self.now()), move |state| {
             state.connack_timed_out(serial);
         });
@@ -1422,6 +1563,8 @@ impl State {
             ended,
             aborted,
             resetter,
+            websocket,
+            out: Out::default(),
             buffer: BytesMut::new(),
             maximum_packet_size: LARGEST_PACKET_SIZE,
             is_shared_refused: false,
@@ -1443,6 +1586,54 @@ impl State {
         self.link = Some(link);
     }
 
+    // `opened`'s reader and writer set to work for the incarnation `serial`: the handles its link
+    // keeps
+    fn set_to_work(&self, (serial, opened): (u64, Opened)) -> Working {
+        let (outgoing, queue) = mpsc::unbounded_channel();
+        let ended = CancellationToken::new();
+        let aborted = CancellationToken::new();
+        let closing = CancellationToken::new();
+        let Opened {
+            reader,
+            writer,
+            resetter,
+        } = opened;
+        let websocket = matches!(writer, Writer::WebSocket(_)).then(|| Handshake {
+            closing: closing.clone(),
+            close: OwnClose::Open,
+            timer: None,
+        });
+
+        self.owner.cover(reading(
+            reader,
+            Tasked {
+                owner: self.owner.clone(),
+                serial,
+                ended: ended.clone(),
+            },
+        ));
+        self.owner.cover(writing(
+            Writing {
+                writer,
+                outgoing: queue,
+                closing,
+            },
+            Tasked {
+                owner: self.owner.clone(),
+                serial,
+                ended: aborted.clone(),
+            },
+        ));
+
+        Working {
+            outgoing,
+            ended,
+            aborted,
+            resetter,
+            websocket,
+        }
+    }
+
     fn connack_timed_out(&mut self, serial: u64) {
         let reason = BrokerError::failed(format!(
             "the link of {} had no CONNACK within {} ms, its connectTimeout",
@@ -1458,7 +1649,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
         }
@@ -1475,7 +1666,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
         }
@@ -1521,7 +1712,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
 
@@ -1582,7 +1773,8 @@ impl State {
     // within half of it, its link lost (MQTT 5.0 §3.1.2.10)
     fn keep_alive(&mut self, serial: u64) {
         let now = self.now();
-        let Some(link) = self.link_of(serial) else {
+        // * its stop's close gone, its closing handshake bounded on its own
+        let Some(link) = self.link_of(serial).filter(|link| !link.is_closing()) else {
             return;
         };
 
@@ -1596,7 +1788,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: true,
+                    ending: Ending::Failed,
                 },
             ));
 
@@ -1691,7 +1883,7 @@ impl State {
             serial,
             End {
                 reason,
-                reset: true,
+                ending: Ending::Failed,
             },
         ));
     }
@@ -1701,6 +1893,13 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
+
+        // * nothing read once its DISCONNECT is asked is handed on or acknowledged, on every
+        // transport (spec 15.26)
+        if link.is_disconnecting() {
+            return;
+        }
+
         let is_connecting = matches!(link.phase, Phase::Connecting { .. });
         let is_up = link.is_up();
 
@@ -1716,7 +1915,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -1736,7 +1935,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: true,
+                        ending: Ending::Failed,
                     },
                 ));
             }
@@ -1749,7 +1948,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: true,
+                        ending: Ending::Failed,
                     },
                 ));
             }
@@ -1782,7 +1981,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -2090,7 +2289,9 @@ impl State {
             self.shared.id
         ));
 
-        self.retire((serial, End { reason, reset }));
+        let ending = if reset { Ending::Reset } else { Ending::Closed };
+
+        self.retire((serial, End { reason, ending }));
     }
 
     // ── Its subscriptions ────────────────────────────────────────────────────────────────────
@@ -2484,7 +2685,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
                 done.send(()).ok();
@@ -2655,7 +2856,15 @@ impl State {
         }
 
         link.send(write_disconnect());
-        link.outgoing.send(Outgoing::Close).ok();
+
+        // * over a WebSocket, its close of 1000 behind it, its broker's close and end then awaited
+        // (RFC 6455 §7.1.1); over TCP, its writing ended
+        if let Some(handshake) = link.websocket.as_mut() {
+            link.outgoing.send(Outgoing::Close(normal_closure())).ok();
+            handshake.close = OwnClose::Queued;
+        } else {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+        }
 
         let timer = self.after(timeout, move |state| state.disconnect_timed_out(serial));
 
@@ -2666,50 +2875,141 @@ impl State {
         }
     }
 
+    // * its DISCONNECT's connect timeout passed: its connection reset where its close has not gone,
+    // ended with no reset where it went
     fn disconnect_timed_out(&mut self, serial: u64) {
         let stopped = self.shared.stopped();
+        let Some(link) = self.link_of(serial).filter(|link| link.is_stopping()) else {
+            return;
+        };
+        let ending = if link
+            .websocket
+            .as_ref()
+            .is_some_and(|handshake| handshake.close == OwnClose::Written)
+        {
+            Ending::Ended
+        } else {
+            Ending::Reset
+        };
 
-        if self.link_of(serial).is_some_and(|link| link.is_stopping()) {
-            self.retire((
-                serial,
-                End {
-                    reason: stopped,
-                    reset: true,
-                },
-            ));
+        self.retire((
+            serial,
+            End {
+                reason: stopped,
+                ending,
+            },
+        ));
+    }
+
+    // its writer wrote its close: its stop's close bound armed (RFC 6455 §7.1.1)
+    fn close_written(&mut self, serial: u64) {
+        if self
+            .link_of(serial)
+            .is_none_or(|link| link.websocket.is_none())
+        {
+            return;
+        }
+
+        let timer = self.after(MQTT_CLOSE_TIMEOUT, move |state| {
+            state.close_timed_out(serial);
+        });
+
+        if let Some(handshake) = self
+            .link_of(serial)
+            .and_then(|link| link.websocket.as_mut())
+        {
+            handshake.close = OwnClose::Written;
+            handshake.timer = timer;
         }
     }
 
-    // its writer closed its side
-    fn closed(&mut self, serial: u64) {
+    // * its close bound passed: its connection ended, no reset, and its stop settled where it waits
+    fn close_timed_out(&mut self, serial: u64) {
+        if self.link_of(serial).is_none() {
+            self.closing.remove(&serial);
+
+            return;
+        }
+
         let stopped = self.shared.stopped();
 
         self.retire((
             serial,
             End {
                 reason: stopped,
-                reset: false,
+                ending: Ending::Ended,
             },
         ));
     }
 
-    // over a WebSocket, a ping answered with its pong
+    // its writer ended its writing: over TCP its stop's end; over a WebSocket, one of its tasks
+    // done
+    fn closed(&mut self, serial: u64) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_written = true;
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
+        let stopped = self.shared.stopped();
+        let Some(link) = self.link_of(serial) else {
+            return;
+        };
+
+        if link.websocket.is_some() {
+            link.out.is_written = true;
+
+            return;
+        }
+
+        self.retire((
+            serial,
+            End {
+                reason: stopped,
+                ending: Ending::Closed,
+            },
+        ));
+    }
+
+    // over a WebSocket, a ping answered with its pong, until its close is handed to its writer
     fn pinged(&mut self, (serial, payload): (u64, Bytes)) {
-        if let Some(link) = self.link_of(serial) {
+        if let Some(link) = self.link_of(serial).filter(|link| !link.is_closing()) {
             link.outgoing.send(Outgoing::Pong(payload)).ok();
         }
     }
 
-    // * over a WebSocket, its broker's close: its link lost as `lost` words it, its down told once,
-    // and its close answered with its own once what was written went (RFC 6455 §5.5.1)
-    fn closed_by_its_broker(&mut self, serial: u64) {
+    // * over a WebSocket, its broker's close: the answer of its own close, its writing then ended;
+    // or its link lost as it is read, as `lost` words it, its down told once, and its close echoed
+    // once what was written went (RFC 6455 §5.5.1, §7.1.3)
+    fn closed_by_its_broker(&mut self, (serial, body): (u64, Bytes)) {
+        if let Some(closing) = self.closing.get(&serial) {
+            closing.outgoing.send(Outgoing::Shutdown).ok();
+
+            return;
+        }
+
+        let Some(link) = self.link_of(serial) else {
+            return;
+        };
+
+        // * its stop's close of 1000, already handed to its writer, is the one close
+        if link.is_closing() {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+
+            return;
+        }
+
         let reason = self.lost_for("its broker closed its WebSocket");
 
         self.retire((
             serial,
             End {
                 reason,
-                reset: false,
+                ending: Ending::Answered(echo_of(&body)),
             },
         ));
     }
@@ -2729,27 +3029,60 @@ impl State {
         })
     }
 
-    // * its link lost: once, as its network connection ends; a stop's end once its DISCONNECT went
+    // its reader ended, its connection ended or a read failed: a closing handshake's end, its
+    // writing ended once its close went, or its link lost
     fn lost(&mut self, (serial, why): (u64, String)) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_read = true;
+            closing.outgoing.send(Outgoing::Shutdown).ok();
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
+        if let Some(link) = self.link_of(serial) {
+            link.out.is_read = true;
+        }
+
+        self.went_down((serial, why));
+    }
+
+    // its writer failed a write: a closing handshake's writing done, or its link lost
+    fn write_failed(&mut self, (serial, why): (u64, String)) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_written = true;
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
+        if let Some(link) = self.link_of(serial) {
+            link.out.is_written = true;
+        }
+
+        self.went_down((serial, why));
+    }
+
+    // * its link lost: once, as its network connection ends; a stop's end once its DISCONNECT went
+    fn went_down(&mut self, (serial, why): (u64, String)) {
         let reason = self.lost_for(&why);
         // * its broker closing once it read its DISCONNECT is a clean end
-        let is_disconnecting = self.link_of(serial).is_some_and(|link| {
-            matches!(
-                link.phase,
-                Phase::Stopping {
-                    step: StopStep::Disconnecting,
-                    ..
-                }
-            )
-        });
+        let is_disconnecting = self
+            .link_of(serial)
+            .is_some_and(|link| link.is_disconnecting());
+        let ending = if is_disconnecting {
+            Ending::Closed
+        } else {
+            Ending::Reset
+        };
 
-        self.retire((
-            serial,
-            End {
-                reason,
-                reset: !is_disconnecting,
-            },
-        ));
+        self.retire((serial, End { reason, ending }));
     }
 
     // * an incarnation ended: its down told once, where it was up, then what it awaits failed,
@@ -2764,7 +3097,7 @@ impl State {
         };
         let shared = Arc::clone(&self.shared);
         let was_linked = link.is_up();
-        let End { reason, reset } = end;
+        let End { reason, ending } = end;
 
         self.identifiers = link.next_identifier;
 
@@ -2837,14 +3170,72 @@ impl State {
             }
         }
 
-        if reset {
+        self.end_connection((serial, &mut link), ending);
+        link.ended.cancel();
+    }
+
+    // its connection ended as `ending` says: reset, ended, its writing ended over TCP, or its close
+    // queued over a WebSocket and its closing handshake run on
+    fn end_connection(&mut self, (serial, link): (u64, &mut Link), ending: Ending) {
+        let is_answer = matches!(ending, Ending::Answered(_));
+        let body = match ending {
+            Ending::Reset => None,
+            Ending::Ended => {
+                link.aborted.cancel();
+
+                return;
+            }
+            Ending::Failed if link.websocket.is_none() => None,
+            Ending::Answered(body) => Some(body),
+            Ending::Closed | Ending::Failed => Some(normal_closure()),
+        };
+        let Some(body) = body else {
             ready_reset(link.resetter.as_ref());
             link.aborted.cancel();
-        } else {
+
+            return;
+        };
+        let Some(handshake) = link.websocket.as_mut() else {
             // * its side closed once what was written went, unless it closes already
-            link.outgoing.send(Outgoing::Close).ok();
+            link.outgoing.send(Outgoing::Shutdown).ok();
+
+            return;
+        };
+
+        handshake.closing.cancel();
+
+        if handshake.close == OwnClose::Open {
+            link.outgoing.send(Outgoing::Close(body)).ok();
         }
 
-        link.ended.cancel();
+        // * both closes passed once its answer went, or its broker's end read: its writing ended
+        // once its close went (RFC 6455 §7.1.1)
+        if is_answer || link.out.is_read {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+        }
+
+        if link.out.is_whole() {
+            link.aborted.cancel();
+
+            return;
+        }
+
+        let timer = handshake.timer.take().or_else(|| {
+            self.after(MQTT_CLOSE_TIMEOUT, move |state| {
+                state.close_timed_out(serial);
+            })
+        });
+
+        self.closing.insert(
+            serial,
+            Closing {
+                outgoing: link.outgoing.clone(),
+                ended: core::mem::take(&mut link.ended),
+                aborted: link.aborted.clone(),
+                _resetter: link.resetter.take(),
+                timer,
+                out: link.out,
+            },
+        );
     }
 }

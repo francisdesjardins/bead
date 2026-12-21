@@ -11,8 +11,8 @@ use tokio::sync::mpsc;
 use tungstenite::handshake::derive_accept_key;
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tungstenite::protocol::Message;
-use tungstenite::protocol::frame::Frame;
-use tungstenite::protocol::frame::coding::{Data, OpCode};
+use tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
+use tungstenite::protocol::frame::{CloseFrame, Frame};
 
 use super::*;
 use crate::testing::patience;
@@ -424,9 +424,18 @@ async fn opens_its_websocket_on_a_101_whose_connection_lists_upgrade_among_other
         written.extend_from_slice(&frame_of(&connack(&Connack::default())));
         socket.write_all(&written).await.unwrap();
 
-        let mut rest = Vec::new();
+        let mut broker = Raw {
+            socket,
+            held: Vec::new(),
+        };
 
-        socket.read_to_end(&mut rest).await.ok();
+        // * its close answered, then its connection ended
+        while let Some((opcode, _)) = broker.next().await {
+            if opcode == 0x8 {
+                broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+                broker.end().await;
+            }
+        }
     });
 
     adapter.start(BrokerStart::default()).await.unwrap();
@@ -520,9 +529,10 @@ async fn loses_its_link_once_its_mqtt_websocket_peer_closes_or_ends_without_a_cl
 
             if clean {
                 peer.close(None).await.unwrap();
-                // * its close answered with a close, once what was written went (RFC 6455 §5.5.1)
-                assert!(
-                    matches!(peer.next().await, Some(Ok(Message::Close(None)))),
+                // * its close of no body answered with 1000 (RFC 6455 §5.5.1)
+                assert_eq!(
+                    peer.next().await.unwrap().unwrap(),
+                    Message::Close(Some(normal_closure())),
                     "its close answered"
                 );
             }
@@ -606,9 +616,11 @@ async fn ends_its_mqtt_websocket_with_a_close_frame_after_its_disconnect_packet(
         );
         assert_eq!(
             peer.next().await.unwrap().unwrap(),
-            Message::Close(None),
-            "its WebSocket close follows"
+            Message::Close(Some(normal_closure())),
+            "its WebSocket close of 1000 follows, its reason empty"
         );
+        // * its close answered, then its connection ended
+        while let Some(Ok(_)) = peer.next().await {}
     });
 
     adapter.start(BrokerStart::default()).await.unwrap();
@@ -766,4 +778,540 @@ async fn links_over_wss_to_a_broker_under_the_authorities_it_is_given() {
     adapter.stop().await;
     front.dispose();
     patience(PATIENCE, peer).await.unwrap().unwrap();
+}
+
+// ── Its close (spec 15.26; RFC 6455 §5.5.1, §7.1.1) ─────────────────────────────────────────
+
+// how long its closing handshake runs at most, from its close or the broker's it answered
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+// a millisecond short of it
+const JUST_BEFORE_CLOSE_TIMEOUT: Duration = Duration::from_millis(4_999);
+
+// what a broker waits in real time to see nothing come, its test clock still
+const QUIET: Duration = Duration::from_millis(250);
+
+// what a test waits past a settle for a down that would come late
+const LATE: Duration = Duration::from_millis(1_500);
+
+/// A close of 1000 with an empty reason, as tungstenite reads one.
+fn normal_closure() -> CloseFrame {
+    CloseFrame {
+        code: CloseCode::Normal,
+        reason: "".into(),
+    }
+}
+
+/// A close of `body`, unmasked, as a server writes one.
+fn close_frame_of(body: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x88, u8::try_from(body.len()).unwrap()];
+
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// The next frame of `bytes` a client wrote, its opcode and its payload unmasked, and the bytes it
+/// took; none while more are wanted.
+fn unmasked_of(bytes: &[u8]) -> Option<((u8, Vec<u8>), usize)> {
+    let [first, second, rest @ ..] = bytes else {
+        return None;
+    };
+
+    assert_eq!(first & 0x80, 0x80, "a final frame");
+    assert_eq!(second & 0x80, 0x80, "a masked frame, a client's");
+
+    let (length, rest, head) = match second & 0x7F {
+        126 => {
+            let (length, rest) = rest.split_first_chunk::<2>()?;
+
+            (usize::from(u16::from_be_bytes(*length)), rest, 4)
+        }
+        127 => {
+            let (length, rest) = rest.split_first_chunk::<8>()?;
+
+            (
+                usize::try_from(u64::from_be_bytes(*length)).unwrap(),
+                rest,
+                10,
+            )
+        }
+        length => (usize::from(length), rest, 2),
+    };
+
+    let (mask, rest) = rest.split_first_chunk::<4>()?;
+    let payload: Vec<u8> = rest
+        .get(..length)?
+        .iter()
+        .zip(mask.iter().cycle())
+        .map(|(byte, mask)| byte ^ mask)
+        .collect();
+    let taken = [head, mask.len(), payload.len()].iter().sum();
+
+    Some(((first & 0x0F, payload), taken))
+}
+
+/// A broker's end of an MQTT WebSocket, its upgrade answered by hand and its frames read and
+/// written raw: it answers nothing of its own.
+struct Raw {
+    socket: TcpStream,
+    held: Vec<u8>,
+}
+
+impl Raw {
+    /// The WebSocket `listener` takes next, its upgrade answered with subprotocol `mqtt`.
+    async fn accepted(listener: &TcpListener) -> Self {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let (_, accept) = request_on(&mut socket).await;
+
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                     Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\
+                     Sec-WebSocket-Protocol: mqtt\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+
+        Self {
+            socket,
+            held: Vec::new(),
+        }
+    }
+
+    /// The next frame the client wrote, its opcode and its payload; none at its connection's end,
+    /// a FIN, and the error of a reset.
+    async fn frame(&mut self) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+        loop {
+            if let Some((frame, taken)) = unmasked_of(&self.held) {
+                self.held.drain(..taken);
+
+                return Ok(Some(frame));
+            }
+
+            let mut bytes = [0; 4_096];
+            let read = self.socket.read(&mut bytes).await?;
+
+            if read == 0 {
+                assert!(self.held.is_empty(), "no frame cut short at its end");
+
+                return Ok(None);
+            }
+
+            self.held.extend_from_slice(&bytes[..read]);
+        }
+    }
+
+    /// The next frame the client wrote, within the patience.
+    async fn next(&mut self) -> Option<(u8, Vec<u8>)> {
+        patience(PATIENCE, self.frame()).await.unwrap().unwrap()
+    }
+
+    /// The payload of the next frame, a binary one.
+    async fn binary(&mut self) -> Vec<u8> {
+        let (opcode, payload) = self.next().await.expect("a binary frame");
+
+        assert_eq!(opcode, 0x2, "a binary frame");
+        payload
+    }
+
+    /// The body of the next frame, a close.
+    async fn close(&mut self) -> Vec<u8> {
+        let (opcode, body) = self.next().await.expect("a close");
+
+        assert_eq!(opcode, 0x8, "a close: {body:02x?}");
+        body
+    }
+
+    /// Whether the client's connection ended, a FIN read, within the patience, no frame before it.
+    async fn ended(&mut self) -> bool {
+        matches!(patience(PATIENCE, self.frame()).await, Ok(Ok(None)))
+    }
+
+    /// Whether nothing came for `QUIET`, neither a frame nor the connection's end.
+    async fn is_quiet(&mut self) -> bool {
+        patience(QUIET, self.frame()).await.is_err()
+    }
+
+    async fn write(&mut self, bytes: &[u8]) {
+        self.socket.write_all(bytes).await.unwrap();
+    }
+
+    /// Its CONNECT read, and its CONNACK sent.
+    async fn connacked(&mut self) {
+        assert_eq!(self.binary().await[0], 0x10, "a CONNECT");
+        self.write(&frame_of(&connack(&Connack::default()))).await;
+    }
+
+    /// Its own writing ended, TCP's half-close.
+    async fn end(&mut self) {
+        self.socket.shutdown().await.unwrap();
+    }
+
+    /// Whether a ping it writes meets a reset within `wait`: the client's connection closed whole,
+    /// its writing ended before, reads a write of its broker's no more.
+    async fn is_reset_within(&mut self, wait: Duration) -> bool {
+        let started = Instant::now();
+
+        while started.elapsed() < wait {
+            if self.socket.write_all(&[0x89, 0x00]).await.is_err() {
+                return true;
+            }
+
+            let mut bytes = [0; 64];
+
+            if let Ok(Err(_)) =
+                patience(Duration::from_millis(20), self.socket.read(&mut bytes)).await
+            {
+                return true;
+            }
+
+            rest(Duration::from_millis(20)).await;
+        }
+
+        false
+    }
+}
+
+/// An adapter over the WebSocket `listener` takes, on `clock` where one is given, its connect
+/// timeout `connect_timeout` where one is given.
+fn closing_adapter_of(
+    listener: &TcpListener,
+    (clock, connect_timeout): (Option<&Arc<SteppingClock>>, Option<Duration>),
+) -> MqttBrokerAdapter {
+    let mut options = options_over(listener);
+
+    if let Some(clock) = clock {
+        options.clock = Some(Arc::<SteppingClock>::clone(clock));
+    }
+
+    options.connect_timeout = connect_timeout;
+
+    adapter_of(&options)
+}
+
+/// `adapter` linked over the WebSocket `listener` takes: the broker's end.
+async fn linked_over(adapter: &MqttBrokerAdapter, listener: &TcpListener) -> Raw {
+    let starting = adapter.start(BrokerStart::default());
+    let mut broker = Raw::accepted(listener).await;
+
+    broker.connacked().await;
+    patience(PATIENCE, starting).await.unwrap().unwrap();
+    assert!(adapter.is_linked(), "linked");
+
+    broker
+}
+
+/// Its stop asked of `adapter`, its DISCONNECT and its close of 1000 read: the stop.
+async fn stopped_over(adapter: &MqttBrokerAdapter, broker: &mut Raw) -> JoinHandle<()> {
+    let stopping = spawn(adapter.stop());
+
+    assert_eq!(broker.binary().await, [0xE0, 0], "its DISCONNECT of 0x00");
+    assert_eq!(broker.close().await, [0x03, 0xE8], "its close of 1000");
+
+    stopping
+}
+
+/// Polls until `clock` holds a timer due in `due`.
+async fn armed(clock: &SteppingClock, due: Duration) {
+    until(|| clock.dues().contains(&due)).await;
+    assert!(clock.dues().contains(&due), "a timer due in {due:?}");
+}
+
+#[tokio::test]
+async fn holds_its_stop_over_an_mqtt_websocket_until_its_broker_s_close_and_the_end_of_its_connection()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let adapter = closing_adapter_of(&listener, (Some(&clock), None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+    let stopping = stopped_over(&adapter, &mut broker).await;
+
+    armed(&clock, CLOSE_TIMEOUT).await;
+    clock.advance(JUST_BEFORE_CLOSE_TIMEOUT).await;
+    assert!(broker.is_quiet().await, "nothing written after its close");
+    assert!(
+        !stopping.is_finished(),
+        "its stop awaits its broker's close"
+    );
+
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    // * both closes passed: its writing ended (RFC 6455 §7.1.1)
+    assert!(
+        broker.ended().await,
+        "its writing ended, no frame after its close"
+    );
+    rest(QUIET).await;
+    assert!(
+        !stopping.is_finished(),
+        "its stop awaits its broker's end of the connection"
+    );
+
+    broker.end().await;
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert!(heard.downs().is_empty(), "no down for its own stop");
+}
+
+#[tokio::test]
+async fn ends_its_stop_over_an_mqtt_websocket_once_its_connect_timeout_passed_its_broker_silent_after_its_close()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let adapter = closing_adapter_of(&listener, (Some(&clock), Some(Duration::from_millis(500))));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+    let stopping = stopped_over(&adapter, &mut broker).await;
+
+    armed(&clock, CLOSE_TIMEOUT).await;
+    clock.advance(Duration::from_millis(499)).await;
+    assert!(
+        broker.is_quiet().await,
+        "nothing within its connect timeout"
+    );
+    assert!(!stopping.is_finished(), "its stop awaits its broker");
+
+    clock.advance(Duration::from_millis(1)).await;
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert!(
+        broker.ended().await,
+        "its connection ended at its connect timeout, no reset, no frame after its close"
+    );
+    rest(LATE).await;
+    assert!(heard.downs().is_empty(), "no down for its own stop");
+}
+
+#[tokio::test]
+async fn ends_its_stop_over_an_mqtt_websocket_five_seconds_after_its_close_its_broker_silent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let adapter = closing_adapter_of(&listener, (Some(&clock), Some(Duration::from_secs(30))));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+    let stopping = stopped_over(&adapter, &mut broker).await;
+
+    armed(&clock, CLOSE_TIMEOUT).await;
+    clock.advance(JUST_BEFORE_CLOSE_TIMEOUT).await;
+    assert!(broker.is_quiet().await, "nothing within its close bound");
+    assert!(!stopping.is_finished(), "its stop awaits its broker");
+
+    clock.advance(Duration::from_millis(1)).await;
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert!(
+        broker.ended().await,
+        "its connection ended at its close bound, no reset, no frame after its close"
+    );
+    rest(LATE).await;
+    assert!(heard.downs().is_empty(), "no down for its own stop");
+}
+
+// * Mosquitto's: on its DISCONNECT, its close of 1000 and its half-close, in either order against
+// the client's close
+#[tokio::test]
+async fn sends_one_close_of_1000_at_its_stop_over_an_mqtt_websocket_whose_broker_closes_as_it_reads_its_disconnect()
+ {
+    for _ in 0..10 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = closing_adapter_of(&listener, (None, None));
+        let heard = heard_of(&adapter);
+        let mut broker = linked_over(&adapter, &listener).await;
+        let stopping = spawn(adapter.stop());
+
+        assert_eq!(broker.binary().await, [0xE0, 0], "its DISCONNECT of 0x00");
+        broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+        broker.end().await;
+
+        let mut frames = Vec::new();
+
+        while let Some(frame) = broker.next().await {
+            frames.push(frame);
+        }
+
+        assert_eq!(
+            frames,
+            vec![(0x8, vec![0x03, 0xE8])],
+            "one close of 1000, then its end, no reset"
+        );
+        patience(PATIENCE, stopping).await.unwrap().unwrap();
+        rest(LATE).await;
+        assert!(heard.downs().is_empty(), "no down for its own stop");
+    }
+}
+
+#[tokio::test]
+async fn answers_its_broker_s_close_over_an_mqtt_websocket_with_its_code_and_reason_its_link_lost_as_it_reads_it()
+ {
+    let bodies: [&[u8]; 3] = [b"\x03\xE9going away", &[0x03, 0xE8], &[0x03, 0xF4]];
+
+    for body in bodies {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = closing_adapter_of(&listener, (None, None));
+        let heard = heard_of(&adapter);
+        let mut broker = linked_over(&adapter, &listener).await;
+
+        broker.write(&close_frame_of(body)).await;
+        assert_eq!(
+            broker.close().await,
+            body,
+            "{body:02x?}: its code and its reason"
+        );
+        until(|| !heard.downs().is_empty()).await;
+        assert_eq!(
+            heard.downs(),
+            vec![down(false)],
+            "{body:02x?}: lost as it is read, its broker holding its connection"
+        );
+        assert!(!adapter.is_linked(), "{body:02x?}: down");
+
+        broker.end().await;
+        assert!(
+            broker.ended().await,
+            "{body:02x?}: no frame after its answer, then its end"
+        );
+        rest(LATE).await;
+        assert_eq!(heard.downs(), vec![down(false)], "{body:02x?}: one down");
+        adapter.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn ends_its_mqtt_websocket_five_seconds_after_its_broker_s_close_its_broker_keeping_the_connection_open()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let adapter = closing_adapter_of(&listener, (Some(&clock), Some(Duration::from_secs(1))));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    assert_eq!(broker.close().await, [0x03, 0xE8], "its close answered");
+    until(|| !heard.downs().is_empty()).await;
+    assert_eq!(heard.downs(), vec![down(false)], "its link lost");
+    // ! its writing ended once both closes passed (RFC 6455 §7.1.1), a FIN its broker reads at
+    // once: its connection's end whole is read as the reset a write of its broker's meets
+    assert!(broker.ended().await, "its writing ended after its answer");
+
+    armed(&clock, CLOSE_TIMEOUT).await;
+    clock.advance(JUST_BEFORE_CLOSE_TIMEOUT).await;
+    assert!(
+        !broker.is_reset_within(QUIET).await,
+        "its connection still read within its close bound"
+    );
+
+    clock.advance(Duration::from_millis(1)).await;
+    assert!(
+        broker.is_reset_within(PATIENCE).await,
+        "its connection ended whole at its close bound"
+    );
+    adapter.stop().await;
+}
+
+#[tokio::test]
+async fn hands_on_and_acknowledges_nothing_its_broker_sends_over_an_mqtt_websocket_once_its_disconnect_went()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+    let stopping = spawn(adapter.stop());
+
+    assert_eq!(broker.binary().await, [0xE0, 0], "its DISCONNECT of 0x00");
+    broker
+        .write(&frame_of(&publish(&Publish {
+            topic: "bead/i/ada".to_owned(),
+            identifier: Some(7),
+            payload: b"late".to_vec(),
+            ..Publish::default()
+        })))
+        .await;
+    assert_eq!(
+        broker.close().await,
+        [0x03, 0xE8],
+        "its close of 1000, no PUBACK before it"
+    );
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    assert!(
+        broker.ended().await,
+        "no frame after its close, then its end"
+    );
+    broker.end().await;
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+    assert!(heard.messages().is_empty(), "nothing handed on");
+    assert!(heard.downs().is_empty(), "no down for its own stop");
+}
+
+#[tokio::test]
+async fn sends_one_close_of_1000_over_its_mqtt_websocket_when_its_start_gets_no_connack() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, Some(Duration::from_millis(300))));
+    let asked = Instant::now();
+    let starting = adapter.start(BrokerStart::default());
+    let starting = spawn(async move { (starting.await, asked.elapsed()) });
+    let mut broker = Raw::accepted(&listener).await;
+
+    assert_eq!(broker.binary().await[0], 0x10, "a CONNECT");
+    assert_eq!(broker.close().await, [0x03, 0xE8], "its close of 1000");
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    broker.end().await;
+    assert!(broker.ended().await, "one close, then its end");
+
+    let (started, elapsed) = patience(PATIENCE, starting).await.unwrap().unwrap();
+
+    assert!(started.is_err(), "its start failed");
+    assert!(
+        elapsed < Duration::from_millis(800),
+        "its start failed at its connect timeout, in {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn sends_one_close_of_1000_over_its_mqtt_websocket_when_it_loses_its_link_on_a_packet_it_cannot_read()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+
+    // * a packet of the reserved type 0 (MQTT 5.0 §2.1.2)
+    broker.write(&frame_of(&[0x00, 0x00])).await;
+    assert_eq!(broker.close().await, [0x03, 0xE8], "its close of 1000");
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    broker.end().await;
+    assert!(broker.ended().await, "one close, then its end");
+    until(|| !heard.downs().is_empty()).await;
+    assert_eq!(heard.downs(), vec![down(false)], "its link lost once");
+    adapter.stop().await;
+}
+
+// * Mosquitto's takeover, in one write: its DISCONNECT of 0x8E, its close of 1000, its FIN
+#[tokio::test]
+async fn answers_its_broker_s_close_behind_a_disconnect_of_0x8e_over_an_mqtt_websocket_its_link_taken_over()
+ {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+    let mut wire = frame_of(&disconnect(0x8E));
+
+    wire.extend_from_slice(&close_frame_of(&[0x03, 0xE8]));
+    broker.write(&wire).await;
+    broker.end().await;
+
+    let mut frames = Vec::new();
+
+    while let Some(frame) = broker.next().await {
+        frames.push(frame);
+    }
+
+    assert_eq!(
+        frames,
+        vec![(0x8, vec![0x03, 0xE8])],
+        "one close of 1000, then its end"
+    );
+    until(|| !heard.downs().is_empty()).await;
+    rest(LATE).await;
+    assert_eq!(heard.downs(), vec![down(true)], "taken over, once");
+    adapter.stop().await;
 }

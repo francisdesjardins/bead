@@ -159,8 +159,8 @@ pub(crate) enum Incoming {
     Bytes(Bytes),
     /// Over a WebSocket, a ping, its payload.
     Ping(Bytes),
-    /// Over a WebSocket, its close.
-    Close,
+    /// Over a WebSocket, its broker's close, its body as it came.
+    Close(Bytes),
 }
 
 /// A link's network connection, open: its halves, and what resets it at once.
@@ -194,7 +194,9 @@ impl Reader {
                     Ok(Some(MqttFrameEvent::Ping(payload))) => {
                         return Ok(Some(Incoming::Ping(payload)));
                     }
-                    Ok(Some(MqttFrameEvent::Close)) => return Ok(Some(Incoming::Close)),
+                    Ok(Some(MqttFrameEvent::Close(body))) => {
+                        return Ok(Some(Incoming::Close(body)));
+                    }
                     Ok(Some(MqttFrameEvent::Pong)) => {}
                     Ok(None) => {
                         buffer.reserve(READ_BYTES);
@@ -238,21 +240,23 @@ impl Writer {
         }
     }
 
-    /// Ends its side of the connection once what was written went: over a WebSocket, its close of
-    /// no body first (RFC 6455 §5.5.1).
-    pub(crate) async fn close(&mut self) {
-        let writer = match self {
-            Self::Stream(writer) => writer,
+    /// Writes its close of `body`, over a WebSocket (RFC 6455 §5.5.1); nothing over a stream.
+    pub(crate) async fn close(&mut self, body: Bytes) -> io::Result<()> {
+        match self {
+            Self::Stream(_) => Ok(()),
             Self::WebSocket(writer) => {
-                if let Ok(close) = close_of() {
-                    writer.write_all(&close).await.ok();
-                }
-
-                writer
+                writer.write_all(&close_of(body)?).await?;
+                writer.flush().await
             }
-        };
+        }
+    }
 
-        writer.shutdown().await.ok();
+    /// Ends its writing once what was written went: TCP's half-close, under TLS its `close_notify`
+    /// first.
+    pub(crate) async fn shutdown(&mut self) -> io::Result<()> {
+        match self {
+            Self::Stream(writer) | Self::WebSocket(writer) => writer.shutdown().await,
+        }
     }
 }
 
