@@ -38,13 +38,16 @@ internal sealed record MqttPacketGuardOptions
 /// <summary>
 /// The adapters of a client of MQTTnet, each over its channel under a <see cref="MqttPacketGuard"/>:
 /// what MQTTnet's own factory builds, the guard between its channel and its reader, a WebSocket's
-/// upgrade sent through <paramref name="upgrading"/>.
+/// channel made with <paramref name="webSocket"/>.
 /// </summary>
-internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, HttpMessageInvoker upgrading) : IMqttClientAdapterFactory
+internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebSocketChannelOptions webSocket) : IMqttClientAdapterFactory
 {
+    /// <summary>The channel over a WebSocket it made last, which its link's stop marks; none over TCP.</summary>
+    public RacingWebSocketChannel? WebSocket { get; private set; }
+
     /// <summary>
     /// A channel over TCP or a WebSocket, as its options say, guarded, under MQTTnet's own reader: a
-    /// WebSocket's a channel of Bead's, which connects through the adapter's handler.
+    /// WebSocket's a channel of Bead's, which connects through a handler of its own.
     /// </summary>
     public IMqttChannelAdapter CreateClientAdapter(MqttClientOptions options, MqttPacketInspector packetInspector, IMqttNetLogger logger)
     {
@@ -54,7 +57,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, Http
         IMqttChannel channel = options.ChannelOptions switch
         {
             MqttClientTcpOptions => new MqttTcpChannel(options),
-            MqttClientWebSocketOptions webSocket => new RacingWebSocketChannel(webSocket, upgrading),
+            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket),
             _ => throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture, $"MQTTnet carries no channel of {options.ChannelOptions?.GetType().Name}")),
         };
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion, new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));
