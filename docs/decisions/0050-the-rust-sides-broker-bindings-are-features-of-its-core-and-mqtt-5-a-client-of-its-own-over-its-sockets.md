@@ -25,7 +25,7 @@
 ## Context
 
 **What each side does.** The TypeScript side ships each binding as a subpath of its one package,
-`./mqtt-broker-adapter` and `./amqp-broker-adapter`, over MQTT.js 5.16.1 and rhea 3.0.5, optional
+`./mqtt-broker-adapter` and `./amqp-broker-adapter`, over MQTT.js 5.17.0 and rhea 3.0.5, optional
 peer dependencies, with Bead's own code beside them where the libraries fall short:
 `mqtt-packets.ts` counts a packet `S = 1 + v(R) + R` (15.30), `mqtt-packet-guard.ts` reads each
 received packet's size at its Remaining Length on MQTT.js's stream (15.29), `amqp-messages.ts`
