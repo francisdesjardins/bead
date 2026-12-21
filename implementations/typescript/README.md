@@ -1162,14 +1162,16 @@ A request names its authority by its target when the target is in absolute-form,
 or `https` in any ASCII case, `HTTP://` among them, then `://` (spec 15.12, RFC 3986 §3.1), its
 authority read as it came, its `Host` judged as one field line alone, which an HTTP/1.0 request may
 leave out (RFC 9112 §3.2.2); over HTTP/2, by its `:authority`, a `host` beside it ignored (RFC 9113
-§8.3.1); otherwise by its `Host`. An authority is a host and an optional port of spec 15.12's
-grammar, RFC 3986's narrowed: no userinfo, no percent-encoded octet, no `*`, `+`, `,`, `;` or `=` in
-a name, no `IPvFuture` literal, no empty name before a port, no colon without a port. An HTTP/1.1
-request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request with two `Host` fields, a target in
-absolute-form of another scheme or an authority that is none, is answered 400 as HTTP answers it,
-unmarked, before anything else of it is read (RFC 9112 §3.2); over HTTP/2, its stream is reset,
-`PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). An empty `Host` names an empty host, and a name
-of invalid punycode is a host. So is a request answered whose field holds a control character but a
+§8.3.1); otherwise by its `Host`. Over HTTP/2, an empty authority names no host, nor does a `host`
+in two lines where no `:authority` comes: the request's stream is reset. An authority is a host and
+an optional port of spec 15.12's grammar, RFC 3986's narrowed: no userinfo, no percent-encoded
+octet, no `*`, `+`, `,`, `;` or `=` in a name, no `IPvFuture` literal, no empty name before a port,
+no colon without a port. An HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request
+with two `Host` fields, a target in absolute-form of another scheme or an authority that is none, is
+answered 400 as HTTP answers it, unmarked, before anything else of it is read (RFC 9112 §3.2); over
+HTTP/2, its stream is reset, `PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). Over HTTP/1, an
+empty `Host` names an empty host, and a name of invalid punycode is a host. So is a request
+answered whose field holds a control character but a
 tab, or an octet past ASCII: RFC 9110 §5.5 calls the first invalid and keeps the second out of every
 field defined since, and Node's parser answers the first itself. So is one whose target holds an
 octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds

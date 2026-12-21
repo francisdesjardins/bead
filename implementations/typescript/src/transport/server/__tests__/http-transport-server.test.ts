@@ -2278,6 +2278,116 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
     for (const hosts of [['*'], ['localhost']]) {
       await using started = await startSecure({ hosts });
+      const { port, server, session } = started;
+      const connections: unknown[] = [];
+      const told: unknown[] = [];
+
+      server.on('connection', (...params) => {
+        connections.push(params);
+      });
+      server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
+
+      // ! Node's client sends no field in two lines, nor a request without :authority beside them
+      const rawOf = (fields: readonly (readonly [string, string])[]) => {
+        return rawResetOverHTTP2(port, fields, { authority: null });
+      };
+      const resets = await Promise.all([
+        // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
+        // with no port, after a name and after a literal, a space, and an empty name before a port,
+        // with a port and with 0; then an empty one
+        ...[
+          'a%41.test',
+          'a*b.test',
+          'a;b=c',
+          'a+b.test',
+          '[v1.bead]',
+          'localhost:',
+          '[::1]:',
+          'bad host',
+          ':8080',
+          ':0',
+          '',
+        ].map((authority) => {
+          return answerOverHTTP2(session, { ':authority': authority });
+        }),
+        answerOverHTTP2(session, { ':authority': '', host: '' }),
+        // a host alone, of no grammar and empty, then in two lines
+        answerOverHTTP2(session, { host: 'a*b.test' }),
+        answerOverHTTP2(session, { host: '' }),
+        rawOf([
+          ['host', 'localhost'],
+          ['host', 'localhost'],
+        ]),
+        rawOf([
+          ['host', 'localhost'],
+          ['host', ''],
+        ]),
+        // * an empty array omits :authority and suppresses Node's default authority
+        answerOverHTTP2(session, { ':authority': [] }),
+        // and beside an Expect it does not meet: no 417
+        answerOverHTTP2(session, { ':authority': '', expect: 'foo' }),
+        answerOverHTTP2(session, { host: '', expect: 'foo' }),
+        answerOverHTTP2(session, { ':authority': [], expect: 'foo' }),
+      ]);
+
+      expect(resets, String(hosts)).toEqual(
+        Array.from({ length: 20 }, () => {
+          return PROTOCOL_ERROR;
+        })
+      );
+      expect(connections).toEqual([]);
+      expect(told).toEqual([]);
+      expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([
+        201,
+        undefined,
+      ]);
+      expect(connections).toHaveLength(1);
+      expect(told).toEqual([]);
+
+      // ! Node resets each over the socket before the transport reads it: the request as Node's
+      // server would hand it over, so the transport's own reading and its order are held
+      const scripted = await startScripted({ hosts, isExpecting: true });
+      const toldScripted: unknown[] = [];
+
+      scripted.server.on('refusal', (refusal) => {
+        toldScripted.push(refusal);
+      });
+
+      expect(
+        [
+          { ':authority': '' },
+          { ':authority': '', host: '' },
+          { host: '' },
+          { host: ['localhost', 'localhost'] },
+          { host: ['localhost', ''] },
+          {},
+          { ':authority': '', expect: 'foo' },
+          { host: '', expect: 'foo' },
+          { expect: 'foo' },
+        ].map((headers) => {
+          const { response } = scripted.fake.exchange({
+            headers: { 'content-type': BEAD_MEDIA_TYPE, ...headers },
+            httpVersionMajor: 2,
+          });
+
+          return [response.status, response.isDestroyed];
+        }),
+        String(hosts)
+      ).toEqual(
+        Array.from({ length: 9 }, () => {
+          return [undefined, true];
+        })
+      );
+      expect(scripted.server.clients).toEqual([]);
+      expect(toldScripted).toEqual([]);
+    }
+  });
+
+  test('resets over HTTP/2 the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
       const { server, session } = started;
       const connections: unknown[] = [];
       const told: unknown[] = [];
@@ -2289,42 +2399,138 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         told.push(refusal);
       });
 
-      // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon
-      // with no port, after a name and after a literal, and an empty name before a port, with a
-      // port and with 0; then one it takes, on the same session
       expect(
-        await Promise.all(
-          [
-            'a%41.test',
-            'a*b.test',
-            'a;b=c',
-            'a+b.test',
-            '[v1.bead]',
-            'localhost:',
-            '[::1]:',
-            'bad host',
-            ':8080',
-            ':0',
-          ].map((authority) => {
-            return resetOf(session, { ':authority': authority });
-          })
-        ),
+        await answerOverHTTP2(session, { ':authority': '', host: 'localhost' }),
         String(hosts)
-      ).toEqual(
-        Array.from({ length: 10 }, () => {
-          return PROTOCOL_ERROR;
-        })
-      );
-      expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
-      expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
+      ).toBe(PROTOCOL_ERROR);
+
+      // ! Node resets it before the transport reads it: the request as Node's server would hand
+      // it over
+      const scripted = await startScripted({ hosts });
+
+      scripted.server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
+
+      const { response } = scripted.fake.exchange({
+        headers: { ':authority': '', 'content-type': BEAD_MEDIA_TYPE, host: 'localhost' },
+        httpVersionMajor: 2,
+      });
+
+      expect([response.status, response.isDestroyed], String(hosts)).toEqual([undefined, true]);
+      expect(scripted.server.clients).toEqual([]);
       expect(connections).toEqual([]);
-      expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([
-        201,
-        undefined,
-      ]);
-      expect(connections).toHaveLength(1);
       expect(told).toEqual([]);
     }
+  });
+
+  test('resets over HTTP/2 by Node the stream of a request whose host beside its :authority is empty or in two lines, a host its own reading ignores', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+    const connections: unknown[] = [];
+    const told: unknown[] = [];
+
+    server.on('connection', (...params) => {
+      connections.push(params);
+    });
+    server.on('refusal', (refusal) => {
+      told.push(refusal);
+    });
+
+    // ! nghttp2 resets each before the transport reads it, its :authority the server's own
+    expect(
+      await Promise.all([
+        rawResetOverHTTP2(port, [['host', '']]),
+        rawResetOverHTTP2(port, [
+          ['host', 'localhost'],
+          ['host', 'elsewhere.test'],
+        ]),
+      ])
+    ).toEqual([PROTOCOL_ERROR, PROTOCOL_ERROR]);
+    expect(connections).toEqual([]);
+
+    // the transport's own reading names its host by its :authority, the host beside it ignored
+    const { fake } = await startScripted();
+
+    expect(
+      [{ host: '' }, { host: ['localhost', 'elsewhere.test'] }].map((headers) => {
+        const { response } = fake.exchange({
+          headers: { ':authority': 'localhost', 'content-type': BEAD_MEDIA_TYPE, ...headers },
+          httpVersionMajor: 2,
+        });
+
+        return [response.status, response.headers?.[REFUSAL_HEADER]];
+      })
+    ).toEqual([
+      [201, undefined],
+      [201, undefined],
+    ]);
+    expect(told).toEqual([]);
+  });
+
+  test('serves over HTTP/2 a request whose host beside its :authority starts or ends with a space or holds a character past ASCII, as Node drops it, a host its own reading resets', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+    const told: unknown[] = [];
+
+    server.on('refusal', (refusal) => {
+      told.push(refusal);
+    });
+
+    // a host padded at its start and at its end, and one holding é in UTF-8, its octets written as
+    // they are
+    const padded = [' localhost', 'localhost ', Buffer.from('b\u00e9.test').toString('latin1')];
+    await using raw = await rawSessionOverHTTP2(port);
+
+    // ! nghttp2 drops each before the transport reads the request, which its :authority names
+    for (const [index, value] of padded.entries()) {
+      const stream = 2 * index + 1;
+
+      raw.request(stream, {
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          ['host', value],
+        ],
+        path: '/bead',
+      });
+      await raw.until((frames) => {
+        return (
+          streamEndOf(frames, stream).isWhole || streamEndOf(frames, stream).reset !== undefined
+        );
+      }, 10_000);
+    }
+
+    expect(
+      padded.map((_, index) => {
+        return streamEndOf(raw.frames, 2 * index + 1).status;
+      })
+    ).toEqual([201, 201, 201]);
+
+    // the transport's own reading resets each by the rule on every field's value
+    const scripted = await startScripted();
+    const toldScripted: unknown[] = [];
+
+    scripted.server.on('refusal', (refusal) => {
+      toldScripted.push(refusal);
+    });
+
+    expect(
+      [' localhost', 'localhost ', 'b\u00e9.test'].map((value) => {
+        const { response } = scripted.fake.exchange({
+          headers: { ':authority': 'localhost', 'content-type': BEAD_MEDIA_TYPE, host: value },
+          httpVersionMajor: 2,
+        });
+
+        return [response.status, response.isDestroyed];
+      })
+    ).toEqual([
+      [undefined, true],
+      [undefined, true],
+      [undefined, true],
+    ]);
+    expect(scripted.server.clients).toEqual([]);
+    expect(toldScripted).toEqual([]);
+    expect(told).toEqual([]);
   });
 
   test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {

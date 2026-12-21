@@ -520,13 +520,19 @@ export const preflightOf = (
   };
 };
 
-// a request's authority (spec 15.12): over HTTP/2, its `:authority`, else its `host`, judged by
-// its form; over HTTP/1, as `authorityOf` reads it. None for what HTTP refuses of its own
+// a request's authority (spec 15.12): over HTTP/2, its `:authority`, else its `host` in one line,
+// judged by its form; over HTTP/1, as `authorityOf` reads it. None for what HTTP refuses of its own
 export const authorityNamedBy = (request: IHTTPRequestLike): IAuthority | undefined => {
   if (request.httpVersionMajor !== 1) {
-    const authority = headerOf(request, ':authority') ?? headerOf(request, 'host');
+    const hosts = linesOf(request, 'host');
+    // ! over HTTP/2 an empty authority is no host, nor a host in two lines; a host beside
+    // :authority names none (spec 15.12; RFC 9110 §4.2.1, §7.2)
+    const authority =
+      headerOf(request, ':authority') ?? (hosts.length === 1 ? hosts[0] : undefined);
 
-    return authority === undefined || isAuthority(authority) ? { authority } : undefined;
+    return authority !== undefined && authority !== '' && isAuthority(authority)
+      ? { authority }
+      : undefined;
   }
 
   return authorityOf(linesOf(request, 'host'), {
