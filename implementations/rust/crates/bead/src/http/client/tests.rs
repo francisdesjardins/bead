@@ -958,6 +958,29 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     client.inner.drop_all();
 }
 
+// spec 15.15: the host is judged before the path, in the host's words and with no cause
+#[tokio::test]
+async fn refuses_a_host_its_uri_cannot_hold_before_judging_its_path() {
+    for (host, pathname) in [
+        ("a{b.localhost", None),
+        (r#"a"b.localhost"#, Some("bead%00path")),
+    ] {
+        let client = client_of(&not_listening());
+        let refused = settled(client.connect(&HttpTransportClientConnectOptions {
+            pathname: pathname.map(str::to_owned),
+            ..HttpTransportClientConnectOptions::new(host, 8_080)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && std::error::Error::source(error).is_none()),
+            "{host:?}: {refused:?}"
+        );
+        assert_eq!(client.ready_state(), ReadyState::Uninitialized, "{host:?}");
+        client.inner.drop_all();
+    }
+}
+
 // spec 13.4, 15.15: on a runtime of its own, whose live tasks show a dial a connect spawned, alive
 // until it ends; read once each refusal returns, with no wait, since the refusal is the bound
 #[test]

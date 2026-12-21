@@ -608,6 +608,29 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     client.inner.drop_all();
 }
 
+// spec 15.15: the host is judged before the path, in the host's words and with no cause
+#[tokio::test]
+async fn refuses_a_host_its_uri_cannot_hold_before_judging_its_path() {
+    for (host, pathname) in [
+        ("a{b.localhost", None),
+        (r#"a"b.localhost"#, Some("bead%00path")),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: pathname.map(str::to_owned),
+            ..WebSocketTransportClientConnectOptions::new(host, 8_080)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
+            "{host:?}: {refused:?}"
+        );
+        assert!(is_state(&client, ReadyState::Uninitialized), "{host:?}");
+        client.inner.drop_all();
+    }
+}
+
 // spec 13.4, 15.15: its credential provider, which its attempt asks first, never asked; read once
 // each refusal returns, with no wait, since the refusal is the bound
 #[tokio::test]
