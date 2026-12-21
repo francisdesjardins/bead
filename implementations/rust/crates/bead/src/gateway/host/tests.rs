@@ -28,6 +28,21 @@ use crate::transcoding::routes::{HttpRouteInit, route_of};
 
 const DOCUMENT: &str = "{\"openapi\":\"3.1.0\"}";
 
+#[test]
+fn keeps_a_held_stream_failure_first_while_it_is_being_written() {
+    let mut ending = Ending::default();
+    let first = problem_of_own(OwnFailure::Closed, "");
+    let later = problem_of_own(OwnFailure::Failed, "");
+
+    assert_eq!(ending.end(first.clone()), None);
+    let held = ending.settle();
+
+    // * the exchange releases the lock before its write, so the router can end the stream here
+    assert_eq!(ending.end(later), None);
+    assert!(ending.is_ending());
+    assert_eq!(held, Some(first));
+}
+
 fn procedure(name: &str, (procedure_id, kind): (u16, Option<ProcedureKind>)) -> Procedure {
     Procedure {
         service_id: 7,
