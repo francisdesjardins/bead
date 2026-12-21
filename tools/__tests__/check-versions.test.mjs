@@ -247,13 +247,24 @@ describe('versions, texts and modes', () => {
   });
 
   test('each kind of ref has its mode', () => {
-    for (const ref of ['release/0.2.0', 'hotfix/0.2.1', 'refs/heads/release/0.2.0']) {
+    for (const ref of [
+      'release/0.2.0',
+      'hotfix/0.2.1',
+      'refs/heads/release/0.2.0',
+      'fix/0.2.0-late-review',
+    ]) {
       assert.equal(modeOf({ ref }), MODES.release, ref);
     }
     for (const ref of ['main', 'refs/heads/main', 'refs/tags/v0.2.0']) {
       assert.equal(modeOf({ ref }), MODES.released, ref);
     }
-    for (const ref of ['develop', 'feature/x', 'refs/heads/develop', 'refs/pull/3/merge']) {
+    for (const ref of [
+      'develop',
+      'feature/x',
+      'fix/x',
+      'refs/heads/develop',
+      'refs/pull/3/merge',
+    ]) {
       assert.equal(modeOf({ ref }), MODES.develop, ref);
     }
     assert.equal(modeOf({ ref: 'release/0.2.0', base: 'main' }), MODES.release);

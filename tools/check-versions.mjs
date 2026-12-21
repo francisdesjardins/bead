@@ -365,8 +365,8 @@ export const readChangelog = (text) => {
 // ── Modes ─────────────────────────────────────────────────────────────────────
 
 // 'develop' holds each axis to itself: develop, a feature branch, any other ref; 'release' prepares
-// one: a release/* or hotfix/* branch, or a pull request into main, every v* it reaches being of a
-// release before it; 'released' is one: main and a tag, the v* at its commit being its own
+// one: a release/* or hotfix/* branch, a fix/<version>-* branch made from one, or a pull request
+// into main, every v* it reaches being of a release before it; 'released' is one: main and a tag, the v* at its commit being its own
 export const MODES = Object.freeze({
   develop: 'develop',
   release: 'release',
@@ -375,7 +375,11 @@ export const MODES = Object.freeze({
 
 export const modeOf = ({ ref, base }) => {
   const name = ref.replace(/^refs\/heads\//, '');
-  if (/^(?:release|hotfix)\//.test(name) || base?.replace(/^refs\/heads\//, '') === 'main') {
+  if (
+    /^(?:release|hotfix)\//.test(name) ||
+    /^fix\/\d+\.\d+\.\d+-/.test(name) ||
+    base?.replace(/^refs\/heads\//, '') === 'main'
+  ) {
     return MODES.release;
   }
   if (name === 'main' || name.startsWith('refs/tags/')) {

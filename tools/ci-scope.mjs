@@ -91,6 +91,8 @@ export const PARTS = Object.freeze({
   'typescript-apps': Object.freeze({ area: 'typescript', needs: ['playwright'] }),
   // the coverage of the tests' shards, merged and held to the floor
   'typescript-coverage': Object.freeze({ area: 'typescript', needs: ['playwright', 'typescript'] }),
+  // the C# side's format, code style and analyzers
+  'dotnet-format': Object.freeze({ area: 'dotnet', needs: [] }),
   // the lints by feature set, the WebAssembly one among them, and the documentation
   'rust-lints': Object.freeze({ area: 'rust', needs: [] }),
   // the tests under instrumentation, held to the floor
