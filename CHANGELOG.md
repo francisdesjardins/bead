@@ -193,6 +193,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dialed `xn--a.localhost`. `spec/vectors.json` moves eight entries from `connectTargets` to
   `connectTargetRefusals`, `a!b.localhost` and `-aé.localhost` among them, and both groups gain
   the grammar's edges.
+- The playground mascot keeps one face from scene to scene: the bar's mark shows it while a scene
+  is read and changes it only to show a call's end or to play its eclipse.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
