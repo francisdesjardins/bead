@@ -730,7 +730,7 @@ Each byte bound and count is a whole number in its range. A side MUST refuse an 
 its range as the router is built, naming the limit, its range and the value. It checks the limits
 in this order, each against its whole range: `bufferedBytesBudget`, `chunkBytes`,
 `maximumAnsweringCalls`, `maximumChunkRuns`, `maximumDetailBytes`, `maximumEnvelopeBytes`,
-`maximumPayloadBytes`, `maximumTransfers`, `windowBytes`. Then come the rules below in their
+`maximumPayloadBytes`, `maximumTransfers`, `windowBytes`. Then come the three rules below in their
 order, then `transferInactivityTimeout` by section 1.4, then, on a side that takes or presents a
 `JWT`, the floor below. It refuses the first that fails. A router MUST judge its limits so before
 its credentials, its pacing and its intake. A server or a client that takes its router's limits
@@ -744,10 +744,10 @@ ceiling is lower. The budget is a sum of totals, up to section 1.2's 2⁵³ − 
 They MUST hold together: a chunk within an envelope; a window of two chunks at least, so a sender
 never waits for a credit it is owed; a payload within the budget. `transferInactivityTimeout` is one
 section 1.4 allows, never without end, so a transfer's call id comes free. A side that takes or
-presents a `JWT` — given its keys, or one to present by default — sets `chunkBytes` and
-`maximumEnvelopeBytes` to 1,024 bytes at least besides, past the 1,021 that a header of 1,020 bytes
-(section 4.3) and the byte of payload an opening carries (section 12.3) need. Under 1,024 bytes, its
-limits do not hold together.
+presents a `JWT` — given its keys or a key set (section 13.9), or one to present by default — sets
+`chunkBytes` and `maximumEnvelopeBytes` to 1,024 bytes at least besides, past the 1,021 that a
+header of 1,020 bytes (section 4.3) and the byte of payload an opening carries (section 12.3) need.
+Under 1,024 bytes, its limits do not hold together.
 
 12.3. The opening is the request or the result itself, with the TRANSFER block: the payload's total
 on 8 bytes, and its first bytes, one at least, as many as fill the envelope to `chunkBytes`, sent
@@ -2558,8 +2558,8 @@ behind what was sent before it. The heartbeat runs on the platform's clock, as a
 (section 15.3). A participant's link keeps no broker session, and each time it connects the
 participant draws an incarnation, 16 bytes from a cryptographic source; each connection is bound
 to its peer's. A participant whose link goes down closes each of its connections, unclean, and
-connects anew as another incarnation, its inbox and its names subscribed again before anything
-goes, then sends a RESET to each peer it held a connection with. Its link connects from its
+connects anew as another incarnation, its inbox held and its names asked again before anything goes,
+then sends a RESET to each peer it held a connection with. Its link connects from its
 adapter's start until it tells `up`, the subscriptions of its inbox and of the names it asks before
 `up` among it, and holds no connection until then; its link is up from that `up` until it hears it
 lost, taken over or stopped. As it links anew, a name of a started server's transport whose
@@ -2605,8 +2605,9 @@ asked it settles started, the name kept wanted for its next link. A name whose l
 transport has under way, as it stops or at `maximumConnections`, is not asked again: the stop awaits
 that let-go. Once its adapter's stop settled, nothing that link was asked is awaited any more, its
 session having ended with it (sections 15.26, 15.33;
-[MQTT 5.0 §3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
-[AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections)):
+[MQTT 5.0 §3.1.2.11.2, §3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
+[AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections);
+[AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)):
 a server's start whose subscription had no answer settles started, its name kept wanted for its next
 link, and a server's stop settles. A subscription its adapter's stop fails is one that had no
 answer, and is not reported. A participant that stops as its link connects, at its start or at an
@@ -3222,19 +3223,21 @@ _Vectors: `pathnames`, `pathnameRefusals`._
 15.40. A transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP transport
 server's `pathname` are written alike on every side, once, as the
 [URL Standard's `pathname` setter](https://url.spec.whatwg.org/#dom-url-pathname) writes a special
-URL's path, but for `|`. ASCII tabs and newlines are removed first. A first `/` or `\` starts the
-path, and a `/` is put there when there is none. Every other `\` reads as `/`. A segment `.` or
-`..`, with `%2e` in any ASCII case among its spellings, is resolved: a `..` above the root is
-dropped, and a final `.` or `..` leaves the path ending in `/`. Each code point of the
+URL's path, but for `|`. First, a lone surrogate is written as U+FFFD and ASCII tabs and newlines
+are removed. A first `/` or `\` starts the path, and a `/` is put there when there is none. Every
+other `\` reads as `/`. A segment `.` or `..`, with `%2e` in any ASCII case among its spellings, is
+resolved: a `..` above the root is dropped, and a final `.` or `..` leaves the path ending in `/`.
+Each code point of the
 [path percent-encode set](https://url.spec.whatwg.org/#path-percent-encode-set) is written as the
 percent-encoding of its UTF-8 octets, in upper case
 ([RFC 3986 §2.1](https://www.rfc-editor.org/rfc/rfc3986#section-2.1)): the C0 controls, the space,
 `"`, `#`, `<`, `>`, `?`, `^`, `` ` ``, `{`, `}`, and every code point past `~`.
 
-`|` is written `%7C` as well. The URL Standard keeps it, but a Chromium page's fetch and WebSocket
-write it `%7C` whatever they are given, so every side writes what every page sends
-([`docs/support.md`](../docs/support.md), "Leveled down"). Every other character is kept as given,
-a `%` among them: `%2520` stays `%2520`, `%41` stays `%41` and `%7c` stays `%7c`.
+`|` is written `%7C` as well, at a client and at a server. The URL Standard keeps it, but a Chromium
+page's fetch and WebSocket write it `%7C` whatever they are given, so a server that kept it would be
+reached by no Chromium page ([`docs/support.md`](../docs/support.md), "Leveled down"). Every other
+character is kept as given, a `%` among them: `%2520` stays `%2520`, `%41` stays `%41` and `%7c`
+stays `%7c`.
 
 A client sends the path so written as the target of each of its requests, or of its upgrade. A
 server takes a request at its path when the path of its target is the one its `pathname` writes,

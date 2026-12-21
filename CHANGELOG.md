@@ -274,6 +274,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
   cultures, a refused value under zero was written with U+2212, where the TypeScript side writes
   `-1`.
+- The spec names 12.2's three rules in its check order, and the JWT floor's condition names a
+  key set given alone. 15.21 says a participant that links anew after a loss holds its inbox and
+  asks its names again before anything goes, and cites MQTT 5.0's and AMQP 1.0's end of a session
+  beside the close. 15.40 writes a lone surrogate as U+FFFD first, and gives `|` its reason: a
+  Chromium page writes it `%7C`. No side changes.
 
 ### Security
 
