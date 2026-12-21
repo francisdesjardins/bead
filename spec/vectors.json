@@ -3071,6 +3071,40 @@
       ]
     },
     {
+      "name": "an exclamation mark in a label under .localhost, kept",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a!b.localhost",
+      "port": 8080,
+      "read": "a!b.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "differs": [
+        {
+          "row": "A host .NET's `Uri` refuses",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "a tilde in a label under .localhost, kept",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a~b.localhost",
+      "port": 8080,
+      "read": "a~b.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "differs": [
+        {
+          "row": "A host .NET's `Uri` refuses",
+          "language": "C#"
+        }
+      ]
+    },
+    {
       "name": "a label past 63 octets, which the URL Standard does not hold to 63",
       "clauses": [
         "13.4.1"

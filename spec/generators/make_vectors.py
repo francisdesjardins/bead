@@ -583,9 +583,14 @@ connect_targets = [
     ('port 65535, the highest', ['15.15'], 'localhost', 65535, 'localhost', True, True),
 ]
 
-# a host with an empty label, which the URL Standard takes and .NET's Uri does not
+# a host the URL Standard takes and .NET's Uri does not: an empty label, and a label holding `!`, one
+# of RFC 3986's sub-delims, or `~`, one of its unreserved code points, both in 15.12's name
 connect_targets_crossing = [
     ('an empty label under .localhost, kept', ['13.4.1'], 'a..localhost', 8080, 'a..localhost', True, True,
+     [{'row': URI_ROW, 'language': 'C#'}]),
+    ('an exclamation mark in a label under .localhost, kept', ['13.4.1'], 'a!b.localhost', 8080, 'a!b.localhost',
+     True, True, [{'row': URI_ROW, 'language': 'C#'}]),
+    ('a tilde in a label under .localhost, kept', ['13.4.1'], 'a~b.localhost', 8080, 'a~b.localhost', True, True,
      [{'row': URI_ROW, 'language': 'C#'}]),
 ]
 

@@ -23,6 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
   `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
   tests on that floor, Node 24.9, too.
+- `spec/vectors.json`'s `connectTargets` holds `a!b.localhost` and `a~b.localhost`, which the
+  URL Standard reads as written and .NET's `Uri` refuses, so every side's player meets the row
+  "A host .NET's `Uri` refuses" of `docs/support.md`.
 
 ### Changed
 
