@@ -282,6 +282,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
   cultures, a refused value under zero was written with U+2212, where the TypeScript side writes
   `-1`.
+- An MQTT 5 link over a WebSocket now closes as RFC 6455 asks, on every side. It sends one close of
+  1000 at every end it makes, after its DISCONNECT at its stop, and answers a close its broker
+  sends with the same code and reason. That close loses the link as it is read. The connection then
+  awaits its broker's close and the end of TCP for at most 5 seconds, and only the stop waits for
+  it. The C# side sent no close and answered none, the TypeScript side in Node sent none when a
+  link failed, and the Rust side answered with a close of no body and waited for nothing.
 
 ### Security
 
