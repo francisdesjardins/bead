@@ -42,7 +42,7 @@ use crate::transport::{ClientListener, ReadyState, RouterClientTransport};
 
 mod fixture;
 mod reading;
-mod websocket;
+pub(super) mod websocket;
 
 const ID: &str = "ada";
 const PASSWORD: &str = "secret";

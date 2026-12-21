@@ -663,6 +663,9 @@ impl BrokerAdapter for MqttBrokerAdapter {
     }
 }
 
+#[cfg(test)]
+mod retirement_tests;
+
 // ── Its network connection's tasks ───────────────────────────────────────────────────────────
 
 // what its writer is handed
@@ -3101,6 +3104,10 @@ impl State {
 
         self.identifiers = link.next_identifier;
 
+        if let Some(handshake) = &link.websocket {
+            handshake.closing.cancel();
+        }
+
         shared.is_linked.store(false, Ordering::SeqCst);
         shared.unsettled.store(0, Ordering::SeqCst);
 
@@ -3201,8 +3208,6 @@ impl State {
 
             return;
         };
-
-        handshake.closing.cancel();
 
         if handshake.close == OwnClose::Open {
             link.outgoing.send(Outgoing::Close(body)).ok();

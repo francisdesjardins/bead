@@ -852,7 +852,7 @@ fn unmasked_of(bytes: &[u8]) -> Option<((u8, Vec<u8>), usize)> {
 
 /// A broker's end of an MQTT WebSocket, its upgrade answered by hand and its frames read and
 /// written raw: it answers nothing of its own.
-struct Raw {
+pub(in crate::mqtt) struct Raw {
     socket: TcpStream,
     held: Vec<u8>,
 }
@@ -918,7 +918,7 @@ impl Raw {
     }
 
     /// The body of the next frame, a close.
-    async fn close(&mut self) -> Vec<u8> {
+    pub(in crate::mqtt) async fn close(&mut self) -> Vec<u8> {
         let (opcode, body) = self.next().await.expect("a close");
 
         assert_eq!(opcode, 0x8, "a close: {body:02x?}");
@@ -935,7 +935,7 @@ impl Raw {
         patience(QUIET, self.frame()).await.is_err()
     }
 
-    async fn write(&mut self, bytes: &[u8]) {
+    pub(in crate::mqtt) async fn write(&mut self, bytes: &[u8]) {
         self.socket.write_all(bytes).await.unwrap();
     }
 
@@ -946,7 +946,7 @@ impl Raw {
     }
 
     /// Its own writing ended, TCP's half-close.
-    async fn end(&mut self) {
+    pub(in crate::mqtt) async fn end(&mut self) {
         self.socket.shutdown().await.unwrap();
     }
 
@@ -977,7 +977,7 @@ impl Raw {
 
 /// An adapter over the WebSocket `listener` takes, on `clock` where one is given, its connect
 /// timeout `connect_timeout` where one is given.
-fn closing_adapter_of(
+pub(in crate::mqtt) fn closing_adapter_of(
     listener: &TcpListener,
     (clock, connect_timeout): (Option<&Arc<SteppingClock>>, Option<Duration>),
 ) -> MqttBrokerAdapter {
@@ -993,7 +993,10 @@ fn closing_adapter_of(
 }
 
 /// `adapter` linked over the WebSocket `listener` takes: the broker's end.
-async fn linked_over(adapter: &MqttBrokerAdapter, listener: &TcpListener) -> Raw {
+pub(in crate::mqtt) async fn linked_over(
+    adapter: &MqttBrokerAdapter,
+    listener: &TcpListener,
+) -> Raw {
     let starting = adapter.start(BrokerStart::default());
     let mut broker = Raw::accepted(listener).await;
 
