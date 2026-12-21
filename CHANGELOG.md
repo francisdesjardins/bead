@@ -185,6 +185,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust HTTP and WebSocket clients refuse a host that `http::Uri` cannot hold before judging
+  the path, in the host's words and with no cause (spec 15.15).
 - At the end of the playground mascot's eclipse, the arc fills from the first bead to the last as
   the three beads return.
 - With reduced motion, the playground mascot can play its eclipse again as soon as the corona
