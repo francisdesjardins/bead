@@ -239,9 +239,11 @@ and [§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2) have a recip
 or `https` URI with an empty host, so every side refuses it as the standard asks, and no leveling
 holds it. Over HTTP/2 an empty authority is no host on the same ground, in an `:authority` or in a
 `host` that comes alone, since RFC 9113 gives no configured default to put in its place, which RFC
-9112 §3.3 gives HTTP/1.1. Nor does a `host` in two lines name one, `Host` being one `uri-host` and
-an optional port (RFC 9110 §7.2, §5.3). Every side resets either stream. A host that is not of it is
-answered as its version of HTTP answers a malformed request:
+9112 §3.3 gives HTTP/1.1. Without `:authority`, a `host` in two lines also names no host. `Host` is
+one `uri-host` and an optional port (RFC 9110 §7.2, §5.3). Every side resets a stream that names no
+host. Kestrel drops an empty `:authority` and hands on a non-empty `host` beside it for the
+application to judge, as the [support matrix](../support.md#differences) records. A host outside
+the grammar is answered as its version of HTTP answers a malformed request:
 400, unmarked, over HTTP/1.1; over HTTP/2 the stream reset `PROTOCOL_ERROR`, no response written
 ([RFC 9113 §8.1.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.1.1)), whose response first is a
 MAY no side takes.
@@ -361,9 +363,8 @@ server's `refusal` event carries the authority to add to `hosts`. A page's WebSo
 close 1006 and nothing more.
 
 **An `HTTP/1.0` request without `Host` names no host**, and is refused but under `*`. Over HTTP/2, a
-request with neither `:authority` nor `host`, with an empty authority, or with a `host` in two lines
-where no `:authority` comes is reset under any hosts, before an `Expect` it would answer 417. No
-browser sends one.
+request that names no host is reset under any hosts, before the server answers 417 for an unmet
+`Expect`. No browser sends one.
 
 **`*` leaves rebinding to the origin's test**: an application under `*` that serves its own page
 names that page's host in `hosts` or its origin in `origins`. A client that is no browser and writes

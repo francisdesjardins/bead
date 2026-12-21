@@ -1162,18 +1162,20 @@ A request names its authority by its target when the target is in absolute-form,
 or `https` in any ASCII case, `HTTP://` among them, then `://` (spec 15.12, RFC 3986 §3.1), its
 authority read as it came, its `Host` judged as one field line alone, which an HTTP/1.0 request may
 leave out (RFC 9112 §3.2.2); over HTTP/2, by its `:authority`, a `host` beside it ignored (RFC 9113
-§8.3.1); otherwise by its `Host`. Over HTTP/2, an empty authority names no host, nor does a `host`
-in two lines where no `:authority` comes: the request's stream is reset. An authority is a host and
-an optional port of spec 15.12's grammar, RFC 3986's narrowed: no userinfo, no percent-encoded
+§8.3.1); otherwise by its `Host`. Over HTTP/2, a request names no host if its authority is empty,
+if neither field is present, or if `host` comes in two lines without `:authority`. The transport and
+gateway reset its stream `PROTOCOL_ERROR` before judging `hosts` or answering 417 for an unmet
+`Expect`. An authority is a host and an optional port of spec 15.12's grammar, RFC 3986's narrowed:
+no userinfo, no percent-encoded
 octet, no `*`, `+`, `,`, `;` or `=` in a name, no `IPvFuture` literal, no empty name before a port,
 no colon without a port. An HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request
 with two `Host` fields, a target in absolute-form of another scheme or an authority that is none, is
 answered 400 as HTTP answers it, unmarked, before anything else of it is read (RFC 9112 §3.2); over
 HTTP/2, its stream is reset, `PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). Over HTTP/1, an
-empty `Host` names an empty host, and a name of invalid punycode is a host. So is a request
-answered whose field holds a control character but a
-tab, or an octet past ASCII: RFC 9110 §5.5 calls the first invalid and keeps the second out of every
-field defined since, and Node's parser answers the first itself. So is one whose target holds an
+empty `Host` names an empty host. A name of invalid punycode is a host. A request is refused if
+a field holds a control character other than a tab or an octet past ASCII. RFC 9110 §5.5 calls the
+first invalid and keeps the second out of every field defined since. Node's parser answers the
+first itself. So is a request whose target holds an
 octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds
 NUL, `%00`: a target holds a URI's characters (RFC 3986 §2). So is one whose target holds a `#`
 anywhere, since no form of a request-target carries a fragment (RFC 9112 §3.2), or a visible
@@ -1201,15 +1203,16 @@ literal, and a localhost name is answered with the loopback by the resolvers RFC
 of, so a page cannot rebind its name to any of them. `hosts` names the hosts it takes besides, each
 a host without its port, compared in any ASCII case (RFC 9110 §4.2.3) as the field carries it, an
 IDN host in the punycode a browser sends:
-`hosts: ['bead.example']` takes `bead.example` and `bead.example:8443` alike. Any other host, an
-empty one and none are refused 403 `host-refused`, whatever the request, a page that rebinds its
-name to the server's address among them. So a server reached by a name names it in `hosts`: a public
-one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service
+`hosts: ['bead.example']` takes `bead.example` and `bead.example:8443` alike. Other hosts are
+refused 403 `host-refused`, including the name of a page that rebinds to the server's address.
+An empty or absent host gets the same refusal on HTTP/1 requests that reach this check.
+So a server reached by a name names it in `hosts`: a public one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service
 reached by its in-cluster name, a docker-compose service's or a Kubernetes Service's; behind a proxy
-that writes its upstream's address, as nginx does by default, none is needed. `hosts: ['*']` takes
-every host and makes none of their origins the server's own: a page that rebinds its name to the
-server's address passes the host's test, and is refused by the origin's, 403 `origin-refused`, so a
-page is then taken only when `origins` names it, and an application under `*` that serves its own
+that writes its upstream's address, as nginx does by default, none is needed. At the host check,
+`hosts: ['*']` takes every host, including an empty or absent host over HTTP/1. It makes none of
+their origins the server's own. A page that rebinds its name to the server's address passes the
+host's test and is refused by the origin's, 403 `origin-refused`. A page is then taken only when
+`origins` names it, and an application under `*` that serves its own
 page names that page's host in `hosts` or its origin in `origins`. A client that is no browser and
 writes its target as its `Origin` — Python's `websocket-client` does by default — is refused alike
 under `*` by a name `hosts` does not list: list that name, or have the client write no `Origin`, as

@@ -25,7 +25,7 @@ Each gate is a command that fails. CI runs the jobs a change reaches: on a featu
 request into `develop`, those `tools/ci-scope.mjs` maps its changed paths to; on `develop`, `main`,
 a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of them
 ([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)). A failed `scope` or `commits` job
-cancels the whole run: its push has to be made again.
+cancels the run.
 
 | Gate                     | Command                                                                                                            | What it refuses                                                                                                                                                                                                                      | CI job                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
@@ -258,9 +258,10 @@ gh run view <id> --log-failed
 ```
 
 Read each run to its end. A failure that may be a flake is run again against the same tree with
-`gh workflow run ci.yml --ref <branch>`, and a failure that comes back is investigated. A run that
-was cancelled is run again with `gh run rerun <id>`. A new Semgrep rule that fails an unchanged
-commit is a finding.
+`gh workflow run ci.yml --ref <branch>`, and a failure that comes back is investigated. After a
+cancelled run, check whether `scope` or `commits` failed. Fix a reproducible gate failure and run CI
+on the corrected commit. To repeat a cancelled run on the same commit, use `gh run rerun <id>`.
+A new Semgrep rule that fails an unchanged commit is a finding.
 
 ### A feature branch, finished
 

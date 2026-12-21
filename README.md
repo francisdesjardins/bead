@@ -1511,7 +1511,7 @@ root's files under the TypeScript side's formatter, then the supply chain: every
 its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's community rules for
 TypeScript, C#, Rust, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
 one check stands for every job: it passes when every job in scope passed and every other was
-skipped.
+skipped. If `scope` or `commits` fails, that job cancels the run.
 
 Dependabot, by [`dependabot.yml`](.github/dependabot.yml), brings the dependency updates each week to
 `develop` as grouped pull requests, which CI judges as any other, each release waiting out its first

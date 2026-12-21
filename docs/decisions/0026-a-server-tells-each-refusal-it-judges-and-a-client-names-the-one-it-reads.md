@@ -263,12 +263,13 @@ declares no body gets no 100, and its answer keeps its socket as any refusal of 
 ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)).
 
 Any other value is answered 417
-([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)): a token other than
-`100-continue`, a list, two lines, two lines both `100-continue`, `100-continue,`, and
-`100-continue` beside an empty line. The 417 is the last of HTTP's own refusals. It is judged after
-the request's fields, its target, its authority and its framing, and before its host, as 15.6
-orders them. It is unmarked, its body empty, with none of the fields a response on the path
-carries, and no refusal is told. Over HTTP/1.1 it carries `connection: close`, and its connection
+([RFC 9110 §15.5.18](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.18)). This includes
+`100-continue` repeated in a list or across two field lines, or beside an empty element. The 417
+is the last of HTTP's own refusals. It follows the checks of the request's fields, target,
+authority and framing, and precedes the host check, as 15.6 orders them. Over HTTP/2 a request
+that names no host is reset at the authority check before any 417. The 417 is unmarked, its body
+empty, with none of the fields a response on the path carries, and no refusal is told.
+Over HTTP/1.1 it carries `connection: close`, and its connection
 closes as HTTP's own refusals close theirs. Where the request declared a body, it closes in stages,
 the server reading on behind the 417, so that its client reads it and repeats its request without
 the expectation. Over HTTP/2 it is an answer, never a `PROTOCOL_ERROR` reset. A list, two lines,
