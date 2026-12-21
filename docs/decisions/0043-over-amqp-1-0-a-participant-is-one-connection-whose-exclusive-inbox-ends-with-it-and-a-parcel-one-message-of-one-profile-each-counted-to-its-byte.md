@@ -149,9 +149,11 @@ elsewhere, and its URL holding no user information
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 or by SASL EXTERNAL under a client certificate RabbitMQ maps to the id's user, its `tls` of
 [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s type: never both, and never
-ANONYMOUS, which no adapter given neither falls to. Its inbox is an exclusive, classic, not
-durable queue of its name, declared through the management on that connection, 201 or 200, then
-bound to the root's exchange by its own name, 204: so it ends with the connection, and a start that
+ANONYMOUS, which no adapter given neither falls to. The SASL init carries the host it read, with
+one final dot left out of a domain and brackets left out of an address. It carries that name
+under PLAIN and EXTERNAL, in the clear and under TLS (spec 15.33). Its inbox is an exclusive,
+classic, not durable queue of its name, declared through the management on that connection, 201
+or 200, then bound to the root's exchange by its own name, 204. It ends with the connection, and a start that
 fails between the two leaves no queue, since it closes its connection. While another connection of
 the id holds the inbox, the start fails on the 400 and the participant's reconnection tries again:
 the earlier link keeps the id, where MQTT 5's later one does. A link is up once its inbox's receiver

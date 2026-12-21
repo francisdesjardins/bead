@@ -812,8 +812,10 @@
   <p>
     Un client hors d’une page prend de son application les autorités
     auxquelles il se fie et un certificat avec sa clé, et présente ce certificat quand son serveur en
-    demande un. Il ne prend le certificat de son serveur que si ce certificat nomme l’hôte
-    demandé. Le TLS d’une page est celui de son navigateur.
+    demande un. Quand Bead gère TLS directement, il vérifie le certificat du serveur avec le nom
+    de domaine sans son point final, ou avec l’adresse IP. Le TLS d’une page est celui de son
+    navigateur. Un connecteur fourni par l’application ou la plateforme suit ses propres règles
+    TLS.
   </p>
   <p>
     Un certificat de client authentifie son client auprès de ce qui termine TLS, jamais une
@@ -1581,8 +1583,8 @@
     mandataire TLS se déclare sûr par l’option <code>secure</code>.
   </p>
   <p>
-    Le client juge la boucle locale à l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom
-    se résout. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
+    Le client lit l’hôte et vérifie qu’il s’agit d’un nom d’hôte. Il juge la boucle locale à ce
+    seul nom. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
     demander à un résolveur, et joint un hôte de la boucle locale sans passer par un mandataire.
     Dans une page, c’est le navigateur qui établit cette connexion. Dans Node sans undici, les
     clients WebSocket et HTTP du côté TypeScript laissent cette connexion à Node. Node demande
@@ -1993,6 +1995,13 @@
       cœur. Un lien passe par TCP, TLS ou un WebSocket. Les trois côtés sont joués contre Mosquitto
       sur TCP et sur un WebSocket, et sous TLS contre un pair scripté. Mosquitto sous TLS est à
       venir.
+    </p>
+    <p>
+      Sur un WebSocket, un arrêt envoie le DISCONNECT de MQTT, puis une trame de fermeture de
+      code 1000. Il attend la fin de la connexion dans la limite de cinq secondes et du temps qui
+      reste au DISCONNECT. Un échec du démarrage ou une perte du lien est signalé pendant la
+      fermeture du socket. Dans une page, le navigateur répond à la trame de fermeture du
+      courtier et signale la fin de la connexion.
     </p>
     <h3 id="courtier-amqp">Sur AMQP 1.0</h3>
     <p>

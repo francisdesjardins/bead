@@ -774,8 +774,9 @@
   <p>
     A client outside a page takes from its application the authorities it
     trusts and a certificate with its key, and presents that certificate when its server asks for
-    one. It takes its server’s certificate only when that certificate names the host the client
-    asked for. A page’s TLS is its browser’s.
+    one. Where Bead handles TLS directly, it checks the server’s certificate against the domain
+    without its final dot, or against the IP address. A page’s TLS is its browser’s. A dialer
+    supplied by the application or the platform follows its own TLS rules.
   </p>
   <p>
     A client certificate authenticates its client to what terminates TLS, never a request: a call’s
@@ -1525,8 +1526,8 @@
     declares itself secure with the <code>secure</code> option.
   </p>
   <p>
-    The client judges the loopback by the host it names, never by the address that name resolves
-    to. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
+    The client reads the host and checks that it is a host name. It judges the loopback by that
+    name alone. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
     reaches a host on the loopback through no proxy. In a page, the browser makes that connection.
     In Node without undici, the TypeScript side’s WebSocket and HTTP clients leave that connection
     to Node. Node then asks the platform’s resolver for a <code>localhost</code> name. Under
@@ -1914,6 +1915,12 @@
       through a client of its own, the feature <code>mqtt</code> of its core. A link runs over TCP,
       TLS or a WebSocket. All three sides are played against Mosquitto over TCP and over a
       WebSocket, and under TLS against a scripted peer. Mosquitto under TLS is ahead.
+    </p>
+    <p>
+      Over a WebSocket, a stop sends the MQTT DISCONNECT and then a close of 1000. It waits for
+      the connection to end, up to five seconds or the time left for its DISCONNECT, whichever
+      comes first. A failed start or a lost link is reported while the socket closes. In a page,
+      the browser answers the broker’s close and reports when the connection ends.
     </p>
     <h3 id="courtier-amqp">Over AMQP 1.0</h3>
     <p>

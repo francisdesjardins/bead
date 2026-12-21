@@ -218,20 +218,29 @@ code, before it looks for what awaits it (15.29). Eleven packets, which the othe
 write and read; `mqtt-packets.ts` and `MqttPackets.cs` count a PUBLISH as `packets.rs` does (15.30).
 
 What it holds by construction: its quota per incarnation, **no other packet delayed for it**
-([MQTT-3.3.4-8]); each packet counted `S = 1 + v(R) + R` before it goes, refused past its CONNACK's
-bound (15.30); a received packet past its own bound closes its network connection, no DISCONNECT,
-its link lost (15.29), as the row of Leveled down has it, and so does one it cannot read, an AUTH
-among them, as on every side but the C# side on an AUTH, the row of Differences `An MQTT 5 AUTH its
-CONNECT never asked for`; over a WebSocket, its frames too: its upgrade written and judged as
-[RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1) has a client judge one, no
-extension offered, each binary frame's payload handed to its packet reader as it comes, with no
-bound on a message and nothing reserved at a frame's head, so a packet past its bound is judged at
-its length as over TCP; a ping answered with its pong, a close with a close, a text message closing
-its network connection ([MQTT-6.0.0-1], [MQTT-6.0.0-2]); 0x8E a takeover (15.21); one filter per
-UNSUBSCRIBE; no request cancelled once its packet may have gone; each WebSocket message one binary
-frame, one packet; every callback gated by its incarnation. **Its connection is one task's**,
-spawned through `crate::platform`, owning the socket, the quota, the filters and the PUBACK
-reasons; an operation takes effect as it is made, its future only waits (0044). **Its readers face
+([MQTT-3.3.4-8]). Each packet is counted as `S = 1 + v(R) + R` before it goes and refused past its
+CONNACK's bound (15.30). A packet past its own bound or one it cannot read loses the MQTT link
+without a DISCONNECT (15.29). The matrix's "Leveled down" names the bound and its Differences give
+the C# exception for AUTH.
+
+Over a WebSocket, it judges the upgrade as
+[RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1) asks and offers no extension.
+It hands each binary frame's payload to its packet reader as it comes, with no message bound or
+reservation at the frame's head. It judges a packet's length as over TCP. It answers a ping with
+a pong and closes the network connection on a text message ([MQTT-6.0.0-1], [MQTT-6.0.0-2]). Each
+outgoing WebSocket message holds one binary frame and one MQTT packet.
+
+Over a WebSocket it answers a broker's valid close with its status and reason, or 1000 for an
+empty close. It sends one close of 1000 for its own end if the socket can still write. After the
+close it hands on nothing and reads until the connection ends, within five seconds. Its link
+reports loss without waiting for the closing handshake. A stop waits within that bound and the
+time left for its DISCONNECT (15.26).
+
+A DISCONNECT of 0x8E is a takeover (15.21). Each UNSUBSCRIBE holds one filter. A request cannot
+be cancelled once its packet may have gone, and each callback is gated by its incarnation.
+**Its connection is one task's**, spawned through `crate::platform`, owning the socket, the
+quota, the filters and the PUBACK reasons. An operation takes effect as it is made and its future
+only waits (0044). **Its readers face
 a peer's bytes**, its packets' reader and its WebSocket's frames': each parses by checked
 operations under the workspace's lints, `indexing_slicing` and `arithmetic_side_effects` denied,
 held by seeded mutations, `tests/mqtt_packets_fuzz.rs` and `tests/mqtt_websocket_frames_fuzz.rs`,

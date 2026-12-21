@@ -1516,10 +1516,11 @@ and the adapter refuses one there; with neither, its CONNECT carries its User Na
 certificate. A password is UTF-8 text, never empty and holding no NUL. The adapter is refused as it
 is built given one that is not, a password and a provider both, or either beside a certificate; a
 password beside the authorities alone is taken. It is refused too given a `tls` over `mqtt` or
-`ws`, or one the WebSocket client would refuse. A password crosses off the machine under TLS, or
-over a leg its application says is secured elsewhere: after the refusals above and its host's, the
-adapter is refused given a password or a provider over `mqtt` or `ws` to a host off the loopback,
-unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
+`ws`, or one the WebSocket client would refuse. The URL must name a host the adapter can read and
+hold to a host name (spec 13.4). A construction refusal names nothing of the URL. A password
+crosses off the machine under TLS, or over a leg its application says is secured elsewhere. After
+those checks, the adapter is refused given a password or a provider over `mqtt` or `ws` to a host
+off the loopback, unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
 the broker, or a tunnel or a network that keeps what crosses it confidential, and it leaves
 `isSecure` as the URL says. A broker reached by a container's or a service's name is off the
 loopback. The broker's URL holds no user information, since the id is its user and the password
@@ -1532,19 +1533,23 @@ later answer serving nothing; what it throws fails it, its cause. Its CONNECT sa
 of 65,535, a Topic Alias Maximum of 0, its `maximumPacketSize`, 16,777,216 bytes by default, and its
 `keepAlive`, 30 s by default; its start waits `connectTimeout`, 30 s by default, for its password,
 where it asks its provider, and a CONNACK of Reason Code 0x00, Session Present 0 and a Maximum QoS
-that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles, whatever
-comes after it: an end of its network connection right behind it is its link lost, its down told
-once, and a DISCONNECT of 0x8E its link taken over, its start succeeding all the same. Any other
+that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles. A network
+connection that ends right behind it loses the link once, and its start still succeeds. Any other
 CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
-Session Present of 1, or by its Maximum QoS of 0. A start that fails reads nothing past its CONNACK
-and sends no DISCONNECT (spec 15.26). Its will
-is the participant's GONE, QoS 1, RETAIN 0, a Will Delay Interval of 0; its stop takes no publication,
-sends what waits on its Receive Maximum and awaits each PUBACK, fails what has not gone by then, then
-sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, and awaits their UNSUBACKs,
-all within `connectTimeout` of its call, then a DISCONNECT of 0x00 within one of its own, so that
-none goes and its broker hands it nothing once it settled; a DISCONNECT of 0x8E from its
-broker is its link taken over. MQTT.js reconnects nothing, subscribes nothing again and holds nothing while down: what is asked of a link
-that is down is refused at once. A subscription or a publication its signal gives up once what it
+Session Present of 1, or by its Maximum QoS of 0. A failed start sends no MQTT DISCONNECT. If its
+WebSocket is open and can still write, the adapter starts or answers the closing handshake
+(spec 15.26).
+
+Its Will is the participant's GONE, QoS 1, RETAIN 0, with a Will Delay Interval of 0. Its stop
+takes no new publications, drains what was handed to it and sends one UNSUBSCRIBE per filter. It
+waits for their UNSUBACKs within `connectTimeout`, then sends a DISCONNECT of 0x00 within another `connectTimeout`. Over a
+WebSocket it then sends a close of 1000 and waits for the connection to end, up to the
+five-second close bound or the time left for its DISCONNECT, whichever comes first. Nothing read
+once it asks for its DISCONNECT is handed on or acknowledged. In Node, a broker's WebSocket
+close loses the link as it is read. In a page, the browser answers the close and reports the
+connection closed. A DISCONNECT of 0x8E marks that loss as a takeover. MQTT.js reconnects nothing,
+subscribes nothing again and holds nothing while down. What is asked of a link that is down is
+refused at once. A subscription or a publication its signal gives up once what it
 asked may have gone retires its link, a publication at most once given up before its packet is
 written among them, so that nothing of it enters another link: what else its link was asked fails,
 saying that what it was asked was given up once it may have gone. A publication that waits on its
@@ -1561,18 +1566,16 @@ Interval in whole seconds rounded up where the core asks a life, and no other pr
 its byte (`mqtt-packets`, spec 15.30) and refused past its CONNACK's Maximum Packet Size before it
 goes; held to its CONNACK's Receive Maximum, which MQTT.js does not keep, later ones waiting in
 their order. Its PUBACK of 0x10 is no subscriber, read on `packetreceive`, since MQTT.js's own
-callback hides it; 0x80 or more refuses it. Each message is handed on inside MQTT.js's
-`customHandleAcks`, its PUBACK sent once the core settles it, which it does as it takes it; a packet
-past its own Maximum Packet Size, read at its Remaining Length by a guard of the adapter's own on
-MQTT.js's stream, closes the link, no DISCONNECT (a row of
-[`docs/support.md`](../../docs/support.md)'s "Leveled down"). A PUBACK, a SUBACK or an UNSUBACK
-of a Reason Code under 0x80 its table does not name, or a SUBACK or an UNSUBACK of a count of codes
-other than one, awaited or not, is a packet its client cannot read, judged by that guard ahead of
-MQTT.js's parser; one of 0x80 or more its table does not name, 0x95 say, the guard hands MQTT.js
-as 0x80, and its refusal names the broker's own code. A packet MQTT.js's parser refuses, which
-MQTT.js tells as its client's `error` and leaves its stream standing, closes the network
-connection alike once its CONNACK put the link up, no DISCONNECT, its link lost and its down told
-once; and at its stop alike, its stop ended, no DISCONNECT, no down told. Its leg is secure under TLS or to the
+callback hides it. A code of 0x80 or more refuses it. On a live link, MQTT.js hands each message on
+through `customHandleAcks` and sends its PUBACK once the core takes it. The adapter's stream guard
+checks each packet's Remaining Length against its Maximum Packet Size (see
+[`docs/support.md`](../../docs/support.md), "Leveled down"). Before MQTT.js parses an
+acknowledgement, the guard refuses a PUBACK, SUBACK or UNSUBACK of a Reason Code under 0x80 its
+table does not name, or a SUBACK or UNSUBACK with a count of codes other than one. For an unlisted
+code of 0x80 or more, the guard gives MQTT.js 0x80 and the refusal names the broker's own code. An
+unreadable MQTT packet loses the link without an MQTT DISCONNECT. Over an open WebSocket that can
+still write, the adapter starts or answers the closing handshake while the link reports its loss.
+A stop already under way settles without a down event. Its leg is secure under TLS or to the
 loopback. The deployment's half — its access control by the participant's id, its Client Identifier
 tied to what it authenticated, its queues and its receive maximum — is spec 15.31's.
 
@@ -1615,9 +1618,9 @@ await transport.start();
 
 An AMQP 1.0 adapter's id is a token as an MQTT 5 adapter's is. It judges `idleTimeout`,
 `connectTimeout`, `linkCredit` and `maximumMessageSize` before its id, then its URL, `tls`,
-authentication and password in the clear. Its URL takes the same form, its IPv6 guard among it,
-and no construction refusal names anything of it. A `ws` or `wss` scheme is refused in words
-that name why, before the URL's form is judged (spec 15.33).
+authentication and password in the clear. Its URL takes the MQTT 5 form, including the host-name
+check and the IPv6 guard. No construction refusal names anything of the URL. A `ws` or `wss`
+scheme is refused in words that name why, before the URL's form is judged (spec 15.33).
 
 Each link is one fresh network connection, its OPEN's container-id the participant's id, its
 `hostname` `vhost:` and its `virtualHost` where one is given, its idle-time-out its `idleTimeout`,
@@ -1625,8 +1628,9 @@ Each link is one fresh network connection, its OPEN's container-id the participa
 id, `password` as given or what `passwordProvider` hands at each link's start, or by SASL EXTERNAL
 under a TLS client certificate, `tls: { certificate, key }`, over `amqps`, never ANONYMOUS: the
 adapter is refused as it is built given neither, the authorities alone counting as neither. Its
-password is given, asked and refused as an MQTT 5
-link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
+SASL init names the host it read, without a domain's final dot or an IPv6 address's brackets,
+under PLAIN and EXTERNAL, in the clear and under TLS. Its password is given, asked and refused as
+an MQTT 5 link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
 `securedElsewhere: true` says its leg is secured elsewhere, and its URL holds no user information.
 Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
 provider, its broker's OPEN and its sessions, and its inbox's subscription as long for its
@@ -1756,8 +1760,10 @@ The same `bead_http.ts` exports a client of each service, `<Service>HttpClient`,
 gateway through `fetch` (`transcoding.md` 12): `new HelloHttpClient(url, options?)` takes the
 gateway's base URL, `http` or `https` with no userinfo, query or fragment, whose path prefixes each
 route, and its options a `fetch`, a default `authorization` and `maximumBodyBytes`, 16,778,240 by
-default. Each procedure a client calls is a method, `hello.sayHello(request, options?)`, on its
-default `POST` route alone, whatever rules map it, and one that notifies is also
+default. The caller checks the base URL's host as it is built (spec 13.4). It refuses a host it
+cannot read or a reading outside a host name. Each procedure a client calls is a method,
+`hello.sayHello(request, options?)`, on its default `POST` route alone, whatever rules map it. One
+that notifies is also
 `hello.subscribeCountDown(request, options?)`, an async iterable of its result first,
 `{ kind: 'result', value }`, then each notification, `{ kind: 'notification', value }`; breaking out
 of it releases its response. A call's options take a `signal`, an `authorization` of its own and

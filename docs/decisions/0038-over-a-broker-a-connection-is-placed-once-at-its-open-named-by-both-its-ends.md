@@ -227,11 +227,13 @@ The adapter's stop sends what it was handed before it ends the link, within its 
 and fails what has not gone by then, as a graceful close sends what is queued before its FIN
 ([RFC 9293 §3.6](https://www.rfc-editor.org/rfc/rfc9293#section-3.6)), so each peer reads its
 CLOSE past its broker's Receive Maximum or link credit, and the participant's next link sends a
-RESET to each peer whose CLOSE its broker did not take. Over MQTT 5 that stop is a DISCONNECT of
-0x00, never 0x04 (MQTT 5.0 §3.14.2.1): a CLOSE fails to go only when its broker answered nothing for
-`connectTimeout`, and a broker that loses the connection without a DISCONNECT of 0x00 sends the will
-(§3.1.2.5), where a 0x04 would give MQTT alone a second notice that AMQP and the in-memory broker do
-not give. Its dispose stops it and is final, as [0003](0003-one-word-one-meaning.md) holds for
+RESET to each peer whose CLOSE its broker did not take. Over MQTT 5 that stop sends a DISCONNECT
+of 0x00 (MQTT 5.0 §3.14.2.1). A CLOSE fails to go only when its broker answered nothing for
+`connectTimeout`, and a broker that loses the connection without a DISCONNECT of 0x00 sends the Will
+(§3.1.2.5). A DISCONNECT of 0x04 would give MQTT peers a second notice, so the adapter uses 0x00.
+Over an MQTT 5 WebSocket, the adapter sends a close of 1000 after the DISCONNECT. It
+waits for the connection to end within the close bound and the time left for its DISCONNECT
+(spec 15.26). Its dispose stops it and is final, as [0003](0003-one-word-one-meaning.md) holds for
 every object that starts and stops: its DevTools announcement is withdrawn and its adapter's listeners let go, and its start, or a client's connect
 or reconnect or a server's start over it, made after its dispose, is its application's misuse,
 refused before anything moves, a `ProgrammerError`, an `ObjectDisposedException`, a

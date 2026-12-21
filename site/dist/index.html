@@ -2812,8 +2812,9 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
   <p>
     A client outside a page takes from its application the authorities it
     trusts and a certificate with its key, and presents that certificate when its server asks for
-    one. It takes its server’s certificate only when that certificate names the host the client
-    asked for. A page’s TLS is its browser’s.
+    one. Where Bead handles TLS directly, it checks the server’s certificate against the domain
+    without its final dot, or against the IP address. A page’s TLS is its browser’s. A dialer
+    supplied by the application or the platform follows its own TLS rules.
   </p>
   <p>
     A client certificate authenticates its client to what terminates TLS, never a request: a call’s
@@ -3606,8 +3607,8 @@ message CountDownRequest {
     declares itself secure with the <code>secure</code> option.
   </p>
   <p>
-    The client judges the loopback by the host it names, never by the address that name resolves
-    to. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
+    The client reads the host and checks that it is a host name. It judges the loopback by that
+    name alone. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
     reaches a host on the loopback through no proxy. In a page, the browser makes that connection.
     In Node without undici, the TypeScript side’s WebSocket and HTTP clients leave that connection
     to Node. Node then asks the platform’s resolver for a <code>localhost</code> name. Under
@@ -4014,6 +4015,12 @@ offerHello(server);
       through a client of its own, the feature <code>mqtt</code> of its core. A link runs over TCP,
       TLS or a WebSocket. All three sides are played against Mosquitto over TCP and over a
       WebSocket, and under TLS against a scripted peer. Mosquitto under TLS is ahead.
+    </p>
+    <p>
+      Over a WebSocket, a stop sends the MQTT DISCONNECT and then a close of 1000. It waits for
+      the connection to end, up to five seconds or the time left for its DISCONNECT, whichever
+      comes first. A failed start or a lost link is reported while the socket closes. In a page,
+      the browser answers the broker’s close and reports when the connection ends.
     </p>
     <h3 id="courtier-amqp">Over AMQP 1.0</h3>
     <p>
@@ -5225,8 +5232,10 @@ bead_server_call_started_total{service="1",procedure="echo",type="request"} 9</c
   <p>
     Un client hors d’une page prend de son application les autorités
     auxquelles il se fie et un certificat avec sa clé, et présente ce certificat quand son serveur en
-    demande un. Il ne prend le certificat de son serveur que si ce certificat nomme l’hôte
-    demandé. Le TLS d’une page est celui de son navigateur.
+    demande un. Quand Bead gère TLS directement, il vérifie le certificat du serveur avec le nom
+    de domaine sans son point final, ou avec l’adresse IP. Le TLS d’une page est celui de son
+    navigateur. Un connecteur fourni par l’application ou la plateforme suit ses propres règles
+    TLS.
   </p>
   <p>
     Un certificat de client authentifie son client auprès de ce qui termine TLS, jamais une
@@ -6037,8 +6046,8 @@ message CountDownRequest {
     mandataire TLS se déclare sûr par l’option <code>secure</code>.
   </p>
   <p>
-    Le client juge la boucle locale à l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom
-    se résout. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
+    Le client lit l’hôte et vérifie qu’il s’agit d’un nom d’hôte. Il juge la boucle locale à ce
+    seul nom. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
     demander à un résolveur, et joint un hôte de la boucle locale sans passer par un mandataire.
     Dans une page, c’est le navigateur qui établit cette connexion. Dans Node sans undici, les
     clients WebSocket et HTTP du côté TypeScript laissent cette connexion à Node. Node demande
@@ -6468,6 +6477,13 @@ offerHello(server);
       cœur. Un lien passe par TCP, TLS ou un WebSocket. Les trois côtés sont joués contre Mosquitto
       sur TCP et sur un WebSocket, et sous TLS contre un pair scripté. Mosquitto sous TLS est à
       venir.
+    </p>
+    <p>
+      Sur un WebSocket, un arrêt envoie le DISCONNECT de MQTT, puis une trame de fermeture de
+      code 1000. Il attend la fin de la connexion dans la limite de cinq secondes et du temps qui
+      reste au DISCONNECT. Un échec du démarrage ou une perte du lien est signalé pendant la
+      fermeture du socket. Dans une page, le navigateur répond à la trame de fermeture du
+      courtier et signale la fin de la connexion.
     </p>
     <h3 id="courtier-amqp">Sur AMQP 1.0</h3>
     <p>
