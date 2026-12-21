@@ -883,7 +883,7 @@ impl Raw {
 
     /// The next frame the client wrote, its opcode and its payload; none at its connection's end,
     /// a FIN, and the error of a reset.
-    async fn frame(&mut self) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+    pub(in crate::mqtt) async fn frame(&mut self) -> std::io::Result<Option<(u8, Vec<u8>)>> {
         loop {
             if let Some((frame, taken)) = unmasked_of(&self.held) {
                 self.held.drain(..taken);
@@ -910,7 +910,7 @@ impl Raw {
     }
 
     /// The payload of the next frame, a binary one.
-    async fn binary(&mut self) -> Vec<u8> {
+    pub(in crate::mqtt) async fn binary(&mut self) -> Vec<u8> {
         let (opcode, payload) = self.next().await.expect("a binary frame");
 
         assert_eq!(opcode, 0x2, "a binary frame");

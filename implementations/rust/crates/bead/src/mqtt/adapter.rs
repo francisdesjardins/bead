@@ -670,11 +670,7 @@ mod retirement_tests;
 
 // what its writer is handed
 enum Outgoing {
-    // a packet, the key of the publication at most once it takes where it is one's
-    Packet {
-        packet: Vec<u8>,
-        publication: Option<u64>,
-    },
+    Packet { packet: Vec<u8>, written: Written },
     // over a WebSocket, the pong of a ping's payload, which dates no Keep Alive: MQTT 5.0
     // §3.1.2.10 counts Control Packets
     Pong(Bytes),
@@ -682,6 +678,13 @@ enum Outgoing {
     Close(Bytes),
     // its writing ended once what was written went, then told
     Shutdown,
+}
+
+// what completion of a packet's write settles
+enum Written {
+    Packet,
+    Publication(u64),
+    Disconnect(Arc<AtomicBool>),
 }
 
 // the first of `work` and `ended`; none once `ended` is cancelled
@@ -793,22 +796,30 @@ async fn writing(writing: Writing, tasked: Tasked) {
             // anything after its close (RFC 6455 §5.5.1); a write begun may go whole
             Outgoing::Packet { .. } | Outgoing::Pong(_) | Outgoing::Close(_) if is_closed => {}
             Outgoing::Packet { .. } | Outgoing::Pong(_) if closing.is_cancelled() => {}
-            Outgoing::Packet {
-                packet,
-                publication,
-            } => match unless_ended(writer.send(packet), &aborted).await {
-                None => return,
-                // * told its owner as it is written: what dates its keep alive, and what takes a
-                // publication at most once
-                Some(Ok(())) => owner.offer(Box::new(move |state: &mut State| {
-                    state.written((serial, publication));
-                })),
-                Some(Err(error)) => {
-                    tell_write_failed((&owner, serial), &error);
+            Outgoing::Packet { packet, written } => {
+                match unless_ended(writer.send(packet), &aborted).await {
+                    None => return,
+                    Some(Ok(())) => {
+                        let publication = match written {
+                            Written::Packet => None,
+                            Written::Publication(key) => Some(key),
+                            Written::Disconnect(written) => {
+                                // ! the stop's deadline can run before the owner takes another turn
+                                written.store(true, Ordering::SeqCst);
+                                None
+                            }
+                        };
+                        owner.offer(Box::new(move |state: &mut State| {
+                            state.written((serial, publication));
+                        }));
+                    }
+                    Some(Err(error)) => {
+                        tell_write_failed((&owner, serial), &error);
 
-                    return;
+                        return;
+                    }
                 }
-            },
+            }
             Outgoing::Pong(payload) => match unless_ended(writer.pong(payload), &aborted).await {
                 None => return,
                 Some(Ok(())) => {}
@@ -958,6 +969,8 @@ struct Handshake {
     // packet and pong it has not begun, its close alone going
     closing: CancellationToken,
     close: OwnClose,
+    // what its writer marks once it writes the stop's DISCONNECT whole
+    disconnect_written: Option<Arc<AtomicBool>>,
     // its stop's close bound, armed as its close is written
     timer: Option<Arc<dyn Timer>>,
 }
@@ -1053,21 +1066,18 @@ impl Link {
         self.outgoing
             .send(Outgoing::Packet {
                 packet,
-                publication: None,
+                written: Written::Packet,
             })
             .ok();
     }
 
     // a PUBLISH of QoS 0 handed to its writer, its publication taken once it is written
     fn send_at_most_once(&mut self, (packet, unwritten): (Vec<u8>, Unwritten)) {
-        let publication = Some(unwritten.key);
+        let written = Written::Publication(unwritten.key);
 
         self.unwritten.push_back(unwritten);
         self.outgoing
-            .send(Outgoing::Packet {
-                packet,
-                publication,
-            })
+            .send(Outgoing::Packet { packet, written })
             .ok();
     }
 
@@ -1604,6 +1614,7 @@ impl State {
         let websocket = matches!(writer, Writer::WebSocket(_)).then(|| Handshake {
             closing: closing.clone(),
             close: OwnClose::Open,
+            disconnect_written: None,
             timer: None,
         });
 
@@ -2858,14 +2869,21 @@ impl State {
             }
         }
 
-        link.send(write_disconnect());
-
-        // * over a WebSocket, its close of 1000 behind it, its broker's close and end then awaited
-        // (RFC 6455 §7.1.1); over TCP, its writing ended
+        // * over a WebSocket, its close of 1000 behind its DISCONNECT, then its broker's close
+        // and end awaited (RFC 6455 §7.1.1); over TCP, its writing ended
         if let Some(handshake) = link.websocket.as_mut() {
+            let written = Arc::new(AtomicBool::new(false));
+            handshake.disconnect_written = Some(Arc::clone(&written));
+            link.outgoing
+                .send(Outgoing::Packet {
+                    packet: write_disconnect(),
+                    written: Written::Disconnect(written),
+                })
+                .ok();
             link.outgoing.send(Outgoing::Close(normal_closure())).ok();
             handshake.close = OwnClose::Queued;
         } else {
+            link.send(write_disconnect());
             link.outgoing.send(Outgoing::Shutdown).ok();
         }
 
@@ -2878,8 +2896,8 @@ impl State {
         }
     }
 
-    // * its DISCONNECT's connect timeout passed: its connection reset where its close has not gone,
-    // ended with no reset where it went
+    // * its DISCONNECT's connect timeout passed: its connection reset where its DISCONNECT is
+    // unwritten, ended with no reset once it went
     fn disconnect_timed_out(&mut self, serial: u64) {
         let stopped = self.shared.stopped();
         let Some(link) = self.link_of(serial).filter(|link| link.is_stopping()) else {
@@ -2888,7 +2906,8 @@ impl State {
         let ending = if link
             .websocket
             .as_ref()
-            .is_some_and(|handshake| handshake.close == OwnClose::Written)
+            .and_then(|handshake| handshake.disconnect_written.as_ref())
+            .is_some_and(|written| written.load(Ordering::SeqCst))
         {
             Ending::Ended
         } else {
@@ -3244,3 +3263,6 @@ impl State {
         );
     }
 }
+
+#[cfg(test)]
+mod stop_tests;
