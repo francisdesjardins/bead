@@ -177,6 +177,9 @@ target at its `#` before the gateway reads it, so `GET /v1/books/a#b` answers th
 `http_reject_path_with_fragment` does by default. Mounting it in a framework, axum among them, is a
 round of its own, ahead.
 
+After a subscription's result, the gateway writes the first failure that ends it as the final
+event. The gateway keeps that failure if another arrives while the event waits to be written.
+
 `HttpCaller` calls a gateway over the HTTP transport client's own connector, and beadc's
 `<Service>HttpClient` over it: `say_hello(&request, &options)` on a procedure's default route, and
 `subscribe_count_down(&request, &options)`, a `Stream` of its result, then each notification, then
@@ -194,6 +197,11 @@ container's loopback is its own, which a published port never reaches. An addres
 `ProgrammerError`. On the loopback it is secure (spec 13.4); behind a proxy on the same machine
 that serves the network in the clear, its options say `secure: Some(false)`
 ([decision 0024](../../docs/decisions/0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md)).
+
+Over HTTP/2, the transport and the gateway on its own listener reset a stream `PROTOCOL_ERROR`
+when its request names no host, even under `*` and before answering 417 for an unmet `Expect`
+(spec 15.12). This includes an empty authority, a request with neither `:authority` nor `host`,
+and a `host` in two lines without `:authority`.
 
 A client connects `localhost`, or a name that ends in `.localhost`, to the loopback itself and
 asks no resolver: `127.0.0.1` first, then `::1` 250 ms later or once the first fails, whatever its

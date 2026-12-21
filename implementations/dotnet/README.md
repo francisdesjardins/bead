@@ -801,14 +801,14 @@ A request names its authority by its target when the target is in absolute-form,
 as one field line alone, which an HTTP/1.0 request may leave out (RFC 9112 §3.2.2), for which both
 servers set Kestrel's `AllowHostHeaderOverride` and read the authority from the target as it came,
 never as Kestrel's `Uri` normalizes it; over HTTP/2, by its `:authority`, a `host` beside it
-ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Over HTTP/2,
-an empty authority and a `host` in two lines name no host, and the transport and the gateway reset
-their stream. Kestrel hands on an empty `:authority` beside a `host` as a request with that `host`
-alone, which both servers judge by it: a row of
-[`docs/support.md`](../../docs/support.md#differences), "An empty `:authority` beside a `host`,
-over HTTP/2". Spec 15.12
-reads an absolute-form target's scheme, `http` or `https`, in any case (RFC 3986 §3.1); Kestrel
-reads one in lower case alone, `http://` or `https://`, and answers any other 400 before the
+ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Over HTTP/2, a
+request names no host if its authority is empty, if neither field is present, or if `host` comes in
+two lines without `:authority`. The transport and gateway reset its stream `PROTOCOL_ERROR` before
+judging `Hosts` or answering 417 for an unmet `Expect`. Kestrel drops an empty `:authority` and hands
+on a non-empty `host` beside it for both servers to judge. See "An empty `:authority` beside a
+`host`, over HTTP/2" in [`docs/support.md`](../../docs/support.md#differences).
+Spec 15.12 reads an absolute-form target's scheme, `http` or `https`, in any case (RFC 3986 §3.1).
+Kestrel reads one in lower case alone, `http://` or `https://`, and answers any other 400 before the
 transport runs, and `HostsAndOrigins.TargetAuthorityOf` reads it alike, a row of
 [`docs/support.md`](../../docs/support.md#differences),
 `A target in absolute-form, its scheme's case`. An authority is a host and an optional port of
@@ -825,15 +825,16 @@ literal, and a localhost name is answered with the loopback by the resolvers RFC
 of, so a page cannot rebind its name to any of them. `Hosts` names the hosts it takes besides, each
 a host without its port, compared in any ASCII case as the field carries it, an IDN host in the
 punycode a browser sends: `["bead.example"]` takes
-`bead.example` and `bead.example:8443` alike; none and `[]` take no other. Any other host, an empty
-one and none are refused 403 `host-refused`, whatever the request, a page that rebinds its name to
-the server's address among them. So a server reached by a name names it in `Hosts`: a public one,
-one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service reached
+`bead.example` and `bead.example:8443` alike; none and `[]` take no other. Other hosts are
+refused 403 `host-refused`, including the name of a page that rebinds to the server's address.
+An empty or absent host gets the same refusal on HTTP/1 requests that reach this check.
+So a server reached by a name names it in `Hosts`: a public one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service reached
 by its in-cluster name, a docker-compose service's or a Kubernetes Service's; behind a proxy that
-writes its upstream's address, as nginx does by default, none is needed. `["*"]` takes every host
-and makes none of their origins the server's own: a page that rebinds its name to the server's
-address passes the host's test, and is refused by the origin's, 403 `origin-refused`, so a page is
-then taken only when `Origins` names it, and an application under `*` that serves its own page
+writes its upstream's address, as nginx does by default, none is needed. At the host check,
+`["*"]` takes every host, including an empty or absent host over HTTP/1. It makes none of their
+origins the server's own. A page that rebinds its name to the server's address passes the host's
+test and is refused by the origin's, 403 `origin-refused`. A page is then taken only when
+`Origins` names it, and an application under `*` that serves its own page
 names that page's host in `Hosts` or its origin in `Origins`. A client that is no browser and
 writes its target as its `Origin` — Python's `websocket-client` does by default — is refused
 alike under `*` by a name `Hosts` does not list: list that name, or have the client write no
