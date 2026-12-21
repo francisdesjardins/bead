@@ -1837,7 +1837,8 @@
     Là où sa plateforme le permet, chaque bout d’un WebSocket envoie un ping sur une connexion
     restée silencieuse 30 s, et la coupe si aucun pong ne lui fait écho. Un pair parti
     sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d’une
-    page ou de Node, n’en envoie aucun, et les pings du serveur en tiennent lieu. Un message au-delà de <code>maximumMessageBytes</code> ferme la connexion
+    page ou de Node, n’en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, comme la page ou le client Node par défaut, suit les limites de messages et de trames de cette plateforme.
+    Là où Bead applique ses propres limites, un message au-delà de <code>maximumMessageBytes</code> ferme la connexion
     avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Chaque bout lit la tête de chaque trame là où sa plateforme le permet, et la juge là.
   </p>
   <p>

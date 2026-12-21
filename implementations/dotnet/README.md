@@ -202,10 +202,15 @@ connect, reconnect or server's start over it, made after it, is refused as a mis
 `ObjectDisposedException`, before anything moves; a server transport's and an adapter's dispose is
 final alike, a start after it an `ObjectDisposedException`. An OPEN lives in
 its broker its connect's time left, and a DATA that carries a credential twice the heartbeat, where
-the adapter offers a message's life. A server's transport
-starts once its broker holds each name it serves and stops once it let each go, its gauge `names`
-its broker's word. `MemoryBroker` offers every capability an adapter may, and copies, holds, drops
-and redelivers a message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
+the adapter offers a message's life. While its link is up, a server transport waits for the broker
+to acknowledge each subscription at start and each release at stop. Its start fails if a
+subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
+gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+If the link is lost or the participant stops, a pending start can settle with a name still wanted
+for the next link, and a pending stop can settle without a release acknowledgement.
+
+`MemoryBroker` offers every capability an adapter may, and copies, holds, drops and redelivers a
+message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
 with its will (`Lose`) or has it taken over (`TakeOver`). Its adapters, as every adapter does,
 refuse as they are asked a publication or a subscription to a topic that is not of tokens (spec
 15.24). The broker cases of

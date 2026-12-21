@@ -71,12 +71,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   An HTTP server's default `maximumOutboxBytes` is twice its router's envelope (spec 15.12). A
   metrics registry's `maximumProcedures` is a whole number from 1 to 2,147,483,647 (debugging 7.4).
   On the TypeScript side, the WebSocket transports and facades take the message bound as
-  `maximumMessageBytes`, which they hand to `ws` as `maxPayload`. A count's refusal writes its value
-  as a limit's does, a string in quotes and a whole number in plain digits. A refused value JSON
+  `maximumMessageBytes`. The paths that use `ws` pass it as `maxPayload`. A count's refusal
+  writes its value as a limit's does, a string in quotes and a whole number in plain digits. A refused value JSON
   cannot write, or that a primitive's JSON would misreport, is named by its kind, and a bigint keeps
   its `n`. On the C# side, `RouterLimits.BufferedBytesBudget` is a `long`, so an application built
-  against 0.18 must be rebuilt, and a refusal of a limit, of a duration, of the message bound, of
-  the registry's ceiling or of a transport's count writes its numbers alike in every culture.
+  against 0.18 must be rebuilt.
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
@@ -107,9 +106,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `%00` is refused: by a client at its connect, and by a server as it is built.
 - **Breaking:** a connect refused for its host or its `pathname` leaves the client as it was, on
   every side: its state, its security and the target a reconnection replays. The TypeScript and
-  Rust sides ended it closed. The TypeScript HTTP client reads its port as it dials, so a caller's
-  `fetch` is called with a port no URL can hold, and the connect still ends closed with a
-  `ConnectError`.
+  Rust sides ended it closed.
 - **Breaking:** each C# package's ID is qualified by its owner, as record 0008 has it: `Bead.Core`
   ships as `FrancisDesjardins.Bead.Core`, and so on for the eight. Assemblies and namespaces keep
   their names. An application renames its `PackageReference`s and its `nuget.config`'s pattern,
@@ -147,18 +144,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session ended and its receiver never given credit. A server's start fails on it as on a refusal.
   As its participant links anew, such a name is reported not served and left unheld, and `up` goes
   on without it; nothing asks it again until its server's next start, its group's next return under
-  `maximumConnections`, or the next link (spec 15.21, 15.24, 15.27, 15.30, 15.34, 15.37).
-- On the TypeScript side, a server's transport no longer asks again, as one of its connections opens
-  or ends, a name left unheld as its participant linked anew. It waits for that server's next start,
-  its group's next return under `maximumConnections` or the participant's next link, as on the C#
-  and Rust sides (spec 15.21).
+  `maximumConnections`, or the next link (spec 15.21, 15.24, 15.27, 15.30, 15.34, 15.37). On the
+  TypeScript side, an ordinary connection open or end used to retry the subscription.
 - A broker participant reports a name not served as `the name <name> is not served: <reason>`, its
   adapter's reason alone. Every adapter words a subscription its broker refuses as
   `the broker of <id> refused the subscription to <topic>: <reason>`, and a subscription past its
   bound as `the subscription of <id> to <topic> had no SUBACK within <ms> ms, its connectTimeout`
   over MQTT 5 or `… was not held within <ms> ms, its connectTimeout` over AMQP 1.0.
-- A reconnection that a participant's stop ends is reported before that stop tells `stopped`, on
-  every side and at every moment of the stop (spec 15.21, debugging 13.5).
 - A participant's `largestUnsentBytes` ceiling is that of the connection with the most unsent bytes,
   the smallest ceiling among connections tied (debugging 13.8).
 - The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
@@ -175,9 +167,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   alone was answered 417.
 - Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
   request's body ended, read or not, and keeps its session (spec 15.12).
-- **Breaking:** a connect's refusals come in one order (spec 15.15): its timeout, its port, its host
-  and its path, then its credential, which the C# and Rust WebSocket clients refused before the
-  host. A refused host's words name nothing of it: `the host given is no host a URL can name`.
+- **Breaking:** a connect checks disposal first, then timeout, port, host, path, WebSocket upgrade
+  credential, client state and the caller's signal (spec 15.15). It refuses a port that is outside
+  0 to 65,535 or is not a whole number before it changes the client or dials. TypeScript throws
+  `ProgrammerError` and C# throws `ArgumentOutOfRangeException`. C# and Rust WebSocket clients
+  checked the credential before the host. A refused host's words name nothing of it:
+  `the host given is no host a URL can name`.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
@@ -220,9 +215,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   body (spec 15.12).
 - The C# side subscribes again, at its next link, a name its broker granted on a link lost before
   `up`. It reported the name held and served no OPEN to it (spec 15.21).
-- A connect's port outside 0 to 65,535, or one that is no whole number, is refused before anything
-  moves, as its timeout is. The TypeScript HTTP client handed `localhost:65536` to `fetch` and ended
-  closed, and the C# WebSocket client ended `Closed`, judged secure.
+- A reconnection that a participant's stop ends is reported before that stop tells `stopped` on
+  every side (spec 15.21, debugging 13.5).
 - The C# side reads a host with a label in `xn--` in lower case, as UTS #46 maps it. It judged
   `XN--LS8H.LOCALHOST` off the loopback and dialed it on the loopback.
 - The C# clients refuse a host .NET's `Uri` cannot hold, `a..localhost`, in the host's words before
@@ -259,8 +253,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a broker participant tells its link down before it settles a server's start
   whose name's subscription that loss ended, when its adapter fails that subscription after
   telling the loss (spec 15.21, 15.24).
-- On the C# side, every refusal writes its numbers alike in every culture: the intake limits
-  `maximumUntakenEnvelopes` and `maximumUntakenBytes` (spec 15.12), the pacing limits, a
+- On the C# side, every refusal writes its numbers alike in every culture. This includes router
+  limits, durations, the message bound, the metrics registry's ceiling, transport counts, the
+  intake limits `maximumUntakenEnvelopes` and `maximumUntakenBytes` (spec 15.12), the pacing limits, a
   notification's window, a key set's `MaximumWaitingCalls`, a procedure's payload limit, and each
   refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
   cultures, a refused value under zero was written with U+2212, where the TypeScript side writes

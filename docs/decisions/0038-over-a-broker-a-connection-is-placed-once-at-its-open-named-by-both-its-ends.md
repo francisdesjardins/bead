@@ -151,12 +151,12 @@ an incarnation, 16 bytes from a cryptographic source, and its link keeps no brok
 Clean Start 1 and Session Expiry 0, an AMQP inbox that ends with its link, core NATS, which keeps
 none. Each connection is bound to its peer's incarnation, named in its OPEN or its ACCEPT. A link
 that goes down closes each of its connections, unclean, told to its router as a dropped socket is;
-the participant connects again by its own reconnection, another incarnation, its inbox and its names
-subscribed anew before anything goes, then sends a RESET to each peer it held a connection with. A
-library's own reconnection, resubscription and offline queue are off. So no broker resends into a
+the participant connects again by its own reconnection and draws another incarnation. It holds its
+inbox and attempts its name subscriptions before it tells `up` (spec 15.21). The rule below covers
+names left unheld. The participant then sends a RESET to each peer it held a connection with.
+A library's own reconnection, resubscription and offline queue are off. So no broker resends into a
 session that was not kept, nothing of a former incarnation reaches a new one, and a will is prompt.
-A link connects until its participant tells `up`, once its inbox and the names asked before `up`
-are subscribed, and holds no connection until then (spec 15.21). A server's transport holds an OPEN
+A link holds no connection until its participant tells `up`. A server's transport holds an OPEN
 handed it meanwhile and answers it at `up` (15.18). A held OPEN counts as a half-open connection in
 `maximumConnections` and `maximumConnectionsPerAddress`. A loss heard before `up` fails that
 attempt, which counts among its reconnection's attempts. A client's connect that waits for `up`
@@ -199,13 +199,13 @@ takes no signal of the stop: one given up by a signal retires its link with no D
 would leave its will to go, so the adapter's own stop ends it, cleanly (MQTT 5.0 §3.14.4). A stop
 called again settles with the first, as a dispose called again does.
 
-**A participant's stop ends its link in place, and its dispose ends the participant.** In its
-turn, its stop hands its adapter an unsubscription of each name its broker holds or was asked to
-hold on the link, each kept wanted for its next link, then closes each connection with 1001, then
-marks itself stopped; it then awaits its broker's word on each name, within its adapter's bound, its
-adapter still up, refusing 503 `busy` an OPEN its broker hands it meanwhile, and only then stops its
-adapter. A name is its listening socket and its connections what it holds: it takes nothing new and
-ends the old in place, as
+**A participant's stop ends its link in place, and its dispose ends the participant.** While the
+link is still connecting, the adapter ends its subscriptions when it stops. Once the link is up,
+the participant asks its adapter to release each name held or requested on that link. The names
+stay wanted for the next link. The participant closes each connection with 1001 and marks itself
+stopped. It waits for its broker's word on each release within the adapter's bound, refusing any
+OPEN the broker hands it with 503 `busy`, and then stops the adapter. A name is its listening socket
+and its connections what it holds: it takes nothing new and ends the old in place, as
 [0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)
 has a server's stop do, and as a TCP server closes its listening socket so that a SYN is refused at
 once ([RFC 9293 §3.10.7.1](https://www.rfc-editor.org/rfc/rfc9293#section-3.10.7.1)); its broker
