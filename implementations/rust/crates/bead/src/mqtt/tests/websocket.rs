@@ -1059,6 +1059,25 @@ async fn holds_its_stop_over_an_mqtt_websocket_until_its_broker_s_close_and_the_
 }
 
 #[tokio::test]
+async fn drains_its_mqtt_websocket_without_answering_a_ping_after_its_close() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let mut broker = linked_over(&adapter, &listener).await;
+    let stopping = stopped_over(&adapter, &mut broker).await;
+
+    broker.write(b"\x89\x04beat").await;
+    assert!(broker.is_quiet().await, "no frame or end after the Ping");
+    assert!(!stopping.is_finished());
+
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    assert!(broker.ended().await, "only a FIN after the broker's close");
+    assert!(!stopping.is_finished());
+
+    broker.end().await;
+    patience(PATIENCE, stopping).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn ends_its_stop_over_an_mqtt_websocket_once_its_connect_timeout_passed_its_broker_silent_after_its_close()
  {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1243,6 +1262,26 @@ async fn hands_on_and_acknowledges_nothing_its_broker_sends_over_an_mqtt_websock
     patience(PATIENCE, stopping).await.unwrap().unwrap();
     assert!(heard.messages().is_empty(), "nothing handed on");
     assert!(heard.downs().is_empty(), "no down for its own stop");
+}
+
+#[tokio::test]
+async fn stops_before_its_mqtt_websocket_receives_its_connack() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let starting = adapter.start(BrokerStart::default());
+    let mut broker = Raw::accepted(&listener).await;
+
+    assert_eq!(broker.binary().await[0], 0x10, "a CONNECT");
+    patience(PATIENCE, adapter.stop()).await.unwrap();
+    assert!(patience(PATIENCE, starting).await.unwrap().is_err());
+    assert_eq!(broker.close().await, [0x03, 0xE8]);
+    assert!(!adapter.is_linked());
+    assert!(heard.downs().is_empty());
+
+    broker.write(&close_frame_of(&[0x03, 0xE8])).await;
+    broker.end().await;
+    assert!(broker.ended().await, "one close, then its end");
 }
 
 #[tokio::test]
