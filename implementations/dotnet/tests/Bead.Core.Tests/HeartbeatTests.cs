@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace Bead.Tests;
@@ -252,32 +251,38 @@ public sealed class HeartbeatTests
     [Fact]
     public async Task Starts_a_fresh_silence_after_anything_heard_answers_its_ping_then_drops_a_ping_left_unanswered()
     {
-        var heard = new ConcurrentQueue<string>();
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var heard = new List<string>();
         var heartbeat = new Heartbeat(TimeSpan.FromMilliseconds(100), new HeartbeatHooks
         {
             Ping = () =>
             {
-                heard.Enqueue("ping");
+                heard.Add("ping");
             },
             Drop = () =>
             {
-                heard.Enqueue("drop");
+                heard.Add("drop");
             },
-        });
+        }, new HeartbeatOptions { Clock = clock });
 
         try
         {
-            await Until(() =>
-            {
-                return !heard.IsEmpty;
-            });
-            Assert.Equal(["ping"], heard.ToArray());
+            await clock.Advance(TimeSpan.FromMilliseconds(99));
+            Assert.Empty(heard);
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Equal(["ping"], heard);
+
+            await clock.Advance(TimeSpan.FromMilliseconds(50));
             heartbeat.Heard();
-            await Until(() =>
-            {
-                return heard.Count >= 3;
-            });
-            Assert.Equal(["ping", "ping", "drop"], heard.ToArray());
+            await clock.Advance(TimeSpan.FromMilliseconds(99));
+            Assert.Equal(["ping"], heard);
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Equal(["ping", "ping"], heard);
+
+            await clock.Advance(TimeSpan.FromMilliseconds(99));
+            Assert.Equal(["ping", "ping"], heard);
+            await clock.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.Equal(["ping", "ping", "drop"], heard);
         }
         finally
         {

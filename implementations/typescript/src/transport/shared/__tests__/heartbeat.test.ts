@@ -369,6 +369,7 @@ test.describe('heartbeat', () => {
   });
 
   test('starts a fresh silence after anything heard answers its ping, then drops a ping left unanswered', async () => {
+    const clock = createTestClock();
     const heard: string[] = [];
     const heartbeat = createSilenceHeartbeat(
       100,
@@ -380,18 +381,25 @@ test.describe('heartbeat', () => {
           heard.push('ping');
         },
       },
-      { clock: PLATFORM_CLOCK }
+      { clock }
     );
 
     try {
-      await until(() => {
-        return heard.length >= 1;
-      });
+      await clock.tickAsync(99);
+      expect(heard).toEqual([]);
+      await clock.tickAsync(1);
       expect(heard).toEqual(['ping']);
+
+      await clock.tickAsync(50);
       heartbeat.heard();
-      await until(() => {
-        return heard.length >= 3;
-      });
+      await clock.tickAsync(99);
+      expect(heard).toEqual(['ping']);
+      await clock.tickAsync(1);
+      expect(heard).toEqual(['ping', 'ping']);
+
+      await clock.tickAsync(99);
+      expect(heard).toEqual(['ping', 'ping']);
+      await clock.tickAsync(1);
       expect(heard).toEqual(['ping', 'ping', 'drop']);
     } finally {
       heartbeat.stop();
