@@ -1493,6 +1493,32 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Drains_its_MQTT_WebSocket_without_answering_a_ping_after_its_close()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using var adapter = WebSocketAdapterOf(listener);
+        using var upgraded = await LinkedOf((adapter, listener));
+        var stream = upgraded.Peer.GetStream();
+        var stopping = adapter.Stop();
+
+        Assert.Equal((2, "E0020000"), await NextFrameOf(stream));
+        Assert.Equal((8, "03E8"), await NextFrameOf(stream));
+
+        await stream.WriteAsync((byte[])[0x89, 4, .. "beat"u8], Cancelled);
+        var reading = stream.ReadAsync(new byte[1], Cancelled).AsTask();
+        await Task.Delay(250, Cancelled);
+        Assert.False(reading.IsCompleted);
+        Assert.False(stopping.IsCompleted);
+
+        await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
+        Assert.Equal(0, await reading.WaitAsync(Patience, Cancelled));
+        Assert.False(stopping.IsCompleted);
+        upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+        await stopping.WaitAsync(Patience, Cancelled);
+    }
+
+    [Fact]
     public async Task Hands_on_and_acknowledges_nothing_its_broker_sends_over_an_MQTT_WebSocket_once_its_DISCONNECT_went()
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);

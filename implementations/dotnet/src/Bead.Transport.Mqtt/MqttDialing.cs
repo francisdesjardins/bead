@@ -624,7 +624,6 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
 
         return receiving;
     }
-
 }
 
 /// <summary>
@@ -709,6 +708,7 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 {
     // the opcode of a close, in the low bits of a frame's first byte (RFC 6455 §5.2)
     private const int CloseOpcode = 0x8;
+    private const int PongOpcode = 0xA;
 
     // the longest body of a control frame (RFC 6455 §5.5)
     private const int MostControlBytes = 125;
@@ -876,6 +876,11 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
+            if (DropsPong(buffer.AsSpan(offset, count)))
+            {
+                return;
+            }
+
             RefuseClosed();
             Broken(() =>
             {
@@ -902,6 +907,11 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
+            if (DropsPong(buffer.Span))
+            {
+                return;
+            }
+
             RefuseClosed();
             await Broken(inner.WriteAsync(buffer, cancellationToken).AsTask()).ConfigureAwait(false);
             Closed(buffer.Span);
@@ -982,6 +992,13 @@ internal sealed class WebSocketWire(Stream inner) : Stream
         }
 
         return read;
+    }
+
+    // ClientWebSocket answers pings while the drain reads. Drop its Pong after our close so
+    // the drain can reach the broker's close without sending anything.
+    private bool DropsPong(ReadOnlySpan<byte> frame)
+    {
+        return _isClosed && frame is [var first, ..] && (first & 0x0F) == PongOpcode;
     }
 
     private void RefuseClosed()
