@@ -6270,7 +6270,14 @@ async fn own_book_over_http_2(port: u16) -> (u16, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
  {
-    let forms = no_host_forms();
+    let forms: Vec<Vec<(&str, &str)>> = no_host_forms()
+        .into_iter()
+        .map(|form| {
+            form.into_iter()
+                .map(|field| (field.name, field.value))
+                .collect()
+        })
+        .collect();
 
     assert_eq!(forms.len(), 20, "the twins' 20 forms");
 
