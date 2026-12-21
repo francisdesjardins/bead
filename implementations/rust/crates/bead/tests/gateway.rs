@@ -4679,7 +4679,12 @@ async fn ends_a_stream_whose_notification_its_stock_library_refuses_with_502_as_
     let begun = "event: result\nid: 1\ndata: {\"ticks\":2}\n\nevent: failure\nid: 2\ndata: {\"code\":50,\"scope\":\"protocol\",\"status\":502,\"title\":\"PAYLOAD_UNDECODABLE\",\"type\":\"tag:francisdesjardins.ca,2026:bead/PAYLOAD_UNDECODABLE\"}\n\n";
 
     assert_eq!(ticks.head.status, 200);
-    assert!(text_of(&ticks).starts_with(begun), "{}", text_of(&ticks));
+    assert!(
+        text_of(&ticks).starts_with(begun),
+        "{}\nreported: {:?}",
+        text_of(&ticks),
+        locked(&reported)
+    );
     assert_eq!(locked(&reported).len(), 1);
 
     fixture.dispose().await.expect("disposed");

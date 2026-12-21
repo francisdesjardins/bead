@@ -2746,9 +2746,44 @@ impl EventSink for Sink {
 // the end its router tells, or a notification's failure, held until its call settles: a drop comes
 // right behind the result, before the exchange wrote that result; the first of two ends stands
 #[derive(Default)]
-struct Ending {
-    is_settled: bool,
-    held: Option<Problem>,
+enum Ending {
+    #[default]
+    Pending,
+    Held(Problem),
+    Settled,
+    Claimed,
+}
+
+impl Ending {
+    fn end(&mut self, problem: Problem) -> Option<Problem> {
+        match self {
+            Self::Pending => {
+                *self = Self::Held(problem);
+                None
+            }
+            Self::Settled => {
+                *self = Self::Claimed;
+                Some(problem)
+            }
+            Self::Held(_) | Self::Claimed => None,
+        }
+    }
+
+    fn settle(&mut self) -> Option<Problem> {
+        // * claim the held failure before releasing the lock to write it
+        match core::mem::replace(self, Self::Claimed) {
+            Self::Pending | Self::Settled => {
+                *self = Self::Settled;
+                None
+            }
+            Self::Held(problem) => Some(problem),
+            Self::Claimed => None,
+        }
+    }
+
+    fn is_ending(&self) -> bool {
+        matches!(self, Self::Held(_) | Self::Claimed)
+    }
 }
 
 // a stream's subscription, as its client's router hears it
@@ -2771,24 +2806,16 @@ impl fmt::Debug for Subscribed {
 
 impl Subscribed {
     fn end(&self, problem: Problem) {
-        let mut ending = locked(&self.ending);
+        let ready = locked(&self.ending).end(problem);
 
-        if ending.is_settled {
-            drop(ending);
+        if let Some(problem) = ready {
             self.stream.failure(problem);
-        } else if ending.held.is_none() {
-            ending.held = Some(problem);
         }
     }
 
     // its call settled, its result handed to its stream or its failure answered: its end follows
     fn settle(&self) {
-        let held = {
-            let mut ending = locked(&self.ending);
-
-            ending.is_settled = true;
-            ending.held.take()
-        };
+        let held = locked(&self.ending).settle();
 
         if let Some(problem) = held {
             self.stream.failure(problem);
@@ -2796,7 +2823,7 @@ impl Subscribed {
     }
 
     fn is_ending(&self) -> bool {
-        locked(&self.ending).held.is_some()
+        locked(&self.ending).is_ending()
     }
 }
 

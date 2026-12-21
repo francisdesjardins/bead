@@ -180,6 +180,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust HTTP/JSON gateway writes a subscription's first failure after its result, even when
+  another failure arrives while the first waits to be written.
 - The Rust HTTP and WebSocket clients refuse a host that `http::Uri` cannot hold before judging
   the path, in the host's words and with no cause (spec 15.15).
 - At the end of the playground mascot's eclipse, the arc fills from the first bead to the last as
