@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -725,12 +726,12 @@ internal static partial class EnvelopeCodec
         BinaryPrimitives.WriteUInt16BigEndian(block[2..], (ushort)length);
         block[Credential.HeadBytes..].Clear();
 
-        switch (credential)
+        switch (credential.Scheme)
         {
-            case { Scheme: CredentialScheme.Opaque, SessionToken: { } token }:
-                token.CopyTo(bytes);
+            case CredentialScheme.Opaque:
+                (credential.SessionToken ?? throw new UnreachableException()).CopyTo(bytes);
                 break;
-            case { Scheme: CredentialScheme.Jwt }:
+            case CredentialScheme.Jwt:
                 Encoding.Latin1.GetBytes(credential.Token, bytes);
                 break;
             default:

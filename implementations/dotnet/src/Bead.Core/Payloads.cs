@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -609,7 +610,7 @@ internal static class Payloads
         {
             try
             {
-                return value.GetString() ?? throw new InvalidOperationException("a JSON string token has no string value");
+                return value.GetString() ?? throw new UnreachableException();
             }
             catch (InvalidOperationException reason)
             {
