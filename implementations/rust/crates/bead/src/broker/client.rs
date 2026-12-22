@@ -737,12 +737,6 @@ impl BrokerTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(BrokerTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -750,6 +744,12 @@ impl BrokerTransportClient {
             {
                 return Err(TransportError::cancelled("the connect was cancelled"));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(BrokerTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
 
             if !state.is_attempting {
                 state.ready = ReadyState::Connecting;

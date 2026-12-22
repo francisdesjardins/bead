@@ -232,9 +232,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the three beads return.
 - With reduced motion, the playground mascot can play its eclipse again as soon as the corona
   disappears.
-- A transport client over HTTP or a WebSocket judges a signal that has already ended before
-  storing its target or security reading (spec 15.15). A client never connected still refuses
-  `reconnect` as never connected, with its security unchanged, on every side.
+- Every transport client judges a signal that has already ended before its connect stores a target
+  or a security reading (spec 15.15). A client never connected still refuses `reconnect` as never
+  connected, with its security unchanged, on every side.
+- The TypeScript HTTP/JSON gateway refuses, as it is built, a `minimumBodyBytesPerSecond` or a
+  `minimumSendBytesPerSecond` that is not a whole number from 0, as the C# side does. Given beside no
+  `policy`, it took -1, 1.5 and `NaN`.
+- On the C# and TypeScript sides, an HTTP client refuses, as it is built, a `maximumBodyBytes` that
+  is not a whole number above 0, as the Rust side does. Both took 0, and the TypeScript side `NaN`.
+  The TypeScript HTTP server refuses a count past 2⁵³ − 1, as its WebSocket server does.
+- On the TypeScript side, a call whose signal ends right before its router's dispose counts
+  `cancelled`, the outcome it fails with (debugging 9.6). It counted `closed`.
+- On the Rust side, a call whose signal ends after its router's dispose fails as disposed and counts
+  `closed`, as on the TypeScript side (spec 9.1, debugging 9.6). It failed as cancelled when the
+  signal ended before the dispose's turn.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started

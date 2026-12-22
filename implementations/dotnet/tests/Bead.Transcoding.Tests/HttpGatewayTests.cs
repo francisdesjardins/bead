@@ -2110,14 +2110,39 @@ public sealed class HttpGatewayTests
         {
             _ = new HttpGateway(options with { Authorization = (GatewayAuthorization)7 });
         }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("MaximumBodyBytes is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
         {
-            _ = new HttpGateway(options with { MaximumBodyBytes = 0 });
-        }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("Window is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            ["BodyBytesBudget"] = options with { BodyBytesBudget = 0 },
+            ["MaximumBodyBytes"] = options with { MaximumBodyBytes = 0 },
+            ["MaximumConnections"] = options with { MaximumConnections = 0 },
+            ["MaximumConnectionsPerAddress"] = options with { MaximumConnectionsPerAddress = 0 },
+            ["MaximumExchanges"] = options with { MaximumExchanges = 0 },
+            ["MaximumExchangesPerAddress"] = options with { MaximumExchangesPerAddress = 0 },
+            ["MaximumUnsentBytes"] = options with { MaximumUnsentBytes = 0 },
+            ["Window"] = options with { Window = 0 },
+        })
         {
-            _ = new HttpGateway(options with { Window = 0 });
-        }).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"{name} is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        // a rate of 0 holds none
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
+        {
+            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = -1 },
+            ["MinimumSendBytesPerSecond"] = options with { MinimumSendBytesPerSecond = -1 },
+        })
+        {
+            Assert.StartsWith($"{name} is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        await using var unpaced = new HttpGateway(options with { MinimumBodyBytesPerSecond = 0, MinimumSendBytesPerSecond = 0 });
     }
 
     [Fact]

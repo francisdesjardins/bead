@@ -1262,6 +1262,10 @@ impl RouterClient {
             )));
         }
 
+        let signal = options
+            .signal
+            .as_ref()
+            .map(|signal| shared.disposal.watch(signal));
         let (reply, answer) = oneshot::channel();
         let default = Arc::clone(&shared.default);
         let listeners = Arc::clone(&shared.listeners);
@@ -1308,6 +1312,7 @@ impl RouterClient {
                         // * its requester's refusal before the router's own
                         refusal: judged.or(refusal),
                         series,
+                        signal,
                         transport_credential: presented.carried,
                     },
                     Box::new(move |outcome: Result<RouterResult, CallError>| {

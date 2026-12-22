@@ -1438,7 +1438,7 @@ async fn refuses_a_reconnect_never_connected_and_a_connect_unless_closed_nothing
     assert_eq!(client.ready_state(), ReadyState::Uninitialized);
 
     // its token cancelled already, and a server not started: refused, the first leaving its state
-    // as it was
+    // and its target as they were
     let refused = client
         .connect(&MemoryTransportClientConnectOptions {
             signal: Some(cancelled.clone()),
@@ -1452,6 +1452,11 @@ async fn refuses_a_reconnect_never_connected_and_a_connect_unless_closed_nothing
         "cancelled: {refused:?}"
     );
     assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
+    assert_eq!(
+        refusal_of(client.reconnect(&TransportClientReconnectOptions::default())).as_deref(),
+        Some("the transport client was never connected"),
+        "its target as it was"
+    );
 
     let refused = client
         .connect(&MemoryTransportClientConnectOptions::new(

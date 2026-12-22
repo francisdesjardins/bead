@@ -1543,6 +1543,7 @@ test.describe('createHTTPTransportServer', () => {
       ['maximumWait', 0.5],
       ['maximumBodyBytes', 1.5],
       ['maximumBodyBytes', 0],
+      ['maximumBodyBytes', 2 ** 53],
       ['maximumConnections', -1],
       ['maximumConnectionsPerAddress', 0],
       ['maximumOutboxBytes', 0],

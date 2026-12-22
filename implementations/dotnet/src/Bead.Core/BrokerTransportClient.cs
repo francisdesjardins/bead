@@ -752,13 +752,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
             if (token.IsCancellationRequested)
             {
                 connecting.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            _lastConnectOptions = options;
 
             if (!isAttempt)
             {

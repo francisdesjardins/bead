@@ -5,6 +5,7 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
+use tokio_util::sync::CancellationToken;
 
 use super::{answered, locked, options_of, request_header_of};
 use crate::clock::SharedClock;
@@ -694,6 +695,80 @@ async fn counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_
         ],
         "started and closed at once"
     );
+}
+
+// spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in a
+// later turn
+#[tokio::test]
+async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_as_disposed_and_one_whose_signal_ended_before_it_as_cancelled()
+ {
+    let command = Procedure {
+        procedure_kind: Some(ProcedureKind::Command),
+        ..echo()
+    };
+
+    for (is_signal_first, outcome) in [(true, "cancelled"), (false, "closed")] {
+        let registry = registry();
+        let served = Served::new(&counted_options(&registry));
+        let ending = CancellationToken::new();
+        let mut options = options_of(Duration::from_secs(1));
+
+        options.connection_handle = Some(first());
+        options.signal = Some(ending.clone());
+        served.transport.open(&first(), true);
+        served.settle().await;
+
+        let mut request = RouterRequest::new(command.clone(), &options);
+
+        request.series = served
+            .router
+            .declare_requester(&command)
+            .expect("echo declared");
+
+        let waiting = served
+            .router
+            .request(Bytes::from_static(b"x"), request)
+            .expect("a command");
+
+        served.settle().await;
+
+        if is_signal_first {
+            ending.cancel();
+        }
+
+        let disposed = served.router.dispose();
+
+        ending.cancel();
+        disposed.await;
+
+        let ended = answered(waiting).await.expect_err("ended");
+
+        assert!(
+            if is_signal_first {
+                matches!(ended, CallError::Cancelled(_))
+            } else {
+                matches!(
+                    &ended,
+                    CallError::Disconnected(reason)
+                        if reason == "the router was disposed before the answer"
+                )
+            },
+            "signal first {is_signal_first}: {ended:?}"
+        );
+        assert_eq!(
+            counted_of((&registry, "echo")),
+            [
+                "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1"
+                    .to_owned(),
+                "bead_client_call_duration_seconds_count{type=\"command\"} 1".to_owned(),
+                format!(
+                    "bead_client_call_handled_total{{type=\"command\",outcome=\"{outcome}\"}} 1"
+                ),
+                "bead_client_call_started_total{type=\"command\"} 1".to_owned(),
+            ],
+            "signal first {is_signal_first}"
+        );
+    }
 }
 
 // spec 16.7

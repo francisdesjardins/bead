@@ -37,9 +37,9 @@ use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, Route
 use crate::ordered::Ordered;
 use crate::owner::{Owner, WeakOwner};
 use crate::router::core::{
-    BeforeAnswer, CallAnswer, Core, Dispatch, Disposal, Handler, Resolution, Resolved, Resolvers,
-    Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved, answer_in_place,
-    is_answering, reported, reported_call,
+    BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
+    Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
+    answer_in_place, is_answering, reported, reported_call,
 };
 use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
@@ -2055,7 +2055,13 @@ impl RouterServer {
             )));
         }
 
-        request_on(&self.shared.owner.downgrade(), (payload, request))
+        let signal = request
+            .options
+            .signal
+            .as_ref()
+            .map(|signal| self.shared.disposal.watch(signal));
+
+        request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }
 
     /// Sends a notification's payload to each subscription its procedure holds that `filter`
@@ -2321,10 +2327,11 @@ fn named_of(request: &RouterRequest) -> Result<ConnectionHandle, ProgrammerError
     Ok(named)
 }
 
-/// Makes a call of the server's own on the owner `owner`, sent as it is made.
+/// Makes a call of the server's own on the owner `owner`, sent as it is made; its signal held
+/// already, or none, held as its turn starts.
 pub(crate) fn request_on(
     owner: &WeakOwner<ServerState>,
-    (payload, request): (Bytes, RouterRequest),
+    ((payload, request), signal): ((Bytes, RouterRequest), Option<CallSignal>),
 ) -> Result<Call, ProgrammerError> {
     let named = named_of(&request)?;
     let RouterRequest {
@@ -2410,6 +2417,7 @@ pub(crate) fn request_on(
                     // * its requester's refusal before the router's own
                     refusal: refusal.or(own_refusal),
                     series,
+                    signal,
                     transport_credential: carried,
                 },
                 Box::new(move |outcome| {

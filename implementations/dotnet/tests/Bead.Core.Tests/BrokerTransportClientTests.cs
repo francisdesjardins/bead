@@ -662,6 +662,11 @@ public sealed class BrokerTransportClientTests
             return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = new CancellationToken(true) });
         });
         Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+        // and its target kept nowhere: a client never connected still
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect();
+        })).Message);
 
         var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
 

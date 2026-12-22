@@ -120,6 +120,22 @@ fn jwt() -> Credentials {
     credentials
 }
 
+// whether `entry`'s side presents its JWT, for each way it is played: a client that takes a JWT and
+// one that presents it are judged apart, and a server takes one alone
+#[cfg(all(feature = "http", feature = "websocket", feature = "gateway"))]
+fn ways_of(entry: &Value) -> &'static [bool] {
+    if entry["takesJwt"] == true
+        && matches!(
+            entry["builder"].as_str(),
+            Some("httpClient" | "webSocketClient")
+        )
+    {
+        &[false, true]
+    } else {
+        &[false]
+    }
+}
+
 #[cfg(all(feature = "http", feature = "websocket", feature = "gateway"))]
 #[tokio::test]
 #[expect(
@@ -130,7 +146,10 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
  {
     use bead::*;
     let file: Value = files::read("limits.json").expect("limits file");
-    for entry in file["cases"].as_array().expect("cases") {
+    let cases = file["cases"].as_array().expect("cases").iter();
+    for (entry, &is_presented) in
+        cases.flat_map(|entry| ways_of(entry).iter().map(move |way| (entry, way)))
+    {
         if entry["differs"]
             .as_array()
             .is_some_and(|rows| rows.iter().any(|row| row["language"] == "Rust"))
@@ -143,13 +162,14 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
         }
         let name = entry["name"].as_str().expect("name");
         let limits = given_of(entry);
-        let credentials = (entry["takesJwt"] == true).then(jwt);
+        let credentials = (entry["takesJwt"] == true && !is_presented).then(jwt);
         let mut server = ServerOptions::default();
         server.limits = Some(limits.clone());
         server.credentials = credentials.clone();
         let mut client = ClientOptions::default();
         client.limits = Some(limits.clone());
         client.credentials = credentials;
+        client.credential = is_presented.then(|| RequestCredential::Jwt("a.b.c".to_owned()));
         let beside = &entry["beside"];
         let result: Result<Option<Gauges>, ProgrammerError> = match builder {
             "httpServer" => {

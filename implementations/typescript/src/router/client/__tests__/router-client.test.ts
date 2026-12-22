@@ -3746,6 +3746,41 @@ test.describe('createRouterClient', () => {
       ]);
     });
 
+    // spec 9.1; debugging 9.6: what comes first ends the call, though the dispose lets go of it in
+    // a later turn
+    test('counts a call whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
+      for (const isSignalFirst of [true, false]) {
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { transport } = createScriptedTransport({ clock });
+        const router = createRouterClient(transport, { clock, metricsRegistry });
+        const controller = new AbortController();
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+          series: router.declareRequester(service),
+        });
+
+        if (isSignalFirst) {
+          controller.abort();
+          router[Symbol.dispose]();
+          await expect(waiting).rejects.toBeInstanceOf(CancelError);
+        } else {
+          router[Symbol.dispose]();
+          controller.abort();
+          await expect(waiting).rejects.toThrow(
+            new DisconnectError('the router was disposed before the answer')
+          );
+        }
+
+        expect(countedOf(metricsRegistry)).toEqual([
+          made('duration_seconds_count{} 1'),
+          made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+          made('started_total{} 1'),
+        ]);
+      }
+    });
+
     // debugging 9.1.6, 10.2 and 10.3.3
     test('counts a notification heard under a subscription it holds, and a subscription dropped at this end by the failure that ends it or with its connection, never by its own cancel', async () => {
       const metricsRegistry = createMetricsRegistry();

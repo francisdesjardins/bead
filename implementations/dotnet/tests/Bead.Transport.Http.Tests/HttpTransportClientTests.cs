@@ -3665,6 +3665,25 @@ public sealed partial class HttpTransportClientTests
         await atLimit.Client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
     }
 
+    // spec 15.12: an int holds no other value that is no whole number above 0
+    [Fact]
+    public async Task Refuses_a_maximumBodyBytes_that_is_no_whole_number_above_0_as_it_is_built()
+    {
+        foreach (var value in new[] { 0, -1 })
+        {
+            var refusal = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                return new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = value });
+            });
+
+            Assert.Equal(("MaximumBodyBytes", $"MaximumBodyBytes is a whole number above 0, not {value}"), (refusal.ParamName, refusal.Message.Split(" (Parameter", 2)[0]));
+        }
+
+        await using var client = new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = 1 });
+
+        Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+    }
+
     // spec 15.1
     [Fact]
     public async Task Tells_an_envelope_past_maximumBodyBytes_an_answer_s_or_a_batch_s_on_error_before_its_close_naming_the_bound_and_its_value()
