@@ -55,7 +55,6 @@ const FLAGS = new Set(['defined_only', 'unique', 'finite']);
 const MINIMA = new Set(['min_len', 'min_bytes', 'min_items', 'min_pairs']);
 const MAXIMA = new Set(['max_len', 'max_bytes', 'max_items', 'max_pairs']);
 
-// the members holding the rules of an item, a key or a value
 const NESTED = new Set(['items', 'keys', 'values']);
 
 // a type member whose values are numbers, by the scalar each judges
@@ -265,7 +264,6 @@ const tightenedOf = (
   return found;
 };
 
-// the message a field holds, by its full name, where its type names one
 const heldOf = (entry: IFieldRulesEntry): string | undefined => {
   return 'message' in entry.type ? entry.type.message : undefined;
 };

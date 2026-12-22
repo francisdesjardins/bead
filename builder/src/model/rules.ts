@@ -286,7 +286,6 @@ const siteOf = (details: {
   };
 };
 
-// the type a scalar member's rules judge, by its member's name
 const memberOfType = (type: FieldType): string | undefined => {
   if ('scalar' in type) {
     return type.scalar;

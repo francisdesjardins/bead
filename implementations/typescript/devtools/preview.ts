@@ -212,7 +212,6 @@ const nodeOf = (value: unknown, previewing: IPreviewing): PreviewNode => {
           : 'object';
   const nodes: unknown[] = [];
 
-  // the entries the budget reaches, each spending from it as it is previewed
   for (const item of items) {
     if (budget.left <= 0) {
       break;

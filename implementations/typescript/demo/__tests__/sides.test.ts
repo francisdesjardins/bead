@@ -198,7 +198,6 @@ test.describe('mountSides', () => {
     await page.keyboard.press('End');
     expect((await shownOf(page)).role).toBe('Its client');
 
-    // one tab stop for the tabs: the one selected
     await expect(page.locator('#sides-tabs [tabindex="0"]')).toHaveCount(1);
   });
 

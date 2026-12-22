@@ -181,7 +181,6 @@ const debugOf = (name: string, shown: readonly string[]): string[] => {
   ];
 };
 
-// a socket kind's own: websocket's or http's
 const socketOf = (transport: IWiredTransport): ISocketKind => {
   return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
 };

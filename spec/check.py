@@ -247,7 +247,6 @@ AHEAD = {
     },
 }
 
-# the kinds of part a row of AHEAD holds
 AHEAD_PARTS = ('transports', 'groups', 'files', 'encodings', 'units', 'documents', 'places', 'ways')
 
 

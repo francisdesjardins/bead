@@ -526,7 +526,6 @@ export const compareBlueprints = (current: IBlueprint, options: ICompareOptions)
       changed.add(serviceId);
     }
 
-    // its procedures, by id
     was.procedures.forEach((before, beforeAt) => {
       const nowAt = now.procedures.findIndex((each) => {
         return each.procedureId === before.procedureId;

@@ -39,7 +39,6 @@ const blank = (match) => {
   return match.replace(/[^\n]/g, ' ');
 };
 
-// the text with every fenced code block blanked
 const blankBlocks = (text) => {
   return text.replace(
     /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1?\2[`~]*[ \t]*$|(?![\s\S]))/gm,
@@ -47,7 +46,6 @@ const blankBlocks = (text) => {
   );
 };
 
-// the text with every code block and code span blanked: what they hold is no link
 const blankCode = (text) => {
   return blankBlocks(text).replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, blank);
 };

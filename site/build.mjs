@@ -102,7 +102,6 @@ const PLACEHOLDER = /\{\{([\w-]+(?::\w+)?)((?:\s+\w+="[^"]*")*)\s*\}\}/gu;
 // what reads as a placeholder once a template is filled: one no filler took
 const LEFT = /\{\{[\w:-]+[^}]*\}\}/gu;
 
-// the attributes of a placeholder, `{{name a="…" b="…"}}`
 const attributesOf = (text) => {
   return Object.fromEntries(
     [...text.matchAll(/(\w+)="([^"]*)"/gu)].map(([, key, value]) => {
@@ -378,7 +377,6 @@ const cellsOf = (line) => {
   return cells;
 };
 
-// the table under a heading of the matrix: its header's cells, and each row's
 const tableOf = (lines, heading) => {
   const at = lines.indexOf(heading);
   if (at === -1) {

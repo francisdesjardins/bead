@@ -323,7 +323,6 @@ const filled = (name: WrapperName): string => {
   return path;
 };
 
-// a PowerShell string literal of `text`
 const quoted = (text: string): string => {
   return `'${text.replaceAll("'", "''")}'`;
 };
@@ -591,7 +590,6 @@ const upward = (): { cwd: string; root: string } => {
   return { cwd: join(root, 'sub dir'), root };
 };
 
-// the run of a case at its root, from the root itself
 const atRoot = (): { cwd: string; root: string } => {
   const root = projectOf('project', '.');
 

@@ -162,7 +162,6 @@ export const FIRST_SET: Readonly<Record<string, readonly string[]>> = Object.fre
 // what a field's rules hold besides its type's, beadc compiling both
 const FIELD_MEMBERS = new Set(['required', 'ignore']);
 
-// the members of a rules message that are themselves a field's rules
 const NESTED_RULES = new Set(['items', 'keys', 'values']);
 
 // helpers
@@ -336,7 +335,6 @@ const patternsOf = (
   return [];
 };
 
-// a field's type as its rules read it
 const fieldTypeOf = (
   field: DescField
 ): { readonly type: FieldType; readonly label?: 'repeated' | 'map'; readonly key?: ScalarName } => {

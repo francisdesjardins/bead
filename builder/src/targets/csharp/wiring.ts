@@ -196,7 +196,6 @@ const classOf = (
   ];
 };
 
-// a socket kind's own: websocket's or http's
 const socketOf = (transport: IWiredTransport): ISocketKind => {
   return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
 };

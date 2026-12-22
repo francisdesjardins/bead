@@ -893,7 +893,6 @@ export const rowsOf = (text) => {
   };
 };
 
-// the sides a row names
 const sidesOf = (row) => {
   return SIDES.filter((side) => {
     return row.cells[side].length > 0;

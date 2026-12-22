@@ -452,7 +452,6 @@ export const TRAFFIC: readonly ActivityRecord[] = Object.freeze([
     startedAt: T0 + 1_700,
     tx: 'null',
   }),
-  // the server's failure ends the counter
   envelope(1_800, { direction: 'rx', header: { callId: IDS.counter, kind: EnvelopeKind.FAILURE } }),
   // stats waits on
   envelope(1_900, {

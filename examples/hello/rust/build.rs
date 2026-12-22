@@ -14,7 +14,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use std::path::PathBuf;
     use std::process::Command;
 
-    // the `.proto` whose messages are written, by its path in the set
     const FILES: [&str; 1] = ["hello/v1/hello.proto"];
 
     let mut said = io::stdout().lock();
