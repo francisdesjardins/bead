@@ -947,7 +947,7 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2),
    [RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1),
    [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)). A dialer it does not own,
-   a page's among them, names its server as its platform does
+   a page's or its platform's proxy among them, names its server as its platform does
    ([`docs/support.md`](../docs/support.md), "Differences"). A
    transport client's host that holds a `:` and does not open with `[` is an IPv6 address, read in
    brackets as a URL writes one

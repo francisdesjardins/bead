@@ -287,7 +287,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is named `localhost` there, while its dial, its judgement and its request's `Host` keep the dot.
   C# on Linux sent `localhost.`, and so did, in Node, the HTTP client's `tls`, a `ws` given and the
   MQTT 5 and AMQP 1.0 adapters. The C# side's handlers lay such a host's TLS in their connect
-  callback. In Node, the default WebSocket client, the HTTP client without `tls` and the caller
+  callback; through the platform's proxy on Linux, the platform lays it and keeps the dot, a row of
+  `docs/support.md`. In Node, the default WebSocket client, the HTTP client without `tls` and the caller
   still send `localhost.` through Node's global `fetch` and `WebSocket`, two rows of
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
