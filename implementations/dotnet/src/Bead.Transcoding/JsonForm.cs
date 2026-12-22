@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -156,7 +157,8 @@ public sealed partial class JsonForm
         }
         else
         {
-            WriteSingle(writer, (field, DefaultOf(field), 0));
+            // its message unset: an empty one's, for a response body
+            WriteMessage(writer, (field.MessageType.Parser.ParseFrom(ByteString.Empty), 1));
         }
 
         return writer.Bytes;
@@ -173,11 +175,11 @@ public sealed partial class JsonForm
     {
         ArgumentNullException.ThrowIfNull(payload);
 
-        return payload.Encoding switch
+        return payload switch
         {
-            HttpEncoding.Proto => Write(ProtoCodecs.Read(payload.Descriptor!, bytes)),
-            HttpEncoding.Json => bytes,
-            HttpEncoding.Text => Payloads.WriteJsonString(Payloads.ReadText(bytes)),
+            { Descriptor: { } descriptor } => Write(ProtoCodecs.Read(descriptor, bytes)),
+            { Encoding: HttpEncoding.Json } => bytes,
+            { Encoding: HttpEncoding.Text } => Payloads.WriteJsonString(Payloads.ReadText(bytes)),
             _ => Payloads.WriteJsonString(Convert.ToBase64String(bytes.Span)),
         };
     }
@@ -1183,9 +1185,15 @@ public sealed partial class JsonForm
 
         foreach (var field in message.Descriptor.Fields.InFieldNumberOrder())
         {
+            // one of presence is left out where it is not set, any other at its default (5.6, item 3)
+            if (field.HasPresence && !field.Accessor.HasValue(message))
+            {
+                continue;
+            }
+
             var value = field.Accessor.GetValue(message);
 
-            if (IsLeftOut(field, (message, value)))
+            if (!field.HasPresence && IsDefault(value))
             {
                 continue;
             }
@@ -1204,23 +1212,13 @@ public sealed partial class JsonForm
         writer.Append('}');
     }
 
-    // whether a field is left out: one of no presence of its own at its default, -0 among them, a
-    // repeated field or a map that holds nothing, one of presence where it is not set (5.6, item 3)
-    private static bool IsLeftOut(FieldDescriptor field, (IMessage Message, object? Value) held)
+    // whether a value is its field's default, -0 among them, or a repeated field or a map that holds
+    // nothing
+    private static bool IsDefault(object value)
     {
-        if (field.IsMap || field.IsRepeated)
+        return value switch
         {
-            return ((ICollection)held.Value!).Count == 0;
-        }
-
-        if (field.HasPresence)
-        {
-            return !field.Accessor.HasValue(held.Message);
-        }
-
-        return held.Value switch
-        {
-            null => true,
+            ICollection items => items.Count == 0,
             int number => number == 0,
             uint number => number == 0,
             long number => number == 0,
@@ -1235,7 +1233,7 @@ public sealed partial class JsonForm
         };
     }
 
-    private void WriteField(Writer writer, (FieldDescriptor Field, object? Value, int Depth) at)
+    private void WriteField(Writer writer, (FieldDescriptor Field, object Value, int Depth) at)
     {
         var (field, value, depth) = at;
 
@@ -1243,11 +1241,11 @@ public sealed partial class JsonForm
         {
             var keyField = field.MessageType.FindFieldByNumber(1);
             var valueField = field.MessageType.FindFieldByNumber(2);
-            var entries = new List<(string Key, object? Value)>();
+            var entries = new List<(string Key, object Value)>();
 
-            foreach (DictionaryEntry entry in (IDictionary)value!)
+            foreach (DictionaryEntry entry in (IDictionary)value)
             {
-                entries.Add((KeyTextOf(entry.Key), entry.Value));
+                entries.Add((KeyTextOf(entry.Key), entry.Value ?? throw new UnreachableException()));
             }
 
             // * sorted by their keys' UTF-16 code units, as 17.7.6 sorts an object's members
@@ -1280,7 +1278,7 @@ public sealed partial class JsonForm
 
             var isFirst = true;
 
-            foreach (var item in (IList)value!)
+            foreach (var item in (IList)value)
             {
                 if (!isFirst)
                 {
@@ -1306,12 +1304,12 @@ public sealed partial class JsonForm
         {
             bool flag => flag ? "true" : "false",
             string text => text,
-            _ => Convert.ToString(key, CultureInfo.InvariantCulture)!,
+            _ => string.Create(CultureInfo.InvariantCulture, $"{key}"),
         };
     }
 
     // one value of a field: a message's, a wrapper's as its value, an enum's, a scalar's
-    private void WriteSingle(Writer writer, (FieldDescriptor Field, object? Value, int Depth) at)
+    private void WriteSingle(Writer writer, (FieldDescriptor Field, object Value, int Depth) at)
     {
         var (field, value, depth) = at;
 
@@ -1322,7 +1320,7 @@ public sealed partial class JsonForm
                 break;
             case FieldType.Message:
             case FieldType.Group:
-                WriteMessage(writer, ((IMessage)value!, depth + 1));
+                WriteMessage(writer, ((IMessage)value, depth + 1));
                 break;
             case FieldType.Enum:
                 WriteEnum(writer, (field.EnumType, Convert.ToInt32(value, CultureInfo.InvariantCulture)));
@@ -1360,7 +1358,7 @@ public sealed partial class JsonForm
         }
     }
 
-    private static void WriteScalar(Writer writer, (FieldType Type, object? Value) at)
+    private static void WriteScalar(Writer writer, (FieldType Type, object Value) at)
     {
         var (type, value) = at;
 
@@ -1371,33 +1369,31 @@ public sealed partial class JsonForm
             case FieldType.SFixed64:
             case FieldType.UInt64:
             case FieldType.Fixed64:
-                writer.Append('"');
-                writer.Append(Convert.ToString(value ?? 0, CultureInfo.InvariantCulture)!);
-                writer.Append('"');
+                writer.Append(string.Create(CultureInfo.InvariantCulture, $"\"{value}\""));
                 break;
             case FieldType.Float:
-                var narrow = value is float held ? held : 0F;
+                var narrow = (float)value;
 
                 writer.Append(NotFiniteOf(narrow) ?? Payloads.NumberText(narrow));
                 break;
             case FieldType.Double:
-                var wide = value is double given ? given : 0D;
+                var wide = (double)value;
 
                 writer.Append(NotFiniteOf(wide) ?? Payloads.NumberText(wide));
                 break;
             case FieldType.Bool:
-                writer.Append(value is true ? "true" : "false");
+                writer.Append((bool)value ? "true" : "false");
                 break;
             case FieldType.String:
-                writer.String((string?)value ?? "");
+                writer.String((string)value);
                 break;
             case FieldType.Bytes:
                 writer.Append('"');
-                writer.Append(Convert.ToBase64String(((ByteString?)value ?? ByteString.Empty).Span));
+                writer.Append(Convert.ToBase64String(((ByteString)value).Span));
                 writer.Append('"');
                 break;
             default:
-                writer.Append(Convert.ToString(value ?? 0, CultureInfo.InvariantCulture)!);
+                writer.Append(string.Create(CultureInfo.InvariantCulture, $"{value}"));
                 break;
         }
     }
@@ -1665,14 +1661,6 @@ public sealed partial class JsonForm
         }
 
         writer.String(string.Join(',', paths));
-    }
-
-    // a field's value where it is not set: its type's zero, an empty message's, for a response body
-    private static object? DefaultOf(FieldDescriptor field)
-    {
-        return field.IsMessage() && !field.MessageType.IsWrapper()
-            ? field.MessageType.Parser.ParseFrom(ByteString.Empty)
-            : null;
     }
 
     [GeneratedRegex(@"\A-?(?:0|[1-9][0-9]*)\z", RegexOptions.CultureInvariant)]
