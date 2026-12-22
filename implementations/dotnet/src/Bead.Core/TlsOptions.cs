@@ -81,11 +81,11 @@ internal static class Tls
             Release(CertificatesOf(authorities) ?? throw new ArgumentException("authorities reads as no certificate", paramName));
         }
 
-        if (tls.Certificate is { } certificate)
+        if (tls is { Certificate: { } certificate, Key: { } pem })
         {
             Release(CertificatesOf(certificate) ?? throw new ArgumentException("certificate reads as no certificate", paramName));
 
-            var key = KeyOf(tls.Key!) ?? throw new ArgumentException("key reads as no key", paramName);
+            var key = KeyOf(pem) ?? throw new ArgumentException("key reads as no key", paramName);
 
             using var leaf = LeafOf((certificate, key)) ?? throw new ArgumentException("the key is not the certificate's", paramName);
         }
@@ -105,14 +105,16 @@ internal static class Tls
         X509Certificate2? leaf = null;
         X509Certificate2Collection? intermediates = null;
 
-        if (tls.Certificate is { } certificate)
+        if (tls is { Certificate: { } certificate, Key: { } pem })
         {
-            using var ephemeral = LeafOf((certificate, KeyOf(tls.Key!)!))!;
+            var key = KeyOf(pem) ?? throw new ArgumentException("key reads as no key", nameof(tls));
+
+            using var ephemeral = LeafOf((certificate, key)) ?? throw new ArgumentException("the key is not the certificate's", nameof(tls));
 
             // ! imported again from PKCS #12: Schannel refuses an ephemeral key, "the credentials
             // supplied to the package were not recognized", where SslStream presents it by a context
             leaf = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), null);
-            intermediates = CertificatesOf(certificate)!;
+            intermediates = CertificatesOf(certificate) ?? throw new ArgumentException("certificate reads as no certificate", nameof(tls));
             intermediates[0].Dispose();
             intermediates.RemoveAt(0);
         }
