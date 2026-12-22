@@ -124,28 +124,73 @@ internal sealed record JwtSessionIdentifier
 /// <em>E</em>, in milliseconds since the epoch; or it does not, with the step of section 13.8 that
 /// refused it.
 /// </summary>
-internal sealed record JwtVerdict
+internal readonly struct JwtVerdict
 {
+    internal readonly record struct Accepted(JwtSessionIdentifier Id, JsonElement Value)
+    {
+        internal required long Expires { get; init; }
+    }
+
+    internal readonly record struct Rejected(JwtRefusal Refusal);
+
+    private readonly Rejected? _rejection;
+
+    internal JwtVerdict(Accepted accepted)
+    {
+        Acceptance = accepted;
+    }
+
+    internal JwtVerdict(Rejected rejected)
+    {
+        _rejection = rejected;
+    }
+
+    internal Accepted? Acceptance { get; }
+
     /// <summary>Whether the token holds.</summary>
     public bool Holds
     {
         get
         {
-            return Reason is null;
+            return Acceptance.HasValue;
         }
     }
 
     /// <summary>Why the token does not hold; none when it holds.</summary>
-    public JwtRefusal? Reason { get; init; }
+    public JwtRefusal? Reason
+    {
+        get
+        {
+            return _rejection?.Refusal;
+        }
+    }
 
     /// <summary>The session's identifier, for a token that holds.</summary>
-    public JwtSessionIdentifier? Identifier { get; init; }
+    public JwtSessionIdentifier? Identifier
+    {
+        get
+        {
+            return Acceptance?.Id;
+        }
+    }
 
     /// <summary>The token's claims set, for a token that holds, outliving the document it was read in.</summary>
-    public JsonElement Claims { get; init; }
+    public JsonElement Claims
+    {
+        get
+        {
+            return Acceptance?.Value ?? default;
+        }
+    }
 
     /// <summary>The session's end, <em>E</em> = <em>X</em> + 60,000, for a token that holds.</summary>
-    public long End { get; init; }
+    public long End
+    {
+        get
+        {
+            return Acceptance?.Expires ?? 0;
+        }
+    }
 }
 
 /// <summary>
@@ -184,7 +229,7 @@ internal static class JwtVerifier
 
     private static JwtVerdict Refused(JwtRefusal reason)
     {
-        return new JwtVerdict { Reason = reason };
+        return new JwtVerdict(new JwtVerdict.Rejected(reason));
     }
 
     // text's bytes, strictly: base64url without padding, the bits past its last byte zero, so that
@@ -337,10 +382,20 @@ internal static class JwtVerifier
 
         if (!shaped)
         {
-            throw new ArgumentException(
-                $"a JWT's key of ES256 is EC on P-256, its x and y of 32 bytes each, and of HS256 oct, its k of 32 bytes at least (RFC 7518 §3.2); got {key.Algorithm} for the issuer {key.Issuer}",
-                nameof(key));
+            throw KeyShapeFailure(key);
         }
+    }
+
+    private static ArgumentException KeyShapeFailure(JwtKey key)
+    {
+        return new ArgumentException(
+            $"a JWT's key of ES256 is EC on P-256, its x and y of 32 bytes each, and of HS256 oct, its k of 32 bytes at least (RFC 7518 §3.2); got {key.Algorithm} for the issuer {key.Issuer}",
+            nameof(key));
+    }
+
+    private static byte[]? KeyBytesOf(JwtKey key, string member)
+    {
+        return StringOf(key.Jwk, member) is { } text ? FromBase64Url(text) : null;
     }
 
     // the bytes a JWK's member spells in base64url, or -1
@@ -447,7 +502,11 @@ internal static class JwtVerifier
             using var ecdsa = ECDsa.Create(new ECParameters
             {
                 Curve = ECCurve.NamedCurves.nistP256,
-                Q = new ECPoint { X = FromBase64Url(StringOf(key.Jwk, "x")!), Y = FromBase64Url(StringOf(key.Jwk, "y")!) },
+                Q = new ECPoint
+                {
+                    X = KeyBytesOf(key, "x") ?? throw KeyShapeFailure(key),
+                    Y = KeyBytesOf(key, "y") ?? throw KeyShapeFailure(key),
+                },
             });
 
             return ecdsa.VerifyData(
@@ -462,7 +521,7 @@ internal static class JwtVerifier
             return false;
         }
 
-        var mac = HMACSHA256.HashData(FromBase64Url(StringOf(key.Jwk, "k")!)!, data);
+        var mac = HMACSHA256.HashData(KeyBytesOf(key, "k") ?? throw KeyShapeFailure(key), data);
 
         return CryptographicOperations.FixedTimeEquals(mac, signed.Signature);
     }
@@ -556,14 +615,11 @@ internal static class JwtVerifier
             return Refused(JwtRefusal.Sub);
         }
 
-        return new JwtVerdict
-        {
-            Identifier = sid is null
-                ? new JwtSessionIdentifier { Issuer = key.Issuer, Sub = sub }
-                : new JwtSessionIdentifier { Issuer = key.Issuer, Sid = sid },
-            Claims = claims.Clone(),
-            End = expiry + LeewayMilliseconds,
-        };
+        var identifier = sid is null
+            ? new JwtSessionIdentifier { Issuer = key.Issuer, Sub = sub }
+            : new JwtSessionIdentifier { Issuer = key.Issuer, Sid = sid };
+
+        return new JwtVerdict(new JwtVerdict.Accepted(identifier, claims.Clone()) { Expires = expiry + LeewayMilliseconds });
     }
 
     // definition

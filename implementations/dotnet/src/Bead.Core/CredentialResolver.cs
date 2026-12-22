@@ -296,7 +296,7 @@ internal sealed class CredentialResolver
             // a deadline the reading reached, its timer yet to fire, is reached as the call comes
             if (issuer.Minute is { IsOver: false } passed && effects.Now >= passed.Deadline)
             {
-                Expire(issuer, effects);
+                Expire(issuer, (passed, effects));
                 reached = issuer.Minute;
             }
 
@@ -423,9 +423,9 @@ internal sealed class CredentialResolver
     // an issuer's minute at its deadline: its ask, still under way, fails, its signal aborted; the
     // calls that wait for the deadline wait on an ask that goes now, holding no place there; for no
     // call, none goes. Under the lock
-    private void Expire(IssuerKeys issuer, Effects effects)
+    private void Expire(IssuerKeys issuer, (Minute Minute, Effects Effects) expiring)
     {
-        var minute = issuer.Minute!;
+        var (minute, effects) = expiring;
 
         minute.IsOver = true;
         effects.Ended.Add(minute);
@@ -458,7 +458,7 @@ internal sealed class CredentialResolver
             {
                 if (effects.Now >= minute.Deadline)
                 {
-                    Expire(issuer, effects);
+                    Expire(issuer, (minute, effects));
                 }
                 else
                 {
@@ -500,20 +500,28 @@ internal sealed class CredentialResolver
         }
         catch (Exception reason)
         {
-            Settle((issuer, minute), (null, new InvalidOperationException($"the key set's ask for {issuer.Name} failed", reason)));
+            Settle((issuer, minute), new KeySetFailure(new InvalidOperationException($"the key set's ask for {issuer.Name} failed", reason)));
 
             return;
         }
 
-        Settle((issuer, minute), (answered, null));
+        Settle((issuer, minute), new KeySetAnswer(answered));
     }
+
+    private interface IKeySetSettlement
+    {
+    }
+
+    private sealed record KeySetFailure(Exception Reason) : IKeySetSettlement;
+
+    private sealed record KeySetAnswer(List<JwtKey> Keys) : IKeySetSettlement;
 
     // an ask settled: dropped once its deadline was reached, when it failed. Its answer is held for
     // its issuer in place of the last, as its reading is taken, and each call that waits on it goes
     // on — but one whose ask went before it came and whose key still does not serve, which moves
     // onto the deadline and the ask then, or is refused once as many wait there as the key set
     // lets; its failure fails them all, and replaces nothing held
-    private void Settle((IssuerKeys Issuer, Minute Minute) asked, (List<JwtKey>? Keys, Exception? Reason) settled)
+    private void Settle((IssuerKeys Issuer, Minute Minute) asked, IKeySetSettlement settled)
     {
         var (issuer, minute) = asked;
         var effects = new Effects(_clock.GetTimestamp());
@@ -523,20 +531,20 @@ internal sealed class CredentialResolver
             // ! at its deadline it failed, whatever it settles to at it or past it
             if (!minute.IsOver && ReferenceEquals(issuer.Minute, minute) && effects.Now >= minute.Deadline)
             {
-                Expire(issuer, effects);
+                Expire(issuer, (minute, effects));
             }
 
             if (minute.Asked is { } asking)
             {
                 minute.Asked = null;
 
-                if (settled.Keys is not { } keys)
+                if (settled is KeySetFailure failed)
                 {
-                    Fail(asking, (settled.Reason!, effects));
+                    Fail(asking, (failed.Reason, effects));
                 }
-                else
+                else if (settled is KeySetAnswer answered)
                 {
-                    issuer.Held = keys;
+                    issuer.Held = answered.Keys;
                     issuer.AnsweredAt = effects.Now;
                     Judge((issuer, minute), (asking, effects));
                 }
@@ -682,21 +690,19 @@ internal sealed class CredentialResolver
             (verdict, _) = await VerdictOf(token, against.Audiences);
         }
 
-        if (!verdict.Holds)
+        return verdict switch
         {
-            return new CredentialResolution(null, ReasonOf(verdict.Reason!.Value));
-        }
-
-        var identifier = verdict.Identifier!;
-
-        return new CredentialResolution(
-            new CallSession
-            {
-                Data = verdict.Claims,
-                Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = identifier.Issuer, Sid = identifier.Sid, Sub = identifier.Sub },
-                End = verdict.End,
-            },
-            null);
+            { Acceptance: { } accepted } => new CredentialResolution(
+                new CallSession
+                {
+                    Data = accepted.Value,
+                    Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = accepted.Id.Issuer, Sid = accepted.Id.Sid, Sub = accepted.Id.Sub },
+                    End = accepted.Expires,
+                },
+                null),
+            { Reason: { } reason } => new CredentialResolution(null, ReasonOf(reason)),
+            _ => throw new InvalidOperationException("the JWT verdict has no result"),
+        };
     }
 
     // an ELSEWHERE, by the application's verifier: its end rounded up to a millisecond, E, against
