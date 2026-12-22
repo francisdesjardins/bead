@@ -1066,6 +1066,38 @@ async fn resets_over_http_2_the_stream_of_a_request_with_a_field_whose_value_sta
     started.stop().await;
 }
 
+// spec 15.12; RFC 9113 §8.2.2
+#[tokio::test]
+async fn ends_an_http_2_exchange_that_closes_with_no_connection_field_its_socket_left_to_its_stream()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    // * a body the server never reads, whose refusal closes the socket over HTTP/1.1
+    let (refused, fields, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", "text/plain")]),
+            Some(vec![0; 64]),
+        ),
+    )
+    .await;
+
+    assert_eq!((refused, fields.get("connection")), (415, None));
+
+    let (drew, _, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(drew, 201, "the session serves its next stream");
+    started.stop().await;
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "each request judged in turn, as the other sides' twins judge them"
