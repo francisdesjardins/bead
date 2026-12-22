@@ -716,12 +716,7 @@ internal sealed class Relay
             }
         }
 
-        public Failure? Admit(AdmissionRequest request)
-        {
-            return FailureOf(request);
-        }
-
-        private Failure FailureOf(AdmissionRequest request)
+        public Failure Admit(AdmissionRequest request)
         {
             return relay.AdmissionOf(request)
                 ?? Failure.OfProtocol(ProtocolCode.DestinationUnknown, string.Create(CultureInfo.InvariantCulture, $"no destination {destinationId} behind this relay"));
@@ -733,7 +728,7 @@ internal sealed class Relay
             ArgumentNullException.ThrowIfNull(props);
 
             return relay._router.Respond(
-                RouterAnswer.OfFailure(FailureOf(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session })),
+                RouterAnswer.OfFailure(Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session })),
                 new AnswerTarget(props.ConnectionHandle, props.Header));
         }
     }

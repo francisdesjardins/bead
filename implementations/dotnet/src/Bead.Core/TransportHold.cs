@@ -109,10 +109,8 @@ internal sealed class TransportHold<T>
         {
             // ! taken before it is handed, so a hand that pauses it, or drops it, leaves nothing
             // behind it
-            if (!_isPaused && _held.TryDequeue(out var next))
+            if (!_isPaused && _held.TryDequeue(out message))
             {
-                message = next;
-
                 return true;
             }
 

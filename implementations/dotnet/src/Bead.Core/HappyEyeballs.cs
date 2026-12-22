@@ -177,6 +177,7 @@ internal static class HappyEyeballs
         using var racing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var attempts = new List<Task<Socket>>();
         var next = 0;
+
         try
         {
             while (true)

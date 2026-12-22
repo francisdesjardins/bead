@@ -71,7 +71,6 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
 
         var byType = new Dictionary<string, IServerTransport>(StringComparer.Ordinal);
 
-        // every type is named, as the rule before holds
         foreach (var (transport, type) in transports.Zip(named))
         {
             // ! a handle tells two types apart, never two transports of one type, whose ranks each
