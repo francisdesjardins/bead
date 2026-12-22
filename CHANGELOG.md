@@ -244,8 +244,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a call whose signal ends right before its router's dispose counts
   `cancelled`, the outcome it fails with (debugging 9.6). It counted `closed`.
 - On the Rust side, a call whose signal ends after its router's dispose fails as disposed and counts
-  `closed`, as on the C# and TypeScript sides (spec 9.1, debugging 9.6). It failed as cancelled when
-  the signal ended before the dispose's turn.
+  `closed`, as on the TypeScript side (spec 9.1, debugging 9.6). It failed as cancelled when the
+  signal ended before the dispose's turn.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started
