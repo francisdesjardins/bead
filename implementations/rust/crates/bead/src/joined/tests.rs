@@ -360,7 +360,6 @@ impl ServerTransport for Silent {
     }
 }
 
-// an in-memory transport server on `clock`, started
 async fn memory_on(clock: &SharedClock) -> MemoryTransportServer {
     let server = MemoryTransportServer::new(&MemoryTransportServerOptions {
         clock: Some(Arc::clone(clock)),
@@ -1315,7 +1314,6 @@ async fn a_joined_transport_pauses_the_connection_on_the_transport_that_drew_it(
     assert_eq!(paired.calls().len(), 2, "none asked");
 }
 
-// a procedure's address
 const fn address_of(service_id: u16, procedure_id: u16) -> ProcedureAddress {
     ProcedureAddress {
         service_id,

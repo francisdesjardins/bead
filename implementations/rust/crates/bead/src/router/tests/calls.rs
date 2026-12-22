@@ -46,7 +46,6 @@ fn command(maximum_payload_bytes: Option<u64>) -> Procedure {
     }
 }
 
-// a command of `procedure` to `connection_handle`, of `payload`
 fn command_of(
     served: &Served,
     (procedure, connection_handle, payload): (&Procedure, &ConnectionHandle, Bytes),

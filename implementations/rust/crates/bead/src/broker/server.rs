@@ -1103,7 +1103,6 @@ struct Leaving {
     is_participant_s: bool,
 }
 
-// by its participant's stop
 const BY_ITS_PARTICIPANT: Leaving = Leaving {
     is_reported: true,
     is_participant_s: true,

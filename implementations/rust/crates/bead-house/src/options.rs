@@ -56,7 +56,6 @@ fn is_non_exhaustive(attributes: &[Attribute]) -> bool {
         .any(|attribute| attribute.path().is_ident("non_exhaustive"))
 }
 
-// whether `written` is an `Option<…>`
 fn is_option(written: &Type) -> bool {
     let Type::Path(path) = written else {
         return false;

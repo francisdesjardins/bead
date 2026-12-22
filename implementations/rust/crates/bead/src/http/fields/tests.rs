@@ -41,7 +41,6 @@ fn latin1(text: &str) -> Vec<u8> {
     crate::testing::wire::latin1_of(text).expect("a head of Latin-1 alone")
 }
 
-// the fields of `PATH_FIELDS` an answer carries
 fn path_fields_of(answer: &RawAnswer) -> Vec<&'static str> {
     PATH_FIELDS
         .into_iter()

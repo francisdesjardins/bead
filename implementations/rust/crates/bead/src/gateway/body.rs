@@ -89,7 +89,6 @@ impl HttpGatewayBody {
                 .is_none_or(|shared| shared.is_end_stream())
     }
 
-    // its next frame, or its cut
     fn poll_next(&self, context: &Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
         let Some(shared) = &self.shared else {
             return Poll::Ready(self.is_cut.then_some(Err(Cut)));

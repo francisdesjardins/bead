@@ -1635,7 +1635,6 @@ async fn serves_its_name_again_in_its_group_once_a_connection_closes_as_its_brok
 
 // ── The procedures its connections take (spec 9.11, 9.12, 15.18) ──────────────────────────────
 
-// a procedure's address
 const fn address_of(service_id: u16, procedure_id: u16) -> ProcedureAddress {
     ProcedureAddress {
         service_id,

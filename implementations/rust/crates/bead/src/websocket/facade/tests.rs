@@ -34,7 +34,6 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// one more on `count`
 fn add_one(count: &Mutex<u32>) {
     let mut held = locked(count);
 
