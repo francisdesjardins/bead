@@ -317,6 +317,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
   under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+- On the TypeScript side, the default WebSocket client in Node opens `wss` to the loopback behind a
+  server that prefers HTTP/2 and upgrades over HTTP/1.1, as `node:http2`'s secure server with
+  `allowHTTP1` does. Its connect failed with `1006`, at `localhost` and at an IP address alike.
 
 ### Security
 

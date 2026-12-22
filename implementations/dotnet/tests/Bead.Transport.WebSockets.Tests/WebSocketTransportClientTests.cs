@@ -5445,6 +5445,49 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         }
     }
 
+    // spec 13.4, 15.2
+    [Fact]
+    public async Task Opens_over_wss_on_the_loopback_behind_a_server_that_prefers_HTTP_2_and_upgrades_over_HTTP_1_1()
+    {
+        using var certificate = Pki.Serving("server");
+        var builder = WebApplication.CreateSlimBuilder();
+        var protocols = new ConcurrentQueue<string>();
+
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel((options) =>
+        {
+            options.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                listen.Protocols = HttpProtocols.Http1AndHttp2;
+                listen.UseHttps(certificate);
+            });
+        });
+        await using var application = builder.Build();
+
+        application.UseWebSockets();
+        application.Run(async (context) =>
+        {
+            protocols.Enqueue(context.Request.Protocol);
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+
+            await socket.ReceiveAsync(new byte[16], context.RequestAborted);
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", context.RequestAborted);
+        });
+        await application.StartAsync(Cancelled);
+
+        foreach (var host in new[] { "localhost", "127.0.0.1" })
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } });
+
+            await client.Connect(new WebSocketTransportClientConnectOptions { Host = host, Port = new Uri(application.Urls.Single()).Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            Assert.Equal((host, ReadyState.Open, true), (host, client.ReadyState, client.IsSecure));
+            await client.CloseConnection().WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.Equal(["HTTP/1.1", "HTTP/1.1"], protocols);
+    }
+
     // spec 15.39
     [Fact]
     public async Task Connects_in_the_clear_with_tls_given_which_a_secured_connect_alone_uses()
