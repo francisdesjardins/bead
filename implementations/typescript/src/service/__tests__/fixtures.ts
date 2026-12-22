@@ -118,6 +118,61 @@ export const GreeterProcedures = Object.freeze({
   }),
 });
 
+const madeAt = (serviceId: number, procedureId: number) => {
+  return (procedureName: string) => {
+    return {
+      admission: 'none',
+      failures: {},
+      procedure: { procedureId, procedureName, serviceId, serviceRevision: 1 },
+      request: text,
+      result: text,
+    } as const;
+  };
+};
+
+/** A request, one that notifies and a command, each of the name given, at one address. */
+export const at = (serviceId: number, procedureId: number) => {
+  const made = madeAt(serviceId, procedureId);
+
+  return {
+    command: (procedureName: string) => {
+      return commandOf(made(procedureName));
+    },
+    notifying: (procedureName: string) => {
+      return requestOf({ ...made(procedureName), notification: text });
+    },
+    request: (procedureName: string) => {
+      return requestOf(made(procedureName));
+    },
+  };
+};
+
+const greet = at(9, 1).request('greet');
+
+/** Services two of whose procedures are at 9/1, each with the refusal it is given as it is built. */
+export const SHARED_ADDRESSES = Object.freeze([
+  {
+    procedures: { greet, wave: at(9, 1).request('wave') },
+    refusal: 'wave is at 9/1, where the service holds greet already',
+  },
+  {
+    procedures: { greet, wave: at(9, 1).request('greet') },
+    refusal: 'greet is at 9/1, where the service holds greet already',
+  },
+  {
+    procedures: { greet, wave: greet },
+    refusal: 'greet is at 9/1, where the service holds greet already',
+  },
+  {
+    procedures: { greet, wave: at(9, 1).command('greet') },
+    refusal: 'greet is at 9/1, where the service holds greet already',
+  },
+  {
+    procedures: { greet: at(9, 1).notifying('greet'), wave: at(9, 1).notifying('wave') },
+    refusal: 'wave is at 9/1, where the service holds greet already',
+  },
+]);
+
 // ! the archive's literal stands apart from its freeze: one written inside `Object.freeze` is a use
 // of each of its members to the lint, @deprecated or not
 const archive = {

@@ -781,7 +781,8 @@ notifies a procedure's subscribers, and sends nothing before the service is offe
 `PROCEDURE_UNKNOWN`. An admission rule is `none`; `session`, the server's `requireSession`; or a
 hook by name, `{ admits, detail }`, synchronous, refused `ACCESS_DENIED` with its detail: the
 options give every hook the procedures name, and a hook they lack, one no procedure names, or one
-that is no hook, is a `ProgrammerError` as the server side is made. A resolver answers a result, a
+that is no hook, is a `ProgrammerError` as the server side is made. Two procedures at one address, a
+service id and a procedure id, are refused the same way, before a hook is judged. A resolver answers a result, a
 failure its procedure lists, `GreeterFailures.of(name, detail)`, or a refusal of admission; a code
 its procedure does not list, which only a cast reaches, goes as written and is reported through the
 router's `error` event.
@@ -807,7 +808,8 @@ await using news = await greeter.notifications.news('subscribe', (item) => {
 The client side takes its Bead client and, after it, its options, `IServiceClientOptions`. It makes
 a requester of each procedure its server answers, `request.<name>`, and a notification of each that
 notifies, `notifications.<name>`, at the window its caller gives, unpaced by default; a request to a
-procedure that notifies opens no subscription. Its `on` answers a command, its `session` admission
+procedure that notifies opens no subscription. Two procedures at one address are refused as the
+server side refuses them, before a window is judged. Its `on` answers a command, its `session` admission
 refused with the client router's own `SESSION_REQUIRED`, detail `the call runs in no session`; a client side is given no hooks, so a
 command a hook admits is a `ProgrammerError` there. Each requester and resolver is declared once. A
 call stays curried, `request.sayHello(payload)(options)`: what the payload gives is a bound call,

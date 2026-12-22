@@ -207,6 +207,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
   spec 0.22.0 among it. Their scenario is built and run again against them.
+- **Breaking:** a service server or a service client whose list holds two procedures at one address,
+  a service id and a procedure id, is refused as it is built, on every side, before a hook or a
+  window is judged: `wave is at 9/1, where the service holds greet already`. The TypeScript and Rust
+  sides built such a list, but for a client side of two that notify under two names. A call of the
+  second, a client's request or a server's command, was answered by the first's resolver, and a
+  service server given a resolver of each failed at the second or at its `offer`. Three lists that
+  worked on those two sides are refused too. A request and a command at one address now take two
+  service servers and two client sides. One descriptor given twice is to be given once. A procedure
+  described twice, with other codecs or at another revision, is described once a list: a second
+  client side over the same client takes a request's other description, and a procedure that notifies
+  keeps one description a client. The C# side refused all of these already; its sentence now names
+  the procedure held, and its exception's `ParamName` is `procedures`, the constructors' parameter.
+  The refusal reads one list: two client sides' requests are not compared, nor two service servers'
+  commands. A service beadc generates never holds two procedures at one address.
 
 ### Fixed
 
@@ -317,6 +331,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
   under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+- On the Rust side, a service's procedures of one name at two addresses are kept apart where its
+  router counts nothing. A command's requester called the other command of its name, and
+  `procedures_without_resolver` left out a procedure once the other of its name had its resolver. `on`
+  refused the second resolver as registered already, and takes it now. A router given a metrics
+  registry refuses the second procedure (debugging 7.3): a client side as it is built, a service
+  server at its `offer`.
+- On the C# side, a client side takes two procedures of one name that notify, at two addresses, where
+  its client counts nothing. It refused them as a duplicate key.
 
 ### Security
 
