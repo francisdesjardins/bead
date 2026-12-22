@@ -89,6 +89,18 @@ fn refuses_what_json_has_no_value_for_each_in_its_own_words_with_a_type_error() 
     }
 }
 
+#[test]
+fn bounds_a_json_object_at_the_same_depth_as_an_array() {
+    let nested = (0..65).fold(Value::Null, |inner, _| {
+        Value::Object(serde_json::Map::from_iter([("child".to_owned(), inner)]))
+    });
+
+    assert_eq!(
+        refusal_of(JsonCodec.encode(&nested)),
+        ("nested past 64".to_owned(), None)
+    );
+}
+
 // a value nests as deep as its type does, and holds no cycle
 #[test]
 fn refuses_a_value_nested_deeper_than_64_a_cycle_among_them() {

@@ -14,6 +14,27 @@ namespace Bead.Tests;
 public sealed class PayloadsTests
 {
     [Fact]
+    public void Bounds_a_JSON_object_at_the_same_depth_as_an_array()
+    {
+        var open = string.Concat(Enumerable.Repeat("{\"child\":", 65));
+        using var document = JsonDocument.Parse(open + "null" + new string('}', 65), new JsonDocumentOptions { MaxDepth = 65 });
+
+        Assert.Equal("nested past 64", RefusalOf(() =>
+        {
+            return Payloads.WriteJson(document.RootElement);
+        }));
+    }
+
+    [Fact]
+    public void Writes_the_shortest_JSON_number_for_each_sign_and_zero_width()
+    {
+        Assert.Equal("0", Payloads.NumberText(-0F));
+        Assert.Equal("0", Payloads.NumberText(-0D));
+        Assert.Equal("-0.125", Payloads.NumberText(-0.125F));
+        Assert.Equal("-0.125", Payloads.NumberText(-0.125D));
+    }
+
+    [Fact]
     public void Refuses_non_finite_numbers_in_each_JSON_number_formatter()
     {
         foreach (var value in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })

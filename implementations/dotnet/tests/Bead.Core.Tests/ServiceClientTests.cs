@@ -13,6 +13,37 @@ namespace Bead.Tests;
 public sealed class ServiceClientTests
 {
     [Fact]
+    public async Task A_command_registration_refused_by_the_router_leaves_the_service_registration_free()
+    {
+        await using var link = await ServiceLink.Open();
+        var client = new ServiceClient<GreeterProcedures>([GreeterProcedures.Clock], link.Client);
+        var other = new ServiceClient<GreeterProcedures>([GreeterProcedures.Clock], link.Client);
+        other.On(GreeterProcedures.Clock, (_, response) =>
+        {
+            return response.Answer("noon");
+        });
+
+        Exception? Register()
+        {
+            return Record.Exception(() =>
+            {
+                client.On(GreeterProcedures.Clock, (_, response) =>
+                {
+                    return response.Answer("midnight");
+                });
+            });
+        }
+
+        var first = Assert.IsType<ArgumentException>(Register());
+        var second = Assert.IsType<ArgumentException>(Register());
+        Assert.Equal(first.Message, second.Message);
+
+        var greeter = GreeterOf();
+        greeter.Offer(link.Server);
+        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock)("now")(Call).WaitAsync(Patience, Cancelled));
+    }
+
+    [Fact]
     public async Task Reads_a_typed_proto_message_nested_100_deep_over_a_Bead_transport()
     {
         await using var link = await ServiceLink.Open();

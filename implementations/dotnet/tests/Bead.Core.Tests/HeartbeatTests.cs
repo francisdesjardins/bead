@@ -9,6 +9,26 @@ namespace Bead.Tests;
 public sealed class HeartbeatTests
 {
     [Fact]
+    public void Ignores_timer_callbacks_that_arrive_after_a_heartbeat_stops()
+    {
+        var clock = new DelayedClock();
+        var heard = new List<string>();
+        var heartbeat = new Heartbeat(TimeSpan.FromMilliseconds(100), new HeartbeatHooks
+        {
+            Ping = () => { heard.Add("ping"); },
+            Drop = () => { heard.Add("drop"); },
+        }, new HeartbeatOptions { Clock = clock });
+
+        var callback = Assert.IsType<Action>(clock.Pending);
+        heartbeat.Stop();
+        callback();
+
+        Assert.Empty(heard);
+        Assert.False(clock.IsArmed);
+        Assert.Equal([100], clock.Dues);
+    }
+
+    [Fact]
     public void Waits_out_a_heartbeat_when_its_timer_fires_before_the_ping_deadline()
     {
         var clock = new DelayedClock();
@@ -326,6 +346,14 @@ public sealed class HeartbeatTests
         private Action? _fire;
 
         public List<double> Dues { get; } = [];
+
+        public Action? Pending
+        {
+            get
+            {
+                return _fire;
+            }
+        }
 
         public bool IsArmed { get; set; }
 

@@ -43,6 +43,32 @@ fn heartbeat_of(
 }
 
 #[test]
+fn ignores_timer_callbacks_that_arrive_after_a_heartbeat_stops() {
+    let clock = Arc::new(DelayedClock::default());
+    let (pings, drops) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let shared: SharedClock = Arc::<DelayedClock>::clone(&clock);
+    let heartbeat = Heartbeat::start(
+        Duration::from_millis(100),
+        (
+            shared,
+            HeartbeatHooks {
+                ping: counting(&pings),
+                drop: counting(&drops),
+            },
+        ),
+    );
+    let (timer, mut callback) = locked(&clock.state).pending.take().expect("an armed timer");
+
+    heartbeat.stop();
+    callback();
+
+    assert!(timer.cancelled.load(Ordering::SeqCst));
+    assert_eq!(pings.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert!(locked(&clock.state).pending.is_none());
+}
+
+#[test]
 fn drops_an_unanswered_ping_after_a_delayed_beat_without_arming_a_timer_for_less_than_nothing() {
     for crosses_deadline in [false, true] {
         let clock = Arc::new(DelayedClock::default());

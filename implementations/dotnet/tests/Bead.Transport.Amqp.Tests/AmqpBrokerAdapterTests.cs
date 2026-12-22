@@ -3098,6 +3098,50 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Replenishes_credit_for_an_AMQP_transfer_that_arrives_settled()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, LinkCredit = 1 };
+        });
+        var (messages, _) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var inbox = connection.LinkOf(InboxQueue);
+
+        await connection.Deliver((inbox, ParcelOf([42])), isSettled: true);
+        await Until(() =>
+        {
+            return !messages.IsEmpty;
+        });
+
+        var message = Assert.Single(messages);
+        Assert.Equal(new byte[] { 42 }, message.Payload.ToArray());
+        Assert.Equal(0, adapter.Unsettled);
+        message.Settle();
+        await Until(() =>
+        {
+            return inbox.Credit == 1;
+        });
+        Assert.Equal(0, adapter.Unsettled);
+    }
+
+    [Fact]
+    public async Task Deletes_its_inbox_by_name_when_it_has_no_local_receiving_link()
+    {
+        await using var adapter = AdapterOf();
+        var connection = await Started((adapter, _script));
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.Contains(connection.Frames, (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        });
+
+        await adapter.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.True(adapter.IsLinked);
+    }
+
+    [Fact]
     public async Task Grants_its_inbox_s_receiver_linkCredit_as_it_attaches_and_one_more_as_each_message_is_settled_never_as_it_arrives_spec_15_34()
     {
         await using var adapter = AdapterOf((options) =>
