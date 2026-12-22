@@ -469,9 +469,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         // ! a programmer's error first, then the handle's mark, both read at once: one made after the
         // dispose fails unsent (spec 9.1)
-        if (MisuseOf(request) is { } misuse)
+        if (request.Subscribes is not null || request.Options.ConnectionHandle is null)
         {
-            return Task.FromException<RouterResult>(misuse);
+            return RefuseRequest(request);
         }
 
         if (_core.IsDisposed)
@@ -843,34 +843,26 @@ public sealed class RouterServer : IRouterLike, IDisposable
     internal Task WhenDisposed { get; private set; } = Task.CompletedTask;
 
     // what a request of the router's own asks that no server does: a programmer's error
-    private static Exception? MisuseOf(RouterRequest request)
+    private static Task<RouterResult> RefuseRequest(RouterRequest request)
     {
-        if (request.Subscribes is not null)
-        {
-            return new InvalidOperationException("a server does not subscribe to notifications; it sends them");
-        }
-
-        if (request.Options.ConnectionHandle is null)
-        {
-            return new ArgumentException("a server request names the connection it goes to", nameof(request));
-        }
-
-        return null;
+        return Task.FromException<RouterResult>(request.Subscribes is not null
+            ? new InvalidOperationException("a server does not subscribe to notifications; it sends them")
+            : new ArgumentException("a server request names the connection it goes to", nameof(request)));
     }
 
     // a request of the router's own, in its turn — the relay's leg B, too, which is never deferred
     private Task<RouterResult> RequestOnLoop(ReadOnlyMemory<byte> payload, RouterRequest request)
     {
-        if (MisuseOf(request) is { } misuse)
+        if (request.Subscribes is not null || request.Options.ConnectionHandle is not { } connectionHandle)
         {
-            return Task.FromException<RouterResult>(misuse);
+            return RefuseRequest(request);
         }
 
         return _core.Request(
             payload,
             new CoreRequest
             {
-                ConnectionHandle = request.Options.ConnectionHandle!,
+                ConnectionHandle = connectionHandle,
                 OnCallId = request.OnCallId,
                 OnSent = request.OnSent,
                 Options = request.Options,
