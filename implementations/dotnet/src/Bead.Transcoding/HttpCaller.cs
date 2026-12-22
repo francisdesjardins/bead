@@ -388,12 +388,14 @@ public sealed class HttpCaller : IDisposable
     // throws before it writes
     private byte[] Write(HttpPayload payload, object? value)
     {
+        ArgumentNullException.ThrowIfNull(value);
+
         return payload.Encoding switch
         {
-            HttpEncoding.Proto => _form.Write(Judged((IMessage)value!)),
-            HttpEncoding.Json => PayloadCodecs.Json.Encode((JsonElement)value!).ToArray(),
-            HttpEncoding.Text => PayloadCodecs.Text.Encode((string)value!).ToArray(),
-            HttpEncoding.Raw => ((ReadOnlyMemory<byte>)value!).ToArray(),
+            HttpEncoding.Proto => _form.Write(Judged((IMessage)value)),
+            HttpEncoding.Json => PayloadCodecs.Json.Encode((JsonElement)value).ToArray(),
+            HttpEncoding.Text => PayloadCodecs.Text.Encode((string)value).ToArray(),
+            HttpEncoding.Raw => ((ReadOnlyMemory<byte>)value).ToArray(),
             _ => throw new ArgumentException("an HTTP payload names a supported encoding", nameof(payload)),
         };
     }
@@ -409,12 +411,12 @@ public sealed class HttpCaller : IDisposable
     {
         try
         {
-            object result = payload.Encoding switch
+            object result = payload switch
             {
-                HttpEncoding.Proto => _form.Read(payload.Descriptor!, bytes.Span),
-                HttpEncoding.Json => PayloadCodecs.Json.Decode(bytes),
-                HttpEncoding.Text => PayloadCodecs.Text.Decode(bytes),
-                HttpEncoding.Raw => bytes,
+                { Descriptor: { } descriptor } => _form.Read(descriptor, bytes.Span),
+                { Encoding: HttpEncoding.Json } => PayloadCodecs.Json.Decode(bytes),
+                { Encoding: HttpEncoding.Text } => PayloadCodecs.Text.Decode(bytes),
+                { Encoding: HttpEncoding.Raw } => bytes,
                 _ => throw new ArgumentException("an HTTP payload names a supported encoding", nameof(payload)),
             };
 
@@ -455,7 +457,7 @@ public sealed class HttpCaller : IDisposable
                     throw Invalid("an HTTP text or raw event holds a JSON string");
                 }
 
-                var text = value.GetString()!;
+                var text = value.ToString();
 
                 if (payload.Encoding == HttpEncoding.Text)
                 {
@@ -541,7 +543,7 @@ public sealed class HttpCaller : IDisposable
             throw Invalid("the HTTP problem holds no Bead failure");
         }
 
-        return new FailureException(new Failure { Code = (ushort)number, Scope = scope.GetString() == "application" ? FailureScope.Application : FailureScope.Protocol, Detail = detail.ValueKind == JsonValueKind.String ? detail.GetString()! : "" }, new FailureException.Raised(FailureOrigin.Peer, null));
+        return new FailureException(new Failure { Code = (ushort)number, Scope = scope.GetString() == "application" ? FailureScope.Application : FailureScope.Protocol, Detail = detail.ToString() }, new FailureException.Raised(FailureOrigin.Peer, null));
     }
 
     private static FailureException Invalid(string detail)
