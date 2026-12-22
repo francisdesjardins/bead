@@ -3366,16 +3366,21 @@ async fn tells_every_name_held_as_its_link_connects_to_a_listener_that_came_befo
         participant.stop().await;
     }
 
-    // * `b` let go before its up: never told, neither held nor let go
+    // * `b` let go before its up: never told, neither held nor let go. Its participant asks its
+    // started servers' names together, `b`'s server made first, so `b` is asked first (spec 15.21)
     {
         let script = Arc::new(Script::default());
         let (inner, participant, servers) = serving_through(&script, &[&["b"], &["a"]]).await;
 
         script.holds_subscriptions.store(true, Ordering::SeqCst);
         inner.lose();
-        until(|| script.subscribing() == 1, "`b` asked anew").await;
+        until(|| script.subscribing() == 2, "both asked anew").await;
         assert!(script.answer_subscription(Ok(())), "`b` acknowledged");
-        until(|| script.subscribing() == 1, "`a` asked anew").await;
+        until(
+            || participant.names().contains("b") && script.subscribing() == 1,
+            "`b` held, `a` asked",
+        )
+        .await;
 
         let heard = heard_of(&participant);
         let stopping = servers[0].stop();
