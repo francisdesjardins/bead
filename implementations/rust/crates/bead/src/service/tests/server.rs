@@ -101,6 +101,27 @@ pub(super) fn at((service_id, id): (u16, u16), name: &str) -> DescriptorInit<Tex
     }
 }
 
+/// Services two of whose procedures are at 9/1, each with the refusal it is given as it is built.
+pub(super) fn shared_addresses() -> Vec<(Vec<ServiceProcedure>, &'static str)> {
+    let request = |name| request_of(at((9, 1), name)).expect("a request");
+    let notifying = |name| notifying_of(at((9, 1), name), TextCodec).expect("one that notifies");
+    let greet = request("greet");
+    let command = command_of(at((9, 1), "greet")).expect("a command");
+    let wave_is = "wave is at 9/1, where the service holds greet already";
+    let greet_is = "greet is at 9/1, where the service holds greet already";
+
+    vec![
+        (vec![(&greet).into(), (&request("wave")).into()], wave_is),
+        (vec![(&greet).into(), (&request("greet")).into()], greet_is),
+        (vec![(&greet).into(), (&greet).into()], greet_is),
+        (vec![(&greet).into(), (&command).into()], greet_is),
+        (
+            vec![(&notifying("greet")).into(), (&notifying("wave")).into()],
+            wave_is,
+        ),
+    ]
+}
+
 pub(super) struct Greeter {
     pub(super) hello: TextDescriptor,
     pub(super) login: TextDescriptor,
@@ -1138,6 +1159,26 @@ async fn fails_a_command_whose_rule_panics_as_it_judges_with_that_panic_before_a
     assert!(locked(&pair.client_reports).is_empty());
 }
 
+#[test]
+fn refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_hooks() {
+    // * a hook no procedure names, which a service of distinct addresses is refused for
+    let hooked = ServiceServerOptions {
+        admissions: Some(BTreeMap::from([("loud", loud())])),
+        ..ServiceServerOptions::default()
+    };
+
+    for (procedures, refusal) in shared_addresses() {
+        for options in [&ServiceServerOptions::default(), &hooked] {
+            assert_eq!(
+                ServiceServer::new(procedures.clone(), options)
+                    .expect_err("two at one address")
+                    .message(),
+                refusal
+            );
+        }
+    }
+}
+
 // a resolver that answers `said`, its requester subscribed first when it notifies
 fn saying(said: &'static str, notifies: bool) -> ResolverCallback<TextCodec, TextCodec> {
     Arc::new(move |_, response| {
@@ -1288,4 +1329,39 @@ async fn serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address(
     for registration in registrations {
         registration.unregister().await.expect("unregistered");
     }
+}
+
+#[tokio::test]
+async fn serves_a_request_and_a_command_at_one_address_through_two_service_servers_and_two_client_sides()
+ {
+    let pair = pair().await;
+    let asked = request_of(at((9, 1), "ping")).expect("a request");
+    let commanded = command_of(at((9, 1), "ping")).expect("a command");
+    let [(answering, requesting), (commanding, obeying)] = [&asked, &commanded].map(|described| {
+        (
+            ServiceServer::new(vec![described.into()], &ServiceServerOptions::default())
+                .expect("a service server"),
+            ServiceClient::new(
+                vec![described.into()],
+                &pair.client,
+                &ServiceClientOptions::default(),
+            )
+            .expect("a client side"),
+        )
+    });
+
+    answering
+        .on(&asked, saying("the server", false))
+        .expect("asked");
+    obeying
+        .on(&commanded, saying("the client", false))
+        .expect("commanded");
+    answering.offer(&pair.server).expect("offered");
+    commanding.offer(&pair.server).expect("offered beside");
+
+    assert_eq!(answer_of(&requesting, &asked).await, "the server");
+    assert_eq!(
+        command_answer_of((&commanding, &pair), &commanded).await,
+        "the client"
+    );
 }

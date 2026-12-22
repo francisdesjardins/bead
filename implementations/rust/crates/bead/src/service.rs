@@ -568,6 +568,26 @@ impl ServiceProcedure {
     }
 }
 
+// the second of two procedures at one address refused, whatever their names and their kinds, and one
+// descriptor given twice
+fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
+    let mut held = BTreeMap::new();
+
+    for described in procedures {
+        let address = described.procedure.address();
+        let name = described.procedure.procedure_name.as_str();
+
+        if let Some(holder) = held.insert(address, name) {
+            return Err(ProgrammerError::new(format!(
+                "{name} is at {}/{}, where the service holds {holder} already",
+                address.service_id, address.procedure_id
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Clone)]
 struct Bound {
     hooks: BTreeMap<&'static str, AdmissionHook>,
@@ -673,12 +693,14 @@ impl ServiceServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a hook a procedure names that the options do not give, or one
-    /// given that no procedure names.
+    /// A [`ProgrammerError`] for two procedures at one address; then for a hook a procedure names
+    /// that the options do not give, or one given that no procedure names.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         options: &ServiceServerOptions,
     ) -> Result<Self, ProgrammerError> {
+        check_addresses(&procedures)?;
+
         let given = options.admissions.clone().unwrap_or_default();
         let mut named: Vec<&'static str> = Vec::new();
 
@@ -1041,15 +1063,17 @@ impl ServiceClient {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a window given for a name that is no procedure of the service that
-    /// notifies; then for a window of 0, or a procedure its client's services hold already at
-    /// another window, a second client side over one client; then for a procedure its router
-    /// refuses to declare.
+    /// A [`ProgrammerError`] for two procedures at one address; then for a window given for a name
+    /// that is no procedure of the service that notifies; then for a window of 0, or a procedure its
+    /// client's services hold already at another window, a second client side over one client; then
+    /// for a procedure its router refuses to declare.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         client: &Client,
         options: &ServiceClientOptions,
     ) -> Result<Self, ProgrammerError> {
+        check_addresses(&procedures)?;
+
         let windows = options.windows.clone().unwrap_or_default();
 
         if let Some(name) = windows.keys().find(|name| {

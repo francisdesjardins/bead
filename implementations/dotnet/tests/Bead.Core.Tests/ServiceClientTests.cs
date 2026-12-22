@@ -242,6 +242,41 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
+    public async Task Refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_windows()
+    {
+        await using var link = await ServiceLink.Open();
+        var news = MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news");
+        var other = MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "other");
+
+        foreach (var (procedures, refusal) in MeetingProcedures.SharedAddresses)
+        {
+            // * a window for no procedure that notifies, which a service of distinct addresses is refused for
+            foreach (var windows in new[] { null, new MeetingProcedures { Gone = 1 } })
+            {
+                Assert.StartsWith(refusal, RefusalOf(procedures, windows), StringComparison.Ordinal);
+            }
+        }
+
+        // * a client side refused makes nothing: its client takes the notification at another window
+        Assert.StartsWith(
+            "other is at 9/2, where the service holds news already",
+            RefusalOf([news, other], new MeetingProcedures { News = 1 }),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            2,
+            new ServiceClient<MeetingProcedures>([news], link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 2 } })
+                .NotificationOf(news).Window);
+
+        string RefusalOf(IReadOnlyList<IServiceProcedure<MeetingProcedures>> procedures, MeetingProcedures? windows)
+        {
+            return Assert.Throws<ArgumentException>(nameof(procedures), () =>
+            {
+                return new ServiceClient<MeetingProcedures>(procedures, link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = windows });
+            }).Message;
+        }
+    }
+
+    [Fact]
     public async Task Makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name()
     {
         await using var link = await ServiceLink.Open();

@@ -161,6 +161,36 @@ type AnyCallback = (
 // helpers
 
 /**
+ * Refuses, with a {@link ProgrammerError}, the second of two `procedures` at one address, a service
+ * id and a procedure id, whatever their names and their kinds, and one descriptor given twice.
+ */
+export const checkAddresses = (procedures: ServiceProcedures): void => {
+  const held = new Map<string, string>();
+
+  for (const descriptor of Object.values(procedures) as readonly (
+    | IServiceDescriptor
+    | undefined
+  )[]) {
+    // * a member left undefined, which only a cast reaches, is at no address
+    if (descriptor === undefined) {
+      continue;
+    }
+
+    const { procedureId, procedureName, serviceId } = descriptor.procedure;
+    const address = `${String(serviceId)}/${String(procedureId)}`;
+    const holder = held.get(address);
+
+    if (holder !== undefined) {
+      throw new ProgrammerError(
+        `${procedureName} is at ${address}, where the service holds ${holder} already`
+      );
+    }
+
+    held.set(address, procedureName);
+  }
+};
+
+/**
  * The hooks `procedures` name, each checked against `admissions`: one named that is not given, one
  * given that none names, or one that is no hook, is a {@link ProgrammerError}.
  */
@@ -271,8 +301,8 @@ export const judgingOf = (
  * or after `offer`; `offer` binds every resolver, now and later, to one Bead server, and makes each
  * command's requester there; `notify` notifies a procedure's subscribers. Each requester and
  * resolver is declared once, as it is made, and the router checks each against its kind (spec
- * 16.10). A hook a procedure names that the options lack, or one they give that no procedure names,
- * is a {@link ProgrammerError}. `Data` is the server's sessions'.
+ * 16.10). Two procedures at one address, a hook a procedure names that the options lack, or one they
+ * give that no procedure names, is a {@link ProgrammerError}. `Data` is the server's sessions'.
  *
  * @example
  * import {
@@ -305,6 +335,8 @@ export const createServiceServer = <const S extends ServiceProcedures, Data = un
   procedures: S,
   ...options: ServiceServerOptions<S>
 ): IServiceServer<S, Data> => {
+  checkAddresses(procedures);
+
   const [given] = options;
   const hooks = hooksOf(procedures, given?.admissions);
   const { failFast, validates = false } = given ?? {};
