@@ -372,7 +372,7 @@ internal sealed class Relay
         {
             // ! the registration replaced is the one that holds its id now: a caller holding one taken
             // out, or replaced already, would take a destination it does not hold
-            if (replaces is not null && _registrations.GetValueOrDefault(given!.Value)?.Handed != replaces)
+            if (replaces is not null && _registrations.GetValueOrDefault(replaces.Destination.DestinationId)?.Handed != replaces)
             {
                 throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"destination {given} is not registered by the registration it replaces"), nameof(options));
             }
