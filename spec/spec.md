@@ -2405,14 +2405,18 @@ on the answer to its `DELETE` or to its socket's close, is cut short: its close 
 that disconnect asked, before the dispose settles, and nothing its server answers after is told.
 A disconnect whose own end came first tells its own close, once. Once its dispose settles, failed
 or not, a client is closed, whatever its state before it, one never connected among them. A
-transport client over HTTP or over a WebSocket judges these before anything of its connect moves,
-in this order, and the first that fails refuses it: its dispose; its timeout (section 1.4); its
-port, a whole number from 0 to 65,535, refused as its timeout is; its host (section 13.4); its path
-(section 15.40); over a WebSocket, a credential and a credential provider both, then a credential
-that is no field value (section 15.5), then a credential or a provider it would carry off the
-machine in the clear, judged on the host it read; a credential its platform's WebSocket cannot
-write ([`docs/support.md`](../docs/support.md), "Differences"); then its state; then a signal that
-has already ended it. A refusal of its host names nothing of it, nor carries a reading of it as its
+transport client judges these before anything of its connect moves, in this order, and the first
+that fails refuses it: its dispose; its timeout (section 1.4); what its transport is given to reach
+its server; its state; then a signal that has already ended it. Over HTTP or over a WebSocket, what
+it is given is its port, a whole number from 0 to 65,535, refused as its timeout is; its host
+(section 13.4); its path (section 15.40); over a WebSocket, a credential and a credential provider
+both, then a credential that is no field value (section 15.5), then a credential or a provider it
+would carry off the machine in the clear, judged on the host it read; then a credential its
+platform's WebSocket cannot write ([`docs/support.md`](../docs/support.md), "Differences"). In
+memory it is its server, its address, then its port; over a broker, its server's name, then its
+participant's dispose (section 15.21); over a Web Worker, nothing. A connect so refused moves
+nothing of its client: its state, its security and the target a reconnection connects to stay as
+they were. A refusal of its host names nothing of it, nor carries a reading of it as its
 cause, as no refusal of a broker's URL does (section 15.26).
 
 ### Broker
@@ -2485,12 +2489,13 @@ else on that connection until it is answered. A participant serving the name tha
 answers it from its own inbox to the one the OPEN names, its sequence 1, judging in this order: an
 OPEN of a layout to come is refused 426 `layout-refused`, naming the layouts it reads; one whose
 receive bound is under 1,024, 400 `malformed`; one whose id and half name a connection it holds, or
-an OPEN it holds, is a copy, dropped in silence; once its stop or its participant's began, 503
-`busy`. Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of the OPEN's
-id, an OPEN takes the place of that id's oldest half-open connection; past `maximumConnections`, it
-takes
-the place of the oldest half-open connection it holds; where there is none to take, it is refused
-503 `busy`. A refusal is told as section 15.1 tells one, the client's id its address and no port,
+an OPEN it holds, is a copy, dropped in silence; one its server is not open to take, never started,
+its start not settled, or its stop or its participant's begun, 503 `busy`, whether its participant's
+link is up or not. Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of
+the OPEN's id, an OPEN takes the place of that id's oldest half-open connection; past
+`maximumConnections`, it takes the place of the oldest half-open connection it holds; where there is
+none to take, it is refused 503 `busy`. A refusal is told as section 15.1 tells one, the client's id
+its address and no port,
 and ends the connection at both ends. While its participant's link is not up (section 15.21), it
 holds an OPEN it would answer, unanswered, and answers it once that link is up, its `acceptTimeout`
 running from that ACCEPT. A held OPEN takes its place in those bounds as a half-open connection,
@@ -2599,11 +2604,12 @@ start, its group's next return under that bound, or its participant's next link;
 opens or ends asks nothing of it. An attempt that fails once its adapter's start settled, its
 inbox's subscription refused for instance, ends that link by its adapter's stop, within that stop's
 bounds (sections 15.24, 15.26, 15.33), before it fails, so that its next attempt or start links
-anew; a stop called meanwhile waits for that end. A server's transport that serves holds each OPEN
-its broker hands it then, unanswered (section 15.18), and once its participant tells `up` answers
-each in the order it came, before any that comes later. A loss heard before `up` keeps them for the
-next link. Its stop or its participant's refuses each 503 `busy` while its participant's adapter's
-link is established (sections 15.26, 15.33), and forgets the rest; a takeover, or the end of its
+anew, and holds no name it was granted; a stop called meanwhile waits for that end. A server's
+transport that serves holds each OPEN its broker hands it then, unanswered (section 15.18), and once
+its participant tells `up` answers each in the order it came, before any that comes later. A loss
+heard before `up` keeps them for the next link. Its stop or its participant's refuses each 503
+`busy` while its participant's adapter's link is established (sections 15.26, 15.33), and forgets
+the rest; a takeover, or the end of its
 participant's reconnection, forgets each. An OPEN forgotten is told nothing, and its client's
 connect fails in its own time. A client's connect made as its participant's link connects waits for
 `up`: a takeover then fails it at once, as it fails a connect still awaiting its answer, and the end
@@ -2619,11 +2625,12 @@ reconnection its participant's stop ends is reported before that stop tells `sto
 settles after both. A participant's stop ends its link in place, and with it what is under way as it
 is called: if its link is up, it lets go of each name its broker holds or was asked to hold on the
 link, each kept wanted for its next link, and closes each of its connections with a CLOSE of 1001,
-its names' unsubscriptions handed first. It then awaits its broker's word on each name, within its
-adapter's bound (section 15.24), or until it hears its link lost, refusing 503 `busy` an OPEN its
-broker hands it meanwhile (section 15.18), then stops its adapter, which sends what it was handed,
-those CLOSEs among it, then has its broker let go of each
-subscription of the link, before it ends the link so that its broker publishes no will (section
+its names' unsubscriptions handed first. From its call it asks no name again: the room those CLOSEs
+leave in a group (section 15.18) counts at its next link. It then awaits its broker's word on each
+name, within its adapter's bound (section 15.24), or until it hears its link lost, refusing 503
+`busy` an OPEN its broker hands it meanwhile (section 15.18), then stops its adapter, which sends
+what it was handed, those CLOSEs among it, then has its broker let go of each subscription of the
+link, before it ends the link so that its broker publishes no will (section
 15.24), its incarnation ending with the link. Once its broker let a name go, an OPEN to it reaches
 another participant serving it, waits in its queue (section 15.38), or finds no subscriber. A name
 its broker refuses to let go, or does not let go within that bound, is reported unless its link was
@@ -2675,12 +2682,17 @@ incarnation to its departure; it subscribes the departure of each peer it holds 
 while it holds one, and closes, unclean, each connection bound to the id and incarnation a GONE
 names, never another. A departure its broker refuses, or whose subscription its adapter fails past
 its bound, is not asked again while that connection lasts: that peer's end is found by its
-heartbeat, where it has one, and otherwise when its peer's connection ends. A server's transport
-that stops takes no OPEN, a REFUSE 503 answering one that comes, lets go of each name its broker
-holds or was asked to hold for it, and closes each connection with a CLOSE of 1001, its names'
-unsubscriptions handed to its adapter first, never behind a subscription's answer. It settles once
-its broker's word on each name came, within its adapter's bound (section 15.24), or once its
-participant heard the link that asked it lost; its participant's link is kept. Two stops letting a
+heartbeat, where it has one, and otherwise when its peer's connection ends. A server's start fails
+at the first of its names whose subscription fails, awaiting neither its other names' answers nor
+another server's. It then serves nothing: as it fails, it lets go of each name its broker holds or
+was asked to hold for it, as its stop does, so that no later answer and no later link serves one. It
+does not await its broker's word on them, which its next start awaits before it asks such a name
+again. A server's transport that stops takes no OPEN, a REFUSE 503 answering one that comes, lets go
+of each name its broker holds or was asked to hold for it, and closes each connection with a CLOSE
+of 1001, its names' unsubscriptions handed to its adapter first, never behind a subscription's
+answer. It settles once its broker's word on each name came, within its adapter's bound (section
+15.24), or once its participant heard the link that asked it lost; its participant's link is kept.
+Two stops letting a
 name go ask its broker once, and each awaits that answer. A link its participant heard lost, whether
 linked, linking or stopping, answers nothing more on any link: its session ends with it, and nothing
 of it is sent again
@@ -3101,8 +3113,8 @@ participant holds a session for its inbox's receiver, one for each name it serve
 name's receiver, one sending to inboxes and one sending to names, each sending one to the anonymous
 terminus
 ([Anonymous Terminus v1.0](https://docs.oasis-open.org/amqp/anonterm/v1.0/anonterm-v1.0.html)); a
-name past what its broker's channel-max leaves is refused. It declares its inbox through its
-broker's management on that connection
+name past what its broker's channel-max leaves is refused, and a start it leaves under four sessions
+fails (section 15.34). It declares its inbox through its broker's management on that connection
 ([Link Pairing v1.0](https://docs.oasis-open.org/amqp/linkpair/v1.0/linkpair-v1.0.html)), so that
 it ends with it: a queue of its name, exclusive, classic and not durable, declared once answered 200
 or 201, then bound to its root's exchange by its own name, once answered 204. Any other answer, or
@@ -3122,19 +3134,20 @@ its
 receiver is never given credit, an ATTACH answered after that END included: a session that sent
 its END sends nothing more (AMQP 1.0 §2.5.5,
 [end](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-end)).
-A sending session that ends refuses each publication it held, its link kept, and the next
-publication begins another. A link of its own, its management's or a sending
-one, whose ATTACH is answered with no terminus of its own, no target to a sender and no source to a
-receiver, is refused, its DETACH to follow, and nothing is sent on it (AMQP 1.0 §2.6.3,
+A sending session that ends, or whose sender its broker detaches, which its adapter then ends,
+refuses each publication it held, its link kept, and the next publication begins another. A link of
+its own, its management's or a sending one, whose ATTACH is answered with no terminus of its own, no
+target to a sender and no source to a receiver, is refused, its DETACH to follow, and nothing is
+sent on it (AMQP 1.0 §2.6.3,
 [attach](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-attach)):
 a sending link refused as it starts fails its start, and one begun later refuses each publication
 it held, its link kept. A participant's stop, within one `connectTimeout` of its call, takes no new
 publication; once what it was handed has gone, each outcome come, it deletes its inbox through its
 broker's management, as its inbox is let go (section 15.34), so that a message to it finds no
 subscriber, then detaches its receivers and closes its connection with no error; each publication
-of its own without an outcome, sent or waiting for credit, and each subscription awaiting its
-ATTACH fail with its stop, none of them a no subscriber, which `released` alone tells (section
-15.35). No link of an id takes another over. Nothing of a link reaches
+of its own without an outcome, sent or waiting for credit or for its session, and each subscription
+awaiting its ATTACH fail with its stop, none of them a no subscriber, which `released` alone tells
+(section 15.35). No link of an id takes another over. Nothing of a link reaches
 another: no library reconnects it, recovers it, or holds what it publishes while it is down, and
 what is asked of a link that is down is refused at once.
 
@@ -3153,14 +3166,24 @@ begun or its ATTACH not answered by then, fails as a refusal does, its link kept
 ended then, or once it begins where its BEGIN had not come, and its receiver is never given credit,
 an ATTACH answered after that END included (section 15.33; AMQP 1.0 §2.5.5). Without credit its
 broker sends it nothing (AMQP 1.0 §2.6.7), whatever it does with that receiver once the session
-ended. A session its adapter ended counts against channel-max until its broker's END comes or the
-link ends, since its library frees that channel only then: where its broker answers neither that
-ATTACH nor that END, a name past what channel-max leaves is refused before its session begins
-(section 15.33; AMQP 1.0 §2.7.1). A subscription asked again while it is under way waits for it, and
-one asked while its receiver is attached again is held at once (section 15.33). A name is let go
-once each message its receiver handed on was settled and then its DETACH came, none handed on after
-it is asked, all within one `connectTimeout`, past which its link is lost: a message detached
-unsettled goes back to its queue, and an OPEN whose connection its server took and has since closed
+ended. Each session of its link counts against channel-max from its BEGIN until its broker's END
+came or the link ended, since its library frees its channel only then, and none begins past it (AMQP
+1.0 §2.7.1). One channel is its management's alone, one session of it at a time, the next begun once
+the last one's END came, within the bound of what it asks. A name the names held and asked leave no
+session, beside that one, its inbox's and its two sending ones, is refused at once (section 15.33).
+Any other session that finds no channel free waits for one, those of a kind in the order asked: a
+name's receiver attached again first, within the `connectTimeout` that section 15.33 gives it, past
+which its link is lost; then a sending session; then a name asked, within the `connectTimeout` of
+its asking, past which it fails naming channel-max. A sending session begun after its adapter's
+start has its sender attached within one `connectTimeout` of its asking, its channel, its BEGIN and
+its ATTACH's answer awaited, past which its link is lost, since its server would go on taking OPENs
+and answer none; at its participant's stop, that stop's bound holds it instead. A name let go while
+its session waits is let go at once, nothing begun for it. A subscription asked again while it is
+under way waits for it, and one asked while its receiver is attached again is held at once (section
+15.33). A name is let go once each message its receiver handed on was settled and then its DETACH
+came, none handed on after it is asked, all within one `connectTimeout`, past which its link is
+lost: a message detached unsettled goes back to its queue, and an OPEN whose connection its server
+took and has since closed
 would be answered anew, its pair gone. A name whose receiver is attached again is let go at once
 (section 15.33). A name whose subscription is under way as it is let go is never held: that
 subscription fails once its ATTACH is answered, or once its bound ended its session, and the name is
@@ -3199,12 +3222,12 @@ payload of a message to that topic within its own `maximumMessageSize`. Under it
 `bead.i.server` takes a payload of 16,777,156 bytes; under a max-message-size of 4,096, a message to
 `bead.i.peer` carries 4,038.
 
-| Bound                | By default | Bounds                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maximumMessageSize` | 16,777,216 | the largest message, as its publisher writes it, whose payload it takes, 1 to 4,294,967,295 bytes: its receive bound                                                                                                                                                                                                                                    |
-| `linkCredit`         | 1,000      | the messages its broker may deliver its inbox's receiver before it settles one, 1 to 2,147,483,647                                                                                                                                                                                                                                                      |
-| `idleTimeout`        | 30 s       | its OPEN's idle-time-out, 1 ms to 1,073,741,823 ms: it counts its link lost silent for twice it                                                                                                                                                                                                                                                         |
-| `connectTimeout`     | 30 s       | how long its start waits for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion, for its answer; a name subscribed, for its session and its ATTACH's answer; a name let go, for what it handed on to be settled and its DETACH; a name attached again, for its ATTACH's answer; and its stop |
+| Bound                | By default | Bounds                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maximumMessageSize` | 16,777,216 | the largest message, as its publisher writes it, whose payload it takes, 1 to 4,294,967,295 bytes: its receive bound                                                                                                                                                                                                                                                                                                                                      |
+| `linkCredit`         | 1,000      | the messages its broker may deliver its inbox's receiver before it settles one, 1 to 2,147,483,647                                                                                                                                                                                                                                                                                                                                                        |
+| `idleTimeout`        | 30 s       | its OPEN's idle-time-out, 1 ms to 1,073,741,823 ms: it counts its link lost silent for twice it                                                                                                                                                                                                                                                                                                                                                           |
+| `connectTimeout`     | 30 s       | how long its start waits for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion, for its answer; a name subscribed, for its session and its ATTACH's answer; a name let go, for what it handed on to be settled and its DETACH; a name attached again, for its session and its ATTACH's answer; a sending session begun after its start, for its session and its ATTACH's answer; and its stop |
 
 None of them is ever without end or 0. An OPEN's `idle-time-out` is a uint of milliseconds
 ([AMQP 1.0 §2.7.1](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#type-open)),

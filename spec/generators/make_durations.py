@@ -503,9 +503,9 @@ places = [
     # AMQP 1.0's adapter (spec 15.33, 15.37): its OPEN's idle-time-out, on its library's timer, and its
     # waits: its start's, from its call, for its password, where it asks its provider, its broker's
     # OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name
-    # attached again; and its stop; each observed by its refusal alone; an idle-time-out is held to
-    # 1,073,741,823 ms, a ceiling of its own below 1.4's, since its library counts its link lost by
-    # twice it, which 2³¹ − 1 then still holds
+    # attached again; a sending session begun after its start; and its stop; each observed by its
+    # refusal alone; an idle-time-out is held to 1,073,741,823 ms, a ceiling of its own below 1.4's,
+    # since its library counts its link lost by twice it, which 2³¹ − 1 then still holds
     {
         'id': 'amqpBrokerAdapter.idleTimeout',
         'name': "an AMQP 1.0 adapter's idle-time-out, which it counts its link lost by twice over",
@@ -518,7 +518,7 @@ places = [
     },
     {
         'id': 'amqpBrokerAdapter.connectTimeout',
-        'name': "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name attached again; and its stop",
+        'name': "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name attached again; a sending session begun after its start; and its stop",
         'kind': 'timeout',
         'never': 'refused',
         'neverClause': '15.37',

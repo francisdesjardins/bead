@@ -1484,9 +1484,10 @@ Its `[Symbol.asyncDispose]()` stops it and ends it for good, its adapter's liste
 announcement let go: its `start()`, or a connect, reconnect or server's start over it, made after it,
 is refused as a misuse, a `ProgrammerError`, before anything moves. A participant no longer in use is
 disposed, by `await using` or that call. While its link is up, a server transport waits for the
-broker to acknowledge each subscription at start and each release at stop. Its start fails if a
-subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
-gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+broker to acknowledge each subscription at start and each release at stop. Its start fails at the
+first subscription refused, and lets go of each name it asked. Its stop refuses any OPEN it still
+holds with 503 `busy`. The `names` gauge counts each name from its subscription acknowledgement to
+its release acknowledgement.
 If the link is lost or the participant stops, a pending start can settle with a name still wanted
 for the next link, and a pending stop can settle without a release acknowledgement.
 
@@ -1640,9 +1641,10 @@ declaration, its binding and its receiver. A name's subscription waits as long f
 its ATTACH's answer: past it, it fails, its link kept, and its session ends then, or once it begins,
 its receiver never given credit; a let-go of that name settles at once (spec 15.34). On it a session
 holds its inbox's receiver, one each name it serves, one sends to inboxes and one to names, each
-sender to the anonymous terminus; a name past what its broker's channel-max leaves is refused before
-its session begins, a session it ended counting until its broker's END comes. Its inbox is a queue `<root>.i.<id>` declared
-exclusive, classic and not durable through RabbitMQ's management on that connection
+sender to the anonymous terminus; a name that the names it holds and asks leave no session under its
+broker's channel-max is refused at once; any other session waits for the channel that an ended one
+holds until its broker's END, within `connectTimeout`. Its inbox is a queue `<root>.i.<id>`
+declared exclusive, classic and not durable through RabbitMQ's management on that connection
 (`amqp-management`), then bound to its root's topic exchange by its name, so that it ends with the
 connection; a second link of its id is refused it while the first holds it. Its stop, within
 `connectTimeout` of its call, takes no publication, sends what waits on its senders' credit and
@@ -1667,8 +1669,9 @@ receive bound, the largest within `maximumMessageSize`, 16,777,216 bytes by defa
 no parcel. The end of its connection, of its inbox's session or of its receiver is its link lost; a
 name's receiver its broker ends is attached again once, on a session of its own, and that refused,
 or the name lost again, is its link lost; a sending session that ends refuses what it held, its link
-kept. The deployment's half — its users, its topic exchange and names' queues, its permissions, its
-queues' bounds and its heartbeat — is spec 15.38's.
+kept, and the next one is lost with its link where its sender is not attached within
+`connectTimeout`. The deployment's half — its users, its topic exchange and names' queues, its
+permissions, its queues' bounds and its heartbeat — is spec 15.38's.
 
 `spec/transports.json`'s cases over AMQP 1.0 play against a RabbitMQ 4.4.0 of the run's own, which
 the root's [`tools/amqp-broker.mjs`](../../tools/amqp-broker.mjs) starts by its digest:
