@@ -2218,7 +2218,6 @@ impl Script {
         locked(&self.unsubscriptions).len()
     }
 
-    // how many times it was asked `call`
     fn asked(&self, call: &str) -> usize {
         locked(&self.calls)
             .iter()
@@ -2419,12 +2418,10 @@ impl Reports {
         }
     }
 
-    // what the participant reported
     fn of_participant(&self) -> Vec<String> {
         locked(&self.participant).clone()
     }
 
-    // what the server's transport reported
     fn of_server(&self) -> Vec<String> {
         locked(&self.server.0).clone()
     }

@@ -2168,7 +2168,6 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
     let server = hearing(None).await;
     let client = client();
 
-    // none before its first connect
     assert!(!client.carries(BEARER), "none before");
 
     settled(client.connect(&WebSocketTransportClientConnectOptions {
@@ -2215,7 +2214,6 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
 
     client.inner.drop_all();
 
-    // none once its connection is gone
     assert!(!client.carries(BEARER), "none once gone");
 
     // none on an upgrade given none, an empty one among them

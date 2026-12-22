@@ -966,7 +966,6 @@ async fn pauses_between_listens_that_bring_nothing_and_listens_no_more_once_its_
 
     clock.advance(Duration::from_millis(39)).await;
 
-    // not yet
     assert_eq!(fake.count(), 2, "not yet");
 
     clock.advance(Duration::from_millis(1)).await;
