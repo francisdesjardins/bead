@@ -66,7 +66,6 @@ interface IWired {
   readonly commands: readonly string[];
 }
 
-// a field of a record: its summary, and its declaration
 interface IField {
   readonly summary: string;
   readonly declaration: string;

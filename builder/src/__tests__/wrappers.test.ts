@@ -163,7 +163,6 @@ const bashOf = (): string | undefined => {
   return existsSync(bash) ? bash : undefined;
 };
 
-// pwsh's version, when one runs
 const pwshVersionOf = (): string | undefined => {
   const found = spawnSync(
     'pwsh',
@@ -323,6 +322,7 @@ const filled = (name: WrapperName): string => {
   return path;
 };
 
+// a PowerShell string literal of `text`
 const quoted = (text: string): string => {
   return `'${text.replaceAll("'", "''")}'`;
 };

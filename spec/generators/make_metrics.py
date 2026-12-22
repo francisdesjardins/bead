@@ -728,6 +728,7 @@ EXITS = [
      {4: [opened('ticks'), sent('ticks'), *answered_whole('tick', 'result')],
       11: [ended('ticks', 'failure', 'CAPACITY_EXCEEDED'), *answered_whole('tick', 'result'), *answered_whole('tick', 'result'),
            *answered_whole('tick', 'result')]}),
+    # a transfer's answers
     ('a result sent as a transfer ends its call at its last chunk', [SERVER_ENDS, ANSWERED_RESULT, LAST_CHUNK],
      'a request that comes as a transfer is credited to its total, then answered by a transfer its client credits',
      {2: opened('echo'), 5: [], 8: ended('echo', 'result')}),
@@ -749,6 +750,7 @@ EXITS = [
     ('a call awaiting its command as their connection closes counts closed, and the command closed, each once', [CLOSED, MADE_CLOSED],
      'the server asks its client a command, and answers with what the client answered',
      {2: [opened('ask'), commanded('clock')], 3: [ended('ask', 'closed'), settled('clock', 'closed')]}, [close()], 2),
+    # the commands the server makes
     ('a command answered counts among the client families, type command, beside the call that made it', [CLIENT_STARTS, CLIENT_ENDS, MADE_RESULT, ROLES],
      'the server asks its client a command, and answers with what the client answered',
      {2: [opened('ask'), commanded('clock')], 4: [settled('clock', 'result'), ended('ask', 'result')]}),

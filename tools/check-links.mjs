@@ -46,6 +46,7 @@ const blankBlocks = (text) => {
   );
 };
 
+// what a code block or a code span holds is no link
 const blankCode = (text) => {
   return blankBlocks(text).replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, blank);
 };

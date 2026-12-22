@@ -34,6 +34,7 @@ test.describe('the background', () => {
     const { lastErrorReads, ports } = await runtimeOf(page);
 
     expect(lastErrorReads).toBe(2);
+    // a page that no panel watches is told to stop
     expect(ports[0]?.posted).toEqual([{ type: 'unwatch' }]);
   });
 });

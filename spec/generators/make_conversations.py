@@ -713,6 +713,7 @@ def elsewhere(call_id, procedure, value, carried=None):
 
 
 def carrying(step, carried):
+    # a send beside which its transport carried a credential, whatever its envelope presents
     return {**step, 'carried': carried}
 
 

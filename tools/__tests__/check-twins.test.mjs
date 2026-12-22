@@ -39,7 +39,6 @@ const scriptTitlesOf = (...lines) => {
   });
 };
 
-// declarations read from files held in memory
 const declarationsWith = (files) => {
   return declarationsOf(Object.keys(files), (path) => {
     return files[path];

@@ -264,6 +264,7 @@ const tightenedOf = (
   return found;
 };
 
+// the full name of the message a field holds, where its type names one
 const heldOf = (entry: IFieldRulesEntry): string | undefined => {
   return 'message' in entry.type ? entry.type.message : undefined;
 };

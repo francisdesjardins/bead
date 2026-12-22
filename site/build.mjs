@@ -1021,7 +1021,6 @@ const pageOf = (language, { strings, content: filled }) => {
   return chrome.trim();
 };
 
-// sheets as one, in their order
 const sheetsOf = (paths) => {
   return paths
     .map((path) => {

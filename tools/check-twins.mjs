@@ -292,7 +292,6 @@ const tokensOf = (source, at, tokens, options = {}) => {
   return index;
 };
 
-// the line of an offset, from one
 const lineAt = (source, at) => {
   let line = 1;
 

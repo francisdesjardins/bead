@@ -140,6 +140,7 @@ const writeLogs = (): void => {
   for (const [list, lines] of owed) {
     const fragment = document.createDocumentFragment();
 
+    // the newest first, as the log reads
     for (let index = lines.length - 1; index >= 0; index -= 1) {
       const line = document.createElement('li');
       const text = lines[index] ?? '';
@@ -459,6 +460,7 @@ const shown = {
   counterOutcome: elementOf('counter-outcome'),
   envelopes: elementOf('envelopes-log'),
   gauges: elementOf('gauges'),
+  // a canvas, as the page declares it
   glyph: elementOf('glyph') as HTMLCanvasElement,
   glyphCaption: elementOf('glyph-caption'),
   health: elementOf('health'),

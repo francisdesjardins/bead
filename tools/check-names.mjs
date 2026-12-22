@@ -937,7 +937,6 @@ const unkinded = (row) => {
   return `its kinds do not render each other (${Object.values(kindsOf(row)).join(', ')}): no row of the kind table admits them`;
 };
 
-// the problems of one row's class
 const classProblemsOf = (row) => {
   const sides = sidesOf(row);
   const written = row.class;
