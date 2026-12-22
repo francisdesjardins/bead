@@ -57,7 +57,9 @@ internal static class Loopbacks
 
         socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-        return ((IPEndPoint)socket.LocalEndPoint!).Port;
+        var endpoint = socket.LocalEndPoint ?? throw new InvalidOperationException("the bound loopback socket has no local endpoint");
+
+        return ((IPEndPoint)endpoint).Port;
     }
 
     /// <summary>Whether a bind failed on a port another socket holds.</summary>

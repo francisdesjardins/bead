@@ -177,11 +177,9 @@ internal static class HappyEyeballs
         using var racing = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var attempts = new List<Task<Socket>>();
         var next = 0;
-        Exception? failure = null;
-
         try
         {
-            while (next < addresses.Count || attempts.Count > 0)
+            while (true)
             {
                 if (next < addresses.Count)
                 {
@@ -209,17 +207,20 @@ internal static class HappyEyeballs
                 }
 
                 // * a failure starts the next attempt at once, not 250 milliseconds after it
-                failure = attempt.Exception?.InnerException ?? new OperationCanceledException(cancellationToken);
+                var failure = attempt.Exception?.InnerException ?? new OperationCanceledException(cancellationToken);
+
+                if (next == addresses.Count && attempts.Count == 0)
+                {
+                    var failed = FailureOf((host, failure));
+
+                    if (failed == failure)
+                    {
+                        ExceptionDispatchInfo.Throw(failure);
+                    }
+
+                    throw failed;
+                }
             }
-
-            var failed = FailureOf((host, failure!));
-
-            if (failed == failure)
-            {
-                ExceptionDispatchInfo.Throw(failure);
-            }
-
-            throw failed;
         }
         finally
         {
