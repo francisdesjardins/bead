@@ -3626,6 +3626,7 @@ test('answers each request at the edges of its gates', async () => {
   for (const accept of [
     'application/*;q=0.5, text/event-stream',
     'text/event-stream;q=x;level, application/json',
+    'text/event-stream;q=;q=0.0001;q=2, application/json',
   ]) {
     const stream = opened(
       port,

@@ -59,6 +59,27 @@ public sealed class SecuredConnectTests
 
     // definition
 
+    [Fact]
+    public async Task Maps_a_stream_IO_failure_during_the_dotted_host_TLS_handshake_to_authentication_failure()
+    {
+        using var stream = new MemoryStream();
+        using var handler = new SocketsHttpHandler { UseProxy = false };
+        handler.ConnectCallback = SecuredConnect.Over(handler, (_, _) =>
+        {
+            return ValueTask.FromResult<Stream>(stream);
+        });
+        using var client = new HttpClient(handler, disposeHandler: false);
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() =>
+        {
+            return client.GetAsync(new Uri("https://localhost.:8443"), Cancelled);
+        });
+        Assert.Equal(HttpRequestError.SecureConnectionError, failure.HttpRequestError);
+        var authentication = Assert.IsType<AuthenticationException>(failure.InnerException);
+        Assert.IsAssignableFrom<IOException>(authentication.InnerException);
+        Assert.False(stream.CanRead);
+    }
+
     // spec 13.4; RFC 6066 §3
     [Fact]
     public void Lays_the_TLS_of_a_secure_request_itself_for_a_domain_with_a_final_dot_alone()

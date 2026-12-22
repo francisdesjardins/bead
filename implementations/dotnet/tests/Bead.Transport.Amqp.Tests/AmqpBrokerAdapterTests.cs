@@ -127,7 +127,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             "sentinel.example:1883", "localhost:1883", "ada:pw＠sentinel.example",
             "amqp:127.0.0.1", "amqp:/127.0.0.1", "amqp://",
             "amqp://sentinel.example:0", "amqp://sentinel.example:+1883", "amqp://sentinel.example:65536",
-            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x",
+            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x", "",
         ];
 
         foreach (var url in urls)
@@ -166,7 +166,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.Equal("an adapter's tls is carried over amqps (Parameter 'options')", error.Message);
             Assert.Null(error.InnerException);
         }
-        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0" })
+        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0", "\u00A0 WS://sentinel.example/" })
         {
             var error = Assert.Throws<ArgumentException>(() =>
             {
@@ -3095,6 +3095,50 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 return false;
             };
         }
+    }
+
+    [Fact]
+    public async Task Replenishes_credit_for_an_AMQP_transfer_that_arrives_settled()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, LinkCredit = 1 };
+        });
+        var (messages, _) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var inbox = connection.LinkOf(InboxQueue);
+
+        await connection.Deliver((inbox, ParcelOf([42])), isSettled: true);
+        await Until(() =>
+        {
+            return !messages.IsEmpty;
+        });
+
+        var message = Assert.Single(messages);
+        Assert.Equal(new byte[] { 42 }, message.Payload.ToArray());
+        Assert.Equal(0, adapter.Unsettled);
+        message.Settle();
+        await Until(() =>
+        {
+            return inbox.Credit == 1;
+        });
+        Assert.Equal(0, adapter.Unsettled);
+    }
+
+    [Fact]
+    public async Task Deletes_its_inbox_by_name_when_it_has_no_local_receiving_link()
+    {
+        await using var adapter = AdapterOf();
+        var connection = await Started((adapter, _script));
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.Contains(connection.Frames, (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        });
+
+        await adapter.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.True(adapter.IsLinked);
     }
 
     [Fact]

@@ -4696,3 +4696,19 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ).toBe(2);
   });
 });
+
+test('refuses application TLS options in a browser before it chooses a fetch', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  expect(descriptor).toBeDefined();
+  Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+
+  try {
+    expect(() => {
+      return createHTTPTransportClient({ tls: { authorities: PKI.root } });
+    }).toThrow(new ProgrammerError('a page chooses no TLS client certificate, its browser does'));
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
+  }
+});

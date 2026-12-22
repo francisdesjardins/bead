@@ -116,6 +116,38 @@ public sealed class UrlHostTests
     // definition
 
     [Fact]
+    public void Accepts_host_names_with_valid_Punycode_labels()
+    {
+        foreach (var host in new[] { "xn--maana-pta.example", "xn--r8jz45g.xn--zckzah", "xn--bcher-kva.example", "xn--u9j994gokpnfbk91h.example" })
+        {
+            Assert.True(UrlHost.IsHostName(host), host);
+        }
+    }
+
+    [Fact]
+    public void Refuses_an_ASCII_label_with_truncated_or_out_of_range_Punycode_digits()
+    {
+        foreach (var host in new[] { "xn--z.example", "xn--99999999999999999999999.example", "xn--m416146o.example", "xn--_.example", "xn--en32g.example" })
+        {
+            Assert.Null(UrlHost.Parse(host));
+        }
+    }
+
+    [Fact]
+    public void Reads_a_broker_URL_with_surrounding_whitespace_an_IPv6_authority_and_an_empty_port()
+    {
+        foreach (var url in new[] { "  amqp://[::1]:/queue  ", "amqp://[::1]:5672/queue", "amqp://host:/queue" })
+        {
+            Assert.True(BrokerUrls.IsWellFormed(url), url);
+        }
+
+        foreach (var url in new[] { "amqp://[::1]tail", "amqp://[::1", "amqp://host:0", "amqp://host:65536" })
+        {
+            Assert.False(BrokerUrls.IsWellFormed(url), url);
+        }
+    }
+
+    [Fact]
     public void Reads_a_host_as_the_URL_Standard_s_host_parser_does_and_serializes_it_alike()
     {
         Assert.Equal(Hosts, Hosts.Select((row) =>
@@ -159,5 +191,8 @@ public sealed class UrlHostTests
     {
         // * no vector carries an address bare: every connect target's read is bracketed
         Assert.Equal((null, null), (UrlHost.TlsServerNameOf("::1"), UrlHost.TlsServerNameOf("::ffff:7f00:1")));
+
+        // four labels that are no IPv4 address name a host
+        Assert.Equal(("ab.cd.ef.gh", "test.bead.example.org"), (UrlHost.TlsServerNameOf("ab.cd.ef.gh"), UrlHost.TlsServerNameOf("test.bead.example.org.")));
     }
 }

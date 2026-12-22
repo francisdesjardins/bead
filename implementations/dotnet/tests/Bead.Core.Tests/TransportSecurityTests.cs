@@ -95,5 +95,10 @@ public sealed class TransportSecurityTests
         {
             return (row.Host, TransportSecurity.IsSecure((false, row.Host)));
         }));
+
+        // four parts that are no IPv4 address: an empty one, and one of four digits
+        Assert.False(TransportSecurity.IsLoopbackRead("127..0.1"));
+        Assert.False(TransportSecurity.IsLoopbackRead("1270.0.0.1"));
+        Assert.False(TransportSecurity.IsSecure((false, null)));
     }
 }

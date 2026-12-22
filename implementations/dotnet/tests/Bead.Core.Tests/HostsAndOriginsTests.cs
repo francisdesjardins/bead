@@ -339,6 +339,8 @@ public sealed class HostsAndOriginsTests
         {
             Assert.Equal(carried, HostsAndOrigins.CredentialOf(lines));
         }
+
+        Assert.Null(HostsAndOrigins.CredentialOf([null]));
     }
 
     [Fact]
@@ -361,6 +363,7 @@ public sealed class HostsAndOriginsTests
         Assert.True(HostsAndOrigins.IsWellFormedHost([], false));
         Assert.False(HostsAndOrigins.IsWellFormedHost(["bead.test", "bead.test"], true));
         Assert.False(HostsAndOrigins.IsWellFormedHost(["bead.test", "elsewhere.test"], false));
+        Assert.True(HostsAndOrigins.IsWellFormedHost([null], false));
     }
 
     [Fact]
@@ -790,6 +793,12 @@ public sealed class HostsAndOriginsTests
 
         Assert.Equal("127.0.0.1#", HostsAndOrigins.TargetAuthorityOf("http://127.0.0.1#/bead"));
         Assert.Equal("127.0.0.1", HostsAndOrigins.TargetAuthorityOf("http://127.0.0.1/bead?x=1"));
+
+        // no target, the Host's authority in its place, and a bracket never closed kept whole
+        Assert.Null(HostsAndOrigins.TargetAuthorityOf(null));
+        Assert.True(HostsAndOrigins.IsTakenTarget(null));
+        Assert.Equal(["127.0.0.1", "bead.test", "", null], [HostsAndOrigins.AuthorityOf([" bead.test "], "127.0.0.1"), HostsAndOrigins.AuthorityOf([" bead.test "], null), HostsAndOrigins.AuthorityOf([null], null), HostsAndOrigins.AuthorityOf([], null)]);
+        Assert.Equal(["[::1", "[::1]", "bead.test"], [HostsAndOrigins.HostPartOf("[::1"), HostsAndOrigins.HostPartOf("[::1]:80"), HostsAndOrigins.HostPartOf("bead.test:80")]);
     }
 
 }

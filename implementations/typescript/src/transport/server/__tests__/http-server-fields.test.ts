@@ -23,8 +23,10 @@ import {
   WAIT_HEADER,
 } from '../http-transport-server';
 import {
+  closingOf,
   continueBody,
   countOf,
+  endClosing,
   hasBody,
   headerOf,
   ignoreExpectations,
@@ -1482,6 +1484,29 @@ test.describe('an exchange in its turn', () => {
     waiting.emit('socket');
 
     expect(served).toEqual(['HTTP/2', 'held', 'waiting']);
+  });
+
+  // RFC 9113 §8.2.2
+  test('ends an HTTP/2 exchange that closes with no connection field, its socket left to its stream', () => {
+    const written: unknown[] = [];
+    const response = {
+      end: () => {
+        written.push('end');
+      },
+      headersSent: false,
+      writeHead: (status: number, headers: Record<string, string>) => {
+        written.push([status, headers['connection']]);
+      },
+    } as unknown as IHTTPResponseLike;
+    const exchange = {
+      request: { ...requestLikeOf([]), httpVersionMajor: 2, socket: {} },
+      response,
+    };
+    const clock = createTestClock();
+
+    expect(closingOf(exchange, { clock })).toEqual({});
+    endClosing(exchange, { status: 400 }, { clock });
+    expect(written).toEqual([[400, undefined], 'end']);
   });
 
   // spec 15.12; RFC 9112 §9.3

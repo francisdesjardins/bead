@@ -67,6 +67,8 @@ test('parses a template as http.proto’s grammar states it, and refuses any oth
   expect(parseTemplate('/v1/bo%6Fks').reason).toBe('a literal that is no segment');
   expect(parseTemplate('/v1/a%20b').reason).toBe('a literal that is no segment');
   expect(parseTemplate('/v1//b').reason).toBe('a literal that is no segment');
+  expect(parseTemplate('/v1/').reason).toBe('a literal that is no segment');
+  expect(parseTemplate('/v1/{name=}').reason).toBe('a literal that is no segment');
   expect(parseTemplate('/v1:').reason).toBe('a verb that is no literal');
   expect(() => {
     return templateOf('/v1/{');

@@ -178,6 +178,11 @@ public sealed class BindingTests
         // an enum by its name or its number; a bool of no value is none
         Assert.Equal(Color.Green, ((GetBookRequest)Bind(("getBook", get), ("/v1/books/2?color=COLOR_GREEN", null))).Color);
         Assert.Equal(Color.Red, ((GetBookRequest)Bind(("getBook", get), ("/v1/books/2?color=1", null))).Color);
+        Assert.Equal((Color)(-1), ((GetBookRequest)Bind(("getBook", get), ("/v1/books/2?color=-1", null))).Color);
+        Assert.Equal("no value of Color of that name", Assert.Throws<JsonFormException>(() =>
+        {
+            Bind(("getBook", get), ("/v1/books/2?color=01", null));
+        }).Message);
         Assert.Equal("no bool", Assert.Throws<JsonFormException>(() =>
         {
             Bind(("getBook", get), ("/v1/books/2?flag", null));

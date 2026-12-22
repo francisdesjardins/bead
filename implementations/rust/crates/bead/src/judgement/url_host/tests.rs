@@ -112,4 +112,59 @@ fn gives_no_tls_server_name_for_an_ipv6_address_without_its_brackets() {
         ),
         (None, None)
     );
+
+    // four labels that are no IPv4 address name a host
+    assert_eq!(
+        (
+            tls_server_name_of("ab.cd.ef.gh"),
+            tls_server_name_of("test.bead.example.org.")
+        ),
+        (Some("ab.cd.ef.gh"), Some("test.bead.example.org"))
+    );
+}
+
+#[test]
+fn accepts_host_names_with_valid_punycode_labels() {
+    for host in [
+        "xn--maana-pta.example",
+        "xn--r8jz45g.xn--zckzah",
+        "xn--bcher-kva.example",
+        "xn--u9j994gokpnfbk91h.example",
+    ] {
+        assert!(is_host_name(host), "{host}");
+    }
+}
+
+#[test]
+fn refuses_an_ascii_label_with_truncated_or_out_of_range_punycode_digits() {
+    for host in [
+        "xn--z.example",
+        "xn--99999999999999999999999.example",
+        "xn--m416146o.example",
+        "xn--_.example",
+        "xn--en32g.example",
+    ] {
+        assert!(!is_host_name(host), "{host}");
+    }
+}
+
+#[test]
+fn reads_a_broker_url_with_surrounding_whitespace_an_ipv6_authority_and_an_empty_port() {
+    use crate::judgement::security::is_broker_url_well_formed;
+
+    for url in [
+        "  amqp://[::1]:/queue  ",
+        "amqp://[::1]:5672/queue",
+        "amqp://host:/queue",
+    ] {
+        assert!(is_broker_url_well_formed(url), "{url}");
+    }
+    for url in [
+        "amqp://[::1]tail",
+        "amqp://[::1",
+        "amqp://host:0",
+        "amqp://host:65536",
+    ] {
+        assert!(!is_broker_url_well_formed(url), "{url}");
+    }
 }

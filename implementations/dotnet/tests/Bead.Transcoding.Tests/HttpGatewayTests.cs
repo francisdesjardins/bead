@@ -4081,7 +4081,7 @@ public sealed class HttpGatewayTests
             Assert.Equal((200, "{\"name\":\"2\",\"title\":\"A tale\",\"pages\":\"3\"}"), (absolute.Status, absolute.Body));
 
             // a range of application/* weighed below text/event-stream: a stream; a weight it cannot read is 1
-            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json" })
+            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json", "text/event-stream;q=;q=0.0001;q=2, application/json" })
             {
                 using var stream = await Opened(started.Port, OctetsOf(started.Port, new OwnCase(["POST /api/Transcoding/watch HTTP/1.1", "content-type: application/json", $"accept: {accept}"], 200, "") { Body = "{}" }));
 

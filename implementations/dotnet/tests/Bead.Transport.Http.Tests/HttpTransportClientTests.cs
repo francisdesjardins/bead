@@ -2350,6 +2350,65 @@ public sealed partial class HttpTransportClientTests
             refusals);
     }
 
+    [Fact]
+    public async Task Dropping_an_open_HTTP_client_cancels_its_exchange_and_releases_its_connection()
+    {
+        using var fetch = new Fetch();
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var told = EndOf(client);
+        var opening = client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = 8_080,
+            CancellationToken = Cancelled,
+        });
+        (await fetch.CallOf(0)).Answer(DrawnOf(false));
+        await opening.WaitAsync(Patience, Cancelled);
+
+        var sending = client.Send(new TransportMessage(new byte[] { 1 }, false));
+        var inFlight = await fetch.CallOf(1);
+        await client.Drop().WaitAsync(Patience, Cancelled);
+        Assert.True(inFlight.IsAborted);
+        await sending.WaitAsync(Patience, Cancelled);
+
+        var delete = await fetch.CallOf(2);
+        Assert.Equal((HttpMethod.Delete, Token), (delete.Method, delete.ConnectionToken));
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.Empty(told);
+    }
+
+    [Fact]
+    public async Task Dropping_a_disconnecting_HTTP_client_settles_it_without_reporting_close()
+    {
+        using var fetch = new Fetch { IsDeleteHeld = true };
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var told = EndOf(client);
+        var opening = client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = 8_080,
+            CancellationToken = Cancelled,
+        });
+        (await fetch.CallOf(0)).Answer(DrawnOf(false));
+        await opening.WaitAsync(Patience, Cancelled);
+
+        var closing = client.CloseConnection();
+        var delete = await fetch.CallOf(1);
+        Assert.Equal(HttpMethod.Delete, delete.Method);
+        Assert.False(closing.IsCompleted);
+        try
+        {
+            await client.Drop().WaitAsync(Patience, Cancelled);
+            await closing.WaitAsync(Patience, Cancelled);
+            Assert.Empty(told);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+        }
+        finally
+        {
+            delete.Answer(new Answer { Status = 204, IsBodiless = true });
+        }
+    }
+
     // spec 15.15
     [Fact]
     public async Task Refuses_a_connection_disposed_between_its_answer_and_the_end_of_connect()
