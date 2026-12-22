@@ -104,6 +104,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // 2⁶³ − 1, the largest Content-Length spec 15.12 counts
     private const string CountedLength = "9223372036854775807";
 
+    // what brackets hold without being RFC 3986's IPv6address
+    private static readonly string[] BracketsWithNoAddress = ["[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0"];
+
     // 2⁶³ − 1, then what passes it: 2⁶³ in 19 digits and in 23, 19 nines, 2⁶⁴ − 2, 2⁶⁴ − 1, 2⁶⁴
     // and 23 nines
     private static readonly string[] PastCountedLengths =
@@ -2284,6 +2287,36 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Single(_server.Clients);
     }
 
+    // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "bead.test" })
+        {
+            await Start(new HttpTransportServerOptions { Hosts = [hosts] });
+
+            foreach (var authority in BracketsWithNoAddress)
+            {
+                using var wire = await Wire.Open(_port);
+
+                await wire.Write($"POST /bead HTTP/1.1\r\nHost: {authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+                var (head, body) = await wire.Read();
+
+                Assert.Equal((hosts, authority, 400, (string?)null, 0, ""), (hosts, authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader), body.Length, StampedOf(head.Headers)));
+                Assert.True(await wire.IsClosed(), authority);
+            }
+
+            // brackets that hold one are a host
+            using var taken = await Wire.Open(_port);
+
+            await taken.Write($"POST /bead HTTP/1.1\r\nHost: [::1.2.3.4]\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+            Assert.Equal(201, (await taken.Read()).Head.Status);
+        }
+
+        Assert.Empty(_refusals);
+    }
+
     // spec 15.12; RFC 9110 §8.6
     [Fact]
     public async Task Answers_400_unmarked_a_Content_Length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()
@@ -3093,16 +3126,16 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 return sameSession.AskNext(fields);
             }
 
-            // ! Kestrel resets an authority off its grammar and two host lines itself; the transport
-            // resets an empty authority and a missing one, an unmet Expect beside them among them,
-            // before its 417
+            // ! Kestrel resets an authority off its own grammar and two host lines itself; the
+            // transport resets brackets that hold no IPv6 address, an empty authority and a missing
+            // one, an unmet Expect beside them among them, before its 417
             foreach (var form in NoHostForms.All)
             {
                 answers.Add((form.Name, await Answer([.. form.Fields, bead])));
             }
 
             // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn or told
-            Assert.Equal(20, answers.Count);
+            Assert.Equal(23, answers.Count);
             Assert.All(answers, (answer) =>
             {
                 Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);

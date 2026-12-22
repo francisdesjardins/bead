@@ -2307,7 +2307,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       );
 
       expect(resets, String(hosts)).toEqual(
-        Array.from({ length: 20 }, () => {
+        Array.from({ length: NO_HOST_FORMS.length }, () => {
           return PROTOCOL_ERROR;
         })
       );
@@ -3351,6 +3351,48 @@ test.describe('createHTTPTransportServer, its edges', () => {
     // the refusal, then the connect it drew
     expect(read.text).toMatch(/^HTTP\/1\.1 404 [^]*HTTP\/1\.1 201 /u);
     expect(started.server.clients).toHaveLength(1);
+  });
+
+  // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+  test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+    const authorities = [
+      '[abcd]',
+      '[1234]',
+      '[:::::]',
+      '[::1::2]',
+      '[12345::1]',
+      '[::1.2.3]',
+      '[::1.2.3.04]',
+      '[ffff]:0',
+    ];
+
+    for (const hosts of [['*'], ['bead.test']]) {
+      await using started = await startTransport({ hosts });
+      const answers: unknown[] = [];
+
+      for (const authority of authorities) {
+        answers.push([
+          authority,
+          await closingAnswerOf(portOf(started.url), rawConnectOf(authority)),
+        ]);
+      }
+
+      expect(answers).toEqual(
+        authorities.map((authority) => {
+          return [authority, [400, null]];
+        })
+      );
+      // brackets that hold one are a host
+      expect(
+        (
+          await rawAnswerOf(
+            portOf(started.url),
+            rawConnectOf('[::1.2.3.4]', 'Connection: close\r\n')
+          )
+        ).answer
+      ).toEqual([201, null]);
+      expect(started.server.clients).toHaveLength(1);
+    }
   });
 
   // spec 15.12; RFC 9110 §8.6

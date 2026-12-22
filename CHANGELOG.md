@@ -323,6 +323,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a server's address and a `trustedProxies` entry may be an IPv6 address
   such as `::ffff:a`, which is not IPv4-mapped, as on the C# and Rust sides. They were refused as
   IPv4-mapped.
+- The C# HTTP server and gateway answer a `Host` whose brackets hold no IPv6 address, `[abcd]`
+  among them, 400 unmarked and close its connection, whatever their hosts, and reset its stream
+  over HTTP/2 (spec 15.12). They answered it 403 `host-refused`, or served it under `Hosts` `*`. A
+  WebSocket endpoint mounted on an application's own Kestrel answers it 400 over HTTP/2 too, where
+  it answered 403.
+- The C# side no longer reads an IPv6 address whose IPv4 tail has a leading zero, `::1.2.3.04`, as
+  RFC 3986 asks: in a `Host`, a server's address, a `TrustedProxies` entry and an
+  `X-Forwarded-For` entry.
 
 ### Security
 

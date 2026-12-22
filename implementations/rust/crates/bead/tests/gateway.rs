@@ -5580,6 +5580,54 @@ async fn closed_answer_of(port: u16, request: &str) -> (String, Option<String>) 
     (came.get(9..12).unwrap_or_default().to_owned(), refusal)
 }
 
+// spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_400_unmarked_a_host_whose_brackets_hold_no_ipv6_address_and_closes_its_connection_whatever_its_hosts()
+ {
+    let book_of = |authority: &str, fields: &str| {
+        format!("GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n{fields}\r\n")
+    };
+
+    for hosts in ["*", "api.example"] {
+        let fixture = started_with((
+            move |options: &mut HttpGatewayOptions| {
+                options.hosts = Some(vec![hosts.to_owned()]);
+            },
+            true,
+        ))
+        .await;
+
+        for authority in [
+            "[abcd]",
+            "[1234]",
+            "[:::::]",
+            "[::1::2]",
+            "[12345::1]",
+            "[::1.2.3]",
+            "[::1.2.3.04]",
+            "[ffff]:0",
+        ] {
+            assert_eq!(
+                closed_answer_of(fixture.port, &book_of(authority, "")).await,
+                ("400".to_owned(), None),
+                "{hosts} {authority}"
+            );
+        }
+
+        // brackets that hold one are a host
+        assert_eq!(
+            closed_answer_of(
+                fixture.port,
+                &book_of("[::1.2.3.4]", "connection: close\r\n")
+            )
+            .await,
+            ("200".to_owned(), None),
+            "{hosts}"
+        );
+        fixture.dispose().await.expect("disposed");
+    }
+}
+
 // spec 15.12; transcoding 10.1; RFC 9110 §8.6
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn answers_400_unmarked_a_content_length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()
@@ -6280,7 +6328,7 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
         })
         .collect();
 
-    assert_eq!(forms.len(), 20, "the twins' 20 forms");
+    assert_eq!(forms.len(), 23, "the twins' 23 forms");
 
     // * its own listener under TLS, HTTP/2 by ALPN, whatever its hosts, * among them: each form
     // reset before its hosts are read, nothing drawn, no 417; then its own authority, an IP

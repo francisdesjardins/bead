@@ -81,7 +81,7 @@ const fn field(name: &'static str, value: &'static str) -> RequestField {
 #[must_use]
 pub fn no_host_forms() -> Vec<Vec<RequestField>> {
     // an :authority alone: a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture
-    // literal, a colon with no port, after a name and after a literal, a space, an empty name
+    // literal, brackets that hold no IPv6 address, a colon with no port, after a name and after a literal, a space, an empty name
     // before a port, with a port and with 0, and an empty one
     let mut forms: Vec<Vec<RequestField>> = [
         "a%41.test",
@@ -89,6 +89,9 @@ pub fn no_host_forms() -> Vec<Vec<RequestField>> {
         "a;b=c",
         "a+b.test",
         "[v1.bead]",
+        "[abcd]",
+        "[::1.2.3]",
+        "[::1.2.3.04]",
         "localhost:",
         "[::1]:",
         "bad host",

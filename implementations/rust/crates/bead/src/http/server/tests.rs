@@ -1684,6 +1684,64 @@ async fn serves_a_request_pipelined_behind_an_answer_that_keeps_its_connection_i
     started.stop().await;
 }
 
+// spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+#[tokio::test]
+async fn answers_400_unmarked_a_host_whose_brackets_hold_no_ipv6_address_and_closes_its_connection_whatever_its_hosts()
+ {
+    // a connect naming `authority`, its status, its mark, and whether its connection closed
+    let answer_of = async |port: u16, authority: &str| {
+        let mut socket = RawSocket::on(port).await;
+
+        socket
+            .write(
+                format!(
+                    "POST /bead HTTP/1.1\r\nHost: {authority}\r\nContent-Type: {BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+
+        let head = socket.head(PATIENCE).await.expect("its answer");
+        let closed = head.status == 400 && socket.ended(PATIENCE).await;
+
+        (refusal_of(&head), closed)
+    };
+
+    for hosts in ["*", "bead.test"] {
+        let started = started(&HttpTransportServerOptions {
+            hosts: Some(vec![hosts.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+
+        for authority in [
+            "[abcd]",
+            "[1234]",
+            "[:::::]",
+            "[::1::2]",
+            "[12345::1]",
+            "[::1.2.3]",
+            "[::1.2.3.04]",
+            "[ffff]:0",
+        ] {
+            assert_eq!(
+                answer_of(started.port, authority).await,
+                ((400, None), true),
+                "{hosts} {authority}"
+            );
+        }
+
+        // brackets that hold one are a host
+        assert_eq!(
+            answer_of(started.port, "[::1.2.3.4]").await,
+            ((201, None), false),
+            "{hosts}"
+        );
+        started.stop().await;
+    }
+}
+
 // spec 15.12; RFC 9110 §8.6
 #[tokio::test]
 async fn answers_400_unmarked_a_content_length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()

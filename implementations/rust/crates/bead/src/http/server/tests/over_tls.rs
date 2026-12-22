@@ -540,7 +540,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_p
         })
         .collect();
 
-    assert_eq!(forms.len(), 20, "the twins' 20 forms");
+    assert_eq!(forms.len(), 23, "the twins' 23 forms");
 
     // whatever its hosts, * among them
     for hosts in ["*", "localhost"] {

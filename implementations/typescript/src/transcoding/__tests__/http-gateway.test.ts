@@ -2709,6 +2709,42 @@ test('serves a request pipelined behind an answer that keeps its connection, in 
   expect(received().toLowerCase()).not.toContain('connection: close');
 });
 
+// spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+  const bookOf = (authority: string, fields = ''): string => {
+    return `GET /v1/books/2 HTTP/1.1\r\nhost: ${authority}\r\n${fields}\r\n`;
+  };
+  const authorities = [
+    '[abcd]',
+    '[1234]',
+    '[:::::]',
+    '[::1::2]',
+    '[12345::1]',
+    '[::1.2.3]',
+    '[::1.2.3.04]',
+    '[ffff]:0',
+  ];
+
+  for (const hosts of [['*'], ['api.example']]) {
+    await using fixture = await startTranscoding({ hosts });
+    const answers: unknown[] = [];
+
+    for (const authority of authorities) {
+      answers.push([authority, await closingAnswerOf(fixture.port, bookOf(authority))]);
+    }
+
+    expect(answers).toEqual(
+      authorities.map((authority) => {
+        return [authority, [400, null]];
+      })
+    );
+    // brackets that hold one are a host
+    expect(
+      (await rawAnswerOf(fixture.port, bookOf('[::1.2.3.4]', 'connection: close\r\n'))).answer
+    ).toEqual([200, null]);
+  }
+});
+
 // spec 15.12; transcoding 10.1; RFC 9110 §8.6
 test('answers 400 unmarked a Content-Length past 2⁶³ − 1, before its host is judged, and closes its connection', async () => {
   await using fixture = await startTranscoding();
@@ -3199,7 +3235,7 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
     );
 
     expect(resets, String(hosts)).toEqual(
-      Array.from({ length: 20 }, () => {
+      Array.from({ length: NO_HOST_FORMS.length }, () => {
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );

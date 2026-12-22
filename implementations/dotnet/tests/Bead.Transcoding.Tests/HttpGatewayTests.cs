@@ -2567,16 +2567,17 @@ public sealed class HttpGatewayTests
                     return sameSession.AskNext(fields);
                 }
 
-                // ! Kestrel resets an authority off its grammar and two host lines before the gateway
-                // reads the request, whatever its Hosts; the gateway resets an empty Host and a
-                // missing one itself, an unmet Expect beside them among them, before its 417
+                // ! Kestrel resets an authority off its own grammar and two host lines before the
+                // gateway reads the request, whatever its Hosts; the gateway resets brackets that
+                // hold no IPv6 address, an empty Host and a missing one itself, an unmet Expect
+                // beside them among them, before its 417
                 foreach (var form in NoHostForms.All)
                 {
                     answers.Add((form.Name, await Answer([.. route, .. form.Fields])));
                 }
 
                 // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn
-                Assert.Equal(20, answers.Count);
+                Assert.Equal(23, answers.Count);
                 Assert.All(answers, (answer) =>
                 {
                     Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
@@ -3061,6 +3062,36 @@ public sealed class HttpGatewayTests
         finally
         {
             await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "api.example" })
+        {
+            var started = await Started((options) =>
+            {
+                return options with { Hosts = [hosts] };
+            });
+
+            try
+            {
+                foreach (var authority in new[] { "[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0" })
+                {
+                    var (status, fields, body) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n\r\n"));
+
+                    Assert.Equal((hosts, authority, 400, false, false, ""), (hosts, authority, status, fields.ContainsKey("bead-refusal"), fields.ContainsKey("cache-control"), body));
+                }
+
+                // brackets that hold one are a host
+                Assert.Equal(200, (await Exchanged(started.Port, "GET /v1/books/2 HTTP/1.1\r\nhost: [::1.2.3.4]\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
+            }
+            finally
+            {
+                await Stopped(started);
+            }
         }
     }
 
