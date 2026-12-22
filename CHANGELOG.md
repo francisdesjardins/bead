@@ -241,6 +241,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and TypeScript sides, an HTTP client refuses, as it is built, a `maximumBodyBytes` that
   is not a whole number above 0, as the Rust side does. Both took 0, and the TypeScript side `NaN`.
   The TypeScript HTTP server refuses a count past 2⁵³ − 1, as its WebSocket server does.
+- On the TypeScript side, a call whose signal ends right before its router's dispose counts
+  `cancelled`, the outcome it fails with (debugging 9.6). It counted `closed`.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started
