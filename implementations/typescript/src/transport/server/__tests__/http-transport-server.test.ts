@@ -2359,6 +2359,16 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     }
   });
 
+  test('resets over HTTP/2 the stream of a request whose :scheme is empty, PROTOCOL_ERROR, nothing written', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+
+    expect(await rawResetOverHTTP2(port, [], { scheme: '' })).toBe(PROTOCOL_ERROR);
+    expect(server.clients).toEqual([]);
+    expect(await rawResetOverHTTP2(port, [])).toBeUndefined();
+    expect(server.clients).toHaveLength(1);
+  });
+
   test('resets over HTTP/2 the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
     for (const hosts of [['*'], ['localhost']]) {
       await using started = await startSecure({ hosts });
@@ -3393,6 +3403,46 @@ test.describe('createHTTPTransportServer, its edges', () => {
       ).toEqual([201, null]);
       expect(started.server.clients).toHaveLength(1);
     }
+  });
+
+  // RFC 9112 §3.2; spec 15.12
+  test('serves no request whose target is in none of HTTP’s four forms', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const connectTo = (target: string): string => {
+      return (
+        `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+        'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+    };
+    const answers: unknown[] = [];
+
+    for (const target of [
+      'http:localhost/',
+      'localhost/',
+      '?x',
+      'localhost:80',
+      'x:y',
+      'mailto:a@b',
+      'a',
+    ]) {
+      answers.push([target, await closingAnswerOf(port, connectTo(target))]);
+    }
+
+    expect(answers).toEqual([
+      ['http:localhost/', [400, null]],
+      ['localhost/', [400, null]],
+      ['?x', [400, null]],
+      ['localhost:80', [400, null]],
+      ['x:y', [400, null]],
+      ['mailto:a@b', [400, null]],
+      ['a', [400, null]],
+    ]);
+    expect(started.server.clients).toHaveLength(0);
+    expect((await rawAnswerOf(port, connectTo('http://localhost/bead'))).answer).toEqual([
+      201,
+      null,
+    ]);
   });
 
   // spec 15.12; RFC 9110 §8.6

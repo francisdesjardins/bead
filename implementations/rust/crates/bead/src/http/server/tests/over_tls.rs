@@ -587,6 +587,36 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_p
     }
 }
 
+// RFC 9113 §8.3.1, §8.1.1
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_whose_scheme_is_empty_protocol_error_nothing_written()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let own = format!("{HOST}:{}", started.port);
+    let own = [
+        (":authority", own.as_str()),
+        ("content-type", BEAD_MEDIA_TYPE),
+    ];
+    let mut session = TlsWire::open(started.port).await;
+
+    assert_eq!(
+        session.ask(&[&[(":scheme", "")], &own[..]].concat()).await,
+        TlsAnswer::reset(PROTOCOL_ERROR),
+        "an empty one"
+    );
+    assert!(
+        started.recorder.told().connections.is_empty(),
+        "nothing drawn"
+    );
+    assert!(started.recorder.told().refusals.is_empty(), "nothing told");
+    assert_eq!(
+        session.ask(&own).await,
+        TlsAnswer::of(201, None),
+        "https, on the same session"
+    );
+    started.stop().await;
+}
+
 // the Rust cell of docs/support.md's row "An empty `:authority` beside a `host`, over HTTP/2": h2
 // resets it before the transport reads the request, as Node does
 #[tokio::test]

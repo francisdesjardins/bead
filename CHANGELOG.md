@@ -331,6 +331,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side no longer reads an IPv6 address whose IPv4 tail has a leading zero, `::1.2.3.04`, as
   RFC 3986 asks: in a `Host`, a server's address, a `TrustedProxies` entry and an
   `X-Forwarded-For` entry.
+- The Rust servers and gateway answer 400 unmarked a request whose target is in none of the forms
+  of RFC 9112 §3.2, `x:y` and `localhost:80` among them. The WebSocket server upgraded it, and the
+  HTTP server and the gateway answered it 404 `path-unknown`.
+- The Rust HTTP server and gateway reset over HTTP/2 the stream of a request whose `:scheme` is
+  empty beside its `:authority`, `PROTOCOL_ERROR`, as RFC 9113 §8.1.1 asks. They served it.
 
 ### Security
 

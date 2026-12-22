@@ -2592,6 +2592,30 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            (string, string)[] book = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")];
+
+            // Kestrel resets it before the gateway reads the request
+            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Over(port, [(":scheme", ""), .. book]));
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            Assert.Equal(new TlsAnswer(StatusCodes.Status200OK, null, null), await Http2Over(port, book));
+            await application.StopAsync(Cancelled);
+        }
+    }
+
     // spec 15.12; transcoding 10.1: the row "An empty `:authority` beside a `host`, over HTTP/2" of
     // docs/support.md
     [Fact]
@@ -3092,6 +3116,42 @@ public sealed class HttpGatewayTests
             {
                 await Stopped(started);
             }
+        }
+    }
+
+    // RFC 9112 §3.2; spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Serves_at_a_gateway_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        var started = await Started();
+
+        try
+        {
+            // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+            // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the gateway
+            (string Target, int Status, string? Allow)[] targets =
+            [
+                ("http:localhost/", 400, null),
+                ("localhost/", 400, null),
+                ("?x", 400, null),
+                ("localhost:80", 405, "CONNECT"),
+                ("x:y", 405, "CONNECT"),
+                ("mailto:a@b", 405, "CONNECT"),
+                ("a", 405, "CONNECT"),
+            ];
+
+            foreach (var expected in targets)
+            {
+                var (status, fields, _) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET {expected.Target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"));
+
+                Assert.Equal((expected, false), ((expected.Target, status, fields.GetValueOrDefault("allow")), fields.ContainsKey("bead-refusal")));
+            }
+
+            Assert.Equal(200, (await Exchanged(started.Port, "GET http://localhost/v1/books/2 HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
+        }
+        finally
+        {
+            await Stopped(started);
         }
     }
 

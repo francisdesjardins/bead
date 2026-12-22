@@ -1742,6 +1742,60 @@ async fn answers_400_unmarked_a_host_whose_brackets_hold_no_ipv6_address_and_clo
     }
 }
 
+// RFC 9112 §3.2; spec 15.12
+#[tokio::test]
+async fn serves_no_request_whose_target_is_in_none_of_http_s_four_forms() {
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let answer_of = async |line: &str| {
+        let mut socket = RawSocket::on(started.port).await;
+
+        socket
+            .write(
+                format!(
+                    "{line} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        refusal_of(&socket.head(PATIENCE).await.expect("its answer"))
+    };
+
+    for target in [
+        "http:localhost/",
+        "localhost/",
+        "?x",
+        "localhost:80",
+        "x:y",
+        "mailto:a@b",
+        "a",
+    ] {
+        assert_eq!(
+            answer_of(&format!("POST {target}")).await,
+            (400, None),
+            "{target}"
+        );
+    }
+
+    assert!(started.server.clients().is_empty(), "none drawn");
+    assert!(started.recorder.told().refusals.is_empty(), "nothing told");
+    assert_eq!(
+        answer_of("POST http://localhost/bead").await,
+        (201, None),
+        "absolute-form"
+    );
+    // asterisk-form, and authority-form under CONNECT alone, are forms HTTP has
+    for line in ["POST *", "CONNECT localhost:80"] {
+        assert_eq!(
+            answer_of(line).await,
+            (404, Some(HTTP_REFUSALS.path.to_owned())),
+            "{line}"
+        );
+    }
+
+    started.stop().await;
+}
+
 // spec 15.12; RFC 9110 §8.6
 #[tokio::test]
 async fn answers_400_unmarked_a_content_length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()

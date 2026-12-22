@@ -508,9 +508,9 @@ async fn opens_over_wss_on_the_loopback_behind_a_server_that_prefers_http_2_and_
                 negotiated,
             )
         };
-        let (connected, (_upgraded, negotiated)) = patience(PATIENCE, async {
+        let (connected, (_upgraded, negotiated)) = Box::pin(patience(PATIENCE, async {
             tokio::join!(client.connect(&options), serving)
-        })
+        }))
         .await
         .unwrap();
 

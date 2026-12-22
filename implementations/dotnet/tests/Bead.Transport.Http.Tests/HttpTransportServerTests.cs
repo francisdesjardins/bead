@@ -2317,6 +2317,46 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Empty(_refusals);
     }
 
+    // RFC 9112 §3.2; spec 15.12
+    [Fact]
+    public async Task Serves_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        await Start();
+
+        // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+        // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the transport
+        (string Target, int Status, string? Allow)[] targets =
+        [
+            ("http:localhost/", 400, null),
+            ("localhost/", 400, null),
+            ("?x", 400, null),
+            ("localhost:80", 405, "CONNECT"),
+            ("x:y", 405, "CONNECT"),
+            ("mailto:a@b", 405, "CONNECT"),
+            ("a", 405, "CONNECT"),
+        ];
+
+        async Task<Head> AnswerOf(string target)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            return (await wire.Read()).Head;
+        }
+
+        foreach (var expected in targets)
+        {
+            var answer = await AnswerOf(expected.Target);
+
+            Assert.Equal((expected, ""), ((expected.Target, answer.Status, answer.Headers.GetValueOrDefault("allow")), StampedOf(answer.Headers)));
+        }
+
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(201, (await AnswerOf("http://localhost/bead")).Status);
+    }
+
     // spec 15.12; RFC 9110 §8.6
     [Fact]
     public async Task Answers_400_unmarked_a_Content_Length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()
@@ -3147,6 +3187,20 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             Assert.Equal(drawn, _connections.Count);
             Assert.Empty(_refusals);
         }
+    }
+
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        (string, string)[] own = [(":authority", $"127.0.0.1:{_port}"), ("content-type", HttpTransport.MediaType)];
+
+        // Kestrel resets it before the transport reads the request
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of([(":scheme", ""), .. own]));
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own));
     }
 
     // one request over HTTP/2, written by hand on a socket of its own: its answer, or its reset
