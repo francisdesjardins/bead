@@ -981,6 +981,21 @@ async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
     }
 }
 
+// ! a dispose settles from a task of its own, which may still be ending once its caller reads it
+// settled: the next round counts its tasks only after that one is gone, within a bound
+fn no_task_left(runtime: &tokio::runtime::Runtime, name: &str) {
+    runtime
+        .block_on(async {
+            patience(Duration::from_secs(5), async {
+                while crate::testing::alive_tasks() > 0 {
+                    rest(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+        })
+        .unwrap_or_else(|_elapsed| panic!("{name}: a task outlives its dispose"));
+}
+
 // spec 13.4, 15.15: on a runtime of its own, whose live tasks show a dial a connect spawned, alive
 // until it ends; read once each refusal returns, with no wait, since the refusal is the bound
 #[test]
@@ -1035,6 +1050,7 @@ fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_
             "{name}: no target a reconnection replays"
         );
         runtime.block_on(client.dispose()).expect("disposed");
+        no_task_left(&runtime, name);
     }
 
     runtime.shutdown_background();
@@ -1174,6 +1190,7 @@ fn refuses_a_secured_connect_to_a_host_no_tls_server_name_holds_before_anything_
             "{host}: as it was"
         );
         runtime.block_on(client.dispose()).expect("disposed");
+        no_task_left(&runtime, host);
     }
 
     runtime.shutdown_background();
