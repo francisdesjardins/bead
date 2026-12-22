@@ -4471,7 +4471,6 @@ impl HandedOn {
         .ok();
     }
 
-    // what it read, as text
     fn text(&self) -> String {
         text_of_latin1(&self.read)
     }
@@ -4495,7 +4494,6 @@ impl HandedOn {
             .to_lowercase()
     }
 
-    // what it read after its head
     fn after_head(&self) -> String {
         self.text()
             .split_once("\r\n\r\n")

@@ -37,7 +37,6 @@ use crate::transport::{
 };
 use crate::websocket::server::WebSocketTransportServerOptions;
 
-// envelopes of 1 024 bytes, a window of 8 KiB
 fn small() -> RouterLimitsOptions {
     RouterLimitsOptions {
         chunk_bytes: Some(1_024),
@@ -1470,7 +1469,6 @@ async fn open_a_session_by_a_request_answer_within_it_command_the_client_and_clo
     .expect("a session");
     let handle = first_handle(&ends.server);
 
-    // the same token at both ends
     assert_eq!(
         ends.server
             .sessions()

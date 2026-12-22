@@ -242,7 +242,6 @@ async fn builds_its_router_with_the_limits_given() {
 
 #[tokio::test]
 async fn takes_a_message_of_an_envelope_at_most_more_when_the_transport_says_so_and_never_less() {
-    // envelopes of 256 bytes
     let small = RouterLimitsOptions {
         chunk_bytes: Some(128),
         maximum_envelope_bytes: Some(256),

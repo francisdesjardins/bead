@@ -145,7 +145,6 @@ fn is_state(client: &WebSocketTransportClient, ready: ReadyState) -> bool {
     client.ready_state() == ready
 }
 
-// whether this machine has the IPv6 loopback
 async fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok()
 }
