@@ -161,7 +161,6 @@ export type DeclaredProcedure = Pick<
   'procedureId' | 'procedureName' | 'serviceId' | 'serviceRevision'
 >;
 
-/** A family: its name, its help, and its type. */
 type IFamily = readonly [name: string, help: string, type: string];
 
 /**
