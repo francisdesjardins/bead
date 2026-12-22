@@ -484,7 +484,6 @@ public sealed partial class RouterServerTests : IDisposable
         return new Envelope { Header = new CreditHeader { CallId = callId, CreditEnd = creditEnd, Paced = true } };
     }
 
-    // `request`, presenting `credential`
     private static Envelope Presenting(Envelope request, Credential credential)
     {
         return new Envelope { Header = (RequestHeader)request.Header with { Credential = credential }, Payload = request.Payload };

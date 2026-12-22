@@ -13,8 +13,6 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class MemoryTransportClientTests
 {
-    // constants
-
     [Fact]
     public async Task Takes_a_field_s_value_as_a_credential_visible_ASCII_spaces_and_tabs_alone_none_first_or_last()
     {

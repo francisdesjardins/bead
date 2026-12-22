@@ -14,13 +14,11 @@ public sealed class NotificationPacingTests
 
     // helpers
 
-    // a payload that reads as `word`
     private static ReadOnlyMemory<byte> PayloadOf(string word)
     {
         return Encoding.UTF8.GetBytes(word);
     }
 
-    // what payloads read as
     private static List<string> WordsOf(List<ReadOnlyMemory<byte>> payloads)
     {
         return [.. payloads.Select((payload) =>

@@ -470,7 +470,6 @@ public sealed class WebSocketServerTests
         Assert.Equal(ReadyState.Uninitialized, server.Transport.ReadyState);
         Assert.Same(server.Transport, server.Router.Transport);
         Assert.Empty(server.Sessions.GetAll());
-        // the router is built with the server's limits
         Assert.Equal(limits, server.Router.Limits);
     }
 

@@ -33,8 +33,6 @@ public sealed class HttpServerTests
         Assert.Equal("MaximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824", refusal.Message);
     }
 
-    // constants
-
     [Fact]
     public async Task Runs_its_router_on_its_transports_clock_which_a_facade_is_given_through_its_transports_options_and_refuses_a_router_on_another()
     {
