@@ -63,6 +63,12 @@ public sealed class ServiceServerTests
         return response.Answer("x");
     }
 
+    // two addresses of service 9, from an id on
+    private static ProcedureAddress[] PlacedAt(ushort procedureId)
+    {
+        return [new(9, procedureId), new(9, (ushort)(procedureId + 1))];
+    }
+
     // a procedure a caller wrote itself, which the service layer never described
     private sealed class Undescribed : IServiceProcedure<GreeterProcedures>
     {
@@ -316,6 +322,91 @@ public sealed class ServiceServerTests
         });
 
         Assert.Equal("sayHello is no descriptor of the service layer's: a RequestProcedure or a CommandProcedure (Parameter 'procedure')", refused.Message);
+    }
+
+    [Fact]
+    public async Task Serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address()
+    {
+        await using var link = await ServiceLink.Open();
+        string[] places = ["here", "too"];
+        var asks = PlacedAt(1).Select((address) =>
+        {
+            return MeetingProcedures.Request(address, "ask");
+        }).ToArray();
+        var news = PlacedAt(3).Select((address) =>
+        {
+            return MeetingProcedures.Notifying(address, "news");
+        }).ToArray();
+        var ticks = PlacedAt(5).Select((address) =>
+        {
+            return MeetingProcedures.Command(address, "tick");
+        }).ToArray();
+        IServiceProcedure<MeetingProcedures>[] procedures = [.. asks, .. news, .. ticks];
+        var service = new ServiceServer<MeetingProcedures, string>(procedures);
+        var client = new ServiceClient<MeetingProcedures>(procedures, link.Client);
+        var commanding = new CommandOptions { ConnectionHandle = ServiceLink.Handle };
+
+        service.On(asks[0], (_, response) =>
+        {
+            return response.Answer(places[0]);
+        });
+
+        // * the resolver of one is no resolver of the other of its name
+        Assert.Equal(
+            [new(9, 2), new(9, 3), new(9, 4)],
+            service.ProceduresWithoutResolver().Select((procedure) =>
+            {
+                return procedure.Address;
+            }));
+
+        service.On(asks[1], (_, response) =>
+        {
+            return response.Answer(places[1]);
+        });
+
+        foreach (var (place, described) in places.Zip(news))
+        {
+            service.On(described, async (_, response) =>
+            {
+                await response.RegisterNotification();
+                await response.Answer(place);
+            });
+        }
+
+        foreach (var (place, tick) in places.Zip(ticks))
+        {
+            client.On(tick, (_, response) =>
+            {
+                return response.Answer(place);
+            });
+        }
+
+        service.Offer(link.Server);
+
+        foreach (var (place, ask) in places.Zip(asks))
+        {
+            Assert.Equal(place, await client.RequesterOf(ask)("")().WaitAsync(Patience, Cancelled));
+        }
+
+        foreach (var (place, tick) in places.Zip(ticks))
+        {
+            Assert.Equal(place, await service.CommandOf(tick)("")(commanding).WaitAsync(Patience, Cancelled));
+        }
+
+        foreach (var (place, described) in places.Zip(news))
+        {
+            var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await using var registration = await client.NotificationOf(described).Register("", (notification) =>
+            {
+                heard.TrySetResult(notification);
+
+                return Task.CompletedTask;
+            })().WaitAsync(Patience, Cancelled);
+
+            await service.NotifierOf(described)(place).WaitAsync(Patience, Cancelled);
+            Assert.Equal(place, await heard.Task.WaitAsync(Patience, Cancelled));
+        }
     }
 
     [Fact]

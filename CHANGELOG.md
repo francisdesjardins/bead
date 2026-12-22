@@ -323,6 +323,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refused the second resolver as registered already, and takes it now. A router given a metrics
   registry refuses the second procedure (debugging 7.3): a client side as it is built, a service
   server at its `offer`.
+- On the C# side, a client side takes two procedures of one name that notify, at two addresses, where
+  its client counts nothing. It refused them as a duplicate key.
 
 ### Security
 

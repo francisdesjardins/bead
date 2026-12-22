@@ -133,6 +133,66 @@ public sealed class CheckedProcedures
 }
 
 /// <summary>
+/// Procedures of one address and one name each, a text both ways, for services whose addresses or
+/// names meet.
+/// </summary>
+public sealed class MeetingProcedures : IServiceWindows<MeetingProcedures>
+{
+    private static readonly ProcedureBindings<string, string> Open = new()
+    {
+        Admission = AdmissionRule.None,
+        Request = PayloadCodecs.Text,
+        Result = PayloadCodecs.Text,
+    };
+
+    private static readonly ProcedureBindings<string, string, string> Feed = new()
+    {
+        Admission = AdmissionRule.None,
+        Notification = PayloadCodecs.Text,
+        Request = PayloadCodecs.Text,
+        Result = PayloadCodecs.Text,
+    };
+
+    /// <summary>The window given to the name <c>news</c>.</summary>
+    public int? News { get; init; }
+
+    /// <summary>A request.</summary>
+    public static RequestProcedure<MeetingProcedures, string, string, NoFailure> Request(ProcedureAddress address, string name)
+    {
+        return new(ProcedureOf(address, name), Open);
+    }
+
+    /// <summary>A request that notifies.</summary>
+    public static RequestProcedure<MeetingProcedures, string, string, string, NoFailure> Notifying(ProcedureAddress address, string name)
+    {
+        return new(ProcedureOf(address, name), Feed);
+    }
+
+    /// <summary>A command.</summary>
+    public static CommandProcedure<MeetingProcedures, string, string, NoFailure> Command(ProcedureAddress address, string name)
+    {
+        return new(ProcedureOf(address, name), Open);
+    }
+
+    IReadOnlyDictionary<string, int?> IServiceWindows<MeetingProcedures>.ToDictionary()
+    {
+        var windows = new Dictionary<string, int?>();
+
+        if (News is not null)
+        {
+            windows["news"] = News;
+        }
+
+        return windows;
+    }
+
+    private static Procedure ProcedureOf(ProcedureAddress address, string name)
+    {
+        return new Procedure { ServiceId = address.ServiceId, ProcedureId = address.ProcedureId, ProcedureName = name, ServiceRevision = 1 };
+    }
+}
+
+/// <summary>
 /// The required service, 9, whose one request takes and answers a <c>Probe</c>, of
 /// <c>spec/codecs.proto</c>, through the runtime codec generated code names: a <c>Probe</c> whose
 /// <c>needs</c> leaves a required field unset neither reads nor writes (spec 17.9.7). Its twin at

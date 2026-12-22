@@ -242,6 +242,30 @@ public sealed class ServiceClientTests
     }
 
     [Fact]
+    public async Task Makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name()
+    {
+        await using var link = await ServiceLink.Open();
+        RequestProcedure<MeetingProcedures, string, string, string, NoFailure>[] news =
+        [
+            MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news"),
+            MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news"),
+        ];
+        var client = new ServiceClient<MeetingProcedures>(
+            news,
+            link.Client,
+            new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 3 } });
+
+        Assert.NotSame(client.RequesterOf(news[0]), client.RequesterOf(news[1]));
+        Assert.NotSame(client.NotificationOf(news[0]), client.NotificationOf(news[1]));
+
+        // * a window is given by name, so it paces both
+        Assert.All(news, (described) =>
+        {
+            Assert.Equal(3, client.NotificationOf(described).Window);
+        });
+    }
+
+    [Fact]
     public async Task Refuses_to_answer_what_is_no_command_of_its_service_a_command_twice_and_a_window_of_what_it_does_not_hold()
     {
         await using var link = await ServiceLink.Open();
