@@ -120,13 +120,6 @@ public sealed class SessionManager<TData> : IDisposable
     private readonly Dictionary<string, (ITimer? Connection, ITimer? Session)> _timers = [];
     private bool _isDisposed;
 
-    private sealed record StoredSession(Session<TData> Value, SessionToken Token)
-    {
-        public required TimeSpan ConnectionInactivityTimeout { get; init; }
-
-        public required TimeSpan SessionInactivityTimeout { get; init; }
-    }
-
     /// <summary>
     /// A session manager, its default timeouts held: one neither infinite nor from 1 to
     /// <see cref="Clocks.LongestTimer"/> milliseconds, zero among them, is an
@@ -402,13 +395,15 @@ public sealed class SessionManager<TData> : IDisposable
                 throw;
             }
 
-            if (stored is { Token: var replaced })
+            if (stored is not null)
             {
-                _sessions.Remove(replaced);
+                _sessions.Remove(stored.Token);
             }
 
-            _sessions[token] = new StoredSession(next, token)
+            // ! a holder of its own, never the one replaced, which is compared below
+            _sessions[token] = new StoredSession(token)
             {
+                Value = next,
                 ConnectionInactivityTimeout = connectionTimeout,
                 SessionInactivityTimeout = sessionTimeout,
             };
@@ -480,7 +475,7 @@ public sealed class SessionManager<TData> : IDisposable
 
             old = stored.Value.Data;
             updated = stored.Value with { Data = session.Data };
-            _sessions[stored.Token] = stored with { Value = updated };
+            stored.Value = updated;
 
             if (IsAlike(old, updated.Data))
             {
@@ -518,11 +513,10 @@ public sealed class SessionManager<TData> : IDisposable
             held = Resolve((session.ConnectionInactivityTimeout, _connectionTimeoutDefault), nameof(Session<TData>.ConnectionInactivityTimeout));
             old = stored.ConnectionInactivityTimeout;
             updated = stored.Value with { ConnectionInactivityTimeout = held };
-            var next = stored with { Value = updated, ConnectionInactivityTimeout = held };
 
             if (held == old)
             {
-                _sessions[stored.Token] = next;
+                stored.Value = updated;
 
                 return updated;
             }
@@ -530,7 +524,8 @@ public sealed class SessionManager<TData> : IDisposable
             // armed before it is stored: a clock that refuses it leaves the timeout and its timer
             var armed = ArmOf(session.ConnectionHandle, (held, true));
 
-            _sessions[stored.Token] = next;
+            stored.Value = updated;
+            stored.ConnectionInactivityTimeout = held;
             PlaceConnectionTimer(session.ConnectionHandle, armed);
         }
 
@@ -569,11 +564,10 @@ public sealed class SessionManager<TData> : IDisposable
             held = Resolve((session.SessionInactivityTimeout, _sessionTimeoutDefault), nameof(Session<TData>.SessionInactivityTimeout));
             old = stored.SessionInactivityTimeout;
             updated = stored.Value with { SessionInactivityTimeout = held };
-            var next = stored with { Value = updated, SessionInactivityTimeout = held };
 
             if (held == old)
             {
-                _sessions[stored.Token] = next;
+                stored.Value = updated;
 
                 return updated;
             }
@@ -581,7 +575,8 @@ public sealed class SessionManager<TData> : IDisposable
             // armed before it is stored: a clock that refuses it leaves the timeout and its timer
             var armed = ArmOf(session.ConnectionHandle, (held, false));
 
-            _sessions[stored.Token] = next;
+            stored.Value = updated;
+            stored.SessionInactivityTimeout = held;
             PlaceSessionTimer(session.ConnectionHandle, armed);
         }
 
@@ -665,7 +660,7 @@ public sealed class SessionManager<TData> : IDisposable
 
             old = stored.Value.LastActivity;
             stamped = stored.Value with { LastActivity = _clock.GetUtcNow() };
-            _sessions[stored.Token] = stored with { Value = stamped };
+            stored.Value = stamped;
             ArmConnectionTimer(connectionHandle, stored.ConnectionInactivityTimeout);
             ArmSessionTimer(connectionHandle, stored.SessionInactivityTimeout);
 
@@ -769,5 +764,18 @@ public sealed class SessionManager<TData> : IDisposable
             Timeout.InfiniteTimeSpan);
 
         return armed;
+    }
+
+    // a session held, its token and its timeouts resolved: read and changed under the gate alone, in
+    // its place, as a message stamps it
+    private sealed class StoredSession(SessionToken token)
+    {
+        public SessionToken Token { get; } = token;
+
+        public required Session<TData> Value { get; set; }
+
+        public required TimeSpan ConnectionInactivityTimeout { get; set; }
+
+        public required TimeSpan SessionInactivityTimeout { get; set; }
     }
 }
