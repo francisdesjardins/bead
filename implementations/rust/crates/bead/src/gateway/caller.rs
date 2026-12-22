@@ -168,9 +168,21 @@ impl fmt::Debug for HttpCaller {
     }
 }
 
+// whether what follows a host is its port, or nothing: a `:` alone is the scheme's port, and any
+// other text is a whole number of 0 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
+fn is_port(after: &str) -> bool {
+    let Some(digits) = after.strip_prefix(':') else {
+        return after.is_empty();
+    };
+    let number = digits.trim_start_matches('0');
+
+    digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (number.is_empty() || number.parse::<u16>().is_ok())
+}
+
 // an authority, its host read as the URL Standard's host parser reads it and its port as given:
 // what it judges, connects to and names in its `Host` (spec 13.4); none for a host it fails on or
-// reads outside a host name
+// reads outside a host name, and for a port that is none
 fn authority_of(authority: &str) -> Option<String> {
     let (host, port) = if authority.starts_with('[') {
         let end = authority.find(']')?.saturating_add(1);
@@ -183,7 +195,9 @@ fn authority_of(authority: &str) -> Option<String> {
     };
     let host = url_host_of(host).filter(|host| is_host_name(host))?;
 
-    Some(format!("{host}{port}"))
+    // ! http's `Uri` takes any text here, and its connector then dials the scheme's port, the
+    // caller's credential with it
+    is_port(port).then(|| format!("{host}{port}"))
 }
 
 // a URL's scheme, authority and path, as a base: its path ending in `/`

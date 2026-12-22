@@ -76,6 +76,10 @@ fn cancel_of(outcome: &Result<(), TransportError>) -> Option<(String, Option<Str
     }
 }
 
+fn error_of(outcome: Result<(), TransportError>) -> String {
+    outcome.expect_err("refused").to_string()
+}
+
 fn refusal_of(outcome: &Result<(), TransportError>) -> Option<BrokerRefusedError> {
     match outcome {
         Err(TransportError::Connect(error)) => std::error::Error::source(error)
@@ -852,6 +856,16 @@ async fn refuses_a_connect_while_one_is_under_way_or_one_given_up_already() {
         ReadyState::Uninitialized,
         "nothing moved"
     );
+    // and its target kept nowhere: a client never connected still
+    assert_eq!(
+        client
+            .reconnect(&TransportClientReconnectOptions::default())
+            .map(drop)
+            .expect_err("refused")
+            .to_string(),
+        "the transport client was never connected",
+        "its target as it was"
+    );
 
     let connecting =
         crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions::new("interop")));
@@ -1147,6 +1161,83 @@ async fn refuses_a_connect_or_a_reconnect_once_its_participant_is_disposed_its_s
         "closed still, no reconnect told"
     );
     assert!(locked(&tapped).is_empty(), "no wait told");
+    pair.stop().await;
+}
+
+// spec 15.15, 1.4: each connect breaks one check and every one after it, and is refused in that
+// check's words, moving nothing; a dispose made and not awaited leaves its state open meanwhile
+#[tokio::test]
+async fn refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails() {
+    let cancelled = CancellationToken::new();
+
+    cancelled.cancel();
+
+    for (broken, words) in [
+        (0, "the transport client is disposed"),
+        (
+            1,
+            "a connect's timeout is a duration of whole milliseconds from 1 to 2147483647, or Duration::MAX for never, not 0 milliseconds",
+        ),
+        (
+            2,
+            "a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"a.b\"",
+        ),
+        (3, "the participant client is disposed"),
+        (4, "the transport client is already open"),
+    ] {
+        let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+        let client = pair.connect().await;
+        let options = BrokerTransportClientConnectOptions {
+            timeout: (broken <= 1).then_some(Duration::ZERO),
+            signal: Some(cancelled.clone()),
+            ..BrokerTransportClientConnectOptions::new(if broken <= 2 { "a.b" } else { "echo" })
+        };
+
+        if broken == 0 {
+            drop(client.dispose());
+        }
+        if broken <= 3 {
+            drop(pair.client_participant.dispose());
+        }
+
+        let refused = client.connect(&options);
+
+        if broken > 0 {
+            assert_eq!(client.ready_state(), ReadyState::Open, "its state kept");
+        }
+
+        assert_eq!(error_of(refused.await), words, "check {broken}");
+        pair.stop().await;
+    }
+
+    // * its signal alone: its state and the server a reconnection connects to kept
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let client = pair.connect().await;
+
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
+    until(|| client.ready_state() == ReadyState::Closed, "closed").await;
+    assert_eq!(
+        error_of(
+            client
+                .connect(&BrokerTransportClientConnectOptions {
+                    signal: Some(cancelled),
+                    ..BrokerTransportClientConnectOptions::new("echo")
+                })
+                .await
+        ),
+        "the connect was cancelled",
+        "its signal last"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
+    client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .expect("a target kept")
+        .await
+        .expect("connected again to the server it kept");
     pair.stop().await;
 }
 

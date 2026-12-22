@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::client::Client;
 use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::errors::{CallError, ProgrammerError};
-use crate::failure::Failure;
+use crate::failure::{Failure, ProcedureAddress};
 use crate::identity::Procedure;
 use crate::managers::service::{
     Command, Lookup, Notification, NotificationDependencies, NotificationResolverDependencies,
@@ -377,7 +377,7 @@ pub struct ServiceServerOptions {
     pub validates: Option<bool>,
 }
 
-// what a requester or a notifier is, kept by name and found again by its type
+// what a requester or a notifier is, kept by its procedure's address and found again by its type
 type Made = Arc<dyn Any + Send + Sync>;
 
 // what makes a command's requester as its service is offered
@@ -568,6 +568,26 @@ impl ServiceProcedure {
     }
 }
 
+// the second of two procedures at one address refused, whatever their names and their kinds, and one
+// descriptor given twice
+fn check_addresses(procedures: &[ServiceProcedure]) -> Result<(), ProgrammerError> {
+    let mut held = BTreeMap::new();
+
+    for described in procedures {
+        let address = described.procedure.address();
+        let name = described.procedure.procedure_name.as_str();
+
+        if let Some(holder) = held.insert(address, name) {
+            return Err(ProgrammerError::new(format!(
+                "{name} is at {}/{}, where the service holds {holder} already",
+                address.service_id, address.procedure_id
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Clone)]
 struct Bound {
     hooks: BTreeMap<&'static str, AdmissionHook>,
@@ -578,11 +598,12 @@ struct Inner {
     procedures: Vec<ServiceProcedure>,
     bound: Bound,
     validates: bool,
-    // each resolver registered, by its procedure's name, in the order registered
-    binders: Vec<(String, Binder)>,
+    // each resolver registered, by its procedure's address, in the order registered
+    binders: Vec<(ProcedureAddress, Binder)>,
     offered: Option<Server>,
-    commands: BTreeMap<String, Made>,
-    notifiers: BTreeMap<String, Made>,
+    // ! by address, never by name: two procedures of one list may have one name
+    commands: BTreeMap<ProcedureAddress, Made>,
+    notifiers: BTreeMap<ProcedureAddress, Made>,
 }
 
 /// The server of one service: its resolvers registered by descriptor, offered on one server, its
@@ -605,10 +626,10 @@ fn locked(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 }
 
 // a handle's lookup in its service's maps: what the offer, or the registration of its resolver, made
-// of its procedure, by its name, which the service holds once
+// of its procedure, by its address, which the service holds once
 struct Looking {
     inner: Arc<Mutex<Inner>>,
-    name: String,
+    address: ProcedureAddress,
     // whether it looks among the commands, or the notifiers
     is_command: bool,
 }
@@ -622,7 +643,7 @@ impl<Given: Clone + Send + Sync + 'static> Lookup<Given> for Looking {
             &inner.notifiers
         };
 
-        made.get(&self.name)
+        made.get(&self.address)
             .and_then(|made| made.downcast_ref::<Given>())
             .cloned()
     }
@@ -672,12 +693,14 @@ impl ServiceServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a hook a procedure names that the options do not give, or one
-    /// given that no procedure names.
+    /// A [`ProgrammerError`] for two procedures at one address; then for a hook a procedure names
+    /// that the options do not give, or one given that no procedure names.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         options: &ServiceServerOptions,
     ) -> Result<Self, ProgrammerError> {
+        check_addresses(&procedures)?;
+
         let given = options.admissions.clone().unwrap_or_default();
         let mut named: Vec<&'static str> = Vec::new();
 
@@ -722,6 +745,7 @@ impl ServiceServer {
         (procedure, kind, descriptor): (&Procedure, ProcedureKind, &Made),
         binder: &Binder,
     ) -> Result<(), ProgrammerError> {
+        let address = procedure.address();
         let (offered, bound) = {
             let mut inner = locked(&self.inner);
             let is_answered = inner.procedures.iter().any(|known| {
@@ -736,20 +760,14 @@ impl ServiceServer {
                 )));
             }
 
-            if inner
-                .binders
-                .iter()
-                .any(|(name, _)| *name == procedure.procedure_name)
-            {
+            if inner.binders.iter().any(|(held, _)| *held == address) {
                 return Err(ProgrammerError::new(format!(
                     "{} is already a registered resolver",
                     procedure.procedure_name
                 )));
             }
 
-            inner
-                .binders
-                .push((procedure.procedure_name.clone(), Arc::clone(binder)));
+            inner.binders.push((address, Arc::clone(binder)));
 
             (inner.offered.clone(), inner.bound.clone())
         };
@@ -757,9 +775,7 @@ impl ServiceServer {
         if let Some(server) = offered
             && let Some(notifier) = binder(&server, &bound)?
         {
-            locked(&self.inner)
-                .notifiers
-                .insert(procedure.procedure_name.clone(), notifier);
+            locked(&self.inner).notifiers.insert(address, notifier);
         }
 
         Ok(())
@@ -874,13 +890,13 @@ impl ServiceServer {
 
                 locked(&self.inner)
                     .commands
-                    .insert(described.procedure.procedure_name.clone(), made);
+                    .insert(described.procedure.address(), made);
             }
         }
 
-        for (name, binder) in binders {
+        for (address, binder) in binders {
             if let Some(notifier) = binder(server, &bound)? {
-                locked(&self.inner).notifiers.insert(name, notifier);
+                locked(&self.inner).notifiers.insert(address, notifier);
             }
         }
 
@@ -916,7 +932,7 @@ impl ServiceServer {
             ))),
             Some(_) => Ok(Looking {
                 inner: Arc::clone(&self.inner),
-                name: name.clone(),
+                address: descriptor.procedure().address(),
                 is_command: kind == ProcedureKind::Command,
             }),
         }
@@ -980,7 +996,7 @@ impl ServiceServer {
                     && !inner
                         .binders
                         .iter()
-                        .any(|(name, _)| *name == described.procedure.procedure_name)
+                        .any(|(held, _)| *held == described.procedure.address())
             })
             .map(|described| described.procedure.clone())
             .collect()
@@ -1003,8 +1019,9 @@ pub struct ServiceClientOptions {
     /// with `PAYLOAD_INVALID` (spec 18.2): `false` when none.
     pub validates: Option<bool>,
     /// The window of each procedure that notifies, by its name, above 0: its subscription paced at
-    /// it (spec 11.4). One not given goes unpaced; a window for a name that is no procedure of the
-    /// service that notifies is refused as the client side is built.
+    /// it (spec 11.4). It paces every procedure of that name. One not given goes unpaced; a window
+    /// for a name that is no procedure of the service that notifies is refused as the client side
+    /// is built.
     pub windows: Option<BTreeMap<String, u64>>,
 }
 
@@ -1018,8 +1035,8 @@ struct ClientInner {
     services: ServiceManagerClient,
     fail_fast: bool,
     procedures: Vec<Held>,
-    // the commands given their resolver, by name
-    answered: Mutex<BTreeSet<String>>,
+    // the commands given their resolver, by address
+    answered: Mutex<BTreeSet<ProcedureAddress>>,
 }
 
 /// The client side of one service, over one client.
@@ -1046,15 +1063,17 @@ impl ServiceClient {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a window given for a name that is no procedure of the service that
-    /// notifies; then for a window of 0, or a procedure its client's services hold already at
-    /// another window, a second client side over one client; then for a procedure its router
-    /// refuses to declare.
+    /// A [`ProgrammerError`] for two procedures at one address; then for a window given for a name
+    /// that is no procedure of the service that notifies; then for a window of 0, or a procedure its
+    /// client's services hold already at another window, a second client side over one client; then
+    /// for a procedure its router refuses to declare.
     pub fn new(
         procedures: Vec<ServiceProcedure>,
         client: &Client,
         options: &ServiceClientOptions,
     ) -> Result<Self, ProgrammerError> {
+        check_addresses(&procedures)?;
+
         let windows = options.windows.clone().unwrap_or_default();
 
         if let Some(name) = windows.keys().find(|name| {
@@ -1199,6 +1218,7 @@ impl ServiceClient {
     {
         let init = &descriptor.init;
         let name = &init.procedure.procedure_name;
+        let address = init.procedure.address();
 
         if !self.held(descriptor).is_ok_and(|held| {
             held.described.procedure.procedure_kind == Some(ProcedureKind::Command)
@@ -1214,7 +1234,7 @@ impl ServiceClient {
             )));
         }
 
-        if !locked_answered(&self.inner.answered).insert(name.clone()) {
+        if !locked_answered(&self.inner.answered).insert(address) {
             return Err(ProgrammerError::new(format!(
                 "{name} is already a registered resolver"
             )));
@@ -1256,13 +1276,15 @@ impl ServiceClient {
             });
 
         if registered.is_err() {
-            locked_answered(&self.inner.answered).remove(name);
+            locked_answered(&self.inner.answered).remove(&address);
         }
 
         registered
     }
 }
 
-fn locked_answered(answered: &Mutex<BTreeSet<String>>) -> MutexGuard<'_, BTreeSet<String>> {
+fn locked_answered(
+    answered: &Mutex<BTreeSet<ProcedureAddress>>,
+) -> MutexGuard<'_, BTreeSet<ProcedureAddress>> {
     answered.lock().unwrap_or_else(PoisonError::into_inner)
 }

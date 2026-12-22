@@ -22,6 +22,8 @@ export interface IRawRequestOptions {
   isOpen?: boolean;
   /** Its `:path`; `/bead` unless given. */
   path?: string;
+  /** Its `:scheme`; `https` unless given. */
+  scheme?: string;
 }
 
 /** A frame a raw session read: its type, its stream, its END_STREAM, and what it carries. */
@@ -131,6 +133,7 @@ export const rawResetOverHTTP2 = (
     contentType = BEAD_MEDIA_TYPE,
     isOpen = false,
     path = '/bead',
+    scheme = 'https',
   }: IRawRequestOptions = {}
 ) => {
   return new Promise<number | undefined>((resolve, reject) => {
@@ -151,7 +154,7 @@ export const rawResetOverHTTP2 = (
     socket.once('secureConnect', () => {
       const request: (readonly [string, string])[] = [
         [':method', 'POST'],
-        [':scheme', 'https'],
+        [':scheme', scheme],
         ...(authority === null ? [] : [[':authority', authority] as const]),
         [':path', path],
         ['content-type', contentType],

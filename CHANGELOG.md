@@ -150,8 +150,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A broker participant that links anew asks every name of its started servers' transports together
   once its broker holds its inbox, in the order the transports were made, and tells `up` once each
   has settled. The C# and Rust sides waited for each server in turn, and the TypeScript side asked
-  them in the order the servers first started. On the C# and Rust sides a server whose start is
-  under way still has its names asked one server at a time, now before the others'. Once it tells
+  them in the order the servers first started. On the C# and Rust sides the servers whose start is
+  under way have their names asked together, before the others'. Once it tells
   `up` and its servers' transports have answered the OPENs they held, the participant resets each
   peer whose CLOSE its broker did not take as it stopped. The TypeScript side reset them before
   `up`, so a peer read that RESET before its new connection's ACCEPT (spec 15.21).
@@ -207,6 +207,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   carries as what holds, and the index keeps ahead what this release leaves.
 - The guides for teams take 0.19.0's image, tarball and packages, and quote what its beadc prints,
   spec 0.22.0 among it. Their scenario is built and run again against them.
+- **Breaking:** a service server or a service client whose list holds two procedures at one address,
+  a service id and a procedure id, is refused as it is built, on every side, before a hook or a
+  window is judged: `wave is at 9/1, where the service holds greet already`. The TypeScript and Rust
+  sides built such a list, but for a client side of two that notify under two names. A call of the
+  second, a client's request or a server's command, was answered by the first's resolver, and a
+  service server given a resolver of each failed at the second or at its `offer`. Three lists that
+  worked on those two sides are refused too. A request and a command at one address now take two
+  service servers and two client sides. One descriptor given twice is to be given once. A procedure
+  described twice, with other codecs or at another revision, is described once a list: a second
+  client side over the same client takes a request's other description, and a procedure that notifies
+  keeps one description a client. The C# side refused all of these already; its sentence now names
+  the procedure held, and its exception's `ParamName` is `procedures`, the constructors' parameter.
+  The refusal reads one list: two client sides' requests are not compared, nor two service servers'
+  commands. A service beadc generates never holds two procedures at one address.
 
 ### Fixed
 
@@ -218,9 +232,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the three beads return.
 - With reduced motion, the playground mascot can play its eclipse again as soon as the corona
   disappears.
-- A transport client over HTTP or a WebSocket judges a signal that has already ended before
-  storing its target or security reading (spec 15.15). A client never connected still refuses
-  `reconnect` as never connected, with its security unchanged, on every side.
+- Every transport client judges a signal that has already ended before its connect stores a target
+  or a security reading (spec 15.15). A client never connected still refuses `reconnect` as never
+  connected, with its security unchanged, on every side.
+- The TypeScript HTTP/JSON gateway refuses, as it is built, a `minimumBodyBytesPerSecond` or a
+  `minimumSendBytesPerSecond` that is not a whole number from 0, as the C# side does. Given beside no
+  `policy`, it took -1, 1.5 and `NaN`.
+- On the C# and TypeScript sides, an HTTP client refuses, as it is built, a `maximumBodyBytes` that
+  is not a whole number above 0, as the Rust side does. Both took 0, and the TypeScript side `NaN`.
+  The TypeScript HTTP server refuses a count past 2⁵³ − 1, as its WebSocket server does.
+- On the TypeScript side, a call whose signal ends right before its router's dispose counts
+  `cancelled`, the outcome it fails with (debugging 9.6). It counted `closed`.
+- On the Rust side, a call whose signal ends after its router's dispose fails as disposed and counts
+  `closed`, as on the TypeScript side (spec 9.1, debugging 9.6). It failed as cancelled when the
+  signal ended before the dispose's turn.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started
@@ -274,8 +299,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side over MQTT 5, a request awaiting its answer keeps its Packet Identifier
   until that answer comes or the link ends, and a request that finds none free fails. MQTT.js gave
   the identifier again 65,535 requests later (spec 15.27).
-- On the TypeScript side over AMQP 1.0, a session its adapter ended counts against its broker's
-  channel-max until that broker's END comes, so no session begins past channel-max (spec 15.34).
+- Over AMQP 1.0, each session counts against its broker's channel-max until that broker's END comes,
+  and none begins past it. A name, or a sending session, whose channel an ended session still
+  holds waits for it, within `connectTimeout`. On the TypeScript side a server restarted with many
+  names lost its participant's link, and a link under a channel-max of 3 did not start. On the C#
+  side such a name was refused, and a link that its broker's channel-max leaves under four
+  sessions now fails its start: it linked, and its stop could not ask its inbox's deletion (spec
+  15.33, 15.34).
+- Over AMQP 1.0, a link whose next sending session has no sender attached within `connectTimeout` is
+  lost, and its participant links anew. Where a broker gave no answer to that session's BEGIN or
+  ATTACH, the link stayed up with nothing sent and nothing reported (spec 15.34).
+- On the C# side over AMQP 1.0, the session of a sender its broker detached is ended. It held its
+  channel until its link ended, so that enough publications to a missing exchange, at most once,
+  left no session to publish on (spec 15.33).
+- A server's start that fails over a broker lets go of the names it was granted. On every side the
+  server kept them and refused their OPENs 503 beside the members that serve, and on the
+  TypeScript side each new link asked for them again (spec 15.21).
+- On the C# and Rust sides, a server's start that links its participant fails at its own name's
+  refusal, whatever another server's name still awaits. On the Rust side a start also fails at its
+  first refusal, where it waited for the names before it (spec 15.21).
+- On the TypeScript side, a stopping participant served in a full group no longer asks its broker
+  for its name again as its connections close. An OPEN placed there was refused, or timed out
+  (spec 15.21).
+- Every transport client judges its timeout before its target. The C# clients in memory and over a
+  broker and the Rust client over a broker read their target first (spec 15.15).
 - On the C# and Rust sides, the `departures` gauge counts the peers whose departure its broker
   holds, as its documentation says; it counted those asked (debugging 13.8).
 - On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
@@ -317,6 +364,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
   under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+- On the TypeScript side, the default WebSocket client in Node opens `wss` to the loopback behind a
+  server that prefers HTTP/2 and upgrades over HTTP/1.1, as `node:http2`'s secure server with
+  `allowHTTP1` does. Its connect failed with `1006`, at `localhost` and at an IP address alike.
+- On the TypeScript side, a server's address and a `trustedProxies` entry may be an IPv6 address
+  such as `::ffff:a`, which is not IPv4-mapped, as on the C# and Rust sides. They were refused as
+  IPv4-mapped.
+- The C# HTTP server and gateway answer a `Host` whose brackets hold no IPv6 address, `[abcd]`
+  among them, 400 unmarked and close its connection, whatever their hosts, and reset its stream
+  over HTTP/2 (spec 15.12). They answered it 403 `host-refused`, or served it under `Hosts` `*`. A
+  WebSocket endpoint mounted on an application's own Kestrel answers it 400 over HTTP/2 too, where
+  it answered 403.
+- The C# side no longer reads an IPv6 address whose IPv4 tail has a leading zero, `::1.2.3.04`, as
+  RFC 3986 asks: in a `Host`, a server's address, a `TrustedProxies` entry and an
+  `X-Forwarded-For` entry.
+- The Rust servers and gateway answer 400 unmarked a request whose target is in none of the forms
+  of RFC 9112 §3.2, `x:y` and `localhost:80` among them. The WebSocket server upgraded it, and the
+  HTTP server and the gateway answered it 404 `path-unknown`.
+- The Rust HTTP server and gateway reset over HTTP/2 the stream of a request whose `:scheme` is
+  empty beside its `:authority`, `PROTOCOL_ERROR`, as RFC 9113 §8.1.1 asks. They served it.
+- On the Rust side, a service's procedures of one name at two addresses are kept apart where its
+  router counts nothing. A command's requester called the other command of its name, and
+  `procedures_without_resolver` left out a procedure once the other of its name had its resolver. `on`
+  refused the second resolver as registered already, and takes it now. A router given a metrics
+  registry refuses the second procedure (debugging 7.3): a client side as it is built, a service
+  server at its `offer`.
+- On the C# side, a client side takes two procedures of one name that notify, at two addresses, where
+  its client counts nothing. It refused them as a duplicate key.
 
 ### Security
 
@@ -337,6 +411,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side refuses a host outside ASCII where .NET's `IdnMapping` reads it otherwise than
   UTS #46, under NLS or invariant globalization. Under NLS it read `faß.example` as `fass.example`
   and connected there.
+- The Rust gateway caller, `HttpCaller`, refuses as it is built a URL whose port is no whole number
+  from 0 to 65,535, or whose IP literal is followed by text that is no port (transcoding 12.2). It
+  took `https://api.example:84430` and called port 443 of that host, the caller's credential with
+  it. The C# caller refuses `http://[::1]80` and `http://[::1]x`, which it called on port 80.
 
 ## [0.18.3] - 2026-12-14
 

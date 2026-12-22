@@ -390,6 +390,19 @@ fn names_other_scheme(target: &str) -> bool {
     })
 }
 
+/// Whether an HTTP/1 request's target is in a form its method takes (RFC 9112 §3.2).
+///
+/// Origin-form, a path; absolute-form, its scheme `http` or `https`; asterisk-form, `*`; or
+/// authority-form, `CONNECT`'s alone. The WebSocket server asks it, since it reads its heads
+/// itself; over HTTP, hyper has parsed the target already.
+#[must_use]
+pub(crate) fn is_target_in_form(method: Option<&str>, target: Option<&str>) -> bool {
+    method == Some("CONNECT")
+        || target.is_none_or(|given| {
+            given.starts_with('/') || given == "*" || absolute_form_of(given).is_some()
+        })
+}
+
 /// A request's target as HTTP reads it (spec 15.12).
 ///
 /// In absolute-form, its scheme `http` or `https`, in any case (RFC 3986 §3.1), then `://` and an

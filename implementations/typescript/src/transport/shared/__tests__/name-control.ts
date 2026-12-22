@@ -39,6 +39,8 @@ export interface INameControl {
   isLettingGoAtOnce: boolean;
   /** Each unsubscription not held refused at once with this, as a broker that keeps a name. */
   refusing: Error | undefined;
+  /** What its adapter's stop awaits before it stops the adapter beneath: a stop held open. */
+  stopping: Promise<void> | undefined;
   readonly subscribes: IHeldAnswer[];
   readonly unsubscribes: IHeldAnswer[];
   /** The adapter its participant is built over, `adapter` beneath it. */
@@ -66,6 +68,7 @@ export const passAll = (control: INameControl): void => {
   control.isHoldingSubscribes = false;
   control.isHoldingUnsubscribes = false;
   control.refusing = undefined;
+  control.stopping = undefined;
 };
 
 /** Waits, a millisecond at a time, until `condition` holds: bounded by its test's timeout alone. */
@@ -90,6 +93,7 @@ export const createNameControl = (): INameControl => {
     isHoldingUnsubscribes: false,
     isLettingGoAtOnce: false,
     refusing: undefined,
+    stopping: undefined,
     subscribes: [],
     unsubscribes: [],
     wrap: (adapter) => {
@@ -132,8 +136,8 @@ export const createNameControl = (): INameControl => {
             });
           });
         },
-        stop: () => {
-          const { failingAtStop } = control;
+        stop: async () => {
+          const { failingAtStop, stopping } = control;
 
           if (failingAtStop !== undefined) {
             for (const failed of unanswered) {
@@ -141,7 +145,11 @@ export const createNameControl = (): INameControl => {
             }
           }
 
-          return adapter.stop();
+          if (stopping !== undefined) {
+            await stopping;
+          }
+
+          await adapter.stop();
         },
         unsubscribe: (topic: BrokerTopic) => {
           if (topic[1] !== 's') {

@@ -4584,6 +4584,34 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
+    // RFC 9112 §3.2; spec 15.12
+    [Fact]
+    public async Task Upgrades_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
+
+        // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+        // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the transport
+        (string Target, int Status)[] targets =
+        [
+            ("http:localhost/", 400),
+            ("localhost/", 400),
+            ("?x", 400),
+            ("localhost:80", 405),
+            ("x:y", 405),
+            ("mailto:a@b", 405),
+            ("a", 405),
+        ];
+
+        foreach (var expected in targets)
+        {
+            Assert.Equal(expected, (expected.Target, await StatusOf(HandshakeOf($"GET {expected.Target} HTTP/1.1"))));
+        }
+
+        Assert.Empty(_server.Clients);
+        Assert.Equal(101, await StatusOf(HandshakeOf("GET http://bead.test/ HTTP/1.1")));
+    }
+
     [Fact]
     public async Task Refuses_400_a_head_HTTP_does_not_read_a_control_character_in_its_target_or_a_value_among_it_and_a_version_but_1_x_505()
     {

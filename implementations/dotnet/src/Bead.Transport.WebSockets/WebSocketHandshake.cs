@@ -309,14 +309,14 @@ internal static class WebSocketHandshake
             return BadRequest;
         }
 
-        // HTTP's own, which Kestrel answers before the application runs: a Host's lines, and the
-        // authority of an absolute-form target judged in place of a Host's form, which Kestrel
-        // ignores beside one (RFC 9112 §3.2.2); over HTTP/2, Kestrel resets the stream of an
-        // authority that is no host before the application runs
+        // HTTP's own, most of which Kestrel answers before the application runs: a Host's lines and
+        // its form, brackets that hold no IPv6 address among what Kestrel hands on, an HTTP/2
+        // :authority's too; and the authority of an absolute-form target, judged in place of a
+        // Host's form, which Kestrel ignores beside one (RFC 9112 §3.2.2)
         var isHttp1 = HttpProtocol.IsHttp10(request.Protocol) || HttpProtocol.IsHttp11(request.Protocol);
         var targetAuthority = TargetAuthorityOf(request);
 
-        if (isHttp1 && (!HostsAndOrigins.IsTakenTarget(request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget) || !HostsAndOrigins.IsWellFormedHost(headers.Host, (HttpProtocol.IsHttp11(request.Protocol), targetAuthority))))
+        if ((isHttp1 && !HostsAndOrigins.IsTakenTarget(request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget)) || !HostsAndOrigins.IsWellFormedHost(headers.Host, (HttpProtocol.IsHttp11(request.Protocol), targetAuthority)))
         {
             return BadRequest;
         }

@@ -1940,6 +1940,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
             _adapterEnd = ending;
             await ending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
 
+            // * what it held on that link let go of with it, telling nothing (spec 15.21)
+            NamesLost(true);
+
             throw;
         }
     }
@@ -1976,19 +1979,34 @@ public sealed class BrokerParticipant : IAsyncDisposable
             servers = [.. _servers];
         }
 
-        // * a start under way's names go first, one server at a time, since its refusal fails this
-        // attempt: no started server's name is then granted only to be dropped by its adapter's stop.
-        // The started servers' names are then asked together, in the order they were made, and up
-        // waits for each to settle (spec 15.21)
+        // * the names of every start under way go first, asked together, since a refusal of one fails
+        // this attempt: no started server's name is then granted only to be dropped by its adapter's
+        // stop. The started servers' names are then asked together, in the order they were made, and
+        // up waits for each to settle (spec 15.21)
         var started = servers.Where((server) =>
         {
             return server.IsStarted;
         }).ToList();
         var others = servers.Except(started).ToList();
 
-        foreach (var server in others)
+        var starting = others.Select((server) =>
         {
-            await server.Relink();
+            return server.Relink();
+        }).ToList();
+
+        // ! the first refusal fails this attempt, the others left to settle as its adapter stops, their
+        // failure observed
+        foreach (var each in starting)
+        {
+            Quietly(each);
+        }
+
+        while (starting.Count > 0)
+        {
+            var settled = await Task.WhenAny(starting);
+
+            starting.Remove(settled);
+            await settled;
         }
 
         await Task.WhenAll(started.Select(RelinkStarted).ToList());

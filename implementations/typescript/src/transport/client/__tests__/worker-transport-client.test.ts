@@ -215,6 +215,45 @@ test.describe('createWorkerTransportClient', () => {
     await client.disconnect();
   });
 
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    await using started = await startWorker();
+    const signal = AbortSignal.abort();
+
+    for (const [given, refusal] of [
+      // its dispose before its timeout
+      [{ signal, timeout: 0 }, 'the transport client is disposed'],
+      // its timeout before its state: a worker's connect is given nothing to reach its server
+      [
+        { signal, timeout: 0 },
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its state before its signal
+      [{ signal }, 'the transport client is already open'],
+    ] as const) {
+      const client = createWorkerTransportClient({ worker: started.worker });
+
+      await client.connect();
+
+      if (refusal === 'the transport client is disposed') {
+        await client[Symbol.asyncDispose]();
+      }
+
+      await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+      await client[Symbol.asyncDispose]();
+    }
+
+    // * its signal, on a client that connected before: its state and its kept target as they were
+    await using client = createWorkerTransportClient({ worker: started.worker });
+
+    await client.connect();
+    await client.disconnect();
+    await expect(client.connect({ signal })).rejects.toBeInstanceOf(CancelError);
+    expect(client.isClosed()).toBe(true);
+    await client.reconnect({ delay: 1 });
+    expect(client.isOpen()).toBe(true);
+  });
+
   test('says it carries no credential beside an envelope, and is secure, never leaving the machine, before any connect', async () => {
     await using started = await startWorker();
     const client = createWorkerTransportClient({ worker: started.worker });

@@ -57,6 +57,7 @@ import {
   setReadyStateOpen,
 } from '../shared/ready-state';
 import type { ITlsOptions, ITransportMessage } from '../shared/types';
+import { assertCount } from '../server/server-bounds';
 import { dispose } from './symbols';
 import {
   createTransportClient,
@@ -439,6 +440,7 @@ export const createHTTPTransportClient = (
   const clock = options?.clock ?? platform;
   const inactivityTimeout = assertHeld('inactivityTimeout', givenInactivityTimeout);
   const exchangeTimeout = assertHeld('exchangeTimeout', givenExchangeTimeout);
+  assertCount('maximumBodyBytes', { value: maximumBodyBytes });
   // 0 is at once: a listen again at once, and a listen the server answers at once, which polls
   const pause = assertHeldDelay('pause', givenPause);
   const wait = assertHeldDelay('wait', givenWait);
