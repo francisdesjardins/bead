@@ -2570,19 +2570,23 @@ behind what was sent before it. The heartbeat runs on the platform's clock, as a
 participant draws an incarnation, 16 bytes from a cryptographic source; each connection is bound
 to its peer's. A participant whose link goes down closes each of its connections, unclean, and
 connects anew as another incarnation, its inbox held and its names asked again before anything goes,
-then sends a RESET to each peer it held a connection with. Its link connects from its
-adapter's start until it tells `up`, the subscriptions of its inbox and of the names it asks before
-`up` among it, and holds no connection until then; its link is up from that `up` until it hears it
-lost, taken over or stopped. As it links anew, a name of a started server's transport whose
-subscription fails, refused by its broker or by its adapter or failed past its adapter's bound
-(sections 15.24, 15.27, 15.34), is reported and left unheld, and `up` goes on without it. A name
-whose subscription fails as its group returns under `maximumConnections` (section 15.18) is reported
-and left unheld as well. Nothing asks such a name again until that server's next start, its group's
-next return under that bound, or its participant's next link; a connection that opens or ends asks
-nothing of it. An attempt that fails once its adapter's start settled, its inbox's subscription
-refused for instance, ends that link by its adapter's stop, within that stop's bounds (sections
-15.24, 15.26, 15.33), before it fails, so that its next attempt or start links anew; a stop called
-meanwhile waits for that end. A server's transport that serves holds each OPEN
+and sends a RESET to each peer it held a connection with once it tells `up` and its servers'
+transports have answered the OPENs they held; a reconnection that ends sends none of them. Its link
+connects from its adapter's start until it tells `up`, the subscriptions of its inbox and of the
+names it asks before `up` among it, and holds no connection until then; its link is up from that
+`up` until it hears it lost, taken over or stopped. Once its broker holds the inbox of a link anew,
+it asks the names of its started servers' transports together, none of them awaiting another's
+answer: the transports in the order they were made, and each one's names in the order it was given
+them. It tells `up` once each of those names has settled. As it links anew, a name of a started
+server's transport whose subscription fails, refused by its broker or by its adapter or failed past
+its adapter's bound (sections 15.24, 15.27, 15.34), is reported and left unheld, and `up` goes on
+without it. A name whose subscription fails as its group returns under `maximumConnections` (section
+15.18) is reported and left unheld as well. Nothing asks such a name again until that server's next
+start, its group's next return under that bound, or its participant's next link; a connection that
+opens or ends asks nothing of it. An attempt that fails once its adapter's start settled, its
+inbox's subscription refused for instance, ends that link by its adapter's stop, within that stop's
+bounds (sections 15.24, 15.26, 15.33), before it fails, so that its next attempt or start links
+anew; a stop called meanwhile waits for that end. A server's transport that serves holds each OPEN
 its broker hands it then, unanswered (section 15.18), and once its participant tells `up` answers
 each in the order it came, before any that comes later. A loss heard before `up` keeps them for the
 next link. Its stop or its participant's refuses each 503 `busy` while its participant's adapter's
@@ -2637,10 +2641,12 @@ participant serves, finds no subscriber, except an OPEN a name's queue holds thr
 (section 15.38), by the word of the broker its link reached, whatever another node of a cluster
 still routes. It is then as one whose reconnection ended: its start, a server's start over
 it, or a client's connect or reconnection over it links it anew as another incarnation, its inbox
-and the names its servers' transports serve subscribed again before anything goes, then sends a
-RESET to each peer whose CLOSE its broker did not take as it stopped; its transports and their
-routers are kept, and an OPEN that a name's queue holds through the stop is served at that link
-within its life (section 15.38). A participant's dispose stops it and is final: its start, and a
+and the names its servers' transports serve subscribed again before anything goes; its transports
+and their routers are kept, and an OPEN that a name's queue holds through the stop is served at that
+link within its life (section 15.38). Once it tells `up` and its servers' transports have answered
+the OPENs they held, it sends a RESET to each peer whose CLOSE its broker did not take as it
+stopped. An attempt that fails before `up` leaves those RESETs for the next link that tells it. A
+participant's dispose stops it and is final: its start, and a
 client's connect or reconnection or a server's start over it, made after its dispose, is its
 application's misuse, refused before anything of the participant, the client or the server moves;
 a stop or a dispose after it settles with it. A failure an adapter's start or subscription meets
