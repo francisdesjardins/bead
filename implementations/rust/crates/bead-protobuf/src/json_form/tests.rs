@@ -931,6 +931,11 @@ fn refuses_a_value_its_field_s_type_holds_none_of_each_by_its_reason() {
             "{\"aliased\":2147483648}",
             "an enum number past its range",
         ),
+        (
+            EDGES,
+            "{\"aliased\":-2147483649}",
+            "an enum number past its range",
+        ),
         (EDGES, "{\"aliased\":true}", "no Aliased"),
         (
             EDGES,
@@ -1012,6 +1017,26 @@ fn refuses_a_value_its_field_s_type_holds_none_of_each_by_its_reason() {
         (
             EDGES,
             "{\"at\":\"1900-02-29T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-13-01T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-00T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-01T00:60:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-01T00:00:60Z\"}",
             "a Timestamp of no instant",
         ),
         (

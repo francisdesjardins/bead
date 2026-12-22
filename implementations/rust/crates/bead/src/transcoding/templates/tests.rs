@@ -92,6 +92,8 @@ fn parses_a_template_as_http_proto_s_grammar_states_it_and_refuses_any_other() {
         ("/v1/bo%6Fks", "a literal that is no segment"),
         ("/v1/a%20b", "a literal that is no segment"),
         ("/v1//b", "a literal that is no segment"),
+        ("/v1/", "a literal that is no segment"),
+        ("/v1/{name=}", "a literal that is no segment"),
         ("/v1:", "a verb that is no literal"),
     ] {
         assert_eq!(parse_template(text), Err(reason), "{text}");

@@ -405,6 +405,20 @@ fn reads_a_parameter_without_its_equals_as_an_empty_value_and_an_enum_s_by_its_n
         ),
         "{\"color\":\"COLOR_RED\"}"
     );
+    assert_eq!(
+        bound(
+            GET_BOOK,
+            &Request {
+                query: Some("color=-1"),
+                ..Request::default()
+            }
+        ),
+        "{\"color\":-1}"
+    );
+    assert_eq!(
+        query_refusal("color=01").as_deref(),
+        Some("no value of Color of that name")
+    );
     assert_eq!(query_refusal("flag").as_deref(), Some("no bool"));
     // * an empty sequence skipped, a name with no `=` an empty value, false a bool, a character
     // beyond the BMP percent-encoded

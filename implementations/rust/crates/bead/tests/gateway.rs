@@ -4478,6 +4478,7 @@ async fn answers_each_request_at_the_edges_of_its_gates() {
     for accept in [
         "application/*;q=0.5, text/event-stream",
         "text/event-stream;q=x;level, application/json",
+        "text/event-stream;q=;q=0.0001;q=2, application/json",
     ] {
         let field = format!("accept: {accept}");
         let octets = octets_of(

@@ -130,6 +130,10 @@ fn refuses_what_a_json_payload_does_not_read_in_its_own_words() {
         (Bytes::from_static(br#"{"\udc00":1}"#), "a surrogate alone"),
         (Bytes::from_static(b"1E400"), "a number past a double"),
         (
+            Bytes::from_static(br#"[null,[true],"\u00e9",{"b":false},1E400]"#),
+            "a number past a double",
+        ),
+        (
             Bytes::from([vec![b'['; 65], vec![b']'; 65]].concat()),
             "nested past 64",
         ),

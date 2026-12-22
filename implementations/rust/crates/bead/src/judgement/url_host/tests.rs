@@ -112,6 +112,15 @@ fn gives_no_tls_server_name_for_an_ipv6_address_without_its_brackets() {
         ),
         (None, None)
     );
+
+    // four labels that are no IPv4 address name a host
+    assert_eq!(
+        (
+            tls_server_name_of("ab.cd.ef.gh"),
+            tls_server_name_of("test.bead.example.org.")
+        ),
+        (Some("ab.cd.ef.gh"), Some("test.bead.example.org"))
+    );
 }
 
 #[test]
@@ -131,6 +140,7 @@ fn refuses_an_ascii_label_with_truncated_or_out_of_range_punycode_digits() {
     for host in [
         "xn--z.example",
         "xn--99999999999999999999999.example",
+        "xn--m416146o.example",
         "xn--_.example",
         "xn--en32g.example",
     ] {
