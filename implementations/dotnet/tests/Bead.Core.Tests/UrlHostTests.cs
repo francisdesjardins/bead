@@ -127,7 +127,7 @@ public sealed class UrlHostTests
     [Fact]
     public void Refuses_an_ASCII_label_with_truncated_or_out_of_range_Punycode_digits()
     {
-        foreach (var host in new[] { "xn--z.example", "xn--99999999999999999999999.example", "xn--_.example", "xn--en32g.example" })
+        foreach (var host in new[] { "xn--z.example", "xn--99999999999999999999999.example", "xn--m416146o.example", "xn--_.example", "xn--en32g.example" })
         {
             Assert.Null(UrlHost.Parse(host));
         }
@@ -191,5 +191,8 @@ public sealed class UrlHostTests
     {
         // * no vector carries an address bare: every connect target's read is bracketed
         Assert.Equal((null, null), (UrlHost.TlsServerNameOf("::1"), UrlHost.TlsServerNameOf("::ffff:7f00:1")));
+
+        // four labels that are no IPv4 address name a host
+        Assert.Equal(("ab.cd.ef.gh", "test.bead.example.org"), (UrlHost.TlsServerNameOf("ab.cd.ef.gh"), UrlHost.TlsServerNameOf("test.bead.example.org.")));
     }
 }

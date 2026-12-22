@@ -63,6 +63,26 @@ public sealed class ServiceServerTests
         return response.Answer("x");
     }
 
+    // a procedure a caller wrote itself, which the service layer never described
+    private sealed class Undescribed : IServiceProcedure<GreeterProcedures>
+    {
+        public Procedure Procedure
+        {
+            get
+            {
+                return GreeterProcedures.SayHello.Procedure;
+            }
+        }
+
+        public AdmissionRule Admission
+        {
+            get
+            {
+                return AdmissionRule.None;
+            }
+        }
+    }
+
     // definition
 
     [Fact]
@@ -285,6 +305,17 @@ public sealed class ServiceServerTests
 
         Assert.True(GreeterProcedures.Failures.Is(failure, SayHelloFailure.NobodyToGreet));
         Assert.Equal(((ushort)1, "a name is needed"), (failure.Code, failure.Detail));
+    }
+
+    [Fact]
+    public void Refuses_a_procedure_the_service_layer_did_not_describe()
+    {
+        var refused = Assert.Throws<ArgumentException>(() =>
+        {
+            return new ServiceServer<GreeterProcedures, string>([new Undescribed()]);
+        });
+
+        Assert.Equal("sayHello is no descriptor of the service layer's: a RequestProcedure or a CommandProcedure (Parameter 'procedure')", refused.Message);
     }
 
     [Fact]

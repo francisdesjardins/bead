@@ -102,6 +102,9 @@ public sealed class BrokerSequenceTests
         Assert.Equal("an envelope's parts came slower than minimumBodyBytesPerSecond, 240 bytes a second, past bodyGracePeriod, 5000 ms", parts.LateOf());
         parts.Stop();
         Assert.Empty(clock.Dues());
+
+        // a timer's call that comes once its parts are let go finds nothing late
+        Assert.False(parts.IsLate());
     }
 
     [Fact]

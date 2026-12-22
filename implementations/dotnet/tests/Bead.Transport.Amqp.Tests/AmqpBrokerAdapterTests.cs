@@ -127,7 +127,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             "sentinel.example:1883", "localhost:1883", "ada:pw＠sentinel.example",
             "amqp:127.0.0.1", "amqp:/127.0.0.1", "amqp://",
             "amqp://sentinel.example:0", "amqp://sentinel.example:+1883", "amqp://sentinel.example:65536",
-            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x",
+            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x", "",
         ];
 
         foreach (var url in urls)
@@ -166,7 +166,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.Equal("an adapter's tls is carried over amqps (Parameter 'options')", error.Message);
             Assert.Null(error.InnerException);
         }
-        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0" })
+        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0", "\u00A0 WS://sentinel.example/" })
         {
             var error = Assert.Throws<ArgumentException>(() =>
             {

@@ -206,6 +206,7 @@ public sealed class PayloadsTests
         { "225c756438303022", "a surrogate alone" },
         { "7b225c7564633030223a317d", "a surrogate alone" },
         { "3145343030", "a number past a double" },
+        { "5b6e756c6c2c5b747275655d2c225c7530306539222c7b2262223a66616c73657d2c31453430305d", "a number past a double" },
         { Convert.ToHexString(Encoding.ASCII.GetBytes(new string('[', 65) + new string(']', 65))), "nested past 64" },
     };
 
