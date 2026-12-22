@@ -300,12 +300,12 @@ internal sealed class BrokerParts(BrokerPartsBounds bounds, Action late)
         // the first at the grace itself, as a body's rate is held from its grace (spec 15.12)
         var deadline = _timer is null ? bounds.BodyGracePeriod : DeadlineOf();
 
-        if (deadline == Timeout.InfiniteTimeSpan)
+        if (deadline == Timeout.InfiniteTimeSpan || _firstAt is not { } first)
         {
             return;
         }
 
-        var due = deadline - bounds.Clock.GetElapsedTime(_firstAt!.Value);
+        var due = deadline - bounds.Clock.GetElapsedTime(first);
 
         due = due < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : due;
 
