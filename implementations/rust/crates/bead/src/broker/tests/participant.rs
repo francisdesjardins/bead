@@ -4715,6 +4715,32 @@ async fn refuses_503_an_open_that_comes_while_its_stop_lets_its_names_go_its_ada
     participant.dispose().await;
 }
 
+// spec 15.18, 15.21
+#[tokio::test]
+async fn refuses_503_an_open_to_a_name_whose_server_has_not_started() {
+    let broker = broker();
+    let adapter = adapter_of(&broker, "server");
+    let participant = participant_of(&adapter, &BrokerParticipantOptions::default());
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let told = Arc::new(ServerTold::default());
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    participant.start().await.expect("started");
+    // * its broker holds the name, as one its last run left there
+    adapter
+        .subscribe(
+            &["bead", "s", "interop"].map(str::to_owned),
+            BrokerSubscription::default(),
+        )
+        .await
+        .expect("held");
+    refused_503(&broker, ("late", 0xA400_0000_0000_0004)).await;
+    assert!(locked(&told.opened).is_empty(), "no connection told");
+    participant.dispose().await;
+}
+
 // spec 15.21
 #[tokio::test]
 async fn lets_go_at_its_stop_a_name_whose_subscription_is_under_way() {

@@ -4846,6 +4846,50 @@ test.describe('broker participant', () => {
     await clients[Symbol.asyncDispose]();
   });
 
+  test('refuses 503 an OPEN to a name whose server has not started (spec 15.18, 15.21)', async () => {
+    const broker = createMemoryBroker();
+    const adapter = broker.adapter({ id: 'server' });
+    await using participant = createBrokerParticipant({ adapter });
+    const server = participant.transportServer({ names: ['interop'] });
+    const late = await peerOf(broker, { id: 'late' });
+    const opener = Uint8Array.of(0xa4, 0, 0, 0, 0, 0, 0, 4);
+    let opened = 0;
+
+    server.on('connection', () => {
+      opened += 1;
+    });
+    await participant.start();
+    // * its broker holds the name, as one its last run left there
+    await adapter.subscribe(NAME);
+    await expect(
+      late.adapter.publish({
+        payload: writeParcel({
+          acceptor: new Uint8Array(8),
+          bound: 65_536,
+          flags: 0,
+          id: 'late',
+          incarnation: INCARNATION,
+          kind: ParcelKind.OPEN,
+          opener,
+          sequence: 1,
+        }),
+        topic: NAME,
+      }),
+      'its broker hands the name the OPEN'
+    ).resolves.toBe(BROKER_PUBLISHED.TAKEN);
+    await until(() => {
+      return late.heard.length > 0;
+    }, 'the OPEN answered');
+    expect(
+      late.heard.map(({ parcel }) => {
+        return [parcel?.kind, hexadecimalOf(parcel?.opener ?? new Uint8Array()), parcel?.status];
+      }),
+      'refused 503'
+    ).toEqual([[ParcelKind.REFUSE, hexadecimalOf(opener), 503]]);
+    expect(opened, 'no connection told').toBe(0);
+    await late.adapter.stop();
+  });
+
   test('lets go at its stop a name whose subscription is under way (spec 15.21)', async () => {
     const broker = createMemoryBroker();
     const letting = lettingOf(broker.adapter({ id: 'server' }));

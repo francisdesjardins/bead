@@ -3295,6 +3295,55 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public async Task Refuses_503_an_OPEN_to_a_name_whose_server_has_not_started_spec_15_18_15_21()
+    {
+        var broker = new MemoryBroker();
+        var adapter = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        await using var participant = new BrokerParticipant(adapter);
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var late = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "late" });
+        var heard = new ConcurrentQueue<BrokerParcel>();
+        var opened = 0;
+
+        server.Connection += (_) => { Interlocked.Increment(ref opened); };
+        late.Message += (message) =>
+        {
+            if (BrokerParcels.Read(message.Payload).Parcel is { } parcel)
+            {
+                heard.Enqueue(parcel);
+            }
+
+            message.Settle();
+        };
+        await late.Start();
+        await late.Subscribe(["bead", "i", "late"]);
+        await participant.Start();
+
+        // * its broker holds the name, as one its last run left there
+        await adapter.Subscribe(["bead", "s", "interop"]);
+
+        const ulong opener = 0xA4_00_00_00_00_00_00_04;
+
+        Assert.Equal(BrokerPublished.Taken, await late.Publish(new BrokerPublication
+        {
+            Topic = ["bead", "s", "interop"],
+            Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = opener, Sequence = 1, Id = "late", Incarnation = 0xC0, Bound = 65_536 }),
+        }));
+        await BrokerPair.Until(
+            () =>
+            {
+                return !heard.IsEmpty;
+            },
+            "the OPEN answered");
+        Assert.Equal([(BrokerParcelKinds.Refuse, opener, (int?)503)], heard.Select((parcel) =>
+        {
+            return (parcel.Kind, parcel.Opener, parcel.Status);
+        }));
+        Assert.Equal(0, Volatile.Read(ref opened));
+        await late.Stop();
+    }
+
+    [Fact]
     public async Task Lets_go_at_its_stop_a_name_whose_subscription_is_under_way_spec_15_21()
     {
         var scheduler = new SerialScheduler();
