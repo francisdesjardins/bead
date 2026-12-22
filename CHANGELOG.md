@@ -289,6 +289,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   asks its names again before anything goes, and cites MQTT 5.0's and AMQP 1.0's end of a session
   beside the close. 15.40 writes a lone surrogate as U+FFFD first, and gives `|` its reason: a
   Chromium page writes it `%7C`. No side changes.
+- An MQTT 5 link over a WebSocket now closes as RFC 6455 asks, on every side. It sends one close of
+  1000 at every end it makes, after its DISCONNECT at its stop, and answers a close its broker
+  sends with the same code and reason. That close loses the link as it is read. The connection then
+  awaits its broker's close and the end of TCP for at most 5 seconds, and only the stop waits for
+  it. The C# side sent no close and answered none, the TypeScript side in Node sent none when a
+  link failed, and the Rust side answered with a close of no body and waited for nothing.
 
 ### Security
 

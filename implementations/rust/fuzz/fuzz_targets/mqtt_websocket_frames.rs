@@ -29,7 +29,7 @@ impl Read {
             MqttFrameEvent::Bytes(bytes) => ("bytes", bytes.to_vec()),
             MqttFrameEvent::Ping(payload) => ("ping", payload.to_vec()),
             MqttFrameEvent::Pong => ("pong", Vec::new()),
-            MqttFrameEvent::Close => ("close", Vec::new()),
+            MqttFrameEvent::Close(body) => ("close", body.to_vec()),
         };
 
         match self.events.last_mut() {

@@ -2038,7 +2038,7 @@ crate::mqtt::websocket
     Bytes(Bytes) #[cfg(feature = "mqtt")]
     Ping(Bytes) #[cfg(feature = "mqtt")]
     Pong #[cfg(feature = "mqtt")]
-    Close #[cfg(feature = "mqtt")]
+    Close(Bytes) #[cfg(feature = "mqtt")]
     derives Clone, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
   enum MqttFrameRefusal #[cfg(feature = "mqtt")]
     Masked #[cfg(feature = "mqtt")]

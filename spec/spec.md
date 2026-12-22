@@ -2859,10 +2859,29 @@ awaits their UNSUBACKs together, what it was handed and those UNSUBACKs within o
 of its call. It then ends its link with a DISCONNECT of Reason Code 0x00, within a `connectTimeout`
 of its own, so that no will goes, an UNSUBACK that refuses, or none within that time, ending it all
 the same. The stop of a link that is down sends nothing. A DISCONNECT its broker sends of Reason
-Code 0x8E is its link taken over (section 15.21); any other end of its network connection is its
-link lost. Nothing of a link reaches another: no library reconnects it, subscribes again for it,
-holds what it publishes while it is down, or keeps its aliases, and what is asked of a link that is
-down is refused at once.
+Code 0x8E is its link taken over (section 15.21); any other end of its network connection, over a
+WebSocket its broker's close among them, is its link lost. Nothing of a link reaches another: no
+library reconnects it, subscribes again for it, holds what it publishes while it is down, or keeps
+its aliases, and what is asked of a link that is down is refused at once.
+
+Nothing it reads once its DISCONNECT is asked is handed on or acknowledged. Over a WebSocket, it
+sends one close once its 101 was read. Its stop sends it after its DISCONNECT, with status code
+1000 ([RFC 6455 §7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)), and so does every
+other end it makes: a start that fails, a link lost on what it read or on its Keep Alive, and a
+DISCONNECT from its broker. A close its broker sends first it answers at once with the same status
+code and reason, or with 1000 where that close has none
+([RFC 6455 §5.5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.1)). A code outside 1000 to
+1003, 1007 to 1014 and 3000 to 4999, or a reason that is no UTF-8, is answered as its platform
+answers it. A read or a write that fails, or a frame RFC 6455 refuses, ends its connection as its
+platform ends it ([RFC 6455 §7.1.7](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.7)), and so
+does a stop whose DISCONNECT is still unwritten when its `connectTimeout` runs out. Once its close
+has gone, it reads on to its broker's close and its broker's end of the TCP connection, handing
+nothing on, and ends its own writing first where its platform lets it
+([RFC 6455 §7.1.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.1)). That wait lasts at most
+5 seconds from its close or its answer, a bound no option changes; past it, its connection ends all
+the same. Its stop settles when that wait ends, or once its DISCONNECT's `connectTimeout` runs out,
+no down told. Every other end is told at once. A page's `WebSocket` closes as its browser does
+([`docs/support.md`](../docs/support.md), "Differences").
 
 Its adapter is refused as it is built given an id that is no token (section 15.16). It judges its
 options as it is built in this order, refused by the first that fails: its `keepAlive`, its
@@ -2968,11 +2987,11 @@ CONNACK's, or within 268,435,460 bytes where its CONNACK names none. Under its d
 `maximumPacketSize`, an inbox `bead/i/server` takes a payload of 16,777,188 bytes; under a Maximum
 Packet Size of 4,096, a message to `bead/i/peer` carries 4,072.
 
-| Bound               | By default | Bounds                                                                                                                                                                                                                                           |
-| ------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `maximumPacketSize` | 16,777,216 | its CONNECT's Maximum Packet Size, the largest packet its broker sends it                                                                                                                                                                        |
-| `keepAlive`         | 30 s       | its CONNECT's Keep Alive, 1 to 65,535 seconds, which a shorter Server Keep Alive replaces (section 15.26): its broker counts its link lost silent for half again as long where its CONNACK names no Server Keep Alive                            |
-| `connectTimeout`    | 30 s       | how long its start waits for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT |
+| Bound               | By default | Bounds                                                                                                                                                                                                                                                                                        |
+| ------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maximumPacketSize` | 16,777,216 | its CONNECT's Maximum Packet Size, the largest packet its broker sends it                                                                                                                                                                                                                     |
+| `keepAlive`         | 30 s       | its CONNECT's Keep Alive, 1 to 65,535 seconds, which a shorter Server Keep Alive replaces (section 15.26): its broker counts its link lost silent for half again as long where its CONNACK names no Server Keep Alive                                                                         |
+| `connectTimeout`    | 30 s       | how long its start waits for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT and, over a WebSocket, its closing handshake |
 
 Neither `keepAlive` nor `connectTimeout` is ever without end or 0, and a `keepAlive` past 65,535
 seconds is refused.

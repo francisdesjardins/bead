@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
-using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using MQTTnet;
@@ -31,9 +30,9 @@ namespace Bead.Transport.Mqtt;
 /// </summary>
 public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 {
-    // ! MQTTnet bounds its transport's close by its Timeout and awaits it before it tells the link
-    // down; every call it is given carries a token of its own, so this bounds that close alone
-    private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
+    // the longest a WebSocket's closing handshake lasts from its close, or from its broker's that it
+    // answered, after which its connection ends all the same; no option changes it (spec 15.26)
+    private static readonly TimeSpan MqttCloseTimeout = TimeSpan.FromSeconds(5);
 
     // a CONNECT's Keep Alive, a Two Byte Integer of seconds (MQTT 5.0 §3.1.2.10)
     private static readonly TimeSpan LongestKeepAlive = TimeSpan.FromSeconds(ushort.MaxValue);
@@ -77,8 +76,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     private readonly bool _isSecure;
     // what its TLS holds, its key among it, read once and let go of at its dispose
     private readonly TlsCredentials? _tls;
-    // what sends a WebSocket's upgrade, under its TLS, let go of at its dispose
-    private readonly HttpMessageInvoker _upgrading;
+    // what each channel over a WebSocket is made with, its closing handshakes still running among
+    // it, ended at its dispose
+    private readonly WebSocketChannelOptions _webSockets;
     private readonly Lock _gate = new();
     private Link? _link;
 
@@ -180,18 +180,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         _streams = new RacingStreamProvider(_platform);
         _tls = tls is null ? null : Tls.CredentialsOf(tls);
 
-        // * a handler of its own: no cookie, no redirect followed, a host on the loopback connected to
-        // the loopback itself through no proxy, and under wss its TLS, which judges its broker's name
-        // and its authorities as over TCP (spec 13.4, 15.39)
-        _upgrading = new HttpMessageInvoker(new SocketsHttpHandler
+        _webSockets = new WebSocketChannelOptions
         {
-            AllowAutoRedirect = false,
-            ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform),
-            PooledConnectionLifetime = TimeSpan.Zero,
-            Proxy = LoopbackBypassProxy.Instance,
-            UseCookies = false,
-            SslOptions = _tls?.SslOptions() ?? new SslClientAuthenticationOptions(),
-        });
+            Platform = _platform,
+            Closings = new WebSocketClosings(MqttCloseTimeout),
+            Tls = _tls,
+        };
     }
 
     /// <inheritdoc/>
@@ -328,7 +322,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     {
         Link? guarded = null;
         var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var made = new MqttClientFactory().CreateMqttClient(new GuardedAdapterFactory(new MqttPacketGuardOptions
+        var adapters = new GuardedAdapterFactory(new MqttPacketGuardOptions
         {
             MaximumPacketSize = _options.MaximumPacketSize,
             Connected = returned.Task,
@@ -347,9 +341,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                     ReadsEnded(guarded);
                 }
             },
-        }, _upgrading));
+        }, _webSockets);
+        var made = new MqttClientFactory().CreateMqttClient(adapters);
         var client = _options.ClientOf?.Invoke(made) ?? made;
-        var link = guarded = new Link(client, _platform);
+        var link = guarded = new Link(client, _platform) { Adapters = adapters };
 
         lock (_gate)
         {
@@ -869,7 +864,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     /// once, no DISCONNECT, no down told, its broker publishing its will, and what it awaited fails
     /// with that loss (spec 15.29). It settles once its broker let go of each subscription of its
     /// link, as its unsubscription lets one go, so that its broker hands it nothing more. Nothing
-    /// where it has none, and nothing sent where its link is down; a later start a new link.
+    /// read once its DISCONNECT is asked is handed on or acknowledged. Over a WebSocket, its close of
+    /// 1000 follows its DISCONNECT, and it settles at its broker's end of the connection, within that
+    /// DISCONNECT's bound and 5 seconds of its close (RFC 6455 §7.1.1). Nothing where it has none,
+    /// and nothing sent where its link is down; a later start a new link.
     /// </summary>
     public async Task Stop()
     {
@@ -960,6 +958,15 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             {
                 using var timeout = new CancellationTokenSource(_options.ConnectTimeout, _platform);
 
+                // ! marked before its DISCONNECT goes: nothing read from then on is handed on or
+                // acknowledged, and over a WebSocket its closing handshake keeps to this bound
+                lock (_gate)
+                {
+                    link.IsDisconnecting = true;
+                }
+
+                link.Adapters?.WebSocket?.Disconnecting(timeout.Token);
+
                 await Quietly(link.Client.DisconnectAsync(new MqttClientDisconnectOptionsBuilder().WithReason(MqttClientDisconnectOptionsReason.NormalDisconnection).Build(), timeout.Token));
             }
         }
@@ -986,19 +993,32 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         if (disposed == disposing.Task)
         {
+            Exception? failure = null;
+
             try
             {
                 await Stop();
-                disposing.SetResult();
             }
             catch (Exception reason)
             {
-                disposing.SetException(reason);
+                failure = reason;
             }
             finally
             {
-                _upgrading.Dispose();
+                // * every closing handshake still running ended, then what they hold let go of,
+                // before any dispose settles
+                await _webSockets.Closings.EndAsync();
+                _webSockets.Closings.Dispose();
                 _tls?.Dispose();
+            }
+
+            if (failure is null)
+            {
+                disposing.SetResult();
+            }
+            else
+            {
+                disposing.SetException(failure);
             }
         }
 
@@ -1154,7 +1174,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             .WithMaximumPacketSize((uint)_options.MaximumPacketSize)
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(Math.Ceiling(_options.KeepAlive.TotalSeconds)))
             .WithRequestResponseInformation(false)
-            .WithTimeout(CloseTimeout);
+            .WithTimeout(_options.ConnectTimeout);
 
         builder = uri.Scheme is "ws" or "wss"
             ? builder.WithWebSocketServer((webSocket) =>
@@ -1169,7 +1189,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 // * its broker's name raced, a localhost name connected to the loopback (spec 13.4)
                 .WithStreamProvider(_streams);
 
-        // * what its channel over TCP reads; over a WebSocket, the adapter's handler speaks its TLS
+        // * what its channel over TCP reads; over a WebSocket, its channel's handler speaks its TLS
         if (isTls)
         {
             builder = builder.WithTlsOptions((tls) =>
@@ -1348,7 +1368,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             lock (_gate)
             {
-                if (link.IsEnded)
+                // ! nothing read once its stop asked for its DISCONNECT is handed on (spec 15.26)
+                if (link.IsEnded || link.IsDisconnecting)
                 {
                     return;
                 }
@@ -1431,8 +1452,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
                     lock (_gate)
                     {
-                        // ! a message of a lost link is never acknowledged on the next
-                        if (link.IsEnded)
+                        // ! a message of a lost link is never acknowledged on the next, nor one once its
+                        // stop asked for its DISCONNECT
+                        if (link.IsEnded || link.IsDisconnecting)
                         {
                             return;
                         }
@@ -1674,6 +1696,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         public bool IsEnded { get; set; }
 
         public bool IsStopping { get; set; }
+
+        // whether its stop asked for its DISCONNECT: nothing read from then on is handed on
+        public bool IsDisconnecting { get; set; }
+
+        // what made its client's adapters, and so its channel over a WebSocket
+        public GuardedAdapterFactory? Adapters { get; set; }
 
         // the down a loss before its start's continuation owes, told by that continuation
         public BrokerDown? Withheld { get; set; }
