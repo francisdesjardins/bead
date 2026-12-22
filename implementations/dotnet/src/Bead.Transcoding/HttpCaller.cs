@@ -101,7 +101,7 @@ public sealed class HttpCaller : IDisposable
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(url);
 
-        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0)
+        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
         {
             throw new ArgumentException(UrlRefused, nameof(url));
         }
@@ -142,6 +142,20 @@ public sealed class HttpCaller : IDisposable
         {
             return new[] { route.Request.Descriptor, route.Result.Descriptor, route.Notification?.Descriptor }.OfType<Google.Protobuf.Reflection.MessageDescriptor>();
         }));
+    }
+
+    // ! .NET's Uri drops the text between an IP literal and its path that is no port, as in
+    // http://[::1]80, and names the scheme's port: read from the URL as it was given
+    private static bool IsLiteralEnded(Uri url)
+    {
+        if (url.HostNameType != UriHostNameType.IPv6)
+        {
+            return true;
+        }
+
+        var after = url.OriginalString[(url.OriginalString.IndexOf(']', StringComparison.Ordinal) + 1)..].TrimEnd();
+
+        return after.Length == 0 || after[0] is ':' or '/' or '\\';
     }
 
     /// <summary>Calls a procedure on its default route and reads its typed result.</summary>

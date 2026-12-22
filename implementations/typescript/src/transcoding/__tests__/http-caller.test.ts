@@ -123,6 +123,44 @@ test('refuses a URL whose host is no host name as it is built, as -a.example', (
   }
 });
 
+// transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
+test('refuses a URL whose port is none, or whose IP literal is followed by no port, as it is built', () => {
+  for (const url of [
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:65616',
+    'http://127.0.0.1:99999/api',
+    'http://127.0.0.1:abc',
+    'http://127.0.0.1:-1',
+    'http://127.0.0.1:+80',
+    'http://[::1]80',
+    'http://[::1]x/api',
+    'http://[::1]:99999',
+    'https://localhost:84430',
+  ]) {
+    expect(() => {
+      return createHTTPCaller([], url);
+    }, url).toThrow(
+      new ProgrammerError(
+        'an HTTP client URL uses HTTP or HTTPS without user information, query or fragment'
+      )
+    );
+  }
+
+  for (const url of [
+    'http://127.0.0.1',
+    'http://127.0.0.1:',
+    'http://127.0.0.1:0080',
+    'http://127.0.0.1:65535/api',
+    'http://[::1]',
+    'http://[::1]:',
+    'http://[::1]:0080/api',
+  ]) {
+    expect(() => {
+      return createHTTPCaller([], url);
+    }, url).not.toThrow();
+  }
+});
+
 test('presents its credential or the call’s own, and none when empty or omitted', async () => {
   const presented: (string | null)[] = [];
   const client = new TranscodingHttpClient('http://localhost', {

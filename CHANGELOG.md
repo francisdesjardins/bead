@@ -337,6 +337,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side refuses a host outside ASCII where .NET's `IdnMapping` reads it otherwise than
   UTS #46, under NLS or invariant globalization. Under NLS it read `faß.example` as `fass.example`
   and connected there.
+- The Rust gateway caller, `HttpCaller`, refuses as it is built a URL whose port is no whole number
+  from 0 to 65,535, or whose IP literal is followed by text that is no port (transcoding 12.2). It
+  took `https://api.example:84430` and called port 443 of that host, the caller's credential with
+  it. The C# caller refuses `http://[::1]80` and `http://[::1]x`, which it called on port 80.
 
 ## [0.18.3] - 2026-12-14
 
