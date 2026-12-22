@@ -4425,7 +4425,6 @@ async fn pings_once_silent_for_heartbeat_when_told_nothing() {
     // its connect within 30 seconds, on the platform's clock when it is given none
     assert_eq!(platform.dues(), [Duration::from_secs(30)], "its connect's");
     settled(connecting).await.unwrap();
-    // then its heartbeat
     assert_eq!(platform.dues(), [HEARTBEAT], "its heartbeat's");
     // it asks for the root
     assert_eq!(
@@ -4506,7 +4505,6 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
 
     socket.write_all(&close_frame(1001)).await.unwrap();
 
-    // its answer to the server's close
     assert_eq!(close_code_from(&mut socket).await, Some(1001), "its answer");
 
     platform.advance(Duration::from_millis(20)).await;

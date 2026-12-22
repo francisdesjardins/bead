@@ -99,7 +99,6 @@ async fn armed(clock: &SteppingClock, count: usize) {
     until(|| clock.dues().len() == count).await;
 }
 
-// half of `wait`
 fn half(wait: Duration) -> Duration {
     wait.checked_div(2).unwrap()
 }

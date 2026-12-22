@@ -393,7 +393,6 @@ fn request_in(body: &[u8]) -> Option<(u32, Bytes)> {
     }
 }
 
-// a result of `payload` to `call_id`, written
 fn result_of(call_id: u32, payload: &[u8]) -> Vec<u8> {
     crate::envelope::write_envelope(
         &crate::envelope::Envelope::Result {

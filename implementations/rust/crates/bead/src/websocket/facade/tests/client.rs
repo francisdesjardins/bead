@@ -242,7 +242,6 @@ async fn builds_its_router_with_the_limits_given() {
 
 #[tokio::test]
 async fn takes_a_message_of_an_envelope_at_most_more_when_the_transport_says_so_and_never_less() {
-    // envelopes of 256 bytes
     let small = RouterLimitsOptions {
         chunk_bytes: Some(128),
         maximum_envelope_bytes: Some(256),
@@ -858,8 +857,7 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
     served.server.dispose().await.expect("stopped");
 }
 
-// the Rust side's own: dropping its future cancels nothing, and holds nothing once the
-// reconnection settled
+// Dropping the reconnection future cancels nothing.
 #[tokio::test]
 async fn a_reconnection_whose_future_is_dropped_leaves_no_task_behind_once_it_settled() {
     let served = served().await;

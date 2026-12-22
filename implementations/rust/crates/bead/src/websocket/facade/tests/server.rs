@@ -424,7 +424,6 @@ async fn websocket_server_builds_on_a_websocket_transport_server_not_yet_started
         "its router on its transport"
     );
     assert!(server.sessions().all().await.is_empty(), "no session");
-    // the router is built with the server's limits
     assert_eq!(
         server.router().limits().maximum_payload_bytes,
         8,
@@ -1389,7 +1388,6 @@ fn stopped_on_cancel(
     })
 }
 
-// the connection the server holds first
 fn first_handle(server: &WebSocketServer) -> ConnectionHandle {
     server
         .transport()
@@ -2013,7 +2011,6 @@ async fn answer_of(socket: &mut Raw, request: Bytes) -> Result<String, u16> {
     .expect("answered in time")
 }
 
-// a raw client's socket from `local` to `remote` on `port`, upgraded
 async fn bound_client(local: std::net::SocketAddr, (remote, port): (&str, u16)) -> Raw {
     let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
 

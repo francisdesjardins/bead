@@ -308,7 +308,6 @@ const SET_ISSUER: &str = "https://set.example";
 const AUDIENCE: &str = "https://bead.example";
 const SET_KEY_BYTES: [u8; 32] = [9; 32];
 
-// a resolver of `credentials` on a stepping clock
 fn resolver_of(credentials: &Credentials) -> (Arc<SteppingClock>, super::CredentialResolver) {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);

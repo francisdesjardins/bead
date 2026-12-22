@@ -83,7 +83,6 @@ pub(super) fn text_of(payload: &Bytes) -> String {
 // what a server's router reported, each with its connection
 type Reports = Arc<Mutex<Vec<(RouterError, Option<ConnectionHandle>)>>>;
 
-// a request's header for `procedure`
 pub(super) fn header_of((call_id, procedure): (u32, &Procedure)) -> RequestHeader {
     RequestHeader {
         service_id: procedure.service_id,

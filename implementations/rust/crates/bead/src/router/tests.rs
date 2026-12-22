@@ -245,7 +245,6 @@ fn options_of(timeout: Duration) -> ResolvedRequestOptions {
     options
 }
 
-// echo, as a procedure that notifies
 fn notifying() -> Procedure {
     Procedure {
         procedure_kind: Some(ProcedureKind::Notifies),

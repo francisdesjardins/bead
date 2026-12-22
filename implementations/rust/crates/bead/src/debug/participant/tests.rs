@@ -669,7 +669,6 @@ fn verdicts(events: &Events) -> Vec<Option<ParcelVerdict>> {
     incoming(events).iter().map(|event| event.verdict).collect()
 }
 
-// the events a participant told from a mark on
 fn told_from(events: &Events, from: usize) -> Vec<ParticipantDebugEvent> {
     locked(events).get(from..).unwrap_or_default().to_vec()
 }

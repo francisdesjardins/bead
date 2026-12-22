@@ -135,7 +135,6 @@ async fn resolver_sides() {
     let answered: crate::managers::service::ResolverCallback<TextCodec, TextCodec> =
         Arc::new(|request, response| response.result(request.payload));
 
-    // on a client's router
     let client = ClientFixture::new();
     let request = |procedure: &crate::identity::Procedure| {
         client
@@ -232,7 +231,6 @@ async fn resolver_sides() {
         .expect("only the command is registered");
     client.router.dispose().await;
 
-    // on a server's router
     let server = Fixture::new();
     let request = |procedure: &crate::identity::Procedure| {
         server

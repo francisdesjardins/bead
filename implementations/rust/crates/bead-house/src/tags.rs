@@ -28,7 +28,6 @@ pub struct Comment {
     pub text: String,
 }
 
-// a tag, as a comment opens with it
 const TAGS: [&str; 4] = ["! ", "? ", "TODO", "* "];
 
 const DOC_TAGGED: &str = "a doc comment carries no tag: a tag opens a plain comment alone";

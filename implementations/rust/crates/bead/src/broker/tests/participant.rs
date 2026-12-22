@@ -5998,7 +5998,6 @@ fn transitions_of(participant: &BrokerParticipant) -> Arc<Mutex<Vec<Transition>>
     told
 }
 
-// the states of `transitions`, in order
 fn states_of(transitions: &Mutex<Vec<Transition>>) -> Vec<&'static str> {
     locked(transitions)
         .iter()
