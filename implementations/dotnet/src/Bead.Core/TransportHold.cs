@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Bead;
 
 /// <summary>
@@ -101,19 +103,21 @@ internal sealed class TransportHold<T>
     /// Within a release: the next message held, while it is not paused again; or none, the release
     /// over, what it still holds left to the next resume.
     /// </summary>
-    public bool TryTake(out T message)
+    public bool TryTake([MaybeNullWhen(false)] out T message)
     {
         lock (_gate)
         {
             // ! taken before it is handed, so a hand that pauses it, or drops it, leaves nothing
             // behind it
-            if (!_isPaused && _held.TryDequeue(out message!))
+            if (!_isPaused && _held.TryDequeue(out var next))
             {
+                message = next;
+
                 return true;
             }
 
             _isReleasing = false;
-            message = default!;
+            message = default;
             Opened();
 
             return false;
