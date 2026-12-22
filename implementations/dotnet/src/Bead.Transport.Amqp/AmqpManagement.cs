@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Amqp;
 using Amqp.Framing;
@@ -46,8 +47,9 @@ internal sealed class AmqpManagement
     private readonly Lock _gate = new();
     private readonly Dictionary<string, TaskCompletionSource<AmqpManagementAnswer>> _pending = new(StringComparer.Ordinal);
     private readonly Session _session;
-    private SenderLink? _sender;
-    private ReceiverLink? _receiver;
+
+    // the pair, once both links are attached
+    private (SenderLink Sender, ReceiverLink Receiver)? _pair;
     private Exception? _ended;
 
     private AmqpManagement(Session session)
@@ -105,7 +107,6 @@ internal sealed class AmqpManagement
             });
 
             management.Watch((sender, sent), options);
-            management._sender = sender;
 
             if ((await sent.Task.WaitAsync(token)).Target is null)
             {
@@ -121,13 +122,13 @@ internal sealed class AmqpManagement
             });
 
             management.Watch((receiver, received), options);
-            management._receiver = receiver;
 
             if ((await received.Task.WaitAsync(token)).Source is null)
             {
                 throw new IOException($"its broker refused its management's receiver: {AmqpEndpoints.ReasonOf(await AmqpEndpoints.EndOf(receiver).WaitAsync(token))}");
             }
 
+            management._pair = (sender, receiver);
             receiver.Start(0, management.Answered);
 
             return management;
@@ -160,8 +161,7 @@ internal sealed class AmqpManagement
                 throw new IOException(_ended.Message, _ended);
             }
 
-            sender = _sender!;
-            receiver = _receiver!;
+            (sender, receiver) = _pair ?? throw new UnreachableException();
             _pending[id] = answered;
         }
 

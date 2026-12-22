@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
@@ -765,7 +766,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // answered anew, its pair gone
             await receiving.Drained.WaitAsync(linked.Token);
 
-            var detached = AmqpEndpoints.EndOf(receiving.Receiver!);
+            var detached = AmqpEndpoints.EndOf(receiving.Receiver);
 
             AmqpEndpoints.CloseAtOnce(receiving.Receiver);
             await detached.WaitAsync(linked.Token);
@@ -849,7 +850,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         try
         {
-            var management = await Asked((link, CancellationToken.None), AmqpManagement.Open(link.Connection!, LostFirst((link, linked.Token))));
+            var management = await Asked((link, CancellationToken.None), AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token))));
 
             try
             {
@@ -939,7 +940,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
 
             message = AmqpMessages.MessageOf((address, publication.Payload), ttl);
-            sender = sending.Sender!;
+            sender = sending.Sender;
 
             try
             {
@@ -1107,7 +1108,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
                 await Task.WhenAll(receivings.Select((receiving) =>
                 {
-                    return AmqpEndpoints.Ending(receiving.Receiver!, (Left(), _platform));
+                    return AmqpEndpoints.Ending(receiving.Receiver, (Left(), _platform));
                 }));
                 sessions.AddRange(receivings.Select((receiving) =>
                 {
@@ -1318,12 +1319,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     // the sessions of an incarnation's senders that began
     private static List<Session> SendingSessionsOf(Incarnation link)
     {
-        return [.. new[] { link.Parcels, link.Opens }.Where((sending) =>
+        return [.. new[] { link.Parcels, link.Opens }.OfType<Task<Sending>>().Where((sending) =>
         {
-            return sending is { IsCompletedSuccessfully: true };
+            return sending.IsCompletedSuccessfully;
         }).Select((sending) =>
         {
-            return sending!.GetAwaiter().GetResult().Session;
+            return sending.GetAwaiter().GetResult().Sender.Session;
         })];
     }
 
@@ -1493,7 +1494,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     // its connection's end it did not ask: its link lost
     private void Watch(Incarnation link)
     {
-        link.Connection!.AddClosedCallback((_, error) =>
+        link.Dialed.AddClosedCallback((_, error) =>
         {
             if (!link.IsStopping)
             {
@@ -1508,9 +1509,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     {
         var (link, isInbox) = asked;
         var (session, begun) = await Begun(new Beginning(link, AmqpChannelUse.Own), token);
-        var sending = new Sending(session);
+        var ending = new SendingEnd();
 
-        link.Sendings.Add(session, sending);
+        link.SendingEnds.Add(session, ending);
 
         try
         {
@@ -1534,7 +1535,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                     attached.TrySetResult(attach);
                 });
 
-            sending.Sender = sender;
             AmqpEndpoints.FailOnEnd((sender, attached), LostFirst((link, CancellationToken.None)));
 
             var attach = await attached.Task.WaitAsync(token);
@@ -1544,8 +1544,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 throw new IOException($"its broker refused the sender of {Id}: {AmqpEndpoints.ReasonOf(await AmqpEndpoints.EndOf(sender).WaitAsync(token))}");
             }
 
-            sending.Bound = BoundOf(attach.MaxMessageSize);
-
             // ! its sender detached by its broker, its session kept: that session ended here, or it
             // holds its channel for as long as its link lasts (spec 15.33)
             sender.AddClosedCallback((_, _) =>
@@ -1553,7 +1551,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 AmqpEndpoints.CloseAtOnce(session);
             });
 
-            return sending;
+            return new Sending(sender, ending) { Bound = BoundOf(attach.MaxMessageSize) };
         }
         catch
         {
@@ -1679,7 +1677,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             // * its management's session takes no channel of the count, one kept for it: a link makes one
             // at a time, this one ended before its link is up, its stop's after that (spec 15.34)
-            var management = await AmqpManagement.Open(link.Connection!, LostFirst((link, linked.Token)));
+            var management = await AmqpManagement.Open(link.Dialed, LostFirst((link, linked.Token)));
 
             try
             {
@@ -1888,7 +1886,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             linked.Token.ThrowIfCancellationRequested();
 
-            return AmqpEndpoints.Begin(link.Connection!, LostFirst((link, CancellationToken.None)) with
+            return AmqpEndpoints.Begin(link.Dialed, LostFirst((link, CancellationToken.None)) with
             {
                 Ended = () =>
                 {
@@ -2002,7 +2000,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     private void Lost((Incarnation Link, Receiving Receiving) lost, string reason)
     {
         var (link, receiving) = lost;
-        bool isLinkLost;
         Reattachment? again = null;
 
         lock (_gate)
@@ -2022,21 +2019,16 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 return;
             }
 
-            var key = receiving.Queue;
+            if (!receiving.IsInbox)
+            {
+                var key = receiving.Queue;
 
-            if (receiving.IsInbox)
-            {
-                isLinkLost = true;
-            }
-            else
-            {
                 link.Names.Remove(key);
                 link.Losses[key] = link.Losses.GetValueOrDefault(key) + 1;
-                isLinkLost = link.Losses[key] > 1;
 
                 // ! held, and attached again, from here, under the same gate: an unsubscription or a
                 // subscription that comes as it attaches again finds it
-                if (!isLinkLost)
+                if (link.Losses[key] == 1)
                 {
                     again = new Reattachment();
                     link.Reattachments[key] = again;
@@ -2046,14 +2038,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         AmqpEndpoints.CloseAtOnce(receiving.Session);
 
-        if (isLinkLost)
+        // its inbox, or a name lost before: its link lost
+        if (again is null)
         {
             End((link, new BrokerDown()), new IOException(receiving.IsInbox ? $"the link of {Id} lost its inbox: {reason}" : $"the link of {Id} lost its name {receiving.Queue} again: {reason}"));
 
             return;
         }
 
-        _ = Reattach((link, receiving.Topic, receiving.Queue), again!);
+        _ = Reattach((link, receiving.Topic, receiving.Queue), again);
     }
 
     // a held name's receiver attached again, once, in place, on a fresh session, its core told nothing
@@ -2176,12 +2169,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             if (message.IsAcknowledged)
             {
-                receiving.Receiver!.Accept(message.Message);
+                receiving.Receiver.Accept(message.Message);
             }
 
             if (!receiving.IsLetGo)
             {
-                receiving.Receiver!.SetCredit(1, CreditMode.Manual);
+                receiving.Receiver.SetCredit(1, CreditMode.Manual);
             }
         }
         catch (Exception reason) when (reason is AmqpException or InvalidOperationException or ObjectDisposedException)
@@ -2273,9 +2266,9 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             // ended, and begins another (spec 15.33). A sending session holds its one sender
             if (protocolEvent.Id is EventId.SessionRemoteClose or EventId.LinkRemoteClose)
             {
-                if (protocolEvent.Session is { } session && opening.Link.Sendings.TryGetValue(session, out var sending))
+                if (protocolEvent.Session is { } session && opening.Link.SendingEnds.TryGetValue(session, out var ending))
                 {
-                    sending.EndedByBroker();
+                    ending.Read();
                 }
 
                 return;
@@ -2305,35 +2298,43 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // a sending session and its sender, and what its ATTACH lets it publish
     // a link a let-go past its bound lost, ended once that let-go failed
     private sealed class Losing
     {
         public (Incarnation Link, IOException Reason)? Lost { get; set; }
     }
 
-    private sealed class Sending(Session session)
+    // whether a broker's END or DETACH of a sending session was read: its library marks it closed only
+    // once it answered it
+    private sealed class SendingEnd
     {
-        // its broker's END or DETACH read: its library marks it closed only once it answered it
-        private volatile bool _isEndedByBroker;
+        private volatile bool _isRead;
 
-        public Session Session { get; } = session;
+        public bool IsRead
+        {
+            get
+            {
+                return _isRead;
+            }
+        }
 
-        public SenderLink? Sender { get; set; }
+        public void Read()
+        {
+            _isRead = true;
+        }
+    }
 
-        public long Bound { get; set; } = AmqpMessages.LargestBound;
+    // a sender attached on a session of its own, and what its ATTACH lets it publish
+    private sealed record Sending(SenderLink Sender, SendingEnd End)
+    {
+        public required long Bound { get; init; }
 
         public bool IsEnded
         {
             get
             {
-                return _isEndedByBroker || Session.IsClosed || Sender is null || Sender.IsClosed;
+                return End.IsRead || Sender.Session.IsClosed || Sender.IsClosed;
             }
-        }
-
-        public void EndedByBroker()
-        {
-            _isEndedByBroker = true;
         }
     }
 
@@ -2361,13 +2362,27 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
     // a receiving session and its receiver: the topic it reads, its receive bound, and what it handed on unsettled
     private sealed class Receiving((IReadOnlyList<string> Topic, string Queue) read, Session session)
     {
+        private ReceiverLink? _receiver;
+
         public IReadOnlyList<string> Topic { get; } = read.Topic;
 
         public string Queue { get; } = read.Queue;
 
         public Session Session { get; } = session;
 
-        public ReceiverLink? Receiver { get; set; }
+        // set as its session began: a receiving let go before then has none, and none asks it
+        public ReceiverLink Receiver
+        {
+            get
+            {
+                return _receiver ?? throw new UnreachableException();
+            }
+
+            set
+            {
+                _receiver = value;
+            }
+        }
 
         public long Bound { get; init; }
 
@@ -2415,6 +2430,15 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         public Connection? Connection { get; set; }
 
+        // its connection, for what is begun on it once it opened
+        public Connection Dialed
+        {
+            get
+            {
+                return Connection ?? throw new UnreachableException();
+            }
+        }
+
         public int ChannelMax
         {
             get
@@ -2435,8 +2459,8 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         public Task<Sending>? Opens { get; set; }
 
-        // each sending session begun on it, by its session, which its library's events name
-        public ConditionalWeakTable<Session, Sending> Sendings { get; } = new();
+        // the end of each sending session begun on it, by its session, which its library's events name
+        public ConditionalWeakTable<Session, SendingEnd> SendingEnds { get; } = new();
 
         public Receiving? Inbox { get; set; }
 
