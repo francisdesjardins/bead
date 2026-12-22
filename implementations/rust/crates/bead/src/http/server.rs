@@ -1,7 +1,7 @@
 //! A transport server over HTTP (spec 15.6, 15.12), as the other sides'
-//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper's HTTP/1.1: a connection
-//! it draws and keeps by a token, since HTTP keeps none, each exchange after its connect presenting
-//! it, each `POST` carrying one envelope.
+//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper: HTTP/1.1, and HTTP/2
+//! under TLS. It draws a connection and keeps it by a token, since HTTP keeps none, each exchange
+//! after its connect presenting it, each `POST` carrying one envelope.
 
 use core::fmt;
 use core::future::poll_fn;

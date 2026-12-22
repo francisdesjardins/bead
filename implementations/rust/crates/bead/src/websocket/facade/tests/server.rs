@@ -485,15 +485,15 @@ async fn takes_a_message_of_an_envelope_at_most_more_when_the_transport_says_so_
     }
 
     // a socket that cuts off what the router would take
-    for (limits, maximum_message_bytes) in [(&none, 256), (&small, 255)] {
+    for (limits, maximum_message_bytes, minimum) in [(&none, 256, 16_778_240), (&small, 255, 256)] {
         let refused = WebSocketServer::new(&options_of(Some(maximum_message_bytes), limits))
             .expect_err("refused");
 
-        assert!(
-            refused
-                .to_string()
-                .contains("maximumMessageBytes is a whole number from"),
-            "{refused}"
+        assert_eq!(
+            refused.message(),
+            format!(
+                "maximumMessageBytes is a whole number from {minimum} to 1073741823, not {maximum_message_bytes}"
+            )
         );
     }
 }
