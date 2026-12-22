@@ -410,12 +410,16 @@ async fn head_of(socket: &mut TcpStream) -> Vec<u8> {
     let mut head = Vec::new();
     let mut byte = [0_u8; 1];
 
-    while !head.ends_with(b"\r\n\r\n") {
-        match socket.read(&mut byte).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => head.push(byte[0]),
+    patience(PATIENCE, async {
+        while !head.ends_with(b"\r\n\r\n") {
+            match socket.read(&mut byte).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => head.push(byte[0]),
+            }
         }
-    }
+    })
+    .await
+    .expect("request head read in time");
 
     head
 }
@@ -1187,7 +1191,7 @@ async fn compares_a_timed_out_handshake() {
     });
     // its handshake held at the server
     let mut socket = held.next().await;
-    let request_head = patience(PATIENCE, head_of(&mut socket)).await.unwrap();
+    let request_head = head_of(&mut socket).await;
     assert!(
         request_head.ends_with(b"\r\n\r\n"),
         "the whole upgrade request"
@@ -1297,7 +1301,7 @@ async fn compares_disposal_during_a_handshake(ending: ClientTeardown) {
             ..to(held.port)
         });
         let mut socket = held.next().await;
-        let request_head = patience(PATIENCE, head_of(&mut socket)).await.unwrap();
+        let request_head = head_of(&mut socket).await;
         assert!(
             request_head.ends_with(b"\r\n\r\n"),
             "the whole unanswered upgrade"
@@ -5127,7 +5131,7 @@ async fn offers_its_protocols_in_the_handshake() {
         ..to(held.port)
     });
     let mut socket = held.next().await;
-    let request_head = patience(PATIENCE, head_of(&mut socket)).await.unwrap();
+    let request_head = head_of(&mut socket).await;
     assert!(
         String::from_utf8(request_head)
             .unwrap()
@@ -5214,7 +5218,7 @@ async fn a_connect_cancelled_before_its_handshake_changes_nothing_and_one_cancel
         ..to(held.port)
     });
     let mut socket = held.next().await;
-    let request_head = patience(PATIENCE, head_of(&mut socket)).await.unwrap();
+    let request_head = head_of(&mut socket).await;
     assert!(
         request_head.ends_with(b"\r\n\r\n"),
         "its whole upgrade is unanswered"
@@ -5300,7 +5304,7 @@ async fn pings_once_silent_for_30_seconds_waits_30_seconds_and_asks_for_the_root
     let transport = stepping_client(&clock);
     let connecting = transport.connect(&to(held.port));
     let mut socket = held.next().await;
-    let request_head = patience(PATIENCE, head_of(&mut socket)).await.unwrap();
+    let request_head = head_of(&mut socket).await;
     assert!(
         request_head.starts_with(b"GET / HTTP/1.1\r\n"),
         "the root over ws, with no TLS"

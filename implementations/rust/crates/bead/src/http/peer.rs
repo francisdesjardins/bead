@@ -408,7 +408,10 @@ impl RawSocket {
     /// A socket on `port`.
     pub(crate) async fn on(port: u16) -> Self {
         Self {
-            socket: TcpStream::connect((HOST, port)).await.unwrap(),
+            socket: patience(PATIENCE, TcpStream::connect((HOST, port)))
+                .await
+                .expect("connected in time")
+                .unwrap(),
             reader: ResponseReader::new(),
             is_closed: false,
         }
@@ -422,10 +425,13 @@ impl RawSocket {
         socket.set_recv_buffer_size(4_096).unwrap();
 
         Self {
-            socket: socket
-                .connect(SocketAddr::from(([127, 0, 0, 1], port)))
-                .await
-                .unwrap(),
+            socket: patience(
+                PATIENCE,
+                socket.connect(SocketAddr::from(([127, 0, 0, 1], port))),
+            )
+            .await
+            .expect("connected in time")
+            .unwrap(),
             reader: ResponseReader::new(),
             is_closed: false,
         }
@@ -440,7 +446,9 @@ impl RawSocket {
 
     /// Writes `bytes`, whatever the server made of what came before.
     pub(crate) async fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.socket.write_all(bytes).await
+        patience(PATIENCE, self.socket.write_all(bytes))
+            .await
+            .expect("request written in time")
     }
 
     /// Reads what comes within `within`, until its response's head, or its socket's end.
