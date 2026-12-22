@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Bead;
@@ -16,13 +17,14 @@ internal static class ProceduresTaken
     /// out of its range, is an <see cref="ArgumentException"/> naming its parameter, its sentence
     /// saying its transport.
     /// </summary>
+    [return: NotNullIfNotNull(nameof(procedures))]
     public static FrozenSet<ProcedureAddress>? Of(IReadOnlyCollection<ProcedureAddress>? procedures, (string Transport, string Parameter) named)
     {
-        return procedures is null ? null : OfRequired(procedures, named);
-    }
+        if (procedures is null)
+        {
+            return null;
+        }
 
-    internal static FrozenSet<ProcedureAddress> OfRequired(IReadOnlyCollection<ProcedureAddress> procedures, (string Transport, string Parameter) named)
-    {
         foreach (var (serviceId, procedureId) in procedures)
         {
             if (serviceId == 0 || procedureId == 0)

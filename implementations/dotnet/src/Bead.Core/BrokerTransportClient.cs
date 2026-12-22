@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -1029,9 +1030,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 if (_participant.RefusalOf(opening.Parcel, (opening.Published, opening.Epoch)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
-                    failed = refused.InnerException is { } reason
-                        ? new ConnectException(refused.Message, reason)
-                        : new ConnectException(refused.Message);
+                    failed = new ConnectException(refused.Message, refused.InnerException ?? throw new UnreachableException());
                 }
                 else
                 {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -300,12 +301,12 @@ internal sealed class BrokerParts(BrokerPartsBounds bounds, Action late)
         // the first at the grace itself, as a body's rate is held from its grace (spec 15.12)
         var deadline = _timer is null ? bounds.BodyGracePeriod : DeadlineOf();
 
-        if (deadline == Timeout.InfiniteTimeSpan || _firstAt is not { } first)
+        if (deadline == Timeout.InfiniteTimeSpan)
         {
             return;
         }
 
-        var due = deadline - bounds.Clock.GetElapsedTime(first);
+        var due = deadline - bounds.Clock.GetElapsedTime(_firstAt ?? throw new UnreachableException());
 
         due = due < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : due;
 

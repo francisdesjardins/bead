@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -153,89 +154,41 @@ internal sealed record BrokerParcel
 
 /// <summary>
 /// A message read as a parcel: what it is; its parcel, whole, or, where it does not read, its prefix
-/// alone, which names the connection it closes; and why it does not read.
+/// alone, which names the connection it closes; and why it does not read. Which member is none tells
+/// the three apart: no parcel, where it is none; a parcel and a reason, where it does not read; a
+/// parcel and no reason, where it is taken.
 /// </summary>
-internal readonly struct BrokerParcelReading
+internal readonly record struct BrokerParcelReading(ParcelVerdict Verdict, BrokerParcel? Parcel, string? Why);
+
+/// <summary>
+/// An OPEN or an ACCEPT taken: its parcel, and what a connection keeps of its sender, which every one
+/// that reads has (spec 15.17).
+/// </summary>
+internal readonly record struct BrokerHandshake
 {
-    internal readonly record struct Taken(BrokerParcel Value);
+    /// <summary>The parcel, its halves and its flags.</summary>
+    public required BrokerParcel Parcel { get; init; }
 
-    internal readonly record struct Unread(BrokerParcel Prefix, string Reason);
+    /// <summary>Its sender's id.</summary>
+    public required string Id { get; init; }
 
-    internal readonly record struct Refused(string Reason);
+    /// <summary>Its sender's incarnation.</summary>
+    public required UInt128 Incarnation { get; init; }
 
-    private readonly Taken? _taken;
-    private readonly Unread? _unread;
-    private readonly Refused? _refused;
+    /// <summary>The largest parcel its sender's inbox takes whole.</summary>
+    public required long Bound { get; init; }
 
-    internal BrokerParcelReading(Taken taken)
+    /// <summary>The handshake of <paramref name="parcel"/>, an OPEN or an ACCEPT of this layout, taken.</summary>
+    public static BrokerHandshake Of(BrokerParcel parcel)
     {
-        _taken = taken;
-    }
-
-    internal BrokerParcelReading(Unread unread)
-    {
-        _unread = unread;
-    }
-
-    internal BrokerParcelReading(Refused refused)
-    {
-        _refused = refused;
-    }
-
-    internal Taken? Whole
-    {
-        get
+        return new BrokerHandshake
         {
-            return _taken;
-        }
+            Parcel = parcel,
+            Id = parcel.Id ?? throw new UnreachableException(),
+            Incarnation = parcel.Incarnation ?? throw new UnreachableException(),
+            Bound = parcel.Bound ?? throw new UnreachableException(),
+        };
     }
-
-    internal Unread? Partial
-    {
-        get
-        {
-            return _unread;
-        }
-    }
-
-    internal Refused? Refusal
-    {
-        get
-        {
-            return _refused;
-        }
-    }
-
-    internal ParcelVerdict Verdict
-    {
-        get
-        {
-            return _taken.HasValue ? ParcelVerdict.Taken : _unread.HasValue ? ParcelVerdict.DoesNotRead : ParcelVerdict.NoParcel;
-        }
-    }
-
-    internal BrokerParcel? Parcel
-    {
-        get
-        {
-            return _taken?.Value ?? _unread?.Prefix;
-        }
-    }
-
-    internal string? Why
-    {
-        get
-        {
-            return _unread?.Reason ?? _refused?.Reason;
-        }
-    }
-}
-
-internal readonly record struct BrokerHandshake(BrokerParcel Parcel, string Id)
-{
-    internal required UInt128 Incarnation { get; init; }
-
-    internal required long Bound { get; init; }
 }
 
 /// <summary>
@@ -333,12 +286,12 @@ internal static class BrokerParcels
 
         if (bytes.Length < PrefixBytes)
         {
-            return NoParcel(string.Create(CultureInfo.InvariantCulture, $"{FailureException.ByteCountOf(bytes.Length)}, under a parcel's {PrefixBytes}"));
+            return new BrokerParcelReading(ParcelVerdict.NoParcel, null, string.Create(CultureInfo.InvariantCulture, $"{FailureException.ByteCountOf(bytes.Length)}, under a parcel's {PrefixBytes}"));
         }
 
         if (!IsLayout(bytes[0]))
         {
-            return NoParcel($"a first byte of {HexOf(bytes[0])}, outside 0xB1 to 0xBF");
+            return new BrokerParcelReading(ParcelVerdict.NoParcel, null, $"a first byte of {HexOf(bytes[0])}, outside 0xB1 to 0xBF");
         }
 
         var prefix = new BrokerParcel
@@ -385,7 +338,7 @@ internal static class BrokerParcels
         // ! read back: what does not read as written is no parcel this side may send
         var reading = Read(bytes);
 
-        if (reading.Whole is not { Value.Layout: Layout })
+        if (reading is not { Verdict: ParcelVerdict.Taken, Parcel.Layout: Layout })
         {
             throw new ArgumentException($"a parcel this side refuses is never written: {reading.Why}", nameof(parcel));
         }
@@ -536,17 +489,12 @@ internal static class BrokerParcels
 
     private static BrokerParcelReading Taken(BrokerParcel parcel)
     {
-        return new BrokerParcelReading(new BrokerParcelReading.Taken(parcel));
+        return new BrokerParcelReading(ParcelVerdict.Taken, parcel, null);
     }
 
     private static BrokerParcelReading Refused(BrokerParcel prefix, string why)
     {
-        return new BrokerParcelReading(new BrokerParcelReading.Unread(prefix, why));
-    }
-
-    private static BrokerParcelReading NoParcel(string why)
-    {
-        return new BrokerParcelReading(new BrokerParcelReading.Refused(why));
+        return new BrokerParcelReading(ParcelVerdict.DoesNotRead, prefix, why);
     }
 
     // a layout to come, read as every layout keeps it: its prefix; an OPEN's id at the head of its

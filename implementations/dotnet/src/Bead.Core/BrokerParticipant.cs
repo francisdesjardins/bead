@@ -2524,36 +2524,31 @@ public sealed class BrokerParticipant : IAsyncDisposable
     {
         var reading = BrokerParcels.Read(message.Payload);
 
-        if (reading.Refusal is { } refusedParcel)
+        if (reading.Parcel is not { } parcel)
         {
             TraceIncoming(null, (message, ParcelVerdict.NoParcel));
-            Report(new InvalidDataException($"a message to the inbox of {Id} is no parcel: {refusedParcel.Reason}"));
+            Report(new InvalidDataException($"a message to the inbox of {Id} is no parcel: {reading.Why}"));
 
             return;
         }
 
-        if (reading.Partial is { } unreadParcel)
-        {
-            var (prefix, reason) = unreadParcel;
+        var held = _connections.GetValueOrDefault((parcel.Opener, parcel.Acceptor));
 
-            if (_connections.TryGetValue((prefix.Opener, prefix.Acceptor), out var unread))
+        if (reading.Why is { } why)
+        {
+            if (held is null)
             {
-                unread.TakeUnread((prefix, reason), message.Payload.Length);
+                TraceIncoming(parcel, (message, ParcelVerdict.DoesNotRead));
             }
             else
             {
-                TraceIncoming(prefix, (message, ParcelVerdict.DoesNotRead));
+                held.TakeUnread((parcel, why), message.Payload.Length);
             }
 
             return;
         }
 
-        if (reading.Whole is not { Value: var parcel })
-        {
-            return;
-        }
-
-        if (_connections.TryGetValue((parcel.Opener, parcel.Acceptor), out var held))
+        if (held is not null)
         {
             held.Take(parcel, IsDebugging ? (message.Payload.Length, message.Payload.Span[2]) : default);
 
@@ -2563,16 +2558,18 @@ public sealed class BrokerParticipant : IAsyncDisposable
         TraceIncoming(parcel, (message, _connects.ContainsKey(parcel.Opener) && parcel.Kind is BrokerParcelKinds.Accept or BrokerParcelKinds.Refuse ? ParcelVerdict.Taken : ParcelVerdict.PairNotHeld));
         switch (parcel.Kind)
         {
-            case BrokerParcelKinds.Accept when parcel is { Layout: BrokerParcels.Layout, Id: { } id, Incarnation: { } incarnation, Bound: { } bound }:
+            case BrokerParcelKinds.Accept when parcel.Layout == BrokerParcels.Layout:
+                var accept = BrokerHandshake.Of(parcel);
+
                 if (_connects.TryGetValue(parcel.Opener, out var pending))
                 {
                     _connects.Remove(parcel.Opener);
-                    pending.Accepted(new BrokerHandshake(parcel, id) { Incarnation = incarnation, Bound = bound });
+                    pending.Accepted(accept);
                 }
                 else
                 {
                     // * an ACCEPT of a connect that took another, ended or never was (spec 15.18)
-                    Reset((id, (parcel.Opener, parcel.Acceptor)));
+                    Reset((accept.Id, (parcel.Opener, parcel.Acceptor)));
                 }
 
                 break;
@@ -2596,7 +2593,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // closed, unclean, never one bound to another (spec 15.21)
     private void TakeGone(BrokerParcelReading reading)
     {
-        if (reading.Whole is not { Value: { Kind: BrokerParcelKinds.Gone } gone })
+        if (reading is not { Verdict: ParcelVerdict.Taken, Parcel: { Kind: BrokerParcelKinds.Gone } gone })
         {
             return;
         }
