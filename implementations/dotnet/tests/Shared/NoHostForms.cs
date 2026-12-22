@@ -12,12 +12,12 @@ internal sealed record NoHostForm(string Name, IReadOnlyList<(string Name, strin
 /// </summary>
 internal static class NoHostForms
 {
-    /// <summary>The twenty forms, in their order.</summary>
+    /// <summary>The twenty-three forms, in their order.</summary>
     public static IReadOnlyList<NoHostForm> All { get; } = Build();
 
     private static NoHostForm[] Build()
     {
-        string[] authorities = ["a%41.test", "a*b.test", "a;b=c", "a+b.test", "[v1.bead]", "localhost:", "[::1]:", "bad host", ":8080", ":0", ""];
+        string[] authorities = ["a%41.test", "a*b.test", "a;b=c", "a+b.test", "[v1.bead]", "[abcd]", "[::1.2.3]", "[::1.2.3.04]", "localhost:", "[::1]:", "bad host", ":8080", ":0", ""];
         var forms = authorities.Select((authority) =>
         {
             return new NoHostForm($":authority \"{authority}\"", [(":authority", authority)]);

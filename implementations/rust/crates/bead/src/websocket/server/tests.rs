@@ -5841,3 +5841,54 @@ async fn refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_bu
         );
     }
 }
+
+// RFC 9112 §3.2; spec 15.12
+#[tokio::test]
+async fn upgrades_no_request_whose_target_is_in_none_of_http_s_four_forms() {
+    let (server, _, port) = started(&WebSocketTransportServerOptions {
+        hosts: Some(vec!["bead.test".to_owned()]),
+        ..WebSocketTransportServerOptions::default()
+    })
+    .await;
+    let status_of = async |line: &str| {
+        let (answer, _) = answer_of(port, &request_of(line, &[])).await;
+
+        (
+            answer.get(9..12).unwrap_or_default().to_owned(),
+            answer.contains("bead-refusal"),
+        )
+    };
+
+    for target in [
+        "http:localhost/",
+        "localhost/",
+        "?x",
+        "localhost:80",
+        "x:y",
+        "mailto:a@b",
+        "a",
+    ] {
+        assert_eq!(
+            status_of(&format!("GET {target} HTTP/1.1")).await,
+            ("400".to_owned(), false),
+            "{target}"
+        );
+    }
+
+    assert!(server.clients().is_empty(), "none upgraded");
+
+    // the forms it reads: absolute-form, asterisk-form, and authority-form under CONNECT alone
+    for (line, status) in [
+        ("GET http://bead.test/ HTTP/1.1", ("101", false)),
+        ("GET * HTTP/1.1", ("101", false)),
+        ("CONNECT bead.test:80 HTTP/1.1", ("405", true)),
+    ] {
+        assert_eq!(
+            status_of(line).await,
+            (status.0.to_owned(), status.1),
+            "{line}"
+        );
+    }
+
+    stopped(&server).await;
+}

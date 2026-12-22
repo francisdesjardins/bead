@@ -2307,7 +2307,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       );
 
       expect(resets, String(hosts)).toEqual(
-        Array.from({ length: 20 }, () => {
+        Array.from({ length: NO_HOST_FORMS.length }, () => {
           return PROTOCOL_ERROR;
         })
       );
@@ -2357,6 +2357,44 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       expect(scripted.server.clients).toEqual([]);
       expect(toldScripted).toEqual([]);
     }
+  });
+
+  test('resets over HTTP/2 the stream of a request whose :scheme is empty, PROTOCOL_ERROR, nothing written', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+
+    expect(await rawResetOverHTTP2(port, [], { scheme: '' })).toBe(PROTOCOL_ERROR);
+    expect(server.clients).toEqual([]);
+    expect(await rawResetOverHTTP2(port, [])).toBeUndefined();
+    expect(server.clients).toHaveLength(1);
+  });
+
+  // docs/support.md
+  test('answers over HTTP/2 what its platform’s parser reads its own way as that platform does', async () => {
+    await using started = await startSecure();
+    const { port, session } = started;
+    const answers: unknown[] = [];
+
+    for (const headers of [
+      { ':authority': '[::]' },
+      { ':scheme': 'http' },
+      { ':scheme': 'ftp' },
+      { ':scheme': 'ws' },
+      { ':path': '*' },
+    ]) {
+      answers.push([headers, await answerOverHTTP2(session, headers)]);
+    }
+
+    expect(answers).toEqual([
+      [{ ':authority': '[::]' }, [201, undefined]],
+      [{ ':scheme': 'http' }, [201, undefined]],
+      [{ ':scheme': 'ftp' }, [201, undefined]],
+      [{ ':scheme': 'ws' }, [201, undefined]],
+      [{ ':path': '*' }, PROTOCOL_ERROR],
+    ]);
+    expect(
+      await rawResetOverHTTP2(port, [['host', 'localhost']], { authority: null, scheme: '' })
+    ).toBe(PROTOCOL_ERROR);
   });
 
   test('resets over HTTP/2 the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
@@ -3351,6 +3389,150 @@ test.describe('createHTTPTransportServer, its edges', () => {
     // the refusal, then the connect it drew
     expect(read.text).toMatch(/^HTTP\/1\.1 404 [^]*HTTP\/1\.1 201 /u);
     expect(started.server.clients).toHaveLength(1);
+  });
+
+  // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+  test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+    const authorities = [
+      '[abcd]',
+      '[1234]',
+      '[:::::]',
+      '[::1::2]',
+      '[12345::1]',
+      '[::1.2.3]',
+      '[::1.2.3.04]',
+      '[ffff]:0',
+    ];
+
+    for (const hosts of [['*'], ['bead.test']]) {
+      await using started = await startTransport({ hosts });
+      const answers: unknown[] = [];
+
+      for (const authority of authorities) {
+        answers.push([
+          authority,
+          await closingAnswerOf(portOf(started.url), rawConnectOf(authority)),
+        ]);
+      }
+
+      expect(answers).toEqual(
+        authorities.map((authority) => {
+          return [authority, [400, null]];
+        })
+      );
+      // brackets that hold one are a host
+      expect(
+        (
+          await rawAnswerOf(
+            portOf(started.url),
+            rawConnectOf('[::1.2.3.4]', 'Connection: close\r\n')
+          )
+        ).answer
+      ).toEqual([201, null]);
+      expect(started.server.clients).toHaveLength(1);
+    }
+  });
+
+  // docs/support.md
+  test('answers over HTTP/1.1 what its platform’s parser reads its own way as that platform does', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const answers: unknown[] = [];
+
+    for (const [line, authority] of [
+      ['POST /bead HTTP/1.1', '[::]'],
+      ['POST http://localhost:65536/bead HTTP/1.1', 'localhost'],
+      ['POST http://~/bead HTTP/1.1', 'localhost'],
+      ['POST * HTTP/1.1', 'localhost'],
+      ['POST /bead  HTTP/1.1', 'localhost'],
+      ['POST /bead HTTP/2.0', 'localhost'],
+      ['POST /bead HTTP/1.2', 'localhost'],
+    ] as const) {
+      const { answer } = await rawAnswerOf(
+        port,
+        `${line}\r\nHost: ${authority}\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+          'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+
+      answers.push([line, ...answer]);
+    }
+
+    expect(answers).toEqual([
+      ['POST /bead HTTP/1.1', 201, null],
+      ['POST http://localhost:65536/bead HTTP/1.1', 201, null],
+      ['POST http://~/bead HTTP/1.1', 403, 'host-refused'],
+      ['POST * HTTP/1.1', 404, 'path-unknown'],
+      ['POST /bead  HTTP/1.1', 201, null],
+      ['POST /bead HTTP/2.0', 201, null],
+      ['POST /bead HTTP/1.2', 400, null],
+    ]);
+  });
+
+  // docs/support.md
+  test('answers a CONNECT at an HTTP address as its platform hands it on', async () => {
+    await using started = await startTransport();
+
+    // ! Node's server listens for no connect here, and closes the socket with no byte
+    for (const target of ['/bead', 'localhost:80']) {
+      const { read, socket } = await rawSocketOn(portOf(started.url));
+
+      socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: localhost:80\r\n\r\n`);
+      await expect
+        .poll(() => {
+          return read.isClosed;
+        })
+        .toBe(true);
+      expect(read.text, target).toBe('');
+    }
+
+    await using secure = await startSecure();
+
+    // over HTTP/2, Node answers it itself
+    const stream = secure.session.request({ ':authority': 'localhost', ':method': 'CONNECT' });
+    const [response] = (await once(stream, 'response')) as [Record<string, unknown>];
+
+    expect([response[':status'], response[REFUSAL_HEADER]]).toEqual([405, undefined]);
+    stream.destroy();
+  });
+
+  // RFC 9112 §3.2; spec 15.12
+  test('serves no request whose target is in none of HTTP’s four forms', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const connectTo = (target: string): string => {
+      return (
+        `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+        'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+    };
+    const answers: unknown[] = [];
+
+    for (const target of [
+      'http:localhost/',
+      'localhost/',
+      '?x',
+      'localhost:80',
+      'x:y',
+      'mailto:a@b',
+      'a',
+    ]) {
+      answers.push([target, await closingAnswerOf(port, connectTo(target))]);
+    }
+
+    expect(answers).toEqual([
+      ['http:localhost/', [400, null]],
+      ['localhost/', [400, null]],
+      ['?x', [400, null]],
+      ['localhost:80', [400, null]],
+      ['x:y', [400, null]],
+      ['mailto:a@b', [400, null]],
+      ['a', [400, null]],
+    ]);
+    expect(started.server.clients).toHaveLength(0);
+    expect((await rawAnswerOf(port, connectTo('http://localhost/bead'))).answer).toEqual([
+      201,
+      null,
+    ]);
   });
 
   // spec 15.12; RFC 9110 §8.6

@@ -1483,8 +1483,14 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
-        if (!HttpServerFields.IsTakenTarget(context))
+        // ! brackets that hold no IPv6 address, which Kestrel hands on as a Host over either protocol
+        if (!HttpServerFields.IsTakenTarget(context) || !HostsAndOrigins.IsWellFormedHost(request.Headers.Host, (HttpProtocol.IsHttp11(request.Protocol), targetAuthority)))
         {
+            if (HttpServerFields.ResetMalformedFields(context))
+            {
+                return;
+            }
+
             await HttpServerFields.RefuseAsHttp(context, StatusCodes.Status400BadRequest);
 
             return;

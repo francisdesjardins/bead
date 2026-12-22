@@ -47,6 +47,12 @@ const IP_LITERAL = /^\[(?<literal>[^\]]*)\]$/u;
 const DEC_OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)';
 const IPV4_ADDRESS = new RegExp(`^${DEC_OCTET}(?:\\.${DEC_OCTET}){3}$`, 'u');
 
+/**
+ * An IPv4-mapped address (RFC 4291 §2.5.5.2) as the URL Standard serializes it, its IPv4 address in
+ * two hexadecimal pieces; `::ffff:a`, one piece alone, is another address.
+ */
+export const IPV4_MAPPED_PIECES = /^::ffff:(?<high>[\da-f]{1,4}):(?<low>[\da-f]{1,4})$/u;
+
 // a port of one digit at least
 const PORT = /^\d+$/u;
 
@@ -173,8 +179,9 @@ export const isIPAddress = (value: string): boolean => {
     return false;
   }
 
-  // a mapped address in any of its forms, as the URL Standard serializes each
-  return URL.parse(`http://[${value}]/`)?.hostname.startsWith('[::ffff:') === false;
+  const hostname = URL.parse(`http://[${value}]/`)?.hostname;
+
+  return hostname !== undefined && !IPV4_MAPPED_PIECES.test(hostname.slice(1, -1));
 };
 
 /**

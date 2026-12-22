@@ -2567,16 +2567,17 @@ public sealed class HttpGatewayTests
                     return sameSession.AskNext(fields);
                 }
 
-                // ! Kestrel resets an authority off its grammar and two host lines before the gateway
-                // reads the request, whatever its Hosts; the gateway resets an empty Host and a
-                // missing one itself, an unmet Expect beside them among them, before its 417
+                // ! Kestrel resets an authority off its own grammar and two host lines before the
+                // gateway reads the request, whatever its Hosts; the gateway resets brackets that
+                // hold no IPv6 address, an empty Host and a missing one itself, an unmet Expect
+                // beside them among them, before its 417
                 foreach (var form in NoHostForms.All)
                 {
                     answers.Add((form.Name, await Answer([.. route, .. form.Fields])));
                 }
 
                 // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn
-                Assert.Equal(20, answers.Count);
+                Assert.Equal(23, answers.Count);
                 Assert.All(answers, (answer) =>
                 {
                     Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
@@ -2588,6 +2589,30 @@ public sealed class HttpGatewayTests
                 Assert.Equal(1, Volatile.Read(ref drawn));
                 await application.StopAsync(Cancelled);
             }
+        }
+    }
+
+    // spec 15.12; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            (string, string)[] book = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")];
+
+            // Kestrel resets it before the gateway reads the request
+            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Over(port, [(":scheme", ""), .. book]));
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            Assert.Equal(new TlsAnswer(StatusCodes.Status200OK, null, null), await Http2Over(port, book));
+            await application.StopAsync(Cancelled);
         }
     }
 
@@ -3057,6 +3082,72 @@ public sealed class HttpGatewayTests
                 return answer[..3];
             }));
             Assert.DoesNotContain("connection: close", came.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "api.example" })
+        {
+            var started = await Started((options) =>
+            {
+                return options with { Hosts = [hosts] };
+            });
+
+            try
+            {
+                foreach (var authority in new[] { "[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0" })
+                {
+                    var (status, fields, body) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n\r\n"));
+
+                    Assert.Equal((hosts, authority, 400, false, false, ""), (hosts, authority, status, fields.ContainsKey("bead-refusal"), fields.ContainsKey("cache-control"), body));
+                }
+
+                // brackets that hold one are a host
+                Assert.Equal(200, (await Exchanged(started.Port, "GET /v1/books/2 HTTP/1.1\r\nhost: [::1.2.3.4]\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
+            }
+            finally
+            {
+                await Stopped(started);
+            }
+        }
+    }
+
+    // RFC 9112 §3.2; spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Serves_at_a_gateway_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        var started = await Started();
+
+        try
+        {
+            // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+            // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the gateway
+            (string Target, int Status, string? Allow)[] targets =
+            [
+                ("http:localhost/", 400, null),
+                ("localhost/", 400, null),
+                ("?x", 400, null),
+                ("localhost:80", 405, "CONNECT"),
+                ("x:y", 405, "CONNECT"),
+                ("mailto:a@b", 405, "CONNECT"),
+                ("a", 405, "CONNECT"),
+            ];
+
+            foreach (var expected in targets)
+            {
+                var (status, fields, _) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET {expected.Target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"));
+
+                Assert.Equal((expected, false), ((expected.Target, status, fields.GetValueOrDefault("allow")), fields.ContainsKey("bead-refusal")));
+            }
+
+            Assert.Equal(200, (await Exchanged(started.Port, "GET http://localhost/v1/books/2 HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
         }
         finally
         {

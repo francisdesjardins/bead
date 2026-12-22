@@ -331,6 +331,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
   under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+- On the TypeScript side, the default WebSocket client in Node opens `wss` to the loopback behind a
+  server that prefers HTTP/2 and upgrades over HTTP/1.1, as `node:http2`'s secure server with
+  `allowHTTP1` does. Its connect failed with `1006`, at `localhost` and at an IP address alike.
+- On the TypeScript side, a server's address and a `trustedProxies` entry may be an IPv6 address
+  such as `::ffff:a`, which is not IPv4-mapped, as on the C# and Rust sides. They were refused as
+  IPv4-mapped.
+- The C# HTTP server and gateway answer a `Host` whose brackets hold no IPv6 address, `[abcd]`
+  among them, 400 unmarked and close its connection, whatever their hosts, and reset its stream
+  over HTTP/2 (spec 15.12). They answered it 403 `host-refused`, or served it under `Hosts` `*`. A
+  WebSocket endpoint mounted on an application's own Kestrel answers it 400 over HTTP/2 too, where
+  it answered 403.
+- The C# side no longer reads an IPv6 address whose IPv4 tail has a leading zero, `::1.2.3.04`, as
+  RFC 3986 asks: in a `Host`, a server's address, a `TrustedProxies` entry and an
+  `X-Forwarded-For` entry.
+- The Rust servers and gateway answer 400 unmarked a request whose target is in none of the forms
+  of RFC 9112 §3.2, `x:y` and `localhost:80` among them. The WebSocket server upgraded it, and the
+  HTTP server and the gateway answered it 404 `path-unknown`.
+- The Rust HTTP server and gateway reset over HTTP/2 the stream of a request whose `:scheme` is
+  empty beside its `:authority`, `PROTOCOL_ERROR`, as RFC 9113 §8.1.1 asks. They served it.
 - On the Rust side, a service's procedures of one name at two addresses are kept apart where its
   router counts nothing. A command's requester called the other command of its name, and
   `procedures_without_resolver` left out a procedure once the other of its name had its resolver. `on`
@@ -359,6 +378,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# side refuses a host outside ASCII where .NET's `IdnMapping` reads it otherwise than
   UTS #46, under NLS or invariant globalization. Under NLS it read `faß.example` as `fass.example`
   and connected there.
+- The Rust gateway caller, `HttpCaller`, refuses as it is built a URL whose port is no whole number
+  from 0 to 65,535, or whose IP literal is followed by text that is no port (transcoding 12.2). It
+  took `https://api.example:84430` and called port 443 of that host, the caller's credential with
+  it. The C# caller refuses `http://[::1]80` and `http://[::1]x`, which it called on port 80.
 
 ## [0.18.3] - 2026-12-14
 

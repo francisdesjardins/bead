@@ -77,15 +77,18 @@ internal static class HostsAndOrigins
 
     /// <summary>
     /// Whether a string is RFC 3986's <c>IPv6address</c>, what stands between an IP-literal's
-    /// brackets: never a zone nor a prefix length, which the platform's parser takes.
+    /// brackets: never a zone nor a prefix length, nor an IPv4 tail that is no <c>IPv4address</c>,
+    /// all of which the platform's parser takes.
     /// </summary>
     public static bool IsIPv6Address(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        // ! the platform's parser takes a zone or a prefix length, which RFC 3986 does not: hex
-        // digits, colons and dots alone reach it
+        // ! the platform's parser takes a zone, a prefix length, or a zero that leads the last octet
+        // of an IPv4 tail, which RFC 3986 does not: hex digits, colons and dots alone reach it, and
+        // the tail is read by the grammar
         return text.Length > 0
+            && (!text.Contains('.', StringComparison.Ordinal) || IsIPv4Address(text[(text.LastIndexOf(':') + 1)..]))
             && text.All((character) =>
             {
                 return char.IsAsciiHexDigit(character) || character == ':' || character == '.';

@@ -2709,6 +2709,77 @@ test('serves a request pipelined behind an answer that keeps its connection, in 
   expect(received().toLowerCase()).not.toContain('connection: close');
 });
 
+// spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+  const bookOf = (authority: string, fields = ''): string => {
+    return `GET /v1/books/2 HTTP/1.1\r\nhost: ${authority}\r\n${fields}\r\n`;
+  };
+  const authorities = [
+    '[abcd]',
+    '[1234]',
+    '[:::::]',
+    '[::1::2]',
+    '[12345::1]',
+    '[::1.2.3]',
+    '[::1.2.3.04]',
+    '[ffff]:0',
+  ];
+
+  for (const hosts of [['*'], ['api.example']]) {
+    await using fixture = await startTranscoding({ hosts });
+    const answers: unknown[] = [];
+
+    for (const authority of authorities) {
+      answers.push([authority, await closingAnswerOf(fixture.port, bookOf(authority))]);
+    }
+
+    expect(answers).toEqual(
+      authorities.map((authority) => {
+        return [authority, [400, null]];
+      })
+    );
+    // brackets that hold one are a host
+    expect(
+      (await rawAnswerOf(fixture.port, bookOf('[::1.2.3.4]', 'connection: close\r\n'))).answer
+    ).toEqual([200, null]);
+  }
+});
+
+// RFC 9112 §3.2; spec 15.12; transcoding 10.1
+test('serves at a gateway no request whose target is in none of HTTP’s four forms', async () => {
+  await using fixture = await startTranscoding();
+  const bookAt = (target: string): string => {
+    return `GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n`;
+  };
+  const answers: unknown[] = [];
+
+  for (const target of [
+    'http:localhost/',
+    'localhost/',
+    '?x',
+    'localhost:80',
+    'x:y',
+    'mailto:a@b',
+    'a',
+  ]) {
+    answers.push([target, await closingAnswerOf(fixture.port, bookAt(target))]);
+  }
+
+  expect(answers).toEqual([
+    ['http:localhost/', [400, null]],
+    ['localhost/', [400, null]],
+    ['?x', [400, null]],
+    ['localhost:80', [400, null]],
+    ['x:y', [400, null]],
+    ['mailto:a@b', [400, null]],
+    ['a', [400, null]],
+  ]);
+  expect((await rawAnswerOf(fixture.port, bookAt('http://localhost/v1/books/2'))).answer).toEqual([
+    200,
+    null,
+  ]);
+});
+
 // spec 15.12; transcoding 10.1; RFC 9110 §8.6
 test('answers 400 unmarked a Content-Length past 2⁶³ − 1, before its host is judged, and closes its connection', async () => {
   await using fixture = await startTranscoding();
@@ -3199,7 +3270,7 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
     );
 
     expect(resets, String(hosts)).toEqual(
-      Array.from({ length: 20 }, () => {
+      Array.from({ length: NO_HOST_FORMS.length }, () => {
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );
@@ -3249,6 +3320,22 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
     expect(drawn).toBe(1);
     expect(reported).toEqual([]);
   }
+});
+
+test('resets over HTTP/2 at a gateway the stream of a request whose :scheme is empty, PROTOCOL_ERROR, nothing written', async () => {
+  await using fixture = await startSecureTranscoding();
+  const { port } = fixture;
+  let drawn = 0;
+
+  fixture.memory.on('connection', () => {
+    drawn += 1;
+  });
+
+  expect(await rawResetOverHTTP2(port, [], { path: '/v1/books/2', scheme: '' })).toBe(
+    http2Constants.NGHTTP2_PROTOCOL_ERROR
+  );
+  expect(drawn).toBe(0);
+  expect(await bookOverHTTP2(port)).toBe(200);
 });
 
 test('resets over HTTP/2 at a gateway the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {

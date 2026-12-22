@@ -33,6 +33,7 @@ internal static class Addresses
         "[::1]",
         "fe80::1%4",
         "::ffff:127.0.0.1",
+        "::1.2.3.04",
     ];
 
     /// <summary>

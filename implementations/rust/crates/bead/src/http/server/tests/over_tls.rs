@@ -540,7 +540,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_p
         })
         .collect();
 
-    assert_eq!(forms.len(), 20, "the twins' 20 forms");
+    assert_eq!(forms.len(), 23, "the twins' 23 forms");
 
     // whatever its hosts, * among them
     for hosts in ["*", "localhost"] {
@@ -585,6 +585,76 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_p
         );
         started.stop().await;
     }
+}
+
+// docs/support.md
+#[tokio::test]
+async fn answers_over_http_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does() {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let bead = ("content-type", BEAD_MEDIA_TYPE);
+    let own = (":authority", "localhost");
+    let mut session = TlsWire::open(started.port).await;
+
+    for (fields, answer) in [
+        (vec![(":authority", "[::]"), bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":scheme", "http"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (
+            vec![(":scheme", "ftp"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (vec![(":scheme", "ws"), own, bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":path", "*"), own, bead],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // a CONNECT, which names no path
+        (
+            vec![(":method", "CONNECT"), own],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // ! h2 hands on no :scheme where no :authority comes, an empty one lost with it
+        (
+            vec![(":scheme", ""), ("host", "localhost"), bead],
+            TlsAnswer::of(201, None),
+        ),
+    ] {
+        assert_eq!(session.ask(&fields).await, answer, "{fields:?}");
+    }
+
+    started.stop().await;
+}
+
+// RFC 9113 §8.3.1, §8.1.1
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_whose_scheme_is_empty_protocol_error_nothing_written()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let own = format!("{HOST}:{}", started.port);
+    let own = [
+        (":authority", own.as_str()),
+        ("content-type", BEAD_MEDIA_TYPE),
+    ];
+    let mut session = TlsWire::open(started.port).await;
+
+    assert_eq!(
+        session.ask(&[&[(":scheme", "")], &own[..]].concat()).await,
+        TlsAnswer::reset(PROTOCOL_ERROR),
+        "an empty one"
+    );
+    assert!(
+        started.recorder.told().connections.is_empty(),
+        "nothing drawn"
+    );
+    assert!(started.recorder.told().refusals.is_empty(), "nothing told");
+    assert_eq!(
+        session.ask(&own).await,
+        TlsAnswer::of(201, None),
+        "https, on the same session"
+    );
+    started.stop().await;
 }
 
 // the Rust cell of docs/support.md's row "An empty `:authority` beside a `host`, over HTTP/2": h2
