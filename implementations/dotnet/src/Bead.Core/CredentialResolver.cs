@@ -76,7 +76,7 @@ internal sealed class CredentialResolver
         if (_credentials.KeySet is { } keySet)
         {
             if (keySet.Issuers is not { Count: > 0 } issuers
-                || keySet.Ask is null
+                || keySet.Ask is not { } ask
                 || issuers.Any((issuer) =>
                 {
                     return issuer is null;
@@ -98,7 +98,7 @@ internal sealed class CredentialResolver
 
             foreach (var issuer in issuers)
             {
-                _issuers.TryAdd(issuer, new IssuerKeys { Name = issuer });
+                _issuers.TryAdd(issuer, new IssuerKeys { Name = issuer, Ask = ask });
             }
         }
 
@@ -489,7 +489,7 @@ internal sealed class CredentialResolver
 
         try
         {
-            var keys = await _credentials.KeySet!.Ask(issuer.Name, minute.Signal.Token)
+            var keys = await issuer.Ask(issuer.Name, minute.Signal.Token)
                 ?? throw new InvalidOperationException($"the key set answered nothing for {issuer.Name}");
 
             answered = [.. keys.Select((key) =>
@@ -750,6 +750,8 @@ internal sealed class CredentialResolver
     private sealed class IssuerKeys
     {
         public required string Name { get; init; }
+
+        public required Func<string, CancellationToken, ValueTask<IReadOnlyList<JwtSetKey>>> Ask { get; init; }
 
         public List<JwtKey> Held { get; set; } = [];
 
