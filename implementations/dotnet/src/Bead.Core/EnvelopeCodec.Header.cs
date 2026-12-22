@@ -725,12 +725,12 @@ internal static partial class EnvelopeCodec
         BinaryPrimitives.WriteUInt16BigEndian(block[2..], (ushort)length);
         block[Credential.HeadBytes..].Clear();
 
-        switch (credential.Scheme)
+        switch (credential)
         {
-            case CredentialScheme.Opaque:
-                credential.SessionToken!.Value.CopyTo(bytes);
+            case { Scheme: CredentialScheme.Opaque, SessionToken: { } token }:
+                token.CopyTo(bytes);
                 break;
-            case CredentialScheme.Jwt:
+            case { Scheme: CredentialScheme.Jwt }:
                 Encoding.Latin1.GetBytes(credential.Token, bytes);
                 break;
             default:
