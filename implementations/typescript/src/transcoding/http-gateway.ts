@@ -584,8 +584,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     maximumExchanges = MAXIMUM_EXCHANGES,
     maximumExchangesPerAddress = MAXIMUM_EXCHANGES_PER_ADDRESS,
     maximumUnsentBytes = MAXIMUM_UNSENT_BYTES,
-    minimumBodyBytesPerSecond = MINIMUM_BODY_BYTES_PER_SECOND,
-    minimumSendBytesPerSecond = MINIMUM_SEND_BYTES_PER_SECOND,
+    minimumBodyBytesPerSecond: givenMinimumBody = MINIMUM_BODY_BYTES_PER_SECOND,
+    minimumSendBytesPerSecond: givenMinimumSend = MINIMUM_SEND_BYTES_PER_SECOND,
     origins = [],
     problemTypes,
     routes,
@@ -623,13 +623,29 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   const heartbeat = assertHeld('heartbeat', givenHeartbeat);
   // * its own bounds of its platform, its pace and its linger, run on the platform's clock
   const platform = PLATFORM_CLOCK;
-  // 15.12's three durations, held once by the policy's own check and in its words, as an HTTP
-  // server built on a policy holds them: each given, so each kept
-  const { bodyGracePeriod, headersTimeout, sendGracePeriod } = httpPolicyOf({
+  // 15.12's three durations and two rates, held once by the policy's own check and in its words, as
+  // an HTTP server built on a policy holds them: each given, so each kept
+  const {
+    bodyGracePeriod,
+    headersTimeout,
+    minimumBodyBytesPerSecond,
+    minimumSendBytesPerSecond,
+    sendGracePeriod,
+  } = httpPolicyOf({
     bodyGracePeriod: givenBodyGracePeriod,
     headersTimeout: givenHeadersTimeout,
+    minimumBodyBytesPerSecond: givenMinimumBody,
+    minimumSendBytesPerSecond: givenMinimumSend,
     sendGracePeriod: givenSendGracePeriod,
-  }) as IHTTPPolicy & Record<'bodyGracePeriod' | 'headersTimeout' | 'sendGracePeriod', number>;
+  }) as IHTTPPolicy &
+    Record<
+      | 'bodyGracePeriod'
+      | 'headersTimeout'
+      | 'minimumBodyBytesPerSecond'
+      | 'minimumSendBytesPerSecond'
+      | 'sendGracePeriod',
+      number
+    >;
   const pace = { minimumSendBytesPerSecond, sendGracePeriod };
 
   assertHosts(hosts);

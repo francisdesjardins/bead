@@ -2148,8 +2148,8 @@ test('words each refusal of its bounds exactly', async () => {
   expect(parted).toEqual([]);
 });
 
-test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is no whole number above 0', () => {
-  const transport = createMemoryTransportServer();
+test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is no whole number above 0', async () => {
+  await using transport = createMemoryTransportServer();
 
   expect(() => {
     return createHTTPGateway({
@@ -2158,16 +2158,45 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
       transport,
     });
   }).toThrow(new ProgrammerError("a gateway's authorization is elsewhere or bearer-jwt"));
-  expect(() => {
-    return createHTTPGateway({ maximumBodyBytes: 0, routes: HTTP_ROUTES, transport });
-  }).toThrow(new ProgrammerError('maximumBodyBytes is a whole number above 0, not 0'));
-  expect(() => {
-    return createHTTPGateway({ routes: HTTP_ROUTES, transport, window: 0 });
-  }).toThrow(new ProgrammerError('window is a whole number above 0, not 0'));
-  // a C# Window is an int, which holds no 1.5
-  expect(() => {
-    return createHTTPGateway({ routes: HTTP_ROUTES, transport, window: 1.5 });
-  }).toThrow(new ProgrammerError('window is a whole number above 0, not 1.5'));
+
+  for (const name of [
+    'bodyBytesBudget',
+    'maximumBodyBytes',
+    'maximumConnections',
+    'maximumConnectionsPerAddress',
+    'maximumExchanges',
+    'maximumExchangesPerAddress',
+    'maximumUnsentBytes',
+    'window',
+  ] as const) {
+    // a C# count is an int or a long, which holds no 1.5
+    for (const value of [0, 1.5]) {
+      expect(() => {
+        return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
+      }).toThrow(new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`));
+    }
+  }
+
+  // a rate of 0 holds none
+  for (const name of ['minimumBodyBytesPerSecond', 'minimumSendBytesPerSecond'] as const) {
+    for (const [value, written] of [
+      [-1, '-1'],
+      [1.5, '1.5'],
+      [Number.NaN, 'NaN'],
+      ['240', '"240"'],
+    ] as const) {
+      expect(() => {
+        return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
+      }).toThrow(new ProgrammerError(`${name} is a whole number, not ${written}`));
+    }
+  }
+
+  await using _unpaced = createHTTPGateway({
+    minimumBodyBytesPerSecond: 0,
+    minimumSendBytesPerSecond: 0,
+    routes: HTTP_ROUTES,
+    transport,
+  });
 });
 
 test('reports to a handler until it is off', async () => {

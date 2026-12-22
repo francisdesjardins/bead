@@ -650,7 +650,7 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
  {
     // * an authorization but the two is no value of `GatewayAuthorization`, and a stream window of
     // 1.5 none of a `u64`: their types hold them (row `A gateway's stream window that is no whole
-    // number`); each bound of 0 is refused as the gateway is built
+    // number`); each bound of 0 is refused as the gateway is built, but a rate's, which holds none
     let fixture = started().await;
     let options_of = |change: &dyn Fn(&mut HttpGatewayOptions)| {
         let mut options = HttpGatewayOptions::new(fixture.memory.clone(), Vec::new());
@@ -659,27 +659,73 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
         change(&mut options);
         options
     };
-    let body = bead::HttpGateway::new(&options_of(&|options| {
-        options.maximum_body_bytes = Some(0);
-    }))
-    .expect_err("a body bound of 0 refused");
-    let window = bead::HttpGateway::new(&options_of(&|options| {
-        options.window = Some(0);
-    }))
-    .expect_err("a window of 0 refused");
+    let bounds = [
+        (
+            "bodyBytesBudget",
+            options_of(&|options| {
+                options.body_bytes_budget = Some(0);
+            }),
+        ),
+        (
+            "maximumBodyBytes",
+            options_of(&|options| {
+                options.maximum_body_bytes = Some(0);
+            }),
+        ),
+        (
+            "maximumConnections",
+            options_of(&|options| {
+                options.maximum_connections = Some(0);
+            }),
+        ),
+        (
+            "maximumConnectionsPerAddress",
+            options_of(&|options| {
+                options.maximum_connections_per_address = Some(0);
+            }),
+        ),
+        (
+            "maximumExchanges",
+            options_of(&|options| {
+                options.maximum_exchanges = Some(0);
+            }),
+        ),
+        (
+            "maximumExchangesPerAddress",
+            options_of(&|options| {
+                options.maximum_exchanges_per_address = Some(0);
+            }),
+        ),
+        (
+            "maximumUnsentBytes",
+            options_of(&|options| {
+                options.maximum_unsent_bytes = Some(0);
+            }),
+        ),
+        (
+            "window",
+            options_of(&|options| {
+                options.window = Some(0);
+            }),
+        ),
+    ];
 
-    assert!(
-        body.to_string()
-            .starts_with("maximumBodyBytes is a whole number above 0, not 0"),
-        "{body}"
-    );
-    assert!(
-        window
-            .to_string()
-            .starts_with("window is a whole number above 0, not 0"),
-        "{window}"
-    );
+    for (name, options) in bounds {
+        assert_eq!(
+            bead::HttpGateway::new(&options)
+                .expect_err(name)
+                .to_string(),
+            format!("{name} is a whole number above 0, not 0")
+        );
+    }
 
+    let unpaced = bead::HttpGateway::new(&options_of(&|options| {
+        options.minimum_body_bytes_per_second = Some(0);
+        options.minimum_send_bytes_per_second = Some(0);
+    }))
+    .expect("a rate of 0 taken");
+
+    unpaced.dispose().await.expect("disposed");
     fixture.dispose().await.expect("disposed");
 }
 
