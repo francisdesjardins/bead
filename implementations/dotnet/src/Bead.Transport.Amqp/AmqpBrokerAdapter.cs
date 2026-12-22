@@ -1,11 +1,11 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Amqp;
 using Amqp.Framing;
 using Amqp.Handler;
-using Amqp.Sasl;
 using Amqp.Types;
 
 namespace Bead.Transport.Amqp;
@@ -1382,15 +1382,14 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // ! under a client certificate, which a password never stands beside, EXTERNAL: its broker
         // maps the certificate to its user; PLAIN otherwise, its password one octet at least
         var isExternal = certificates is not null;
-
-        if (isExternal)
-        {
-            factory.SASL.Profile = SaslProfile.External;
-        }
-
         var host = uri.Host.Trim('[', ']');
+
+        // ! its own profile under either, which names its broker without a domain's final dot: the
+        // library takes a profile only for an address with no user, and runs its own PLAIN otherwise
+        factory.SASL.Profile = isExternal ? NamingSaslProfile.ExternalOf(host) : NamingSaslProfile.PlainOf(host, new NetworkCredential(Id, password));
+
         var port = uri.IsDefaultPort || uri.Port < 0 ? (isTls ? 5671 : 5672) : uri.Port;
-        var address = new Address(host, port, isExternal ? null : Id, isExternal ? null : password, "/", isTls ? "AMQPS" : "AMQP");
+        var address = new Address(host, port, null, null, "/", isTls ? "AMQPS" : "AMQP");
         var opening = factory.CreateAsync(address, token, new Opening((link, _options.VirtualHost), (closing) =>
         {
             // ! its library closing it of its own, its idle-time-out passed or a frame it refused:

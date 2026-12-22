@@ -677,6 +677,63 @@ async fn refuses_500_a_body_read_before_it_mounted_reported_its_call_never_made_
 }
 
 #[tokio::test]
+async fn refuses_500_over_http_2_a_body_read_before_it_reported_with_no_connection_field_its_session_serving_the_next()
+ {
+    let fixture = Fixture::new(|_| {}, false).await;
+    let echo = |handed: Handed| {
+        let mut request = mounted(
+            ("POST", "/v1/echo"),
+            (
+                &[("content-type", "text/plain"), ("content-length", "2")],
+                handed,
+            ),
+        );
+
+        *request.version_mut() = ::http::Version::HTTP_2;
+        request
+    };
+    let refused = fixture
+        .gateway
+        .answer(
+            echo(Handed {
+                frames: VecDeque::new(),
+                is_end_stream: true,
+                exact: Some(0),
+            }),
+            None,
+        )
+        .await;
+
+    assert_eq!(refused.status(), 500, "refused");
+    assert_eq!(
+        refused.headers().get("connection"),
+        None,
+        "no connection field"
+    );
+    assert_eq!(
+        fixture.reported(),
+        ["a body read before the gateway took its request"],
+        "reported"
+    );
+
+    let next = fixture
+        .gateway
+        .answer(
+            echo(Handed {
+                frames: [Bytes::from_static(b"hi")].into(),
+                is_end_stream: false,
+                exact: Some(2),
+            }),
+            None,
+        )
+        .await;
+
+    assert_eq!(next.status(), 200, "the next served");
+    assert_eq!(body_of(next).await, b"hi");
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn answers_a_head_that_asks_a_stream_at_its_head_frees_its_place_and_answers_its_socket_on() {
     let fixture = Fixture::new(
         |options| {

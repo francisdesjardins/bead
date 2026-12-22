@@ -508,6 +508,65 @@ async fn counts_a_call_its_caller_cancels_as_cancelled_and_one_its_transport_ref
     );
 }
 
+// spec 9.1; debugging 9.6: what comes first ends the call, though the dispose lets go of it in a
+// later turn; its request gone already, or made in the same turn
+#[tokio::test]
+async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_disposed_and_one_whose_signal_ended_before_it_as_cancelled()
+ {
+    for (is_signal_first, is_settled) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let registry = registry();
+        let scripted = counted(&registry);
+        let ending = CancellationToken::new();
+        let mut request = request_of((None, super::TIMEOUT));
+
+        request.options.signal = Some(ending.clone());
+
+        let waiting = call_of(&scripted, request).expect("a call");
+
+        if is_settled {
+            scripted.settle().await;
+        }
+
+        if is_signal_first {
+            ending.cancel();
+        }
+
+        let disposed = scripted.router.dispose();
+
+        ending.cancel();
+        disposed.await;
+
+        let ended = super::answered(waiting).await.expect_err("ended");
+        // * a signal ended before its request's turn draws nothing, and is no call
+        let counts = match (&ended, is_signal_first, is_settled) {
+            (CallError::Cancelled(_), true, false) => Vec::new(),
+            (CallError::Cancelled(_), true, true) => vec![
+                made_of("duration_seconds_count{} 1"),
+                made_of("handled_total{outcome=\"cancelled\"} 1"),
+                made_of("started_total{} 1"),
+            ],
+            (CallError::Disconnected(reason), false, _)
+                if reason == "the router was disposed before the answer" =>
+            {
+                vec![
+                    made_of("duration_seconds_count{} 1"),
+                    made_of("handled_total{outcome=\"closed\"} 1"),
+                    made_of("started_total{} 1"),
+                ]
+            }
+            _ => panic!("signal first {is_signal_first}, settled {is_settled}: {ended:?}"),
+        };
+
+        assert_eq!(
+            echo_counts_of(&registry),
+            counts,
+            "signal first {is_signal_first}, settled {is_settled}"
+        );
+    }
+}
+
 // debugging 9.6, 9.7
 #[tokio::test]
 async fn counts_a_call_to_a_client_not_open_by_its_transport_state_error_before_the_open_and_closed_after_it()

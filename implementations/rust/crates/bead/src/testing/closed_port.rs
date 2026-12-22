@@ -36,6 +36,19 @@ impl ClosedPort {
     }
 }
 
+// several, tried in turn: another process may hold one
+#[cfg(any(feature = "websocket", feature = "http"))]
+const BLOCKED_PORTS: [u16; 8] = [10_080, 6_697, 6_669, 6_668, 6_667, 6_666, 6_665, 6_000];
+
+/// A listener on the IPv4 loopback, on the first free port of those Fetch blocks
+/// (<https://fetch.spec.whatwg.org/#port-blocking>).
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) async fn blocked_port_listener() -> io::Result<tokio::net::TcpListener> {
+    let addresses = BLOCKED_PORTS.map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+
+    tokio::net::TcpListener::bind(&addresses[..]).await
+}
+
 fn bound(address: SocketAddr) -> io::Result<Socket> {
     let socket = Socket::new(
         Domain::for_address(address),

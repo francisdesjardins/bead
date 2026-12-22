@@ -1971,8 +1971,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     }
   };
 
-  // starts a link, a new incarnation, its inbox and its names subscribed before anything goes, then
-  // a RESET to each peer whose CLOSE its last stop's broker did not take
+  // starts a link, a new incarnation, its inbox and its names subscribed before anything goes, then,
+  // once up, a RESET to each peer whose CLOSE its last stop's broker did not take
   const link = async (signal?: AbortSignal): Promise<void> => {
     // ! the stop current as it starts, read after each await: a later one is not this link's
     const record = current;
@@ -2055,11 +2055,19 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       epoch += 1;
       isDrawn = true;
 
-      // * a name its broker refuses at a later link is reported and left unheld
+      // * its names asked together, none awaiting another's answer, in the order their servers'
+      // transports were made; a name its broker refuses at a later link is reported and left
+      // unheld (spec 15.21)
       await Promise.all(
-        [...names].map(async ([name, { group, isWanted }]) => {
+        [...reserved].map(async (name) => {
+          const entry = names.get(name);
+
+          if (entry === undefined) {
+            return;
+          }
+
           try {
-            await want(name, { group, isWanted });
+            await want(name, { group: entry.group, isWanted: entry.isWanted });
           } catch (reason) {
             report(notServedOf(name, reason));
           }
@@ -2068,10 +2076,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       assertConnects();
 
       // ! up in one run, nothing awaited: its names held told, then its up, then each OPEN its
-      // servers held answered in the order it came, before any that comes later (spec 15.18, 15.21)
+      // servers held answered in the order it came, before any that comes later, then a RESET to
+      // each peer whose CLOSE its last stop's broker did not take (spec 15.18, 15.21)
       isDrawn = false;
       isLinked = true;
-      resetEach(unclosed.splice(0));
 
       for (const name of heldForUp.splice(0)) {
         const entry = names.get(name);
@@ -2086,6 +2094,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       for (const server of servers()) {
         server.answerHeld();
       }
+
+      resetEach(unclosed.splice(0));
     } catch (reason) {
       // ! failed once its adapter's start settled: its adapter's stop ends that link before it
       // fails, so that its next attempt or start links anew; a stop called meanwhile waits for it

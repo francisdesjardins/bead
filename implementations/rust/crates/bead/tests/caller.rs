@@ -566,6 +566,53 @@ async fn joins_a_base_url_path_to_its_default_routes_and_treats_an_empty_authori
     }
 }
 
+// docs/support.md
+#[tokio::test]
+async fn takes_the_forms_of_a_base_url_that_its_platform_s_parser_takes() {
+    let taken = [
+        "http:/localhost",
+        "http:\\\\localhost\\",
+        "http:localhost",
+        "http://@localhost/",
+        "http://localhost/?",
+        "http://localhost/#",
+        " http://localhost ",
+        "http://%31%32%37.0.0.1/",
+    ]
+    .into_iter()
+    .filter(|url| HttpCaller::new(url, &HttpCallerOptions::default()).is_ok())
+    .collect::<Vec<_>>();
+
+    assert_eq!(taken, ["http://%31%32%37.0.0.1/"], "an escaped host alone");
+}
+
+// docs/support.md
+#[tokio::test]
+async fn writes_a_base_url_s_path_as_its_platform_s_parser_does() {
+    for (path, written) in [
+        ("/api%41|x/./b/", "/api%41|x/b"),
+        ("/é/", "/é"),
+        ("/\"{}/", "/\"{}"),
+    ] {
+        let scripted = Scripted::new(vec![whole_answer_of(
+            ("200 OK", "application/json"),
+            "null",
+        )])
+        .await;
+        let client = client_of(&format!("{}{path}", scripted.url()), &options_of(None));
+
+        settled(client.json(&Value::Null, &HttpCallOptions::default()))
+            .await
+            .expect("null");
+        assert!(
+            scripted.requests()[0]
+                .starts_with(&format!("POST {written}/api/Transcoding/json HTTP/1.1\r\n")),
+            "{}",
+            scripted.requests()[0]
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fails_a_request_whose_value_leaves_a_required_field_unset_before_anything_goes_with_the_codec_s_refusal()
  {

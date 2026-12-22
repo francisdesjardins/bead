@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { isLoopbackHost, isSecureUrl, urlHostOf } from '../secure';
+import {
+  isAroundAHost,
+  isBrokerUrlWellFormed,
+  isHostName,
+  isLoopbackHost,
+  isSecureUrl,
+  tlsServerNameOf,
+  urlHostOf,
+} from '../secure';
 
 // constants
 
@@ -183,4 +191,70 @@ test.describe('the URL Standard’s host parser', () => {
       ).toEqual(PARSED_HOSTS);
     }
   });
+});
+
+test.describe('tlsServerNameOf', () => {
+  // spec 13.4; RFC 6066 §3
+  test('gives no TLS server name for an IPv6 address without its brackets', () => {
+    expect(
+      ['::1', '::ffff:7f00:1', '[::1]', 'localhost.', 'ab.cd.ef.gh', 'test.bead.example.org.'].map(
+        (host) => {
+          return [host, tlsServerNameOf(host)];
+        }
+      )
+    ).toEqual([
+      ['::1', undefined],
+      ['::ffff:7f00:1', undefined],
+      ['[::1]', undefined],
+      ['localhost.', 'localhost'],
+      ['ab.cd.ef.gh', 'ab.cd.ef.gh'],
+      ['test.bead.example.org.', 'test.bead.example.org'],
+    ]);
+  });
+});
+
+test.describe('isHostName', () => {
+  test('accepts host names with valid Punycode labels', () => {
+    for (const domain of [
+      'mañana.example',
+      '例え.テスト',
+      'bücher.example',
+      '日本語の例.example',
+    ]) {
+      const host = new URL(`http://${domain}/`).hostname;
+      expect(isHostName(host)).toBe(true);
+    }
+  });
+
+  test('refuses an ASCII label with truncated or out-of-range Punycode digits', () => {
+    for (const host of [
+      'xn--z.example',
+      'xn--99999999999999999999999.example',
+      'xn--m416146o.example',
+      'xn--_.example',
+      'xn--en32g.example',
+    ]) {
+      expect(isHostName(host)).toBe(false);
+    }
+  });
+});
+
+test.describe('isBrokerUrlWellFormed', () => {
+  test('reads a broker URL with surrounding whitespace, an IPv6 authority and an empty port', () => {
+    for (const url of [
+      '  amqp://[::1]:/queue  ',
+      'amqp://[::1]:5672/queue',
+      'amqp://host:/queue',
+    ]) {
+      expect(isBrokerUrlWellFormed(url)).toBe(true);
+    }
+    for (const url of ['amqp://[::1]tail', 'amqp://[::1', 'amqp://host:0', 'amqp://host:65536']) {
+      expect(isBrokerUrlWellFormed(url)).toBe(false);
+    }
+  });
+});
+
+test('recognizes an open IPv6 bracket before the host parser runs', () => {
+  expect(isAroundAHost('[::1')).toBe(true);
+  expect(isLoopbackHost('[::1')).toBe(false);
 });

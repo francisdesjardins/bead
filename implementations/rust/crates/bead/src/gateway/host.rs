@@ -39,8 +39,7 @@ use crate::http_policy::HttpPolicy;
 use crate::identity::Procedure;
 use crate::judgement::hosts::{
     TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
-    has_visible_fields, is_listed_origin, is_taken_host, is_taken_origin, is_visible_target,
-    own_authority_of, request_target_of,
+    is_listed_origin, is_taken_host, is_taken_origin, own_authority_of, request_target_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -1332,17 +1331,13 @@ impl Inner {
         };
         let target = fields.target();
 
-        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a
-        // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a
-        // Transfer-Encoding spec 15.12 refuses, its connection closed behind it
-        let is_visible = fields
-            .raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
-            && is_visible_target(Some(&target))
-            && fields.has_one_length()
-            && fields.has_counted_length()
-            && fields.is_transfer_encoding_framed();
-        let authority = is_visible.then(|| fields.authority(&target)).flatten();
+        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a target
+        // in none of HTTP's forms, a Content-Length that frames no body or whose number passes
+        // 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, its connection closed behind it
+        let authority = fields
+            .is_well_formed(&target)
+            .then(|| fields.authority(&target))
+            .flatten();
         let named = request_target_of(Some(&target));
         let (Some(authority), Some(named)) = (authority, named) else {
             return Box::pin(async { Answer::Malformed });

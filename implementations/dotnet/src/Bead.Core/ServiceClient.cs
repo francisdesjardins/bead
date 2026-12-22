@@ -22,8 +22,9 @@ public sealed record ServiceClientOptions<TService>
 {
     /// <summary>
     /// The window of each procedure that notifies, above 0: its subscription paced at it (spec
-    /// 11.4). One not given goes unpaced. A window for a procedure the service lacks, or one that
-    /// does not notify, is an <see cref="ArgumentException"/>.
+    /// 11.4). It paces every procedure of its name. One not given goes unpaced. A window for a
+    /// procedure the service lacks, or one that does not notify, is an
+    /// <see cref="ArgumentException"/>.
     /// </summary>
     public IServiceWindows<TService>? Windows { get; init; }
 
@@ -93,18 +94,16 @@ public sealed class ServiceClient<TService>
         var notifying = _procedures.Values.Where((procedure) =>
         {
             return procedure.Procedure.ProcedureKind == ProcedureKind.Notifies;
-        }).ToDictionary(
-            (procedure) =>
-            {
-                return procedure.Procedure.ProcedureName;
-            },
-            StringComparer.Ordinal);
+        }).Select((procedure) =>
+        {
+            return procedure.Procedure.ProcedureName;
+        }).ToHashSet(StringComparer.Ordinal);
 
         var windows = options?.Windows?.ToDictionary() ?? new Dictionary<string, int?>();
 
         foreach (var name in windows.Keys)
         {
-            if (!notifying.ContainsKey(name))
+            if (!notifying.Contains(name))
             {
                 throw new ArgumentException($"a window is given for {name}, which is no procedure of this service that notifies", nameof(options));
             }

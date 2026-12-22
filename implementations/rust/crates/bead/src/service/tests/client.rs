@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use super::locked;
 use super::server::{
-    Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, init, loud, not_empty, pair,
+    Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, at, init, loud, not_empty, pair,
+    shared_addresses,
 };
 use crate::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
@@ -331,6 +332,84 @@ async fn refuses_a_window_for_a_procedure_that_does_not_notify() {
 
     windowed(&pair, ("sayHello", 1)).expect_err("a window for a request");
     windowed(&pair, ("news", 0)).expect_err("a window of 0");
+}
+
+fn paced(name: &str, window: u64) -> ServiceClientOptions {
+    ServiceClientOptions {
+        windows: Some([(name.to_owned(), window)].into()),
+        ..ServiceClientOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_windows() {
+    let pair = pair().await;
+    // * a window for no procedure that notifies, which a service of distinct addresses is refused for
+    let gone = paced("gone", 1);
+
+    for (procedures, refusal) in shared_addresses() {
+        for options in [&ServiceClientOptions::default(), &gone] {
+            assert_eq!(
+                ServiceClient::new(procedures.clone(), &pair.client, options)
+                    .expect_err("two at one address")
+                    .message(),
+                refusal
+            );
+        }
+    }
+
+    // * a client side refused makes nothing: its client takes the notification at another window
+    let news = notifying_of(at((9, 2), "news"), TextCodec).expect("news");
+    let other = notifying_of(at((9, 2), "other"), TextCodec).expect("other");
+
+    assert_eq!(
+        ServiceClient::new(
+            vec![(&news).into(), (&other).into()],
+            &pair.client,
+            &paced("news", 1),
+        )
+        .expect_err("two at one address")
+        .message(),
+        "other is at 9/2, where the service holds news already"
+    );
+    assert_eq!(
+        ServiceClient::new(vec![(&news).into()], &pair.client, &paced("news", 2))
+            .expect("its client side")
+            .notification_of(&news)
+            .expect("its notification")
+            .as_like()
+            .window(),
+        Some(2)
+    );
+}
+
+#[tokio::test]
+async fn makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name() {
+    let pair = pair().await;
+    let news = [(9, 1), (9, 2)]
+        .map(|address| notifying_of(at(address, "news"), TextCodec).expect("one that notifies"));
+    let client = ServiceClient::new(
+        news.iter().map(ServiceProcedure::from).collect(),
+        &pair.client,
+        &paced("news", 3),
+    )
+    .expect("its client side");
+
+    for described in &news {
+        let procedure = described.descriptor().procedure();
+        let notification = client.notification_of(described).expect("its notification");
+
+        assert_eq!(notification.procedure(), procedure);
+        assert_eq!(
+            client
+                .requester_of(described.descriptor())
+                .expect("its requester")
+                .procedure(),
+            procedure
+        );
+        // * a window is given by name, so it paces both
+        assert_eq!(notification.as_like().window(), Some(3));
+    }
 }
 
 #[tokio::test]

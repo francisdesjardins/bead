@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -24,6 +25,12 @@ public sealed record HttpCallerOptions
 
     /// <summary>The largest unary body or event, in bytes; the gateway's body bound by default.</summary>
     public int MaximumBodyBytes { get; init; } = LimitDefaults.MaximumEnvelopeBytes;
+
+    /// <summary>
+    /// The TLS options of its own handler, where no <see cref="Handler"/> is given: the platform's
+    /// when none. The seam a test trusts its PKI's root through.
+    /// </summary>
+    internal SslClientAuthenticationOptions? SslOptions { get; init; }
 
     // every member as the compiler writes it, but its authorization, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
@@ -94,7 +101,7 @@ public sealed class HttpCaller : IDisposable
         ArgumentNullException.ThrowIfNull(routes);
         ArgumentNullException.ThrowIfNull(url);
 
-        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0)
+        if (!url.IsAbsoluteUri || (url.Scheme != "http" && url.Scheme != "https") || url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || !IsLiteralEnded(url))
         {
             throw new ArgumentException(UrlRefused, nameof(url));
         }
@@ -126,7 +133,7 @@ public sealed class HttpCaller : IDisposable
         }
 
         // its own handler lets a pooled connection go once idle 4 s; one the application gives stays its own
-        var handler = _options.Handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectCallback = HappyEyeballs.ConnectCallback, Proxy = LoopbackBypassProxy.Instance, PooledConnectionIdleTimeout = HttpPool.IdleTimeout };
+        var handler = _options.Handler ?? OwnHandler.Of(HappyEyeballs.ConnectCallback, new OwnHandlerOptions { UseCookies = false, PooledConnectionIdleTimeout = HttpPool.IdleTimeout, SslOptions = _options.SslOptions });
         HttpRedirects.AssertHandler(handler, nameof(options));
 
         _url = new UriBuilder(url) { Host = host }.Uri;
@@ -135,6 +142,20 @@ public sealed class HttpCaller : IDisposable
         {
             return new[] { route.Request.Descriptor, route.Result.Descriptor, route.Notification?.Descriptor }.OfType<Google.Protobuf.Reflection.MessageDescriptor>();
         }));
+    }
+
+    // ! .NET's Uri drops the text between an IP literal and its path that is no port, as in
+    // http://[::1]80, and names the scheme's port: read from the URL as it was given
+    private static bool IsLiteralEnded(Uri url)
+    {
+        if (url.HostNameType != UriHostNameType.IPv6)
+        {
+            return true;
+        }
+
+        var after = url.OriginalString[(url.OriginalString.IndexOf(']', StringComparison.Ordinal) + 1)..].TrimEnd();
+
+        return after.Length == 0 || after[0] is ':' or '/' or '\\';
     }
 
     /// <summary>Calls a procedure on its default route and reads its typed result.</summary>

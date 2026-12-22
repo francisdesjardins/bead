@@ -97,6 +97,22 @@ pub(crate) fn recording(asked: &Arc<std::sync::Mutex<Vec<String>>>) -> Resolve {
     })
 }
 
+/// A resolver that answers every name with 127.0.0.1 and records each name it is asked: a test's
+/// way to dial a name off the loopback, `localhost.` say, to a server of its own.
+#[cfg(test)]
+pub(crate) fn recording_loopback(asked: &Arc<std::sync::Mutex<Vec<String>>>) -> Resolve {
+    let asked = Arc::clone(asked);
+
+    Arc::new(move |name| {
+        asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(name);
+
+        Box::pin(async { Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]) })
+    })
+}
+
 // the addresses in the order they are tried: the first answer's family first, then the families in
 // turn, each in its own order (RFC 8305 §4)
 fn interleaved(addresses: &[IpAddr]) -> Vec<IpAddr> {

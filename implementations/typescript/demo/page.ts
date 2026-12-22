@@ -945,7 +945,7 @@ services.getCommandResolver(CALLS.clock.procedure, { serializer: answererOf(CALL
   }
 );
 
-// * Bead's mascot, in the bar: its face follows the scene read, and a call's end shows on it
+// * Bead's mascot, in the bar: one face while a scene is read, and a call's end shows on it
 const mascot = mountMascot({ sections: 'main .scene > section' });
 
 services.on('debug', (error, info) => {

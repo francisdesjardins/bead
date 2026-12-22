@@ -845,6 +845,10 @@ test.describe('createBrokerTransportClient', () => {
     await expect(
       client.connect({ server: 'interop', signal: AbortSignal.abort() })
     ).rejects.toThrow(CancelError);
+    // and its target kept nowhere: a client never connected still
+    await expect(client.reconnect()).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
 
     const connecting = client.connect({ server: 'interop' }).catch((reason: unknown) => {
       return reason;

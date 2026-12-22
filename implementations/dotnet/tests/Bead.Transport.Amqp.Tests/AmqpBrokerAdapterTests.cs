@@ -127,7 +127,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             "sentinel.example:1883", "localhost:1883", "ada:pw＠sentinel.example",
             "amqp:127.0.0.1", "amqp:/127.0.0.1", "amqp://",
             "amqp://sentinel.example:0", "amqp://sentinel.example:+1883", "amqp://sentinel.example:65536",
-            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x",
+            "amqp://[::1]junk?token=sentinel", "amqp://sentinel.123/", @"amqp://sentinel.example\x", "",
         ];
 
         foreach (var url in urls)
@@ -166,7 +166,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.Equal("an adapter's tls is carried over amqps (Parameter 'options')", error.Message);
             Assert.Null(error.InnerException);
         }
-        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0" })
+        foreach (var url in new[] { "ws://sentinel.example/?token=sentinel", "wss://[::1]junk/", "ws:sentinel.example", "ws://sentinel.example:0", "\u00A0 WS://sentinel.example/" })
         {
             var error = Assert.Throws<ArgumentException>(() =>
             {
@@ -742,6 +742,66 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
 
         Assert.Empty(resolver.Asked);
+    }
+
+    // spec 13.4, 15.33, 15.39; RFC 6066 §3; AMQP 1.0 security §5.3.3.2
+    [Fact]
+    public async Task Links_over_AMQP_1_0_naming_its_broker_without_its_final_dot_in_its_TLS_server_name_and_its_SASL_hostname()
+    {
+        // * localhost. is off the loopback, so a resolver is asked, which answers the loopback
+        using var resolver = new StandInResolver(IPAddress.Loopback);
+        // ! TLS 1.2 beside 1.3: on Windows, after TLS 1.2 to a host, a front of TLS 1.3 alone at that
+        // host refuses a client given authorities alone, its alert ProtocolVersion. ! No client
+        // certificate asked: given as a collection, it goes as its leaf alone on Linux, which the
+        // front chains to no root; its SASL is EXTERNAL all the same
+        var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+
+        AmqpBrokerAdapter AdapterTo(string host, int port)
+        {
+            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { ConnectTimeout = TimeSpan.FromSeconds(2), Id = Id, Tls = Pki.Client(), Uri = new Uri($"amqps://{host}:{port}") });
+        }
+
+        // * under TLS, the leaf naming localhost alone, which the handshake checked: EXTERNAL
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("localhost.", front.Port);
+            var connection = await Started((adapter, _script));
+
+            await adapter.Stop();
+
+            Assert.Equal(["localhost."], resolver.Asked.Distinct());
+            Assert.Equal(["localhost"], front.ServerNames.Distinct());
+            Assert.Equal(("EXTERNAL", "localhost", 0), (connection.SaslInit!.Mechanism.ToString(), connection.SaslInit.HostName, connection.SaslInit.InitialResponse.Length));
+        }
+
+        // * a name the leaf does not hold refused on it, no SASL reaching the peer
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var refused = await FailureOf(() =>
+            {
+                return adapter.Start();
+            });
+
+            await front.Ended(1).WaitAsync(Patience, Cancelled);
+            Assert.NotEmpty(TlsRefusals.Of(refused));
+            Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+            Assert.Equal(0, front.Piped);
+        }
+
+        // * in the clear, PLAIN over a leg its application says is secured elsewhere
+        await using (var adapter = AdapterOf((options) =>
+        {
+            return options with { SecuredElsewhere = true, Uri = new Uri($"amqp://localhost.:{_script.Uri.Port}") };
+        }))
+        {
+            var connection = await Started((adapter, _script));
+
+            await adapter.Stop();
+
+            Assert.Equal(("PLAIN", "localhost"), (connection.SaslInit!.Mechanism.ToString(), connection.SaslInit.HostName));
+            Assert.Equal([0, .. Encoding.UTF8.GetBytes(Id), 0, .. Encoding.UTF8.GetBytes(Password)], connection.SaslInit.InitialResponse);
+        }
     }
 
     // spec 13.4; RFC 3696 §2
@@ -3035,6 +3095,50 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                 return false;
             };
         }
+    }
+
+    [Fact]
+    public async Task Replenishes_credit_for_an_AMQP_transfer_that_arrives_settled()
+    {
+        await using var adapter = AdapterOf((options) =>
+        {
+            return options with { Delivery = BrokerDelivery.AtMostOnce, LinkCredit = 1 };
+        });
+        var (messages, _) = HeardOf(adapter);
+        var connection = await LinkUp((adapter, _script));
+        var inbox = connection.LinkOf(InboxQueue);
+
+        await connection.Deliver((inbox, ParcelOf([42])), isSettled: true);
+        await Until(() =>
+        {
+            return !messages.IsEmpty;
+        });
+
+        var message = Assert.Single(messages);
+        Assert.Equal(new byte[] { 42 }, message.Payload.ToArray());
+        Assert.Equal(0, adapter.Unsettled);
+        message.Settle();
+        await Until(() =>
+        {
+            return inbox.Credit == 1;
+        });
+        Assert.Equal(0, adapter.Unsettled);
+    }
+
+    [Fact]
+    public async Task Deletes_its_inbox_by_name_when_it_has_no_local_receiving_link()
+    {
+        await using var adapter = AdapterOf();
+        var connection = await Started((adapter, _script));
+
+        await adapter.Unsubscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.Contains(connection.Frames, (frame) =>
+        {
+            return IsRequestOf(frame, "DELETE");
+        });
+
+        await adapter.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
+        Assert.True(adapter.IsLinked);
     }
 
     [Fact]

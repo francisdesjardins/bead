@@ -14,7 +14,7 @@ use tungstenite::handshake::server::{
 use tungstenite::protocol::Message;
 
 use super::*;
-use crate::testing::closed_port::{closed_port, started_alone_on};
+use crate::testing::closed_port::{blocked_port_listener, closed_port, started_alone_on};
 use crate::testing::{
     Instant, SteppingClock, is_excused, patience, platform_clock, spawn, vectors, yield_now,
 };
@@ -823,6 +823,28 @@ async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
 }
 
 // spec 15.15
+// docs/support.md
+#[tokio::test]
+async fn dials_a_port_that_fetch_blocks_as_its_platform_does() {
+    let listener = blocked_port_listener().await.unwrap();
+    let client = client();
+    let connecting = client.connect(&to(listener.local_addr().unwrap().port()));
+
+    // reached: its peer closes the socket at once
+    drop(
+        patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    drop(listener);
+    assert!(
+        matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+        "no answer came"
+    );
+    client.inner.drop_all();
+}
+
 #[tokio::test]
 async fn resolves_when_connecting_to_a_valid_endpoint() {
     let server = hearing(None).await;

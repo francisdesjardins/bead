@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use super::*;
 use crate::http::peer::{BEARER, HOST, PATIENCE, batch_of, envelope_of, started};
 use crate::http::server::HttpTransportServerOptions;
+use crate::testing::closed_port::blocked_port_listener;
 use crate::testing::{SteppingClock, is_excused, patience, rest, spawn, vectors};
 
 mod busy;
@@ -958,6 +959,65 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     client.inner.drop_all();
 }
 
+// docs/support.md
+#[tokio::test]
+async fn dials_a_port_that_fetch_blocks_as_its_platform_does() {
+    let listener = blocked_port_listener().await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = client_of(&not_listening());
+    let connecting = client.connect(&HttpTransportClientConnectOptions::new(HOST, port));
+
+    // reached: its peer closes the socket at once
+    drop(
+        patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    drop(listener);
+    assert!(
+        matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+        "no answer came"
+    );
+    client.inner.drop_all();
+}
+
+// docs/support.md
+#[tokio::test]
+async fn dials_an_ipv4_mapped_address_as_its_platform_does() {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = client_of(&not_listening());
+    let connecting = client.connect(&HttpTransportClientConnectOptions::new(
+        "::ffff:127.0.0.1",
+        port,
+    ));
+
+    // ! an IPv6 socket reaches an IPv4 node where IPV6_V6ONLY is off: Windows sets it on every
+    // socket, and Linux leaves it off
+    if cfg!(windows) {
+        assert!(
+            matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+            "no socket reaches it"
+        );
+        assert!(
+            patience(NO_ACCEPT, listener.accept()).await.is_err(),
+            "none accepted"
+        );
+    } else {
+        drop(
+            patience(PATIENCE, listener.accept())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        drop(listener);
+        assert!(settled(connecting).await.is_err(), "no answer came");
+    }
+
+    client.inner.drop_all();
+}
+
 // spec 13.4, 15.15: the host is judged before the path, in the host's words and with no cause
 #[tokio::test]
 async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
@@ -979,6 +1039,21 @@ async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
         assert_eq!(client.ready_state(), ReadyState::Uninitialized, "{host:?}");
         client.inner.drop_all();
     }
+}
+
+// ! a dispose settles from a task of its own, which may still be ending once its caller reads it
+// settled: the next round counts its tasks only after that one is gone, within a bound
+fn no_task_left(runtime: &tokio::runtime::Runtime, name: &str) {
+    runtime
+        .block_on(async {
+            patience(Duration::from_secs(5), async {
+                while crate::testing::alive_tasks() > 0 {
+                    rest(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+        })
+        .unwrap_or_else(|_elapsed| panic!("{name}: a task outlives its dispose"));
 }
 
 // spec 13.4, 15.15: on a runtime of its own, whose live tasks show a dial a connect spawned, alive
@@ -1035,6 +1110,7 @@ fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_
             "{name}: no target a reconnection replays"
         );
         runtime.block_on(client.dispose()).expect("disposed");
+        no_task_left(&runtime, name);
     }
 
     runtime.shutdown_background();
@@ -1174,6 +1250,7 @@ fn refuses_a_secured_connect_to_a_host_no_tls_server_name_holds_before_anything_
             "{host}: as it was"
         );
         runtime.block_on(client.dispose()).expect("disposed");
+        no_task_left(&runtime, host);
     }
 
     runtime.shutdown_background();

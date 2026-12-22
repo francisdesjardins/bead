@@ -243,6 +243,11 @@ impl ServerInner {
         self.life.ready_state()
     }
 
+    /// Whether it is started: its names a link anew asks together (spec 15.21).
+    pub(crate) fn is_started(&self) -> bool {
+        matches!(self.ready(), ReadyState::Open)
+    }
+
     // its stop's body, in its participant's turn: its names let go, each unsubscription handed at
     // once, never behind a subscription's answer, then each connection closed with 1001; settled
     // once its broker's word on each name came

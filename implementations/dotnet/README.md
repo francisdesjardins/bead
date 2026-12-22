@@ -609,11 +609,13 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   connect. So is a host it reads outside a host name, `-a.localhost` or `a!b.localhost` say
   (spec 13.4). The broker adapters' and the `HttpCaller`'s URLs are .NET's `Uri`, which refuses a
   percent-escaped host as it parses it. A transport client's host is a string, and a
-  percent-escaped one is read decoded. Its
-  request names the host it read, in its `Host` and in its TLS server name. A connect that fails
-  says where it went: "…; api.localhost names the loopback: connected to 127.0.0.1 and ::1, no
-  resolver asked". Both clients' own handlers, a gateway's `HttpCaller`'s, the MQTT 5 adapter over
-  TCP and over a WebSocket, and the AMQP 1.0
+  percent-escaped one is read decoded. Its request names the host it read in its `Host`, and in
+  its TLS server name without a final dot, as RFC 6066 §3 writes one. Its own handlers lay that
+  TLS in their connect callback, and a handshake that fails there is a `SecureConnectionError`, as
+  the handler's own. Through the platform's proxy on Linux, the handler lays it itself and keeps
+  the dot. A connect that fails says where it went: "…; api.localhost names the loopback:
+  connected to 127.0.0.1 and ::1, no resolver asked". Both clients' own handlers, a gateway's
+  `HttpCaller`'s, the MQTT 5 adapter over TCP and over a WebSocket, and the AMQP 1.0
   adapter connect so; the handlers take a host off the machine through the platform's proxy,
   `HttpClient.DefaultProxy`. A `Handler` given connects as it does: over it, a resolver that sends
   a name under `.localhost` on to its DNS server, or a proxy, takes a credential judged secure

@@ -225,14 +225,17 @@ one connects, a connect given up ending them all, and asks no resolver. It reads
 WHATWG URL Standard reads a special scheme's host whatever its URL's scheme: `127.0.0.1.` and `127.1`
 connect to `127.0.0.1`, and a host the parser fails on, `foo.123` say, is refused before any socket
 opens. So is a host it reads outside a host name, `-a.localhost` or `a!b.localhost` say (spec 13.4).
-A transport client reads its connect's whole target once, before anything moves: its port, a
-whole number from 0 to 65,535, and its host, which it judges, dials, names and hands on as it read
-it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`. Its refusals come in spec 15.15's order, and a
-refused host's words name nothing of it. Its request names the host as its URL serializes it, in
-its `Host` and in its TLS server name. A connect that fails says where it went: "…; api.localhost
-names the loopback: connected to 127.0.0.1 and ::1, no resolver asked". In Node, a `ws` given, the
-MQTT 5 adapter and the AMQP 1.0 adapter connect so; the MQTT 5 adapter then goes through no SOCKS
-proxy that `MQTTJS_SOCKS_PROXY` names.
+A transport client reads its connect's whole target once, before anything moves: its port, a whole
+number from 0 to 65,535, and its host, which it judges, dials, names in its authority and hands on
+as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`. Its refusals come in spec 15.15's
+order, and a refused host's words name nothing of it. Its request names the host as its URL
+serializes it in its `Host`. Over a dialer of its own, its TLS server name drops a final dot, as
+RFC 6066 §3 writes one: `localhost.` is `localhost` there. Node's global `fetch` and `WebSocket`,
+which the default WebSocket client, the HTTP client without `tls` and the caller take for a host off
+the machine, keep it. A connect that fails says where it went: "…; api.localhost names the loopback:
+connected to 127.0.0.1 and ::1, no resolver asked". In Node, a `ws` given, the MQTT 5 adapter and
+the AMQP 1.0 adapter connect so; the MQTT 5 adapter then goes through no SOCKS proxy that
+`MQTTJS_SOCKS_PROXY` names.
 With undici installed, a client's default WebSocket and `fetch`, and a gateway's caller's, connect
 so too, through undici's own `WebSocket` and `fetch` and an `Agent` of the client's. Without it,
 Node's global `fetch` and `WebSocket` resolve a localhost name as the platform does, and, under
@@ -778,7 +781,8 @@ notifies a procedure's subscribers, and sends nothing before the service is offe
 `PROCEDURE_UNKNOWN`. An admission rule is `none`; `session`, the server's `requireSession`; or a
 hook by name, `{ admits, detail }`, synchronous, refused `ACCESS_DENIED` with its detail: the
 options give every hook the procedures name, and a hook they lack, one no procedure names, or one
-that is no hook, is a `ProgrammerError` as the server side is made. A resolver answers a result, a
+that is no hook, is a `ProgrammerError` as the server side is made. Two procedures at one address, a
+service id and a procedure id, are refused the same way, before a hook is judged. A resolver answers a result, a
 failure its procedure lists, `GreeterFailures.of(name, detail)`, or a refusal of admission; a code
 its procedure does not list, which only a cast reaches, goes as written and is reported through the
 router's `error` event.
@@ -804,7 +808,8 @@ await using news = await greeter.notifications.news('subscribe', (item) => {
 The client side takes its Bead client and, after it, its options, `IServiceClientOptions`. It makes
 a requester of each procedure its server answers, `request.<name>`, and a notification of each that
 notifies, `notifications.<name>`, at the window its caller gives, unpaced by default; a request to a
-procedure that notifies opens no subscription. Its `on` answers a command, its `session` admission
+procedure that notifies opens no subscription. Two procedures at one address are refused as the
+server side refuses them, before a window is judged. Its `on` answers a command, its `session` admission
 refused with the client router's own `SESSION_REQUIRED`, detail `the call runs in no session`; a client side is given no hooks, so a
 command a hook admits is a `ProgrammerError` there. Each requester and resolver is declared once. A
 call stays curried, `request.sayHello(payload)(options)`: what the payload gives is a bound call,

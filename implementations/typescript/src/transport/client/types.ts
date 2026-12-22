@@ -657,7 +657,8 @@ export interface IHTTPTransportClientOptions extends ITransportClientOptions {
   /**
    * The largest answer taken, in bytes: an envelope's limit; one past it closes the connection, told
    * on `error` first, naming it and its value. It is checked once the answer is read, and it bounds
-   * each envelope a listen brings back, alone, as it comes. Defaults to {@link MAXIMUM_BODY_BYTES}.
+   * each envelope a listen brings back, alone, as it comes. A whole number above 0; any other is a
+   * {@link ProgrammerError} as the client is built. Defaults to {@link MAXIMUM_BODY_BYTES}.
    */
   maximumBodyBytes?: number | undefined;
   /**

@@ -22,6 +22,8 @@ const TAKEN: &[&str] = &[
     "2001:DB8::/32",
     "2001:db8::1/128",
     "::/1",
+    "::ffff:a",
+    "::ffff:a/128",
 ];
 const REFUSED: &[&str] = &[
     "nginx",
@@ -34,6 +36,8 @@ const REFUSED: &[&str] = &[
     "::ffff:127.0.0.1",
     "::ffff:7f00:1",
     "::ffff:10.0.0.0/104",
+    "::1.2.3.04",
+    "::1.2.3.04/128",
     "127.1",
     "10.0.0.0/",
     "10.0.0.0/08",
@@ -436,6 +440,8 @@ fn reads_an_entry_in_rfc_7239_s_node_forms_its_port_dropped_and_holds_it_in_one_
         ("192.0.2.7:", None),
         ("127.1", None),
         ("010.0.0.1", None),
+        ("::1.2.3.04", None),
+        ("[::1.2.3.04]:80", None),
         ("", None),
     ];
 

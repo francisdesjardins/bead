@@ -1732,6 +1732,55 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // transcoding 7.6.26
+    [Fact]
+    public async Task Refuses_500_over_HTTP_2_a_body_read_before_it_reported_with_no_connection_field_its_session_serving_the_next()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<string>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason.Message); };
+
+        var (application, port) = await MountedBehindReader(gateway, HttpProtocols.Http2);
+
+        try
+        {
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+            using var read = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            read.Version = HttpVersion.Version20;
+            read.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            read.Headers.Add("x-reader", "taken");
+
+            using var refused = await client.SendAsync(read, Cancelled);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+            Assert.Empty(refused.Headers.Connection);
+            Assert.Equal("{\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}", await refused.Content.ReadAsStringAsync(Cancelled));
+            Assert.Equal(["a body read before the gateway took its request"], told);
+
+            using var untouched = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            untouched.Version = HttpVersion.Version20;
+            untouched.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+
+            using var next = await client.SendAsync(untouched, Cancelled);
+
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
     // transcoding 10.1.10
     [Fact]
     public async Task Reads_a_body_that_came_empty_as_empty_whatever_read_it_before()
@@ -2061,14 +2110,39 @@ public sealed class HttpGatewayTests
         {
             _ = new HttpGateway(options with { Authorization = (GatewayAuthorization)7 });
         }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("MaximumBodyBytes is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
         {
-            _ = new HttpGateway(options with { MaximumBodyBytes = 0 });
-        }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("Window is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            ["BodyBytesBudget"] = options with { BodyBytesBudget = 0 },
+            ["MaximumBodyBytes"] = options with { MaximumBodyBytes = 0 },
+            ["MaximumConnections"] = options with { MaximumConnections = 0 },
+            ["MaximumConnectionsPerAddress"] = options with { MaximumConnectionsPerAddress = 0 },
+            ["MaximumExchanges"] = options with { MaximumExchanges = 0 },
+            ["MaximumExchangesPerAddress"] = options with { MaximumExchangesPerAddress = 0 },
+            ["MaximumUnsentBytes"] = options with { MaximumUnsentBytes = 0 },
+            ["Window"] = options with { Window = 0 },
+        })
         {
-            _ = new HttpGateway(options with { Window = 0 });
-        }).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"{name} is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        // a rate of 0 holds none
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
+        {
+            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = -1 },
+            ["MinimumSendBytesPerSecond"] = options with { MinimumSendBytesPerSecond = -1 },
+        })
+        {
+            Assert.StartsWith($"{name} is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        await using var unpaced = new HttpGateway(options with { MinimumBodyBytesPerSecond = 0, MinimumSendBytesPerSecond = 0 });
     }
 
     [Fact]
@@ -2518,16 +2592,17 @@ public sealed class HttpGatewayTests
                     return sameSession.AskNext(fields);
                 }
 
-                // ! Kestrel resets an authority off its grammar and two host lines before the gateway
-                // reads the request, whatever its Hosts; the gateway resets an empty Host and a
-                // missing one itself, an unmet Expect beside them among them, before its 417
+                // ! Kestrel resets an authority off its own grammar and two host lines before the
+                // gateway reads the request, whatever its Hosts; the gateway resets brackets that
+                // hold no IPv6 address, an empty Host and a missing one itself, an unmet Expect
+                // beside them among them, before its 417
                 foreach (var form in NoHostForms.All)
                 {
                     answers.Add((form.Name, await Answer([.. route, .. form.Fields])));
                 }
 
                 // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn
-                Assert.Equal(20, answers.Count);
+                Assert.Equal(23, answers.Count);
                 Assert.All(answers, (answer) =>
                 {
                     Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
@@ -2539,6 +2614,30 @@ public sealed class HttpGatewayTests
                 Assert.Equal(1, Volatile.Read(ref drawn));
                 await application.StopAsync(Cancelled);
             }
+        }
+    }
+
+    // spec 15.12; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            (string, string)[] book = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")];
+
+            // Kestrel resets it before the gateway reads the request
+            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Over(port, [(":scheme", ""), .. book]));
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            Assert.Equal(new TlsAnswer(StatusCodes.Status200OK, null, null), await Http2Over(port, book));
+            await application.StopAsync(Cancelled);
         }
     }
 
@@ -3008,6 +3107,72 @@ public sealed class HttpGatewayTests
                 return answer[..3];
             }));
             Assert.DoesNotContain("connection: close", came.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "api.example" })
+        {
+            var started = await Started((options) =>
+            {
+                return options with { Hosts = [hosts] };
+            });
+
+            try
+            {
+                foreach (var authority in new[] { "[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0" })
+                {
+                    var (status, fields, body) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n\r\n"));
+
+                    Assert.Equal((hosts, authority, 400, false, false, ""), (hosts, authority, status, fields.ContainsKey("bead-refusal"), fields.ContainsKey("cache-control"), body));
+                }
+
+                // brackets that hold one are a host
+                Assert.Equal(200, (await Exchanged(started.Port, "GET /v1/books/2 HTTP/1.1\r\nhost: [::1.2.3.4]\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
+            }
+            finally
+            {
+                await Stopped(started);
+            }
+        }
+    }
+
+    // RFC 9112 §3.2; spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Serves_at_a_gateway_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        var started = await Started();
+
+        try
+        {
+            // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+            // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the gateway
+            (string Target, int Status, string? Allow)[] targets =
+            [
+                ("http:localhost/", 400, null),
+                ("localhost/", 400, null),
+                ("?x", 400, null),
+                ("localhost:80", 405, "CONNECT"),
+                ("x:y", 405, "CONNECT"),
+                ("mailto:a@b", 405, "CONNECT"),
+                ("a", 405, "CONNECT"),
+            ];
+
+            foreach (var expected in targets)
+            {
+                var (status, fields, _) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET {expected.Target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"));
+
+                Assert.Equal((expected, false), ((expected.Target, status, fields.GetValueOrDefault("allow")), fields.ContainsKey("bead-refusal")));
+            }
+
+            Assert.Equal(200, (await Exchanged(started.Port, "GET http://localhost/v1/books/2 HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
         }
         finally
         {
@@ -4081,7 +4246,7 @@ public sealed class HttpGatewayTests
             Assert.Equal((200, "{\"name\":\"2\",\"title\":\"A tale\",\"pages\":\"3\"}"), (absolute.Status, absolute.Body));
 
             // a range of application/* weighed below text/event-stream: a stream; a weight it cannot read is 1
-            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json" })
+            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json", "text/event-stream;q=;q=0.0001;q=2, application/json" })
             {
                 using var stream = await Opened(started.Port, OctetsOf(started.Port, new OwnCase(["POST /api/Transcoding/watch HTTP/1.1", "content-type: application/json", $"accept: {accept}"], 200, "") { Body = "{}" }));
 
@@ -6071,14 +6236,17 @@ public sealed class HttpGatewayTests
     // a gateway mapped as the fallback of an application of Kestrel's, behind a middleware that
     // reads each request's body first, by its x-reader, as the server it is mounted on may; and
     // the port it listens on
-    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway)
+    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway, HttpProtocols protocols = HttpProtocols.Http1)
     {
         var builder = WebApplication.CreateSlimBuilder();
 
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel((kestrel) =>
         {
-            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                listen.Protocols = protocols;
+            });
         });
 
         var application = builder.Build();

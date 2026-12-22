@@ -40,6 +40,7 @@ import {
   watchedOf,
 } from '../shared/loopback';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
+import { tlsServerNameOf } from '../shared/secure';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   getReadyState,
@@ -448,8 +449,10 @@ export const createWebSocketTransportClient = (
             timeout = CONNECT_DEFAULTS.timeout,
           } = { ...CONNECT_DEFAULTS, ...connectOptions };
           // * its target as `assertConnect` read it, which refused any other: everything below is
-          // judged, dialed, named and handed on from it
+          // judged, dialed, named and handed on from it; its TLS server name drops a final dot
+          // (spec 13.4)
           const target = connectTargetOf(host, port);
+          const servername = tlsServerNameOf(target.host);
           const url = urlOf(target, { ...CONNECT_DEFAULTS, ...connectOptions });
           const isThroughUndici = isDefault && isNode() && target.isLoopback;
           // * what bounds a localhost name's race below `ws`, which hands it no signal and no
@@ -527,6 +530,13 @@ export const createWebSocketTransportClient = (
                               // alone (RFC 7692)
                               perMessageDeflate: false,
                               ...(url.startsWith('wss:') ? nodeTls : {}),
+                              // * `ws` keeps a server name given, and names a host as its URL
+                              // does otherwise, a final dot and all
+                              ...(url.startsWith('wss:') &&
+                              isWsShaped(WebSocket) &&
+                              servername !== undefined
+                                ? { servername }
+                                : {}),
                               ...(isWsShaped(WebSocket) && target.isLocalhostName
                                 ? {
                                     createConnection: loopbackCreateConnection(target.bare, {

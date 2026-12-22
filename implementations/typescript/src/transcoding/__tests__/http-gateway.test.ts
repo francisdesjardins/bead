@@ -1434,6 +1434,55 @@ test('refuses 500 a body read before it by the server it is mounted on, reported
   expect(parted).toEqual([]);
 });
 
+// transcoding 7.6.26
+test('refuses 500 over HTTP/2 a body read before it, reported, with no connection field, its session serving the next', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createHTTP2Server((request, response) => {
+        readBefore(request as unknown as IncomingMessage, () => {
+          listener(request, response);
+        });
+      });
+    },
+  });
+  const reported = reportedBy(fixture.gateway);
+  const session = connectHTTP2(`http://127.0.0.1:${String(fixture.port)}`);
+
+  session.on('error', () => {});
+
+  const answerOf = async (fields: Record<string, string>) => {
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': '/api/Transcoding/echo',
+      'content-type': 'application/json',
+      ...fields,
+    });
+
+    stream.end('{"anInt32":1}');
+
+    const [headers] = (await once(stream, 'response')) as [
+      IncomingHttpHeaders & { ':status'?: number },
+    ];
+    const chunks = (await stream.toArray()) as Buffer[];
+
+    return { body: Buffer.concat(chunks).toString('utf8'), headers };
+  };
+
+  try {
+    const refused = await answerOf({ 'x-reader': 'end' });
+
+    expect(refused.headers[':status']).toBe(500);
+    expect(refused.headers.connection).toBeUndefined();
+    expect(refused.body).toBe(
+      '{"status":500,"title":"Internal Server Error","type":"about:blank"}'
+    );
+    expect(reported).toEqual(['a body read before the gateway took its request']);
+    expect((await answerOf({})).headers[':status']).toBe(200);
+  } finally {
+    session.close();
+  }
+});
+
 // transcoding 10.1.10
 test('reads a body that came empty as empty, whatever read it before', async () => {
   await using fixture = await mountedBehindReader();
@@ -2099,8 +2148,8 @@ test('words each refusal of its bounds exactly', async () => {
   expect(parted).toEqual([]);
 });
 
-test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is no whole number above 0', () => {
-  const transport = createMemoryTransportServer();
+test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is no whole number above 0', async () => {
+  await using transport = createMemoryTransportServer();
 
   expect(() => {
     return createHTTPGateway({
@@ -2109,16 +2158,45 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
       transport,
     });
   }).toThrow(new ProgrammerError("a gateway's authorization is elsewhere or bearer-jwt"));
-  expect(() => {
-    return createHTTPGateway({ maximumBodyBytes: 0, routes: HTTP_ROUTES, transport });
-  }).toThrow(new ProgrammerError('maximumBodyBytes is a whole number above 0, not 0'));
-  expect(() => {
-    return createHTTPGateway({ routes: HTTP_ROUTES, transport, window: 0 });
-  }).toThrow(new ProgrammerError('window is a whole number above 0, not 0'));
-  // a C# Window is an int, which holds no 1.5
-  expect(() => {
-    return createHTTPGateway({ routes: HTTP_ROUTES, transport, window: 1.5 });
-  }).toThrow(new ProgrammerError('window is a whole number above 0, not 1.5'));
+
+  for (const name of [
+    'bodyBytesBudget',
+    'maximumBodyBytes',
+    'maximumConnections',
+    'maximumConnectionsPerAddress',
+    'maximumExchanges',
+    'maximumExchangesPerAddress',
+    'maximumUnsentBytes',
+    'window',
+  ] as const) {
+    // a C# count is an int or a long, which holds no 1.5
+    for (const value of [0, 1.5]) {
+      expect(() => {
+        return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
+      }).toThrow(new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`));
+    }
+  }
+
+  // a rate of 0 holds none
+  for (const name of ['minimumBodyBytesPerSecond', 'minimumSendBytesPerSecond'] as const) {
+    for (const [value, written] of [
+      [-1, '-1'],
+      [1.5, '1.5'],
+      [Number.NaN, 'NaN'],
+      ['240', '"240"'],
+    ] as const) {
+      expect(() => {
+        return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
+      }).toThrow(new ProgrammerError(`${name} is a whole number, not ${written}`));
+    }
+  }
+
+  await using _unpaced = createHTTPGateway({
+    minimumBodyBytesPerSecond: 0,
+    minimumSendBytesPerSecond: 0,
+    routes: HTTP_ROUTES,
+    transport,
+  });
 });
 
 test('reports to a handler until it is off', async () => {
@@ -2660,6 +2738,77 @@ test('serves a request pipelined behind an answer that keeps its connection, in 
   expect(received().toLowerCase()).not.toContain('connection: close');
 });
 
+// spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+  const bookOf = (authority: string, fields = ''): string => {
+    return `GET /v1/books/2 HTTP/1.1\r\nhost: ${authority}\r\n${fields}\r\n`;
+  };
+  const authorities = [
+    '[abcd]',
+    '[1234]',
+    '[:::::]',
+    '[::1::2]',
+    '[12345::1]',
+    '[::1.2.3]',
+    '[::1.2.3.04]',
+    '[ffff]:0',
+  ];
+
+  for (const hosts of [['*'], ['api.example']]) {
+    await using fixture = await startTranscoding({ hosts });
+    const answers: unknown[] = [];
+
+    for (const authority of authorities) {
+      answers.push([authority, await closingAnswerOf(fixture.port, bookOf(authority))]);
+    }
+
+    expect(answers).toEqual(
+      authorities.map((authority) => {
+        return [authority, [400, null]];
+      })
+    );
+    // brackets that hold one are a host
+    expect(
+      (await rawAnswerOf(fixture.port, bookOf('[::1.2.3.4]', 'connection: close\r\n'))).answer
+    ).toEqual([200, null]);
+  }
+});
+
+// RFC 9112 §3.2; spec 15.12; transcoding 10.1
+test('serves at a gateway no request whose target is in none of HTTP’s four forms', async () => {
+  await using fixture = await startTranscoding();
+  const bookAt = (target: string): string => {
+    return `GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n`;
+  };
+  const answers: unknown[] = [];
+
+  for (const target of [
+    'http:localhost/',
+    'localhost/',
+    '?x',
+    'localhost:80',
+    'x:y',
+    'mailto:a@b',
+    'a',
+  ]) {
+    answers.push([target, await closingAnswerOf(fixture.port, bookAt(target))]);
+  }
+
+  expect(answers).toEqual([
+    ['http:localhost/', [400, null]],
+    ['localhost/', [400, null]],
+    ['?x', [400, null]],
+    ['localhost:80', [400, null]],
+    ['x:y', [400, null]],
+    ['mailto:a@b', [400, null]],
+    ['a', [400, null]],
+  ]);
+  expect((await rawAnswerOf(fixture.port, bookAt('http://localhost/v1/books/2'))).answer).toEqual([
+    200,
+    null,
+  ]);
+});
+
 // spec 15.12; transcoding 10.1; RFC 9110 §8.6
 test('answers 400 unmarked a Content-Length past 2⁶³ − 1, before its host is judged, and closes its connection', async () => {
   await using fixture = await startTranscoding();
@@ -3150,7 +3299,7 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
     );
 
     expect(resets, String(hosts)).toEqual(
-      Array.from({ length: 20 }, () => {
+      Array.from({ length: NO_HOST_FORMS.length }, () => {
         return http2Constants.NGHTTP2_PROTOCOL_ERROR;
       })
     );
@@ -3200,6 +3349,22 @@ test('resets over HTTP/2 at a gateway the stream of a request whose :authority i
     expect(drawn).toBe(1);
     expect(reported).toEqual([]);
   }
+});
+
+test('resets over HTTP/2 at a gateway the stream of a request whose :scheme is empty, PROTOCOL_ERROR, nothing written', async () => {
+  await using fixture = await startSecureTranscoding();
+  const { port } = fixture;
+  let drawn = 0;
+
+  fixture.memory.on('connection', () => {
+    drawn += 1;
+  });
+
+  expect(await rawResetOverHTTP2(port, [], { path: '/v1/books/2', scheme: '' })).toBe(
+    http2Constants.NGHTTP2_PROTOCOL_ERROR
+  );
+  expect(drawn).toBe(0);
+  expect(await bookOverHTTP2(port)).toBe(200);
 });
 
 test('resets over HTTP/2 at a gateway the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
@@ -3626,6 +3791,7 @@ test('answers each request at the edges of its gates', async () => {
   for (const accept of [
     'application/*;q=0.5, text/event-stream',
     'text/event-stream;q=x;level, application/json',
+    'text/event-stream;q=;q=0.0001;q=2, application/json',
   ]) {
     const stream = opened(
       port,

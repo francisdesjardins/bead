@@ -329,3 +329,197 @@ async fn refuses_tls_beside_what_it_is_given_that_keeps_a_tls_of_its_own() {
         "unpaired"
     );
 }
+
+// a client of `options` whose resolver answers 127.0.0.1 and records each name it is asked
+fn loopback_resolving(
+    asked: &Arc<Mutex<Vec<String>>>,
+    options: &WebSocketTransportClientOptions,
+) -> WebSocketTransportClient {
+    let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
+    let platform: SharedClock = Arc::new(platform_clock().unwrap());
+
+    WebSocketTransportClient::resolving(
+        (runtime, platform),
+        Some(crate::net::racing::recording_loopback(asked)),
+        options,
+    )
+    .unwrap()
+}
+
+// a front under the leaf that names `localhost` alone, asking no client certificate
+async fn named_front_to(port: u16) -> TlsFront {
+    TlsFront::to(
+        port,
+        &PkiServerOptions {
+            leaf: Some(PkiLeaf::Named),
+            requires_certificate: Some(false),
+            ..PkiServerOptions::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn connects_over_tls_naming_its_host_without_its_final_dot() {
+    let server = hearing(None).await;
+    let trusting = WebSocketTransportClientOptions {
+        tls: Some(tls_of((Some("root.pem"), None), None)),
+        ..WebSocketTransportClientOptions::default()
+    };
+    let dotted = |host: &str, port| WebSocketTransportClientConnectOptions {
+        secured: Some(true),
+        ..WebSocketTransportClientConnectOptions::new(host, port)
+    };
+
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let front = named_front_to(server.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let client = loopback_resolving(&asked, &trusting);
+
+        settled(client.connect(&dotted("localhost.", front.port())))
+            .await
+            .unwrap();
+
+        let hosts: Vec<Option<String>> = server
+            .heard
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| {
+                request
+                    .headers()
+                    .get("host")
+                    .and_then(|host| host.to_str().ok())
+                    .map(str::to_owned)
+            })
+            .collect();
+
+        assert_eq!(
+            (
+                client.is_secure(),
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+                hosts,
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+                vec![Some(format!("localhost.:{}", front.port()))],
+            ),
+            "named localhost, its Host as read"
+        );
+        client.inner.drop_all();
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+        let front = named_front_to(server.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let client = loopback_resolving(&asked, &trusting);
+        let refused = settled(client.connect(&dotted("other.localhost.", front.port()))).await;
+
+        patience(PATIENCE, front.ended(1)).await.unwrap();
+        assert!(
+            matches!(&refused, Err(error) if crate::testing::tls::is_refused_for_its_name(error)),
+            "refused for its name: {refused:?}"
+        );
+        assert_eq!(
+            (
+                front.server_names(),
+                front.piped(),
+                server.heard.lock().unwrap().len()
+            ),
+            (vec!["other.localhost".to_owned()], 0, 1),
+            "no upgrade read"
+        );
+        client.inner.drop_all();
+    }
+
+    // * its defaults, the platform's roots, which hold no test root: the leaf names `localhost`, so
+    // its connect fails on the chain, never the name
+    {
+        let front = named_front_to(server.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let client = loopback_resolving(&asked, &WebSocketTransportClientOptions::default());
+        let refused = settled(client.connect(&dotted("localhost.", front.port()))).await;
+
+        patience(PATIENCE, front.ended(1)).await.unwrap();
+        assert!(
+            matches!(&refused, Err(error) if !crate::testing::tls::is_refused_for_its_name(error)),
+            "refused on its chain: {refused:?}"
+        );
+        assert_eq!(
+            (
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+                server.heard.lock().unwrap().len()
+            ),
+            (
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                0,
+                1
+            ),
+            "named localhost by its defaults"
+        );
+        client.inner.drop_all();
+    }
+}
+
+// spec 13.4, 15.2
+#[tokio::test]
+async fn opens_over_wss_on_the_loopback_behind_a_server_that_prefers_http_2_and_upgrades_over_http_1_1()
+ {
+    let mut config = rustls::ServerConfig::clone(
+        &crate::testing::tls::pki_server_config(&PkiServerOptions {
+            requires_certificate: Some(false),
+            ..PkiServerOptions::default()
+        })
+        .unwrap(),
+    );
+
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for host in ["localhost", LOOPBACK] {
+        let client = tls_client(&tls_of((Some("root.pem"), None), None));
+        let options = WebSocketTransportClientConnectOptions {
+            secured: Some(true),
+            ..WebSocketTransportClientConnectOptions::new(host, port)
+        };
+        let serving = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let secured = acceptor.accept(socket).await.unwrap();
+            let negotiated = secured.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
+
+            (
+                tokio_tungstenite::accept_async(secured).await.unwrap(),
+                negotiated,
+            )
+        };
+        let (connected, (_upgraded, negotiated)) = Box::pin(patience(PATIENCE, async {
+            tokio::join!(client.connect(&options), serving)
+        }))
+        .await
+        .unwrap();
+
+        connected.unwrap();
+        assert_eq!(
+            (client.is_secure(), negotiated),
+            (true, Some(b"http/1.1".to_vec())),
+            "{host}: HTTP/1.1 alone offered"
+        );
+        client.inner.drop_all();
+    }
+}

@@ -31,7 +31,6 @@ import { gaugesOf } from '../shared/gauges';
 import { createHold, type IHold } from '../shared/hold';
 import type { Data } from '../shared/types';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
-import { writtenOf } from '../shared/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -294,13 +293,6 @@ const drawToken = (): string => {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString('base64url');
 };
 
-// a whole number above 0
-const assertOption = (name: string, { value }: { value: number }) => {
-  if (!(Number.isInteger(value) && value > 0)) {
-    throw new ProgrammerError(`${name} is a whole number above 0, not ${writtenOf(value)}`);
-  }
-};
-
 // a timer that keeps no process alive: a browser's has no `unref`
 const unref = (timer: TimeoutId): void => {
   (timer as { unref?: () => unknown }).unref?.();
@@ -395,17 +387,17 @@ export const createHTTPTransportServer = (
   const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
   const clock = options.clock ?? platform;
 
-  assertOption('bodyBytesBudget', { value: bodyBytesBudget });
+  assertCount('bodyBytesBudget', { value: bodyBytesBudget });
   const exchangeTimeout = assertHeld('exchangeTimeout', givenExchangeTimeout);
   const inactivityTimeout = assertHeld('inactivityTimeout', givenInactivityTimeout);
-  assertOption('maximumBodyBytes', { value: maximumBodyBytes });
-  assertOption('maximumConnections', { value: maximumConnections });
-  assertOption('maximumConnectionsPerAddress', { value: maximumConnectionsPerAddress });
-  assertOption('maximumOutboxBytes', { value: maximumOutboxBytes });
+  assertCount('maximumBodyBytes', { value: maximumBodyBytes });
+  assertCount('maximumConnections', { value: maximumConnections });
+  assertCount('maximumConnectionsPerAddress', { value: maximumConnectionsPerAddress });
+  assertCount('maximumOutboxBytes', { value: maximumOutboxBytes });
   const maximumWait = assertHeldFinite('maximumWait', givenMaximumWait);
-  assertOption('maximumWaitingExchanges', { value: maximumWaitingExchanges });
+  assertCount('maximumWaitingExchanges', { value: maximumWaitingExchanges });
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
-  assertOption('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
+  assertCount('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
   const bodyGracePeriod = assertHeldFinite('bodyGracePeriod', givenBodyGracePeriod);
   const pace: ISendPaceOptions = {
     minimumSendBytesPerSecond: assertCount('minimumSendBytesPerSecond', {

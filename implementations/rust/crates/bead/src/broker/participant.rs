@@ -2517,9 +2517,9 @@ impl Drop for Relinked {
 }
 
 // in its turn's stead: its link connected, a new incarnation, its inbox and its names subscribed
-// before anything goes, then each peer whose CLOSE its broker did not take as it last stopped reset;
-// the stop `record` names, which the operation that links it captured, met as it connects fails it,
-// stopped as it started, nothing of it going on
+// before anything goes, then, once up, each peer whose CLOSE its broker did not take as it last
+// stopped reset; the stop `record` names, which the operation that links it captured, met as it
+// connects fails it, stopped as it started, nothing of it going on
 async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result<(), BrokerError> {
     let config = &inner.config;
     // * checked as it begins, where a turn can pass since its caller's check: a stop either refuses
@@ -2607,10 +2607,8 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
         return Err(unlinked(config, (record, failed)).await);
     }
 
-    for server in config.servers() {
-        if let Err(failed) = server.relink().await {
-            return Err(unlinked(config, (record, failed)).await);
-        }
+    if let Err(failed) = relink_servers(config).await {
+        return Err(unlinked(config, (record, failed)).await);
     }
 
     let captured = Arc::clone(record);
@@ -2656,8 +2654,9 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
                 server.answer_held(state);
             }
 
-            // * each peer whose CLOSE its broker did not take as it last stopped, reset once its
-            // names are subscribed again (spec 15.21): one that let its pair go drops it in silence
+            // * each peer whose CLOSE its broker did not take as it last stopped, reset once its up
+            // is told and each OPEN held answered (spec 15.21): one that let its pair go drops it in
+            // silence
             for (peer, pair) in core::mem::take(&mut state.unreset) {
                 state.reset_peer((&peer, pair));
             }
@@ -2671,6 +2670,34 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
         Err(failed) if !record.is_marked() => Err(unlinked(config, (record, failed)).await),
         linked => linked,
     }
+}
+
+// as its link connects, the names of its servers' transports asked again: each start under way's
+// first, one server at a time, then the started servers' together; the first failure fails it
+async fn relink_servers(config: &Config) -> Result<(), BrokerError> {
+    // * read once, in this task rather than a turn: a server's ready state is written by the caller
+    // of its start and its stop, and its relink reads it again, so no turn orders it; a server
+    // started after this read is among the others
+    let (started, others): (Vec<_>, Vec<_>) = config
+        .servers()
+        .into_iter()
+        .partition(|server| server.is_started());
+
+    // * a start under way's names go first, one server at a time, since its refusal fails this
+    // attempt: no started server's name is then granted only to be dropped by its adapter's stop
+    for server in others {
+        server.relink().await?;
+    }
+
+    // * the started servers' names asked together, in the order they were made, each job posted as
+    // its relink is called; up waits for each to settle (spec 15.21)
+    let relinking: Vec<_> = started.iter().map(ServerInner::relink).collect();
+
+    for relinked in relinking {
+        relinked.await?;
+    }
+
+    Ok(())
 }
 
 // * an attempt that fails once its adapter's start settled ends that link by its adapter's stop,

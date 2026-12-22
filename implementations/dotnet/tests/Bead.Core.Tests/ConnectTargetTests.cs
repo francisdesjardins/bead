@@ -106,8 +106,8 @@ public sealed class ConnectTargetTests
         var target = ConnectTarget.Of(host, port);
 
         Assert.Equal(
-            (read, read.StartsWith('[') ? read[1..^1] : read, port, entry.GetProperty("loopback").GetBoolean(), entry.GetProperty("localhostName").GetBoolean()),
-            (target.Host, target.Bare, target.Port, target.IsLoopback, target.IsLocalhostName));
+            (read, read.StartsWith('[') ? read[1..^1] : read, port, entry.GetProperty("loopback").GetBoolean(), entry.GetProperty("localhostName").GetBoolean(), entry.GetProperty("tlsServerName").GetString()),
+            (target.Host, target.Bare, target.Port, target.IsLoopback, target.IsLocalhostName, UrlHost.TlsServerNameOf(read)));
     }
 
     // spec 13.4, 15.15
@@ -146,6 +146,18 @@ public sealed class ConnectTargetTests
         else
         {
             AssertNoHost(host, port);
+        }
+    }
+
+    // docs/support.md; RFC 5893 §2: a label with a letter written right to left opens with a letter
+    [Fact]
+    public void Reads_a_name_that_breaks_the_Bidi_rule_off_the_loopback_as_its_platform_does()
+    {
+        foreach (var (host, read) in new[] { ("x.a\u05BE", "x.xn--a-zgc"), ("0.xn--4db", "0.xn--4db") })
+        {
+            var target = ConnectTarget.Of(host, 8_080);
+
+            Assert.Equal((read, false), (target.Host, target.IsLoopback));
         }
     }
 

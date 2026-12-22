@@ -7,7 +7,7 @@
 
 use crate::judgement::hosts::{
     Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, TakenOrigins, authority_of,
-    has_visible_fields, is_counted_length, is_taken_host, is_taken_origin,
+    has_visible_fields, is_counted_length, is_taken_host, is_taken_origin, is_target_in_form,
     is_transfer_encoding_framed, is_visible_target, origin_of, own_authority_of, request_target_of,
 };
 
@@ -308,12 +308,13 @@ pub fn told_of_handshake(request: &HandshakeRequest<'_>) -> HandshakeTold {
 /// the order of spec 15.2, the first that applies answering; none for an upgrade it takes.
 ///
 /// 1. what HTTP refuses of its own, a field value holding a control character but a tab or an
-///    octet past ASCII (RFC 9110 §5.5), a target refused by spec 15.12's rule, a `Host` missing,
-///    repeated or no host, a target in absolute-form that names none or another scheme (RFC 9112
-///    §3.2, §3.2.2), a `Content-Length` other than one line of digits alone, one whose number passes
-///    2⁶³ − 1, one beside a `Transfer-Encoding`, or a `Transfer-Encoding` whose final coding is not
-///    `chunked`, that lists a coding before its `chunked` or anything after its first, or one an
-///    HTTP/1.0 request carries (RFC 9112 §6.1, §6.3; spec 15.12), 400 unmarked;
+///    octet past ASCII (RFC 9110 §5.5), a target refused by spec 15.12's rule or in none of HTTP's
+///    forms, a `Host` missing, repeated or no host, a target in absolute-form that names none or
+///    another scheme (RFC 9112 §3.2, §3.2.2), a `Content-Length` other than one line of digits
+///    alone, one whose number passes 2⁶³ − 1, one beside a `Transfer-Encoding`, or a
+///    `Transfer-Encoding` whose final coding is not `chunked`, that lists a coding before its
+///    `chunked` or anything after its first, or one an HTTP/1.0 request carries (RFC 9112 §6.1,
+///    §6.3; spec 15.12), 400 unmarked;
 /// 2. a request whose authority — its absolute-form target's, else its `Host` — names a host it
 ///    does not take (spec 15.12), or none, whatever else the request holds, 403 `host-refused`;
 /// 3. a method but `GET` or `HEAD`, 405 `method-refused`, its `Allow` naming both;
@@ -336,6 +337,7 @@ pub fn refusal_of_handshake(
     // here
     if !has_visible_fields(request.raw_fields)
         || !is_visible_target(request.target)
+        || !is_target_in_form(request.method, request.target)
         || !is_framed(request)
     {
         return Some(host_malformed());

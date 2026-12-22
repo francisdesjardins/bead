@@ -89,7 +89,7 @@ public sealed partial class HttpTransportServer
         }
 
         // whether HTTP takes an HTTP/1 request's target, as HostsAndOrigins.IsTakenTarget says; over
-        // HTTP/2, Kestrel judged its :authority before the application runs
+        // HTTP/2 its :authority comes as its Host, judged as one
         internal static bool IsTakenTarget(HttpContext context)
         {
             var request = context.Request;

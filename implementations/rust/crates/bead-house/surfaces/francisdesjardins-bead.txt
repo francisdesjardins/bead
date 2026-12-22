@@ -1580,6 +1580,7 @@ crate::judgement::security
 crate::judgement::url_host
   fn url_host_of(input: &str) -> Option<String>
   fn is_host_name(read: &str) -> bool
+  fn tls_server_name_of(read: &str) -> Option<&str>
 crate::judgement::url_path
   fn pathname_of(pathname: &str) -> Option<String>
   fn pathname_refusal_of(pathname: &str) -> String
@@ -2038,7 +2039,7 @@ crate::mqtt::websocket
     Bytes(Bytes) #[cfg(feature = "mqtt")]
     Ping(Bytes) #[cfg(feature = "mqtt")]
     Pong #[cfg(feature = "mqtt")]
-    Close #[cfg(feature = "mqtt")]
+    Close(Bytes) #[cfg(feature = "mqtt")]
     derives Clone, Debug, Eq, PartialEq #[cfg(feature = "mqtt")]
   enum MqttFrameRefusal #[cfg(feature = "mqtt")]
     Masked #[cfg(feature = "mqtt")]

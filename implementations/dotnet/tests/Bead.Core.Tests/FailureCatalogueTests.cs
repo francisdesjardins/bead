@@ -81,6 +81,15 @@ public sealed class FailureCatalogueTests
         Assert.Equal((ProtocolCode.AccessDenied, "too quiet"), (AdmissionFailure.AccessDenied("too quiet").Code, AdmissionFailure.AccessDenied("too quiet").Detail));
         Assert.Equal((ProtocolCode.SessionRequired, ""), (AdmissionFailure.SessionRequired().Code, AdmissionFailure.SessionRequired().Detail));
         Assert.Equal(Failure.OfProtocol(ProtocolCode.AccessDenied, "too quiet"), AdmissionFailure.AccessDenied("too quiet").Failure);
+        Assert.Equal(Failure.OfProtocol(ProtocolCode.SessionRequired, "sign in"), AdmissionFailure.SessionRequired("sign in").Failure);
+        Assert.Equal("detail", Assert.Throws<ArgumentNullException>(() =>
+        {
+            return AdmissionFailure.AccessDenied(null!);
+        }).ParamName);
+        Assert.Equal("detail", Assert.Throws<ArgumentNullException>(() =>
+        {
+            return AdmissionFailure.SessionRequired(null!);
+        }).ParamName);
     }
 
     // another failure of the greeter's service, of another code

@@ -361,15 +361,16 @@ impl TlsWire {
         }
 
         // ! a pseudo-header the fields given name takes the place of its default, every one
-        // before any regular field (RFC 9113 §8.3)
+        // before any regular field (RFC 9113 §8.3); a CONNECT names no :scheme and no :path (§8.5)
         let defaults = [
             (":method", "POST"),
             (":scheme", "https"),
             (":path", "/bead"),
         ];
+        let is_connect = fields.contains(&(":method", "CONNECT"));
         let mut request: Vec<(&str, &str)> = defaults
             .into_iter()
-            .filter(|(name, _)| !fields.iter().any(|(given, _)| given == name))
+            .filter(|(name, _)| !is_connect && !fields.iter().any(|(given, _)| given == name))
             .collect();
         let stream_id = self.next_stream;
 

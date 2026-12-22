@@ -11,6 +11,23 @@ namespace Bead.Transport.WebSockets.Tests;
 public sealed class FrameMeterTests
 {
     [Fact]
+    public void Tells_the_first_verdict_to_a_sink_bound_after_the_frame_meter_failed()
+    {
+        var meter = new FrameMeter(new FrameMeter.MeterOptions { MaximumMessageBytes = 8, IsServer = false });
+        var first = FrameVerdict.Forbidden("first");
+        var later = FrameVerdict.Forbidden("later");
+        var told = new List<FrameVerdict>();
+
+        meter.Fail(first);
+        meter.Bind(told.Add);
+        meter.Fail(later);
+        meter.Tell();
+
+        Assert.Same(first, meter.Verdict);
+        Assert.Same(first, Assert.Single(told));
+    }
+
+    [Fact]
     public void Reports_each_frame_once_its_head_is_whole_with_its_end_opcode_final_bit_and_length()
     {
         var frames = new List<MeteredFrame>();

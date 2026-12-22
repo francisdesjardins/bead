@@ -1,7 +1,7 @@
 //! A transport server over HTTP (spec 15.6, 15.12), as the other sides'
-//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper's HTTP/1.1: a connection
-//! it draws and keeps by a token, since HTTP keeps none, each exchange after its connect presenting
-//! it, each `POST` carrying one envelope.
+//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper: HTTP/1.1, and HTTP/2
+//! under TLS. It draws a connection and keeps it by a token, since HTTP keeps none, each exchange
+//! after its connect presenting it, each `POST` carrying one envelope.
 
 use core::fmt;
 use core::future::poll_fn;
@@ -40,9 +40,8 @@ use crate::http::wire::{
 use crate::http_policy::HttpPolicy;
 use crate::identity::procedures_taken_of;
 use crate::judgement::hosts::{
-    TakenOrigins, assert_hosts, assert_origins, credential_of, has_visible_fields,
-    is_listed_origin, is_taken_host, is_taken_origin, is_visible_target, origin_of,
-    own_authority_of,
+    TakenOrigins, assert_hosts, assert_origins, credential_of, is_listed_origin, is_taken_host,
+    is_taken_origin, origin_of, own_authority_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -889,17 +888,15 @@ impl ServerInner {
         };
         let target = fields.target();
 
-        // * a field or a target past visible ASCII, a Content-Length that frames no body or whose
-        // number passes 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, before anything else,
-        // as HTTP answers it, its connection closed behind it
-        let is_visible = fields
-            .raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
-            && is_visible_target(Some(&target))
-            && fields.has_one_length()
-            && fields.has_counted_length()
-            && fields.is_transfer_encoding_framed();
-        let Some(authority) = is_visible.then(|| fields.authority(&target)).flatten() else {
+        // * a field or a target past visible ASCII, a target in none of HTTP's forms, a
+        // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a Transfer-Encoding
+        // spec 15.12 refuses, before anything else, as HTTP answers it, its connection closed
+        // behind it
+        let Some(authority) = fields
+            .is_well_formed(&target)
+            .then(|| fields.authority(&target))
+            .flatten()
+        else {
             return ready(malformed());
         };
         let authority = authority.authority.map(str::to_owned);

@@ -214,10 +214,10 @@ scheme. It reads a host once, as the URL Standard's host parser reads a special 
 built, by a transport client at its connect (spec 13.4). So is a host it reads outside a host name,
 `-a.localhost` or `a!b.localhost` say. A transport client reads its connect's whole target once,
 before anything moves: its port, a `u16` from 0 to 65,535, and its host, which it judges, dials,
-names and hands on as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`.
+names in its authority and hands on as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`.
 Its refusals come in spec 15.15's order, and a refused host's words name nothing of it. Its request
-names the host it read, in its `Host` and in its TLS server name. It reads no proxy, for any host. A
-connect that fails says the name went to the loopback
+names the host it read in its `Host`, and in its TLS server name without a final dot, as RFC 6066 §3
+writes one. It reads no proxy, for any host. A connect that fails says the name went to the loopback
 ([decision 0054](../../docs/decisions/0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)).
 
 Behind a proxy, a server over HTTP or WebSocket believes `X-Forwarded-For` from the proxies

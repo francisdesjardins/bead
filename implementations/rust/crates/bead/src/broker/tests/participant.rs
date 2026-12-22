@@ -7,7 +7,7 @@
     reason = "a twin plays its sentence whole, as the other sides' twins do"
 )]
 
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener, BrokerMessage,
-    BrokerPublished, BrokerStart,
+    BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
 use crate::broker::client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
@@ -40,7 +40,7 @@ use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent};
 use crate::duration::{DurationRefusal, NEVER};
 use crate::errors::{ProgrammerError, Refusal, TransportError};
-use crate::router::types::{RouterError, TransportMessage};
+use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
@@ -753,11 +753,7 @@ async fn acknowledges_a_message_once_taken_or_dropped_as_a_copy_never_after_its_
     }
 
     impl ServerListener for Slow {
-        fn on_message(
-            &self,
-            _message: TransportMessage,
-            _connection_handle: &crate::router::types::ConnectionHandle,
-        ) {
+        fn on_message(&self, _message: TransportMessage, _connection_handle: &ConnectionHandle) {
             locked(&self.unsettled_as_told).push(self.adapter.unsettled());
         }
     }
@@ -4251,9 +4247,19 @@ async fn attributes_to_its_stop_what_that_stop_ended_though_a_start_follows_it_a
     serving.stop().await;
 }
 
+// 200 ms, the wait each side's twin takes before it reads that something did not come; the spec
+// gives this no bound
+async fn quiet() {
+    crate::testing::rest(Duration::from_millis(200)).await;
+}
+
 // spec 15.21
 #[tokio::test]
 async fn resets_at_its_next_link_each_peer_whose_close_its_broker_did_not_take_as_it_stopped() {
+    const FIRST: u64 = 0xB000_0000_0000_0001;
+    const SECOND: u64 = 0xB000_0000_0000_0002;
+    const NEW: u64 = 0xB000_0000_0000_0012;
+
     let broker = broker();
     let (serving, server) = serving(&broker).await;
     let told = Arc::new(ServerTold::default());
@@ -4295,7 +4301,7 @@ async fn resets_at_its_next_link_each_peer_whose_close_its_broker_did_not_take_a
     locked(&heard.messages).clear();
     participant.stop().await;
     until(|| locked(&told.closed).len() == 1, "one told closed").await;
-    settle().await;
+    quiet().await;
 
     let closes: Vec<_> = heard
         .parcels()
@@ -4311,7 +4317,7 @@ async fn resets_at_its_next_link_each_peer_whose_close_its_broker_did_not_take_a
     locked(&heard.messages).clear();
     participant.start().await.expect("started");
     until(|| locked(&told.closed).len() == 2, "the first reset").await;
-    settle().await;
+    quiet().await;
 
     let resets: Vec<_> = heard
         .parcels()
@@ -4330,7 +4336,7 @@ async fn resets_at_its_next_link_each_peer_whose_close_its_broker_did_not_take_a
     participant.stop().await;
     locked(&heard.messages).clear();
     participant.start().await.expect("started");
-    settle().await;
+    quiet().await;
     assert!(
         heard
             .parcels()
@@ -4340,6 +4346,175 @@ async fn resets_at_its_next_link_each_peer_whose_close_its_broker_did_not_take_a
     );
     participant.dispose().await;
     serving.stop().await;
+
+    // * served as the other sides' twins serve: it serves `interop`, two peers connect, and its
+    // broker takes the first's CLOSE and not the second's
+    let holding = Arc::new(Calling {
+        holds_names: true,
+        ..Calling::of(adapter_of(&broker, "srv"))
+    });
+    let srv = BrokerParticipant::new(
+        Arc::<Calling>::clone(&holding),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let interop = srv
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let interop_told = Arc::new(ServerTold::default());
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&opens);
+
+    srv.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        if event.event == "parcel"
+            && event.direction == Some(DebugDirection::Rx)
+            && event.kind.as_deref() == Some("OPEN")
+        {
+            counting.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    interop.listen(Arc::new(AtServer(Arc::clone(&interop_told))));
+
+    let starting = crate::testing::spawn(interop.start());
+
+    until(|| holding.naming() == 1, "its name asked").await;
+    assert!(holding.grant_name(), "granted");
+    starting.await.expect("joined").expect("started");
+
+    let (first_peer, first_heard) = peer_of(&broker, ("c1", &[])).await;
+    let (second_peer, second_heard) = peer_of(&broker, ("c2", &[])).await;
+    let open_of = |(id, opener): (&str, u64)| {
+        write_parcel(&Parcel {
+            opener,
+            sequence: 1,
+            id: Some(id.to_owned()),
+            incarnation: Some(0xC0),
+            bound: Some(65_536),
+            ..Parcel::of(kinds::OPEN)
+        })
+        .expect("written")
+        .to_vec()
+    };
+
+    for (peer, heard, id, opener) in [
+        (&first_peer, &first_heard, "c1", FIRST),
+        (&second_peer, &second_heard, "c2", SECOND),
+    ] {
+        publish_to(peer, (["bead", "s", "interop"], open_of((id, opener)))).await;
+        until(|| heard.parcels().len() == 1, "its ACCEPT").await;
+
+        let ping = write_parcel(&Parcel {
+            opener,
+            acceptor: heard.parcels()[0].acceptor,
+            sequence: 2,
+            ..Parcel::of(kinds::PING)
+        })
+        .expect("written");
+
+        publish_to(peer, (["bead", "i", "srv"], ping.to_vec())).await;
+    }
+
+    until(|| locked(&interop_told.opened).len() == 2, "each open").await;
+
+    let former = (SECOND, second_heard.parcels()[0].acceptor);
+
+    *locked(&holding.drops_close) = Some(SECOND);
+    locked(&first_heard.messages).clear();
+    locked(&second_heard.messages).clear();
+    srv.stop().await;
+    quiet().await;
+    assert_eq!(
+        first_heard
+            .parcels()
+            .iter()
+            .map(|parcel| (parcel.kind, parcel.code))
+            .collect::<Vec<_>>(),
+        [(kinds::CLOSE, Some(1001))],
+        "the first's CLOSE taken"
+    );
+    assert!(
+        second_heard.parcels().is_empty(),
+        "the second's CLOSE not taken"
+    );
+
+    // * an attempt that fails before its up, its inbox refused: no RESET goes, each kept for the next
+    // link that tells up
+    holding.refuses_inbox.store(1, Ordering::SeqCst);
+
+    let before = holding.calls().len();
+
+    // its start fails once its adapter's stop settled, which follows all that link was handed
+    assert!(srv.start().await.is_err(), "its start failed");
+    assert!(
+        calls_since(&holding, before)
+            .iter()
+            .any(|call| call == "stop"),
+        "its adapter stopped"
+    );
+    quiet().await;
+    assert_eq!(holding.naming(), 0, "its name never asked");
+    assert!(second_heard.parcels().is_empty(), "no RESET");
+
+    // * its next link, its name's answer held while the second opens a new pair: its ACCEPT, then the
+    // RESET of its old pair, on its inbox, nothing before them nor between them
+    let restarting = crate::testing::spawn(srv.start());
+
+    until(|| holding.naming() == 1, "its name's answer held").await;
+    publish_to(
+        &second_peer,
+        (["bead", "s", "interop"], open_of(("c2", NEW))),
+    )
+    .await;
+    until(|| opens.load(Ordering::SeqCst) == 3, "its OPEN read").await;
+    assert!(holding.grant_name(), "granted");
+    restarting.await.expect("joined").expect("started");
+    until(
+        || second_heard.parcels().len() >= 2,
+        "two parcels on its inbox",
+    )
+    .await;
+    quiet().await;
+    assert_eq!(
+        second_heard
+            .parcels()
+            .iter()
+            .take(2)
+            .map(|parcel| {
+                let acceptor = if parcel.kind == kinds::RESET {
+                    parcel.acceptor
+                } else {
+                    0
+                };
+
+                (parcel.kind, parcel.opener, acceptor)
+            })
+            .collect::<Vec<_>>(),
+        [(kinds::ACCEPT, NEW, 0), (kinds::RESET, former.0, former.1)],
+        "the ACCEPT of its new pair, then the RESET of its old one"
+    );
+
+    // * a stop and a start again: none left to reset
+    srv.stop().await;
+    locked(&first_heard.messages).clear();
+    locked(&second_heard.messages).clear();
+
+    let again = crate::testing::spawn(srv.start());
+
+    until(|| holding.naming() == 1, "its name asked again").await;
+    assert!(holding.grant_name(), "granted");
+    again.await.expect("joined").expect("started");
+    quiet().await;
+    assert!(
+        first_heard
+            .parcels()
+            .iter()
+            .chain(second_heard.parcels().iter())
+            .all(|parcel| parcel.kind != kinds::RESET),
+        "no RESET again"
+    );
+    srv.dispose().await;
+    first_peer.stop().await;
+    second_peer.stop().await;
 }
 
 // ── A stop that lets each name go first (spec 15.18, 15.21) ───────────────────────────────────
@@ -4537,6 +4712,32 @@ async fn refuses_503_an_open_that_comes_while_its_stop_lets_its_names_go_its_ada
     assert_eq!(locked(&told.opened).len(), 1, "no connection told");
     assert!(calling.settle_unsubscribe(Ok(())), "let go");
     stopping.await.expect("joined");
+    participant.dispose().await;
+}
+
+// spec 15.18, 15.21
+#[tokio::test]
+async fn refuses_503_an_open_to_a_name_whose_server_has_not_started() {
+    let broker = broker();
+    let adapter = adapter_of(&broker, "server");
+    let participant = participant_of(&adapter, &BrokerParticipantOptions::default());
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let told = Arc::new(ServerTold::default());
+
+    server.listen(Arc::new(AtServer(Arc::clone(&told))));
+    participant.start().await.expect("started");
+    // * its broker holds the name, as one its last run left there
+    adapter
+        .subscribe(
+            &["bead", "s", "interop"].map(str::to_owned),
+            BrokerSubscription::default(),
+        )
+        .await
+        .expect("held");
+    refused_503(&broker, ("late", 0xA400_0000_0000_0004)).await;
+    assert!(locked(&told.opened).is_empty(), "no connection told");
     participant.dispose().await;
 }
 
@@ -7224,6 +7425,541 @@ async fn reports_a_name_whose_subscription_its_adapter_fails_past_its_bound_as_i
         "still unheld"
     );
     clients.stop().await;
+    participant.stop().await;
+}
+
+// an adapter around a memory broker's that writes `handed <name>` into `log` for each name its
+// participant hands it, in their order; that holds each name's answer, by name, while `holds_names`
+// says so, until the test answers it; that admits `capacity` names of a link and refuses each
+// further one as it is handed, as an AMQP 1.0 broker's channel-max makes its adapter do (spec
+// 15.34), its inbox not counted; and that holds its inbox's answer while `holds_inbox` says so
+#[derive(Debug)]
+struct Handing {
+    inner: MemoryBrokerAdapter,
+    log: Arc<Mutex<Vec<String>>>,
+    holds_inbox: AtomicBool,
+    holds_names: AtomicBool,
+    capacity: AtomicUsize,
+    // the names its link admitted, counted anew at each start
+    admitted: AtomicUsize,
+    // the starts it was called for
+    starts: AtomicUsize,
+    inbox: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
+    answers: Mutex<Vec<(String, tokio::sync::oneshot::Sender<()>)>>,
+}
+
+impl Handing {
+    fn of(inner: MemoryBrokerAdapter, log: &Arc<Mutex<Vec<String>>>) -> Self {
+        Self {
+            inner,
+            log: Arc::clone(log),
+            holds_inbox: AtomicBool::new(false),
+            holds_names: AtomicBool::new(false),
+            capacity: AtomicUsize::new(usize::MAX),
+            admitted: AtomicUsize::new(0),
+            starts: AtomicUsize::new(0),
+            inbox: Mutex::default(),
+            answers: Mutex::default(),
+        }
+    }
+
+    // grants the inbox subscription it holds first
+    fn grant_inbox(&self) -> bool {
+        let grant = {
+            let mut inbox = locked(&self.inbox);
+
+            (!inbox.is_empty()).then(|| inbox.remove(0))
+        };
+
+        grant.is_some_and(|grant| grant.send(()).is_ok())
+    }
+
+    // the inbox subscriptions it holds, ungranted
+    fn inbox_asked(&self) -> usize {
+        locked(&self.inbox).len()
+    }
+
+    // the names whose answer it holds
+    fn holding(&self) -> usize {
+        locked(&self.answers).len()
+    }
+
+    // answers each name of `names` whose answer it holds, in their order
+    fn answer_each(&self, names: &[&str]) {
+        for name in names {
+            let answer = {
+                let mut answers = locked(&self.answers);
+
+                answers
+                    .iter()
+                    .position(|(held, _)| held == name)
+                    .map(|at| answers.remove(at).1)
+            };
+
+            if let Some(answer) = answer {
+                answer.send(()).ok();
+            }
+        }
+    }
+
+    // refuses each name of `names` whose answer it holds: its answer let go, a refusal
+    fn refuse_each(&self, names: &[&str]) {
+        let mut answers = locked(&self.answers);
+
+        answers.retain(|(held, _)| !names.contains(&held.as_str()));
+    }
+}
+
+impl BrokerAdapter for Handing {
+    fn transport_type(&self) -> &str {
+        self.inner.transport_type()
+    }
+
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> BrokerCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn delivery(&self) -> BrokerDelivery {
+        self.inner.delivery()
+    }
+
+    fn is_secure(&self) -> bool {
+        self.inner.is_secure()
+    }
+
+    fn receive_bound(&self, topic: &[String]) -> u64 {
+        self.inner.receive_bound(topic)
+    }
+
+    fn maximum_payload_bytes(&self, topic: &[String]) -> u64 {
+        self.inner.maximum_payload_bytes(topic)
+    }
+
+    fn listen(&self, listener: Arc<dyn BrokerListener>) {
+        self.inner.listen(listener);
+    }
+
+    fn unlisten(&self, listener: &Arc<dyn BrokerListener>) {
+        self.inner.unlisten(listener);
+    }
+
+    fn start(
+        &self,
+        options: BrokerStart,
+    ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
+        self.admitted.store(0, Ordering::SeqCst);
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        self.inner.start(options)
+    }
+
+    fn subscribe(
+        &self,
+        topic: &[String],
+        options: BrokerSubscription,
+    ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
+        let place = topic.get(1).map(String::as_str);
+
+        if place == Some("i") && self.holds_inbox.load(Ordering::SeqCst) {
+            let (grant, granted) = tokio::sync::oneshot::channel();
+            let inner = self.inner.clone();
+            let topic = topic.to_vec();
+
+            locked(&self.inbox).push(grant);
+
+            return Box::pin(async move {
+                granted
+                    .await
+                    .map_err(|_dropped| BrokerError::failed("let go"))?;
+                inner.subscribe(&topic, options).await
+            });
+        }
+
+        if place != Some("s") {
+            return self.inner.subscribe(topic, options);
+        }
+
+        let name = topic.get(2).cloned().unwrap_or_default();
+
+        locked(&self.log).push(format!("handed {name}"));
+
+        if self.admitted.load(Ordering::SeqCst) >= self.capacity.load(Ordering::SeqCst) {
+            let refused = format!(
+                "its broker refused the subscription to bead/s/{name}: no channel left under its channel-max"
+            );
+
+            return Box::pin(async move { Err(BrokerError::failed(refused)) });
+        }
+
+        self.admitted.fetch_add(1, Ordering::SeqCst);
+
+        if !self.holds_names.load(Ordering::SeqCst) {
+            return self.inner.subscribe(topic, options);
+        }
+
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let inner = self.inner.clone();
+        let topic = topic.to_vec();
+
+        locked(&self.answers).push((name, answer));
+
+        // * its broker asked once the test answered
+        Box::pin(async move {
+            answered
+                .await
+                .map_err(|_dropped| BrokerError::failed("let go"))?;
+            inner.subscribe(&topic, options).await
+        })
+    }
+
+    fn unsubscribe(
+        &self,
+        topic: &[String],
+    ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
+        self.inner.unsubscribe(topic)
+    }
+
+    fn publish(
+        &self,
+        publication: BrokerPublication,
+    ) -> crate::router::types::BoxFuture<Result<BrokerPublished, BrokerError>> {
+        self.inner.publish(publication)
+    }
+
+    fn stop(&self) -> crate::router::types::BoxFuture<()> {
+        self.inner.stop()
+    }
+}
+
+// what a server's transport reports, written into its list behind its label
+struct Labelled(&'static str, Arc<Mutex<Vec<String>>>);
+
+impl ServerListener for Labelled {
+    fn on_error(&self, error: &RouterError, _connection_handle: Option<&ConnectionHandle>) {
+        locked(&self.1).push(format!("{} {error}", self.0));
+    }
+}
+
+// what `log` holds from `from` on
+fn since(log: &Mutex<Vec<String>>, from: usize) -> Vec<String> {
+    locked(log).get(from..).unwrap_or_default().to_vec()
+}
+
+// the names `log` tells handed from `from` on, in their order
+fn handed_since(log: &Mutex<Vec<String>>, from: usize) -> Vec<String> {
+    since(log, from)
+        .into_iter()
+        .filter(|line| line.starts_with("handed "))
+        .collect()
+}
+
+// one round trip through its participant's owner: each job posted before it has run
+async fn turned(participant: &BrokerParticipant) {
+    participant
+        .run(|_state: &mut ParticipantState| ())
+        .await
+        .ok();
+}
+
+fn names_of(names: &[&str]) -> std::collections::BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+// spec 15.21
+#[tokio::test]
+async fn asks_every_name_of_its_started_servers_transports_before_awaiting_any_answer_in_the_order_they_were_made_and_tells_up_once_each_is_answered_as_it_links_anew()
+ {
+    const REFUSAL: &str = "the name b is not served: its broker refused the subscription to bead/s/b: no channel left under its channel-max";
+
+    let broker = broker();
+    let inner = adapter_of(&broker, "server");
+    // * what its adapter is handed and what its participant tells, in one order
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let handing = Arc::new(Handing::of(inner.clone(), &log));
+    let participant = BrokerParticipant::new(
+        Arc::<Handing>::clone(&handing),
+        &BrokerParticipantOptions {
+            heartbeat: Some(NEVER),
+            reconnect: Some(immediately()),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let tracing = Arc::clone(&log);
+
+    participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        let line = match (event.event, event.state, &event.name, event.is_held) {
+            ("link", Some(state), _, _) => format!("link {state}"),
+            ("names", _, Some(name), Some(true)) => format!("{name} held"),
+            ("names", _, Some(name), Some(false)) => format!("{name} let go"),
+            ("report", ..) => "report".to_owned(),
+            _ => return,
+        };
+
+        locked(&tracing).push(line);
+    }));
+
+    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&reported);
+
+    participant.on_error(Arc::new(move |error: &RouterError| {
+        locked(&hearing).push(format!("participant {error}"));
+    }));
+
+    // * made A, then S, then B: their creation order, which their names are asked in
+    let first = participant
+        .server(&BrokerTransportServerOptions::new(["a1", "a2"]))
+        .expect("a server");
+    let under_way = participant
+        .server(&BrokerTransportServerOptions::new(["s"]))
+        .expect("a server");
+    let third = participant
+        .server(&BrokerTransportServerOptions::new(["b"]))
+        .expect("a server");
+
+    for (label, server) in [("A", &first), ("S", &under_way), ("B", &third)] {
+        server.listen(Arc::new(Labelled(label, Arc::clone(&reported))));
+    }
+
+    // * B started before A: its first-start order is not its creation order
+    third.start().await.expect("started");
+    first.start().await.expect("started");
+
+    // * leg 1: no name asked before its inbox is held, then every one at once, in their order
+    let mut from = locked(&log).len();
+
+    handing.holds_inbox.store(true, Ordering::SeqCst);
+    handing.holds_names.store(true, Ordering::SeqCst);
+    inner.lose();
+    until(|| handing.inbox_asked() == 1, "its inbox asked anew").await;
+    turned(&participant).await;
+    assert!(
+        handed_since(&log, from).is_empty(),
+        "no name before its inbox"
+    );
+    handing.holds_inbox.store(false, Ordering::SeqCst);
+    assert!(handing.grant_inbox(), "its inbox granted");
+    until(|| handed_since(&log, from).len() == 3, "three names handed").await;
+    assert_eq!(
+        handed_since(&log, from),
+        ["handed a1", "handed a2", "handed b"],
+        "each once, in their order"
+    );
+    assert_eq!(handing.holding(), 3, "none answered");
+    assert!(
+        !since(&log, from).iter().any(|line| line == "link up"),
+        "up not told"
+    );
+
+    // * b answered first, then a2, each held before the next answer goes, so that the order its
+    // broker acknowledged them in is the test's
+    handing.answer_each(&["b"]);
+    until(|| participant.names().contains("b"), "b held").await;
+    handing.answer_each(&["a2"]);
+    until(|| participant.names().contains("a2"), "a2 held").await;
+    turned(&participant).await;
+    assert!(
+        !since(&log, from).iter().any(|line| line == "link up"),
+        "up awaits a1"
+    );
+    handing.answer_each(&["a1"]);
+    until(
+        || since(&log, from).iter().any(|line| line == "link up"),
+        "up again",
+    )
+    .await;
+    assert_eq!(
+        since(&log, from),
+        [
+            "link down",
+            "handed a1",
+            "handed a2",
+            "handed b",
+            "b held",
+            "a2 held",
+            "a1 held",
+            "link up"
+        ],
+        "its names in its broker's order, then up"
+    );
+
+    // * leg 2: a capacity of two refuses the last name in that order, reported on B alone, and up
+    // goes without it
+    from = locked(&log).len();
+    handing.holds_names.store(false, Ordering::SeqCst);
+    handing.capacity.store(2, Ordering::SeqCst);
+    inner.lose();
+    until(
+        || since(&log, from).iter().any(|line| line == "link up"),
+        "up without b",
+    )
+    .await;
+    turned(&participant).await;
+    assert_eq!(
+        *locked(&reported),
+        [format!("B {REFUSAL}")],
+        "b reported once, on B alone"
+    );
+    assert_eq!(
+        since(&log, from),
+        [
+            "link down",
+            "handed a1",
+            "handed a2",
+            "handed b",
+            "report",
+            "a1 held",
+            "a2 held",
+            "link up"
+        ],
+        "up without it"
+    );
+    assert_eq!(
+        participant.names(),
+        names_of(&["a1", "a2"]),
+        "a1 and a2 held"
+    );
+
+    // * leg 3: a start under way's name asked first, alone, and A's and B's only once it settled
+    // (support.md)
+    handing.capacity.store(usize::MAX, Ordering::SeqCst);
+    participant.stop().await;
+    from = locked(&log).len();
+    handing.holds_names.store(true, Ordering::SeqCst);
+
+    let starting = crate::testing::spawn(under_way.start());
+
+    until(|| handed_since(&log, from).len() == 1, "s handed").await;
+    turned(&participant).await;
+    assert_eq!(handed_since(&log, from), ["handed s"], "s alone, first");
+    handing.answer_each(&["s"]);
+    until(
+        || handed_since(&log, from).len() == 4,
+        "three more names handed",
+    )
+    .await;
+    assert_eq!(
+        handed_since(&log, from),
+        ["handed s", "handed a1", "handed a2", "handed b"],
+        "then A's and B's, in their order"
+    );
+    handing.answer_each(&["a1", "a2", "b"]);
+    starting.await.expect("joined").expect("S started");
+    turned(&participant).await;
+    assert_eq!(under_way.ready_state(), ReadyState::Open, "S started");
+
+    let told = since(&log, from);
+    let at = |line: &str| told.iter().position(|told| told == line);
+
+    assert!(
+        at("link up") > at("handed b"),
+        "up told once every name settled"
+    );
+    assert_eq!(
+        participant.names(),
+        names_of(&["a1", "a2", "b", "s"]),
+        "every name held"
+    );
+    assert_eq!(*locked(&reported), [format!("B {REFUSAL}")], "no report");
+
+    // * leg 4: a capacity of three with a start under way refuses B's name, the last in its order,
+    // and its link and S's start are kept
+    under_way.stop().await.expect("stopped");
+    participant.stop().await;
+    handing.holds_names.store(false, Ordering::SeqCst);
+    handing.capacity.store(3, Ordering::SeqCst);
+    under_way.start().await.expect("S started");
+    turned(&participant).await;
+    assert_eq!(
+        *locked(&reported),
+        [format!("B {REFUSAL}"), format!("B {REFUSAL}")],
+        "b refused, reported on B alone"
+    );
+    assert_eq!(under_way.ready_state(), ReadyState::Open, "S started");
+    assert!(participant.is_linked(), "its link kept");
+    assert_eq!(
+        participant.names(),
+        names_of(&["a1", "a2", "s"]),
+        "s, a1 and a2 held"
+    );
+    participant.dispose().await;
+}
+
+// spec 15.21
+#[tokio::test]
+async fn links_anew_past_the_refusal_of_a_name_whose_started_server_stopped_as_its_answer_was_awaited_reporting_nothing()
+ {
+    let broker = broker();
+    let inner = adapter_of(&broker, "server");
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let handing = Arc::new(Handing::of(inner.clone(), &log));
+    let participant = BrokerParticipant::new(
+        Arc::<Handing>::clone(&handing),
+        &BrokerParticipantOptions {
+            heartbeat: Some(NEVER),
+            reconnect: Some(immediately()),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let links: Arc<Mutex<Vec<String>>> = Arc::default();
+    let tracing = Arc::clone(&links);
+
+    participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+        if let ("link", Some(state)) = (event.event, event.state) {
+            locked(&tracing).push(format!("link {state}"));
+        }
+    }));
+
+    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&reported);
+
+    participant.on_error(Arc::new(move |error: &RouterError| {
+        locked(&hearing).push(format!("participant {error}"));
+    }));
+
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["a"]))
+        .expect("a server");
+
+    server.listen(Arc::new(Labelled("server", Arc::clone(&reported))));
+    server.start().await.expect("started");
+
+    let starts = handing.starts.load(Ordering::SeqCst);
+    let from = locked(&links).len();
+
+    handing.holds_names.store(true, Ordering::SeqCst);
+    inner.lose();
+    until(|| handing.holding() == 1, "its name asked anew").await;
+
+    // * its server stopped as its name's answer is awaited, then that name refused
+    let stopping = server.stop();
+
+    handing.refuse_each(&["a"]);
+    stopping.await.expect("stopped");
+    until(
+        || since(&links, from).iter().any(|line| line == "link up"),
+        "up again",
+    )
+    .await;
+    turned(&participant).await;
+
+    // * that attempt went on: one start, up told, and nothing reported
+    assert_eq!(
+        handing.starts.load(Ordering::SeqCst) - starts,
+        1,
+        "one start"
+    );
+    assert_eq!(
+        since(&links, from),
+        ["link down", "link up"],
+        "down, then up"
+    );
+    assert!(locked(&reported).is_empty(), "nothing reported");
+    assert!(participant.is_linked(), "linked");
     participant.stop().await;
 }
 

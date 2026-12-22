@@ -5871,6 +5871,46 @@ test.describe('createRouterServer, its metrics', () => {
     await expect(asking).rejects.toBeInstanceOf(DisconnectError);
   });
 
+  // spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in a
+  // later turn
+  test('counts a command whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
+    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+
+    for (const isSignalFirst of [true, false]) {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { open, transport } = createScriptedTransport({ clock });
+      const router = createRouterServer(transport, { clock, metricsRegistry });
+      const controller = new AbortController();
+
+      open(first);
+
+      const waiting = router.request(new Uint8Array(0), {
+        options: { ...options, connectionHandle: first, signal: controller.signal },
+        procedure: echo,
+        series: router.declareRequester(echo),
+      });
+
+      if (isSignalFirst) {
+        controller.abort();
+        router[Symbol.dispose]();
+        await expect(waiting).rejects.toBeInstanceOf(CancelError);
+      } else {
+        router[Symbol.dispose]();
+        controller.abort();
+        await expect(waiting).rejects.toThrow(
+          new DisconnectError('the router was disposed before the answer')
+        );
+      }
+
+      expect(countedOf(metricsRegistry)).toEqual([
+        made('duration_seconds_count{} 1'),
+        made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+        made('started_total{} 1'),
+      ]);
+    }
+  });
+
   // debugging 9.2
   test('counts a notification it cannot hand to its transport as failed, and one its transport refuses once it has it as sent', async () => {
     const metricsRegistry = createMetricsRegistry();

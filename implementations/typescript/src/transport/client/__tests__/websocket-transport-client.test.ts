@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer as createNodeServer } from 'node:http';
+import { createServer as createNodeServer, type Server } from 'node:http';
+import { createSecureServer } from 'node:http2';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mock } from 'node:test';
-import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { getCACertificates, setDefaultCACertificates, type TLSSocket } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../../router/client/router-client';
@@ -68,13 +69,14 @@ import { createWebSocketTransportServer } from '../../server/websocket-transport
 import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
 import { createFakeWebSocket } from './fake-websocket';
-import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -199,6 +201,23 @@ test('a connect cancelled before its handshake changes nothing, and one cancelle
   await expect(connecting).rejects.toBeInstanceOf(CancelError);
   expect(client.isClosed()).toBe(true);
   expect(fake.sockets[0]?.readyState).toBe(3);
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  const target = { host, port: listener.port };
+
+  // * the platform's own WebSocket, the default, opens no socket; `ws` dials
+  await using own = createWebSocketTransportClient();
+
+  await expect(own.connect(target)).rejects.toThrow('1006');
+  expect(listener.counted.sockets).toBe(0);
+
+  await using given = createWebSocketTransportClient({ WebSocket: WsClient });
+
+  await expect(given.connect(target)).rejects.toBeInstanceOf(ConnectError);
+  expect(listener.counted.sockets).toBe(1);
 });
 
 test('its own close or dispose raises a clean close, not quick, on both ends', async () => {
@@ -5416,4 +5435,189 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
 
     expect([resolver.asked, server.hosts.length]).toEqual([[PROBE], 2]);
   });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('connects over TLS naming its host without its final dot', async () => {
+    await using server = await startNoting();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const clientOf = () => {
+      return createWebSocketTransportClient({
+        tls: { authorities: PKI.root },
+        WebSocket: WsClient as unknown as IWebSocketConstructor,
+      });
+    };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+
+      await client.connect({ host: 'localhost.', port: front.port, secured: true });
+      const isOpen = client.isOpen();
+      await client.disconnect();
+
+      expect([isOpen, resolver.asked, front.serverNames, server.hosts]).toEqual([
+        true,
+        ['localhost.'],
+        ['localhost'],
+        [`localhost.:${String(front.port)}`],
+      ]);
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+      const refused = await settledOf(() => {
+        return client.connect({ host: 'other.localhost.', port: front.port, secured: true });
+      });
+
+      await front.ended(1);
+      expect([
+        refused instanceof ConnectError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        front.serverNames,
+        server.hosts.length,
+      ]).toEqual([true, true, ['other.localhost'], 1]);
+    }
+  });
+
+  // spec 13.4, 15.2
+  test('opens over wss on the loopback behind a server that prefers HTTP/2 and upgrades over HTTP/1.1', async () => {
+    // * the default client takes no tls: its dialer trusts the process's own authorities
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+    });
+    const websocket = new WebSocketServer({ server: secured as unknown as Server });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+        const connection = nextConnection(websocket);
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        await connection;
+        expect([named, client.isOpen(), client.isSecure]).toEqual([named, true, true]);
+        await client.disconnect();
+      }
+
+      // * each connect asks HTTP/2 first, then HTTP/1.1 alone once its Extended CONNECT is refused
+      expect(negotiated).toEqual(['h2', 'http/1.1', 'h2', 'http/1.1']);
+    } finally {
+      await stopServer(websocket);
+      secured.close();
+      setDefaultCACertificates(roots);
+    }
+  });
+
+  // spec 13.4; RFC 8441 §4
+  test('opens over the HTTP/2 stream of a front on the loopback that takes an Extended CONNECT', async () => {
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const asked: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+      settings: { enableConnectProtocol: true },
+    });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    secured.on('stream', (stream, headers) => {
+      asked.push([headers[':method'], headers[':protocol']]);
+      stream.on('error', () => {});
+      stream.respond({ ':status': 200 });
+      // its client's close, answered 1000 in a frame of its own (RFC 6455 §5.5.1)
+      stream.once('data', () => {
+        stream.end(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
+      });
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        expect([named, client.isOpen()]).toEqual([named, true]);
+        await client.disconnect();
+      }
+
+      expect([negotiated, asked]).toEqual([
+        ['h2', 'h2'],
+        [
+          ['CONNECT', 'websocket'],
+          ['CONNECT', 'websocket'],
+        ],
+      ]);
+    } finally {
+      secured.close();
+      setDefaultCACertificates(roots);
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using server = await startNoting();
+    await using front = await createTlsFront(server.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * its default constructor, Node's global WebSocket for a host off the machine, whose roots
+    // hold no test root, so its handshake fails after its ClientHello came
+    const client = createWebSocketTransportClient();
+    const refused = await settledOf(() => {
+      return client.connect({ host: 'localhost.', port: front.port, secured: true });
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof ConnectError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      server.hosts,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
+  });
+});
+
+test('refuses application TLS options in a browser before it constructs a WebSocket', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  expect(descriptor).toBeDefined();
+  Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+
+  try {
+    expect(() => {
+      return createWebSocketTransportClient({
+        WebSocket: globalThis.WebSocket,
+        tls: { authorities: PKI.root },
+      });
+    }).toThrow(new ProgrammerError('a page chooses no TLS client certificate, its browser does'));
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
+  }
 });

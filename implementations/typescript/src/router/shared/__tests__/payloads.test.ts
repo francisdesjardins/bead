@@ -418,6 +418,7 @@ test('refuses what a JSON payload does not read in its own words', () => {
     [utf8(`"${BACKSLASH}ud800"`), 'a surrogate alone'],
     [utf8(`{"${BACKSLASH}udc00":1}`), 'a surrogate alone'],
     [utf8('1E400'), 'a number past a double'],
+    [utf8(`[null,[true],"${BACKSLASH}u00e9",{"b":false},1E400]`), 'a number past a double'],
     [utf8(`${'['.repeat(65)}${']'.repeat(65)}`), 'nested past 64'],
   ];
 

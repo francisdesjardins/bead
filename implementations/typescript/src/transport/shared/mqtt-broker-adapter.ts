@@ -53,6 +53,7 @@ import {
   isBrokerUrlWellFormed,
   isLoopbackUrl,
   isSecureUrl,
+  tlsServerNameOf,
   urlHostOf,
 } from './secure';
 import { withSlicedSends } from './sliced-sends';
@@ -93,8 +94,9 @@ export interface IMqttBrokerAdapterOptions {
   /**
    * How long it waits, in milliseconds: its start, for its password, where it asks its provider,
    * and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and
-   * its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT (spec 15.26, 15.27,
-   * 15.30). Defaults to {@link CONNECT_TIMEOUT}.
+   * its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT and, over a
+   * WebSocket, its closing handshake (spec 15.26, 15.27, 15.30). Defaults to
+   * {@link CONNECT_TIMEOUT}.
    */
   connectTimeout?: number | undefined;
   /** At least once by default, each publication of QoS 1; at most once, of QoS 0 (spec 15.28). */
@@ -193,9 +195,13 @@ interface IIncarnation {
   readonly identifiers: IPacketIdentifiers;
   /** Its QoS 1 publications sent and not acknowledged. */
   inFlight: number;
+  /** Its WebSocket's close held, where it links over `ws` or `wss`. */
+  hold: IClosingHold | undefined;
   /** Up, its CONNACK read, and not ended. */
   isLinked: boolean;
   isRetired: boolean;
+  /** Its stop asked for its DISCONNECT: every close its WebSocket sends from then on is 1000. */
+  isStopping: boolean;
   /** Its broker said no shared subscription, by its CONNACK or a SUBACK of 0x9E. */
   isSharedRefused: boolean;
   /** Ended by its broker for another link of its id, DISCONNECT 0x8E. */
@@ -211,17 +217,53 @@ interface IIncarnation {
   readonly refusals: Map<string, number[]>;
   /** Its CONNACK's Receive Maximum, its send quota. */
   receiveMaximum: number;
+  /** Its start under way, failed as its WebSocket's close goes before its CONNACK. */
+  unlinked: (() => void) | undefined;
   /** Its publications waiting on the quota, in their order. */
   readonly waiting: { readonly fail: (error: Error) => void; readonly send: () => void }[];
 }
 
+/** The part of Node's `ws` and a page's `WebSocket` an MQTT link closes by. */
+interface IClosingSocket {
+  readonly readyState: number;
+  addEventListener(type: 'close', listener: () => void, options: { once: boolean }): void;
+  close(code?: number, reason?: string | Uint8Array): void;
+  /** Node's `ws` alone: its connection ended at once, no close sent. */
+  terminate?: (() => void) | undefined;
+}
+
+/** A WebSocket's close held to RFC 6455's closing handshake, which its stop's timer ends. */
+interface IClosingHold {
+  /** Ends its connection at once, without a reset: `ws`'s own in Node, its stream's in a page. */
+  readonly end: () => void;
+}
+
+/** The `WebSocket` of the `ws` MQTT.js itself loads in Node. */
+type MqttWebSocketClass = new (
+  url: string,
+  protocols: string[],
+  // oxlint-disable-next-line bead/options-last -- `ws`'s own constructor, which MQTT.js calls so
+  options: IClientOptions['wsOptions']
+) => IClosingSocket;
+
 // constants
 
-/** How long a start waits for its password, where it asks its provider, and its CONNACK, a subscription for its SUBACK, a subscription let go for its UNSUBACK, and a stop for what it was handed and its UNSUBACKs, then for its DISCONNECT, by default: 30 seconds (spec 15.30). */
+/** How long a start waits for its password, where it asks its provider, and its CONNACK, a subscription for its SUBACK, a subscription let go for its UNSUBACK, and a stop for what it was handed and its UNSUBACKs, then for its DISCONNECT and, over a WebSocket, its closing handshake, by default: 30 seconds (spec 15.30). */
 export const CONNECT_TIMEOUT = 30_000;
 
 /** Its Keep Alive, by default: 30 seconds, its will inside two heartbeats where its CONNACK names no Server Keep Alive (spec 15.26, 15.30). */
 export const KEEP_ALIVE = 30_000;
+
+// how long its WebSocket's closing handshake lasts at most, from its own close or the broker's it
+// answered, which no option changes: past it, its connection ends (RFC 6455 §7.1.1)
+const MQTT_CLOSE_TIMEOUT = 5_000;
+
+// RFC 6455's status code of a close that ends its purpose (§7.4.1)
+const NORMAL_CLOSURE = 1000;
+
+// a WebSocket's readyState, as the WHATWG's API and `ws` both number it
+const WEBSOCKET_OPEN = 1;
+const WEBSOCKET_CLOSING = 2;
 
 // the longest Keep Alive a CONNECT carries, a Two Byte Integer of seconds (MQTT 5.0 §3.1.2.10)
 const LONGEST_KEEP_ALIVE = 65_535_000;
@@ -345,6 +387,109 @@ const mqttWebSocketOptions = (
   return { maxPayload: Math.max(WS_MESSAGE_BYTES, maximumPacketSize), perMessageDeflate: false };
 };
 
+let mqttWebSocket: MqttWebSocketClass | undefined;
+
+// ! the `ws` MQTT.js itself loads, whose `createWebSocketStream` wraps the socket built here: a
+// bump of MQTT.js re-reads its lib/connect/ws.js
+const mqttWebSocketOf = (): MqttWebSocketClass => {
+  if (mqttWebSocket === undefined) {
+    const nodeModule = builtinOf('node:module') as {
+      createRequire(from: string): { (id: string): unknown; resolve(id: string): string };
+    };
+    const entry = nodeModule.createRequire(import.meta.url).resolve('mqtt');
+
+    mqttWebSocket = nodeModule.createRequire(entry)('ws') as MqttWebSocketClass;
+  }
+
+  return mqttWebSocket;
+};
+
+/**
+ * `socket`'s close held to RFC 6455's closing handshake (spec 15.26): every close it sends is 1000
+ * once `isStopping` holds or where no code is given, and an echo of its broker's code and reason
+ * otherwise (§5.5.1); in Node, `terminate()` while it is open sends a close of 1000 and lets `ws`
+ * run the handshake, and does nothing while it closes. Its first close calls `closing` with its
+ * cause and arms {@link MQTT_CLOSE_TIMEOUT} on `platform`, past which its connection ends.
+ */
+// ! rests on how `ws` 8.23.1 calls them: `close()` for a close of no body and `close(code, reason)`
+// for another, its broker's (websocket.js receiverOnConclude), `close(code)` for its own failure
+// (receiverOnError), and `terminate()` from its stream's destroy (stream.js); a bump re-reads them
+const holdClose = (
+  socket: IClosingSocket,
+  {
+    closing,
+    destroy,
+    isStopping,
+    platform,
+  }: {
+    closing: (cause: string) => void;
+    destroy: () => void;
+    isStopping: () => boolean;
+    platform: IClock;
+  }
+): IClosingHold => {
+  const close = socket.close.bind(socket);
+  const terminate = socket.terminate?.bind(socket);
+  // * a page's browser alone ends its connection: its stream ends, which settles its client
+  const end = terminate ?? destroy;
+  let timer: TimeoutId | undefined;
+  let isClosing = false;
+
+  const first = (cause: string): void => {
+    if (isClosing) {
+      return;
+    }
+
+    isClosing = true;
+    timer = platform.setTimeout(end, MQTT_CLOSE_TIMEOUT);
+    closing(cause);
+  };
+
+  socket.addEventListener(
+    'close',
+    () => {
+      platform.clearTimeout(timer);
+    },
+    { once: true }
+  );
+  socket.close = (...args: [code?: number, reason?: string | Uint8Array]): void => {
+    const wasOpen = socket.readyState === WEBSOCKET_OPEN;
+    const isOwn = isStopping() || args[0] === undefined;
+
+    // ! passed on while closing too: `ws` ends its writing once its broker's close follows its own
+    if (isOwn) {
+      close(NORMAL_CLOSURE);
+    } else {
+      close(...args);
+    }
+
+    if (!wasOpen) {
+      return;
+    }
+
+    if (terminate === undefined) {
+      first('its client ended its connection');
+    } else if (args.length === 1) {
+      first(`its WebSocket failed with ${String(args[0])}`);
+    } else {
+      first('its broker closed its WebSocket');
+    }
+  };
+
+  if (terminate !== undefined) {
+    socket.terminate = (): void => {
+      if (socket.readyState === WEBSOCKET_OPEN) {
+        close(NORMAL_CLOSURE);
+        first('its client ended its connection');
+      } else if (socket.readyState !== WEBSOCKET_CLOSING) {
+        terminate();
+      }
+    };
+  }
+
+  return { end };
+};
+
 // the part of `node:net` and `node:tls` a link on the loopback connects by
 interface INetLike {
   connect(options: object): IStream;
@@ -407,14 +552,13 @@ const loopbackLinkOf = (
     }
 
     const rejectUnauthorized = built.options.rejectUnauthorized !== false;
+    const servername = tlsServerNameOf(host);
     const { path: _path, ...rest } = built.options as IClientOptions & { path?: unknown };
     const connection = (builtinOf('node:tls') as ITlsConnectLike).connect({
       ...rest,
       ...connect,
       rejectUnauthorized,
-      ...(net.isIP(host) === 0 && built.options.servername === undefined
-        ? { servername: host }
-        : {}),
+      ...(servername !== undefined && built.options.servername === undefined ? { servername } : {}),
     });
     const onError = (error: Error): void => {
       if (rejectUnauthorized) {
@@ -530,6 +674,10 @@ const assertAuthentication = ({
  * loopback. It is refused as it is built given a URL that holds user information, before its scheme
  * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
  * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
+ * Over a WebSocket, it sends one close once its 101 was read: its broker's own code and reason
+ * where its broker closed first, 1000 otherwise. Its link is lost as its broker's close is read,
+ * and its stop waits for its broker's close and its end of the connection, at most 5 seconds from
+ * its close and within its DISCONNECT's connectTimeout (RFC 6455 §7.1.1, spec 15.26).
  * In a page, its WebSocket sends no message past 16 KiB, which Chromium sends as one frame. In Node,
  * it connects a host on the loopback to the loopback itself, a localhost name asking no resolver,
  * and through no proxy (spec 13.4); a page's WebSocket connects as its browser does.
@@ -752,6 +900,23 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     return true;
   };
 
+  // * its WebSocket's first close: a start under way failed at once, and a link neither stopped nor
+  // ended lost as it goes, `down` told then, a takeover where a DISCONNECT of 0x8E came first (spec
+  // 15.26)
+  const closing = (incarnation: IIncarnation, cause: string): void => {
+    incarnation.unlinked?.();
+
+    if (incarnation.isRetired) {
+      return;
+    }
+
+    retire(
+      incarnation,
+      new GenericError(`the link of ${id} went down`, { cause: new GenericError(cause) }),
+      { isInCallback: true }
+    );
+  };
+
   // an operation of `incarnation`, failed as it ends, given up as `signal` aborts: `retiring` where
   // what it asked may have gone, so that nothing of it enters another incarnation
   const awaited = <T>(
@@ -917,6 +1082,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
 
     incarnation.isRetired = true;
+    incarnation.isStopping = true;
     incarnation.filters.clear();
 
     if (current === incarnation) {
@@ -931,13 +1097,18 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         incarnation.client.removeOutgoingMessage(Number(messageId));
       }
 
-      // * its DISCONNECT within a connectTimeout of its own, though the drain spent the first: then
-      // its network connection ended at once, its broker never answering
+      // * its DISCONNECT within a connectTimeout of its own, though the drain spent the first, and
+      // over a WebSocket its closing handshake within what is left of it: then its network
+      // connection ended at once, its broker never answering
       await new Promise<void>((resolve) => {
         const timer = platform.setTimeout(
           () => {
             try {
-              incarnation.client.stream.destroy();
+              if (incarnation.hold === undefined) {
+                incarnation.client.stream.destroy();
+              } else {
+                incarnation.hold.end();
+              }
             } catch {
               // its stream ended
             }
@@ -1122,9 +1293,36 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
 
     const left = leftOf();
+    // * the server name its TLS sends and checks, a final dot dropped (spec 13.4): MQTT.js and `ws`
+    // keep one given, and name the host as read otherwise
+    const servername = tlsServerNameOf(hostname);
+    const named = servername === undefined ? {} : { servername };
 
     // the incarnation its hook hands messages on in, once its client is built
     const hooked: { incarnation?: IIncarnation | undefined } = {};
+    // * its WebSocket's close held, built as its client connects, its incarnation known by then
+    const heldClose = <Socket extends IClosingSocket>(socket: Socket): Socket => {
+      const hold = holdClose(socket, {
+        closing: (cause) => {
+          if (hooked.incarnation !== undefined) {
+            closing(hooked.incarnation, cause);
+          }
+        },
+        destroy: () => {
+          hooked.incarnation?.client.stream.destroy();
+        },
+        isStopping: () => {
+          return hooked.incarnation?.isStopping === true;
+        },
+        platform,
+      });
+
+      if (hooked.incarnation !== undefined) {
+        hooked.incarnation.hold = hold;
+      }
+
+      return socket;
+    };
     // * one provider for each client built, which its link's requests take their identifiers from
     const identifiers = packetIdentifiersOf();
     const clientOptions: IClientOptions = {
@@ -1138,8 +1336,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       // message whole, bounded by its Maximum Packet Size at least, no permessage-deflate offered
       ...(isNode()
         ? {
+            // * its socket of MQTT.js's own `ws`, given the options MQTT.js wrote a `wss` link's
+            // TLS into, and its close held
+            createWebsocket: (webSocketUrl: string, protocols: string[], built: IClientOptions) => {
+              const MqttWebSocket = mqttWebSocketOf();
+
+              return heldClose(new MqttWebSocket(webSocketUrl, protocols, built.wsOptions));
+            },
             wsOptions: {
               ...mqttWebSocketOptions(maximumPacketSize),
+              ...(protocol === 'wss:' ? named : {}),
               ...(isLocalhostName(hostname)
                 ? {
                     // ! `http`'s callback form, which `ws` hands its request, and its types leave out
@@ -1154,7 +1360,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
         : {
             createWebsocket: (webSocketUrl: string, protocols: string[]) => {
-              return withSlicedSends(new WebSocket(webSocketUrl, protocols));
+              return heldClose(withSlicedSends(new WebSocket(webSocketUrl, protocols)));
             },
           }),
       // * handed on before its PUBACK, each QoS 1 message
@@ -1189,6 +1395,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       // * its User Name its id, unless its client certificate authenticates it (spec 15.26)
       ...(tls?.certificate === undefined ? { username: id } : {}),
       ...nodeTlsOf(tls),
+      ...(protocol === 'mqtts:' ? named : {}),
       ...(secret === undefined ? {} : { password: secret }),
       ...(will === undefined
         ? {}
@@ -1236,16 +1443,19 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       ending: undefined,
       failures: new Set(),
       filters: new Map(),
+      hold: undefined,
       identifiers,
       inFlight: 0,
       isLinked: false,
       isRetired: false,
       isSharedRefused: false,
+      isStopping: false,
       isTakenOver: false,
       maximumPacketSize: LARGEST_PACKET_SIZE,
       reasons: new Map(),
       refusals: new Map(),
       receiveMaximum: RECEIVE_MAXIMUM,
+      unlinked: undefined,
       waiting: [],
     };
 
@@ -1355,7 +1565,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         client.on('error', (error) => {
           lastError = error;
         });
-        client.once('close', () => {
+        const ended = (): void => {
           // where its stream took a localhost name to the loopback itself, and its every
           // attempt failed: no socket opened (spec 13.4)
           const said =
@@ -1369,7 +1579,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
               { cause: lastError }
             )
           );
-        });
+        };
+
+        client.once('close', ended);
+        // * over a WebSocket, as its close goes: its connection ends later, within its close bound
+        held.unlinked = ended;
         // ! MQTT.js parses and handles within one push what its stream pushes, a CONNACK first, so
         // this judgment precedes the guard's for a packet beside it; a bump of MQTT.js re-reads its
         // writable's _write and handlers/index.js, and twin A pins it
@@ -1437,6 +1651,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           isSettled = true;
           platform.clearTimeout(timer);
           signal?.removeEventListener('abort', abort);
+          held.unlinked = undefined;
           held.maximumPacketSize = properties.maximumPacketSize ?? LARGEST_PACKET_SIZE;
           held.receiveMaximum = properties.receiveMaximum ?? RECEIVE_MAXIMUM;
           held.isSharedRefused = properties.sharedSubscriptionAvailable === false;

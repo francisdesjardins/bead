@@ -51,7 +51,7 @@ import {
   startDropping,
   watchResolver,
 } from './loopback-fixtures';
-import { PKI } from './tls-front';
+import { createTlsFront, PKI } from './tls-front';
 import { createTestClock, duesOn } from './fixtures';
 
 // constants
@@ -349,6 +349,7 @@ test.describe('createAmqpBrokerAdapter', () => {
       'amqp://sentinel.example:+1883',
       'amqp://sentinel.example:65536',
       'amqp://[::1]junk?token=sentinel',
+      'amqp://[:::1]/',
       'amqp://sentinel.123/',
       'amqp://sentinel.example\\x',
     ];
@@ -2312,6 +2313,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     });
     expect([creditOf(sender), adapter.unsettled]).toEqual([3, 0]);
     await adapter.stop();
+  });
+
+  test('deletes its inbox by name when it has no local receiving link', async () => {
+    const adapter = adapterOf(script);
+
+    try {
+      const link = await linkUp({ adapter, script });
+      await adapter.unsubscribe(INBOX);
+      expect(
+        link.requests.map(({ method, path }) => {
+          return { method, path };
+        })
+      ).toEqual([{ method: 'DELETE', path: INBOX_QUEUE }]);
+      await adapter.subscribe(INBOX);
+      expect(adapter.isLinked).toBe(true);
+    } finally {
+      await adapter.stop();
+    }
   });
 
   // spec 15.37.2
@@ -4642,6 +4661,115 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
     }
 
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4, 15.33, 15.39; RFC 6066 §3; AMQP 1.0 security §5.3.3.2
+  test('links over AMQP 1.0 naming its broker without its final dot, in its TLS server name and its SASL hostname', async () => {
+    // * a peer that offers PLAIN and EXTERNAL, notes each SASL init, and fails it, which ends the
+    // connection: no broker behind it
+    const inits: { hostname: string | undefined; mechanism: string }[] = [];
+    const container = rhea.create_container({ id: 'sasl' });
+    const mechanisms = container.sasl_server_mechanisms as unknown as Record<string, unknown>;
+
+    for (const mechanism of ['PLAIN', 'EXTERNAL']) {
+      mechanisms[mechanism] = () => {
+        const noted = { outcome: undefined as boolean | undefined };
+
+        return Object.assign(noted, {
+          start: (_response: unknown, hostname: string | undefined) => {
+            inits.push({ hostname, mechanism });
+            noted.outcome = false;
+          },
+        });
+      };
+    }
+
+    container.on('error', () => {
+      // a SASL failed is the test's outcome
+    });
+    container.on('disconnected', () => {
+      // and so is the connection it ended
+    });
+
+    const listener = container.listen({ host: '127.0.0.1', port: 0 });
+
+    await once(listener, 'listening');
+
+    try {
+      const port = (listener.address() as AddressInfo).port;
+      // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+      using resolver = replaceResolver('127.0.0.1');
+      const tls = {
+        authorities: PKI.root,
+        certificate: PKI.clientChain,
+        key: PKI.clientKey,
+      };
+
+      // * under TLS, the leaf naming `localhost` alone, which the handshake checked: EXTERNAL
+      {
+        await using front = await createTlsFront(port, {
+          requiresCertificate: true,
+          serves: 'named',
+        });
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          tls,
+          url: `amqps://localhost.:${String(front.port)}`,
+        });
+
+        expect(await settledOf(adapter.start())).toBeInstanceOf(GenericError);
+        await adapter.stop();
+        expect([resolver.asked, front.serverNames, inits.splice(0)]).toEqual([
+          ['localhost.'],
+          ['localhost'],
+          [{ hostname: 'localhost', mechanism: 'EXTERNAL' }],
+        ]);
+      }
+
+      // * a name the leaf does not hold refused on it, no SASL reaching the peer
+      {
+        await using front = await createTlsFront(port, {
+          requiresCertificate: true,
+          serves: 'named',
+        });
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          tls,
+          url: `amqps://other.localhost.:${String(front.port)}`,
+        });
+        const refused = await settledOf(adapter.start());
+
+        await front.ended(1);
+        await adapter.stop();
+        expect([
+          refused instanceof GenericError,
+          // * rhea carries the words of Node's refusal, not its error
+          String(refused).includes("does not match certificate's altnames"),
+          front.serverNames,
+          front.piped,
+          inits,
+        ]).toEqual([true, true, ['other.localhost'], 0, []]);
+      }
+
+      // * in the clear, PLAIN over a leg its application says is secured elsewhere
+      {
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          password: PASSWORD,
+          securedElsewhere: true,
+          url: `amqp://localhost.:${String(port)}`,
+        });
+
+        expect(await settledOf(adapter.start())).toBeInstanceOf(GenericError);
+        await adapter.stop();
+        expect(inits).toEqual([{ hostname: 'localhost', mechanism: 'PLAIN' }]);
+      }
+    } finally {
+      listener.close();
+    }
   });
 
   // spec 13.4; RFC 3696 §2

@@ -71,7 +71,7 @@ async fn plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_th
             }
         } else {
             let reason = result.expect_err(name).to_string();
-            assert_refusal(entry, &reason);
+            assert_refusal((&file, entry), &reason);
         }
     }
 }
@@ -120,6 +120,22 @@ fn jwt() -> Credentials {
     credentials
 }
 
+// whether `entry`'s side presents its JWT, for each way it is played: a client that takes a JWT and
+// one that presents it are judged apart, and a server takes one alone
+#[cfg(all(feature = "http", feature = "websocket", feature = "gateway"))]
+fn ways_of(entry: &Value) -> &'static [bool] {
+    if entry["takesJwt"] == true
+        && matches!(
+            entry["builder"].as_str(),
+            Some("httpClient" | "webSocketClient")
+        )
+    {
+        &[false, true]
+    } else {
+        &[false]
+    }
+}
+
 #[cfg(all(feature = "http", feature = "websocket", feature = "gateway"))]
 #[tokio::test]
 #[expect(
@@ -130,7 +146,10 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
  {
     use bead::*;
     let file: Value = files::read("limits.json").expect("limits file");
-    for entry in file["cases"].as_array().expect("cases") {
+    let cases = file["cases"].as_array().expect("cases").iter();
+    for (entry, &is_presented) in
+        cases.flat_map(|entry| ways_of(entry).iter().map(move |way| (entry, way)))
+    {
         if entry["differs"]
             .as_array()
             .is_some_and(|rows| rows.iter().any(|row| row["language"] == "Rust"))
@@ -143,13 +162,14 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
         }
         let name = entry["name"].as_str().expect("name");
         let limits = given_of(entry);
-        let credentials = (entry["takesJwt"] == true).then(jwt);
+        let credentials = (entry["takesJwt"] == true && !is_presented).then(jwt);
         let mut server = ServerOptions::default();
         server.limits = Some(limits.clone());
         server.credentials = credentials.clone();
         let mut client = ClientOptions::default();
         client.limits = Some(limits.clone());
         client.credentials = credentials;
+        client.credential = is_presented.then(|| RequestCredential::Jwt("a.b.c".to_owned()));
         let beside = &entry["beside"];
         let result: Result<Option<Gauges>, ProgrammerError> = match builder {
             "httpServer" => {
@@ -249,7 +269,7 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
             }
         } else {
             let reason = result.expect_err(name).to_string();
-            assert_refusal(entry, &reason);
+            assert_refusal((&file, entry), &reason);
         }
     }
 }
@@ -259,7 +279,7 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
     clippy::panic,
     reason = "the conformance fixture names its refusal"
 )]
-fn assert_refusal(entry: &Value, reason: &str) {
+fn assert_refusal((file, entry): (&Value, &Value), reason: &str) {
     let name = entry["name"].as_str().expect("name");
     if let Some(rule) = entry["rule"].as_str() {
         let words = match rule {
@@ -280,20 +300,42 @@ fn assert_refusal(entry: &Value, reason: &str) {
         );
     } else {
         let limit = entry["names"].as_str().expect("named limit");
-        let prefix = match limit {
-            "transferInactivityTimeout" => {
-                "a transfer's inactivity is a duration of whole milliseconds from ".to_owned()
-            }
+        let given = |limit: &str| entry["given"].get(limit);
+        let value = given(limit).unwrap_or(&Value::Null);
+        let expected = match limit {
+            "transferInactivityTimeout" => format!(
+                "a transfer's inactivity is a duration of whole milliseconds from 1 to 2147483647, not {value} milliseconds"
+            ),
             "maximumTransfers"
                 if entry["builder"].as_str().is_some_and(|builder| {
                     builder == "wholeEnvelope"
                         || builder.starts_with("http") && builder != "httpGateway"
                 }) =>
             {
-                "a transport of whole envelopes carries no transfer: maximumTransfers".to_owned()
+                format!(
+                    "a transport of whole envelopes carries no transfer: maximumTransfers is 0, not {value}"
+                )
             }
-            _ => format!("{limit} is a whole number from "),
+            "maximumMessageBytes" => format!(
+                "maximumMessageBytes is a whole number from {} to {}, not {}",
+                given("maximumEnvelopeBytes")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(16_778_240),
+                file.pointer("/messageBytes/maximum").expect("its maximum"),
+                entry["messageBytes"]
+            ),
+            _ => {
+                let range = file["ranges"]
+                    .as_array()
+                    .and_then(|ranges| ranges.iter().find(|range| range["limit"] == limit))
+                    .expect("its range");
+
+                format!(
+                    "{limit} is a whole number from {} to {}, not {value}",
+                    range["minimum"], range["maximum"]
+                )
+            }
         };
-        assert!(reason.starts_with(&prefix), "{name}: {reason}");
+        assert_eq!(reason, expected, "{name}");
     }
 }

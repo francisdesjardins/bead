@@ -427,6 +427,18 @@ internal static class UrlHost
         return text.Append(']').ToString();
     }
 
+    // whether text is four decimal numbers of one to three digits joined by dots, as an IPv4 address
+    // reads once parsed
+    private static bool IsDottedQuad(string text)
+    {
+        var parts = text.Split('.');
+
+        return parts.Length == 4 && parts.All((part) =>
+        {
+            return part.Length is > 0 and <= 3 && part.All(char.IsAsciiDigit);
+        });
+    }
+
     // definition
 
     /// <summary>
@@ -521,5 +533,24 @@ internal static class UrlHost
                     return char.IsAsciiLetterOrDigit(character) || character is '-' or '_';
                 });
         });
+    }
+
+    /// <summary>
+    /// The server name a client sends under TLS and checks its server's certificate against, for
+    /// <paramref name="read"/>, a host as <see cref="Parse(string)"/> reads it or that host bare
+    /// (spec 13.4). A name loses one final <c>.</c>, which marks the DNS root's empty label
+    /// (RFC 1034 §3.1). An IP address gets none, as RFC 6066 §3 asks: a host that opens with
+    /// <c>[</c>, holds <c>:</c>, or is four dotted decimal numbers.
+    /// </summary>
+    internal static string? TlsServerNameOf(string read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+
+        if (read.StartsWith('[') || read.Contains(':', StringComparison.Ordinal) || IsDottedQuad(read))
+        {
+            return null;
+        }
+
+        return read.EndsWith('.') ? read[..^1] : read;
     }
 }

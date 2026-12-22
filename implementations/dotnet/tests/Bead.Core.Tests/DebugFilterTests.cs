@@ -116,6 +116,12 @@ public sealed class DebugFilterTests
     // definition
 
     [Fact]
+    public void Quotes_a_filter_word_with_control_characters_and_unicode()
+    {
+        Assert.Equal("\"a\\b\\f\\r\\t\\n\\u0001\\ud800😀\\\\\\\"\"", DebugFilter.QuotedOf("a\b\f\r\t\n\u0001\ud800😀\\\""));
+    }
+
+    [Fact]
     public void Reads_words_parted_by_commas_or_white_space_selectors_names_to_keep_names_to_leave_out()
     {
         var filter = DebugFilter.Parse(" d(rx),t(r|C)  get*, -getStatus\tping ");

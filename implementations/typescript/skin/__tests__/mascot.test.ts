@@ -9,9 +9,7 @@ import {
   FACE_NAMES,
   FACE_SCALE,
   FACES,
-  keyframesOf,
   MONOCLE,
-  readingAt,
   STROKES,
   type IEclipse,
   type IFace,
@@ -164,7 +162,7 @@ test.describe('the mascot', () => {
     }
   });
 
-  test('blends two faces point by point, halfway at the midpoint between their keyframes', () => {
+  test('blends two faces point by point', () => {
     const halfway = blend(FACES.listening, FACES.focused, { by: 0.5 });
 
     [10.2, 18.05, 1.3, 1.73, 1.73].forEach((value, index) => {
@@ -172,31 +170,6 @@ test.describe('the mascot', () => {
     });
     expect(halfway.g[0]).toBe(0.5);
     expect(halfway.bR[6]).toBe(0.5);
-
-    const keyframes = keyframesOf([
-      { top: 0, height: 400, face: 'listening' },
-      { top: 400, height: 600, face: 'focused' },
-      { top: 1000, height: 200, face: null },
-    ]);
-
-    expect(keyframes).toEqual([
-      { at: 200, face: 'listening' },
-      { at: 700, face: 'focused' },
-      { at: 1100, face: 'listening' },
-    ]);
-    expect(readingAt(keyframes, 450)).toEqual({ from: 'listening', to: 'focused', t: 0.5 });
-    expect(readingAt(keyframes, 100)).toEqual({ from: 'listening', to: 'listening', t: 0 });
-    expect(readingAt(keyframes, 1500)).toEqual({ from: 'listening', to: 'listening', t: 0 });
-  });
-
-  test('changes the face at once at mid-way when motion is reduced', () => {
-    const keyframes = keyframesOf([
-      { top: 0, height: 400, face: 'surprised' },
-      { top: 400, height: 600, face: 'happy' },
-    ]);
-
-    expect(readingAt(keyframes, 440, { reduced: true }).t).toBe(0);
-    expect(readingAt(keyframes, 460, { reduced: true }).t).toBe(1);
   });
 
   test('goes out bead by bead, the smallest first, flares the largest alone, and brings the three back without the flare', () => {
