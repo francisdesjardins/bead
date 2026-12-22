@@ -53,11 +53,12 @@ export const createNamedFront = async () => {
 
       const isDrawn = request.method === 'POST' && request.headers[TOKEN_HEADER] === undefined;
 
-      // * CORS for a page of another origin, its preflight answered whatever it asks
+      // * CORS for a page of any origin, which sends no credentials, its preflight answered whatever
+      // it asks
       reply.writeHead(request.method === 'OPTIONS' ? 204 : isDrawn ? 201 : 204, {
         'access-control-allow-headers': request.headers['access-control-request-headers'] ?? '',
         'access-control-allow-methods': 'DELETE, GET, POST',
-        'access-control-allow-origin': request.headers.origin ?? '*',
+        'access-control-allow-origin': '*',
         'access-control-expose-headers': TOKEN_HEADER,
         ...(isDrawn ? { [TOKEN_HEADER]: 'T'.repeat(22) } : {}),
       });
