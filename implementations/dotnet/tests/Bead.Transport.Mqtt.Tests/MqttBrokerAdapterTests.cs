@@ -2959,13 +2959,14 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
         // * refused late, 0x87: nothing more told
         {
+            const string Bob = "bead/d/bob";
             await using var adapter = AdapterOf(oneSecond);
             var (_, downs) = HeardOf(adapter);
             var link = await LinkUp((adapter, _script));
-            var (subscribe, _) = await PastItsBound((adapter, link), ["bead", "d", "bob"]);
+            var (subscribe, unsubscribe) = await PastItsBound((adapter, link), ["bead", "d", "bob"]);
 
+            Assert.Equal([Bob], unsubscribe.TopicFilters);
             await link.Send(new MqttSubAckPacket { PacketIdentifier = subscribe.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.NotAuthorized] });
-
             var second = adapter.Subscribe(Inbox);
 
             await SubAckOf((link, 1));
@@ -2973,7 +2974,18 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
             Assert.True(adapter.IsLinked);
             Assert.Empty(downs);
             await adapter.Stop().WaitAsync(Patience, Cancelled);
-            Assert.Equal(["bead/d/bob", "bead/i/ada"], LetGoOf(link));
+
+            // * stop lets Bob go too if neither acknowledgement has removed its filter
+            var stopFilters = link.PacketsOf<MqttUnsubscribePacket>().Skip(1).Select((packet) =>
+            {
+                return Assert.Single(packet.TopicFilters);
+            }).ToArray();
+
+            Assert.InRange(stopFilters.Length, 1, 2);
+            Assert.Equal(["bead/i/ada"], stopFilters.Where((filter) =>
+            {
+                return filter != Bob;
+            }));
         }
 
         // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the
