@@ -125,7 +125,8 @@ public sealed class ServiceClient<TService>
             {
                 _notifications[address] = described.NotificationOn(
                     _services,
-                    (windows.TryGetValue(procedure.Procedure.ProcedureName, out var window) ? window : null, judging))!;
+                    (windows.TryGetValue(procedure.Procedure.ProcedureName, out var window) ? window : null, judging))
+                    ?? throw new ArgumentException("a notifying procedure has no notification factory", nameof(procedures));
             }
         }
     }

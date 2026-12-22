@@ -389,7 +389,7 @@ public sealed class ServiceServer<TService, TData>
         return rule.Kind switch
         {
             AdmissionKind.Session => server.RequireSession,
-            AdmissionKind.Hook => _admissions[rule.HookName!],
+            AdmissionKind.Hook when rule.HookName is { } hook => _admissions[hook],
             _ => null,
         };
     }
