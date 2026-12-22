@@ -90,11 +90,9 @@ async fn loses_its_link_over_an_mqtt_websocket_while_its_answer_to_the_broker_s_
     assert!(!adapter.is_linked());
     let answer = patience(limit, queued.recv()).await.unwrap().unwrap();
     assert!(matches!(&answer, Outgoing::Close(_)));
-    assert!(
-        patience(Duration::from_millis(250), broker.frame())
-            .await
-            .is_err()
-    );
+    patience(Duration::from_millis(250), broker.frame())
+        .await
+        .unwrap_err();
 
     wire.send(answer).ok().unwrap();
     let shutdown = queued.recv().await.unwrap();

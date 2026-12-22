@@ -1277,7 +1277,7 @@ async fn stops_before_its_mqtt_websocket_receives_its_connack() {
     assert!(patience(PATIENCE, starting).await.unwrap().is_err());
     assert_eq!(broker.close().await, [0x03, 0xE8]);
     assert!(!adapter.is_linked());
-    assert!(heard.downs().is_empty());
+    assert!(heard.downs().is_empty(), "no down for its own stop");
 
     broker.write(&close_frame_of(&[0x03, 0xE8])).await;
     broker.end().await;
