@@ -396,7 +396,7 @@ fn names_other_scheme(target: &str) -> bool {
 /// authority-form, `CONNECT`'s alone. The WebSocket server asks it, since it reads its heads
 /// itself; over HTTP, hyper has parsed the target already.
 #[must_use]
-pub fn is_target_in_form(method: Option<&str>, target: Option<&str>) -> bool {
+pub(crate) fn is_target_in_form(method: Option<&str>, target: Option<&str>) -> bool {
     method == Some("CONNECT")
         || target.is_none_or(|given| {
             given.starts_with('/') || given == "*" || absolute_form_of(given).is_some()
