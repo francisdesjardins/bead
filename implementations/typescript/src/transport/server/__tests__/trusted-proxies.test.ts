@@ -26,6 +26,8 @@ const TAKEN = [
   '2001:DB8::/32',
   '2001:db8::1/128',
   '::/1',
+  '::ffff:a',
+  '::ffff:a/128',
 ];
 const REFUSED = [
   'nginx',
@@ -38,6 +40,8 @@ const REFUSED = [
   '::ffff:127.0.0.1',
   '::ffff:7f00:1',
   '::ffff:10.0.0.0/104',
+  '::1.2.3.04',
+  '::1.2.3.04/128',
   '127.1',
   '10.0.0.0/',
   '10.0.0.0/08',
@@ -354,6 +358,8 @@ test.describe('trusted proxies', () => {
       ['192.0.2.7:', undefined],
       ['127.1', undefined],
       ['010.0.0.1', undefined],
+      ['::1.2.3.04', undefined],
+      ['[::1.2.3.04]:80', undefined],
       ['', undefined],
     ];
 

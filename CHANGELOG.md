@@ -320,6 +320,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, the default WebSocket client in Node opens `wss` to the loopback behind a
   server that prefers HTTP/2 and upgrades over HTTP/1.1, as `node:http2`'s secure server with
   `allowHTTP1` does. Its connect failed with `1006`, at `localhost` and at an IP address alike.
+- On the TypeScript side, a server's address and a `trustedProxies` entry may be an IPv6 address
+  such as `::ffff:a`, which is not IPv4-mapped, as on the C# and Rust sides. They were refused as
+  IPv4-mapped.
 
 ### Security
 
