@@ -232,9 +232,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the three beads return.
 - With reduced motion, the playground mascot can play its eclipse again as soon as the corona
   disappears.
-- A transport client over HTTP or a WebSocket judges a signal that has already ended before
-  storing its target or security reading (spec 15.15). A client never connected still refuses
-  `reconnect` as never connected, with its security unchanged, on every side.
+- Every transport client judges a signal that has already ended before its connect stores a target
+  or a security reading (spec 15.15). A client never connected still refuses `reconnect` as never
+  connected, with its security unchanged, on every side.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started

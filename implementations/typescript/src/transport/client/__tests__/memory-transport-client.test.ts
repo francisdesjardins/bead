@@ -658,9 +658,12 @@ test.describe('createMemoryTransportClient', () => {
     expect(client.isUninitialized()).toBe(true);
 
     // its token, a signal on this side, aborted already, and a server not started: refused, the
-    // first leaving its state as it was
+    // first leaving its state and its target as they were
     await expect(client.connect({ server, signal: aborted })).rejects.toBeInstanceOf(CancelError);
     expect(client.isUninitialized()).toBe(true);
+    await expect(client.reconnect()).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
     await expect(client.connect({ server })).rejects.toThrow(
       new ConnectError('the in-memory transport server is uninitialized, not open')
     );

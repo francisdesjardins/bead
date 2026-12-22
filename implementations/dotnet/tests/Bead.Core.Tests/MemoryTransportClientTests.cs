@@ -553,7 +553,8 @@ public sealed class MemoryTransportClientTests
             return client.Reconnect();
         })).Message);
 
-        // a token cancelled already, and a server not started: refused, the first leaving its state as it was
+        // a token cancelled already, and a server not started: refused, the first leaving its state
+        // and its target as they were
         using var cancelled = new CancellationTokenSource();
 
         await cancelled.CancelAsync();
@@ -562,6 +563,10 @@ public sealed class MemoryTransportClientTests
             return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = cancelled.Token });
         });
         Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect();
+        })).Message);
         Assert.Equal("the in-memory transport server is uninitialized, not open", (await Assert.ThrowsAsync<ConnectException>(() =>
         {
             return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });

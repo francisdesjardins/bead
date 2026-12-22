@@ -852,6 +852,16 @@ async fn refuses_a_connect_while_one_is_under_way_or_one_given_up_already() {
         ReadyState::Uninitialized,
         "nothing moved"
     );
+    // and its target kept nowhere: a client never connected still
+    assert_eq!(
+        client
+            .reconnect(&TransportClientReconnectOptions::default())
+            .map(drop)
+            .expect_err("refused")
+            .to_string(),
+        "the transport client was never connected",
+        "its target as it was"
+    );
 
     let connecting =
         crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions::new("interop")));

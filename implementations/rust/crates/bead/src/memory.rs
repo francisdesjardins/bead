@@ -1089,12 +1089,6 @@ impl MemoryTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(MemoryTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -1102,6 +1096,12 @@ impl MemoryTransportClient {
             {
                 return Err(TransportError::cancelled("the connect was cancelled"));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(MemoryTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
 
             if state.ready != ReadyState::Reconnecting {
                 state.ready = ReadyState::Connecting;
