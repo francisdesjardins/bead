@@ -872,7 +872,6 @@ public sealed class HttpServerTests
         // the calls to slow whose signal was cancelled
         public List<string> Aborted { get; } = made.Aborted;
 
-        // what tells the subscribers to news
         public Task Notify(string value)
         {
             return made.News.Notify(value);
@@ -917,7 +916,6 @@ public sealed class HttpServerTests
         }
     }
 
-    // bytes as they are, both ways
     private sealed class BytesPayloads : IRequestSerializerClient<byte[], byte[]>, IRequestSerializerServer<byte[], byte[]>
     {
         public ReadOnlyMemory<byte> Encode(byte[] payload)

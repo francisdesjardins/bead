@@ -282,7 +282,6 @@ public sealed class ParticipantDebugEventTests
         return [.. pair.ServerEvents.Skip(from).Where((item) => { return item.Event == "names"; }).Select((item) => { return (item.Name, item.IsHeld, item.Group); })];
     }
 
-    // how many times its adapter was asked `call`
     private static int CallsOf(CallingAdapter calling, string call)
     {
         return calling.Calls.Count((each) => { return each == call; });

@@ -77,7 +77,6 @@ public sealed class SurfaceTests
 
     // helpers
 
-    // every public type, of every assembly
     private static IEnumerable<Type> PublicTypes()
     {
         return Assemblies.SelectMany((assembly) =>
@@ -92,7 +91,6 @@ public sealed class SurfaceTests
         return type.Name.Split('`')[0].EndsWith("Options", StringComparison.Ordinal);
     }
 
-    // every public options record
     private static IEnumerable<Type> OptionsRecords()
     {
         return PublicTypes().Where(IsOptions);

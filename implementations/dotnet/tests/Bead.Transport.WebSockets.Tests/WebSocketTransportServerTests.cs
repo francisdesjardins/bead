@@ -152,7 +152,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await Listen(new TransportServerStartOptions { Address = "0.0.0.0", FindOpenPort = true });
     }
 
-    // the rank a handle names
     private static long OrdinalOf(string connectionHandle)
     {
         return long.Parse(connectionHandle.Split(";ordinal=")[1], CultureInfo.InvariantCulture);
