@@ -283,8 +283,9 @@ pub struct ConnectTargetVector {
     #[serde(rename = "localhostName")]
     pub localhost_name: bool,
     /// The server name its client sends under TLS and checks the certificate against: the host
-    /// read without one final dot, none for an IP address (RFC 6066 §3).
-    #[serde(rename = "tlsServerName")]
+    /// read without one final dot, none for an IP address (RFC 6066 §3). Required, `null` included,
+    /// as the schema has it: an absent member is refused, never read as none.
+    #[serde(rename = "tlsServerName", deserialize_with = "Option::deserialize")]
     pub tls_server_name: Option<String>,
     /// The rows of `docs/support.md` it crosses, each with the side whose player plays what it
     /// states.
