@@ -371,7 +371,6 @@ public sealed class IdentityTests
         }
     }
 
-    // a client's transport that never connects
     private sealed class UnconnectedClient : IRouterClientTransport
     {
         // its router paused and resumed it, which hands what it hands all the same: no test of

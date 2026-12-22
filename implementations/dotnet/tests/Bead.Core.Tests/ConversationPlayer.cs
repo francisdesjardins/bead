@@ -942,7 +942,6 @@ internal static class ConversationPlayer
             await DisposeAsync();
         }
 
-        // stops the server
         public ValueTask DisposeAsync()
         {
             return _server.DisposeAsync();
@@ -1310,7 +1309,6 @@ internal static class ConversationPlayer
             }
         }
 
-        // closes every connection still open
         public Task CloseEach()
         {
             List<string> open;

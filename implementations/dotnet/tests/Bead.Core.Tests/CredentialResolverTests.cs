@@ -250,7 +250,6 @@ public sealed class CredentialResolverTests
         action();
     }
 
-    // a resolver of credentials, on a clock
     private static CredentialResolver ResolverOf(Credentials credentials, TimeProvider clock)
     {
         return new CredentialResolver(credentials, (clock, Inline));
@@ -294,7 +293,6 @@ public sealed class CredentialResolverTests
         })).Failure;
     }
 
-    // whether each of `calls` still waits
     private static void AssertWaiting(IEnumerable<Task<CallSession?>> calls)
     {
         Assert.All(calls, (call) =>

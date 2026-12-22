@@ -13,7 +13,6 @@ public sealed class TransferTests
 
     // helpers
 
-    // the hexadecimal of bytes, spaced by byte
     private static string HexadecimalOf(ReadOnlySpan<byte> bytes)
     {
         return string.Join(' ', bytes.ToArray().Select((value) =>

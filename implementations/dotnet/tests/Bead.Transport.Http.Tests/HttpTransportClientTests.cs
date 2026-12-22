@@ -230,7 +230,6 @@ public sealed partial class HttpTransportClientTests
         })];
     }
 
-    // a batch of the envelopes, the first numbered `first`
     private static Answer Batch(int first, params byte[][] envelopes)
     {
         return new Answer
@@ -291,7 +290,6 @@ public sealed partial class HttpTransportClientTests
         })];
     }
 
-    // what it told so far
     private static string[] Told(List<string> told)
     {
         lock (told)
@@ -312,7 +310,6 @@ public sealed partial class HttpTransportClientTests
         return [$"InvalidDataException: the connection is closed: a batch that does not read, {why}", "close False False"];
     }
 
-    // a refusal the transport marks
     private static Answer RefusalOf(int status, string refusal)
     {
         return new Answer { Status = status, Headers = new Dictionary<string, string> { [HttpTransport.RefusalHeader] = refusal } };
@@ -412,7 +409,6 @@ public sealed partial class HttpTransportClientTests
         });
     }
 
-    // how many listens a handler took
     private static int ListensOf(Fetch fetch)
     {
         return fetch.Calls.Count((call) =>
@@ -801,7 +797,6 @@ public sealed partial class HttpTransportClientTests
 
         public byte[]? Body { get; }
 
-        // its exchange was aborted
         public bool IsAborted
         {
             get
@@ -1207,7 +1202,6 @@ public sealed partial class HttpTransportClientTests
             }
         }
 
-        // how many requests of a method it took
         public int CountOf(string method)
         {
             return Asked.Count((asked) =>

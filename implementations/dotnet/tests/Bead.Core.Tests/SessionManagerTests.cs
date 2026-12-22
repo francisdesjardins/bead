@@ -12,7 +12,6 @@ public sealed class SessionManagerTests
 
     // helpers
 
-    // a token of 16 bytes of `value`
     private static SessionToken TokenOf(byte value)
     {
         var bytes = new byte[SessionToken.Bytes];
@@ -22,7 +21,6 @@ public sealed class SessionManagerTests
         return SessionToken.FromBytes(bytes);
     }
 
-    // the tokens of Handle's session and of Other's
     private static SessionToken?[] SessionTokensOfBoth(SessionManager<string> sessions)
     {
         return [sessions.SessionTokenOf(Handle), sessions.SessionTokenOf(Other)];
