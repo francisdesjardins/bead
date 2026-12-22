@@ -239,7 +239,6 @@ const movedOf = (moves: Record<string, boolean>): string[] => {
   });
 };
 
-// what `build` builds, or what it throws
 const attempt = <Built>(build: () => Built): { built: Built } | { refusal: unknown } => {
   try {
     return { built: build() };
@@ -248,7 +247,6 @@ const attempt = <Built>(build: () => Built): { built: Built } | { refusal: unkno
   }
 };
 
-// what `run` throws or rejects with, or none
 const thrownBy = async (run: () => unknown): Promise<unknown> => {
   try {
     await run();

@@ -87,7 +87,6 @@ export const areSimilar = (a: unknown, b: unknown): boolean => {
     return compareObjects(left, right);
   };
 
-  // each of `lefts` paired with a different one of `rights`
   const pairOneToOne = (lefts: unknown[], rights: unknown[]): boolean => {
     const unpaired = [...rights];
 

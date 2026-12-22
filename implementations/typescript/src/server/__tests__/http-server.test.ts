@@ -160,7 +160,6 @@ const connectHTTP = async ({
   return {
     aborted,
     client,
-    // what tells the subscribers to `news`
     notify: (value: string) => {
       return newsChanges.notify(value);
     },

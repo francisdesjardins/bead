@@ -57,7 +57,6 @@ const ipv6TextOf = (address: string): string | undefined => {
   return URL.parse(`http://[${address}]/`)?.hostname.slice(1, -1);
 };
 
-// the 32 bits of an IPv4 address, as a number
 const ipv4BitsOf = (address: string): bigint => {
   return address.split('.').reduce((bits, octet) => {
     return (bits << 8n) | BigInt(octet);

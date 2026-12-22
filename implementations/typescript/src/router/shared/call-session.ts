@@ -19,7 +19,6 @@ import type {
 
 // constants
 
-// each credential scheme's name, by its number
 const SCHEME_NAMES: ReadonlyMap<number, string> = new Map(
   Object.entries(CredentialScheme).map(([name, scheme]) => {
     return [scheme, name];

@@ -145,7 +145,6 @@ test('builds its router with the limits given', async () => {
 });
 
 test('takes a message of an envelope at most, more when the transport says so, and never less', async () => {
-  // envelopes of 256 bytes
   const small = { chunkBytes: 128, maximumEnvelopeBytes: 256, windowBytes: 256 };
 
   for (const [limits, maximumMessageBytes, expected] of [

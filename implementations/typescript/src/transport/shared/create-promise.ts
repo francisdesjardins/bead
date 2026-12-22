@@ -81,7 +81,6 @@ export const createPromise = <T = void>(
 
   signal?.addEventListener('abort', onAbort, { once: true });
 
-  // if the Promise needs to timeout
   if (Number.isFinite(timeout)) {
     timeoutId = clock.setTimeout(() => {
       reject(new TimeoutError(total));
@@ -96,7 +95,6 @@ export const createPromise = <T = void>(
     }
   };
 
-  // if the Promise needs to delay
   if (delay > 0) {
     delayId = clock.setTimeout(execute, delay);
   } else {

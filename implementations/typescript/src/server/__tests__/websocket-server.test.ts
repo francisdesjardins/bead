@@ -136,12 +136,10 @@ test('WebSocket server builds on a WebSocket transport server, not yet started, 
   expect(server.router.transport).toBe(server.transport);
   expect(server.sessions).toBe(sessions);
   expect(built).toEqual(['sessions', 'router', 'services']);
-  // the router is built with the server's limits, judged over the defaults
   expect(limits).toEqual([{ ...LIMIT_DEFAULTS, maximumPayloadBytes: 8 }]);
 });
 
 test('takes a message of an envelope at most, more when the transport says so, and never less', async () => {
-  // envelopes of 256 bytes
   const small = { chunkBytes: 128, maximumEnvelopeBytes: 256, windowBytes: 256 };
 
   for (const [limits, maximumMessageBytes, expected] of [
@@ -261,9 +259,7 @@ test('WebSocket server closes a client that lets a command go unanswered when to
 
 test.describe('a WebSocket server and client, carrying transfers', () => {
   const MIB = 1_048_576;
-  // envelopes of 1 024 bytes, a window of 8 KiB
   const small = { chunkBytes: 1_024, maximumEnvelopeBytes: 1_024, windowBytes: 8_192 };
-  // payloads as they are: bytes
   const bytes = {
     decode: (payload: Uint8Array) => {
       return payload;
@@ -478,7 +474,6 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
   const device: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50100;ordinal=1';
   const held: IProcedure = { ...echo, procedureId: 12, procedureName: 'held' };
   const unknown: IProcedure = { ...echo, procedureId: 99, procedureName: 'unknown' };
-  // envelopes of 1 024 bytes, a window of 8 KiB
   const small = { chunkBytes: 1_024, maximumEnvelopeBytes: 1_024, windowBytes: 8_192 };
   const bytes = {
     decode: (payload: Uint8Array) => {
@@ -793,7 +788,6 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
           'me'
         )();
 
-        // the same token at both ends
         expect(sessionToken).toBe(server.sessions.sessionTokenOf(await opened.promise));
         expect(client.router.sessionToken).toBe(sessionToken);
         await expect(echoing('hi')()).resolves.toBe('HI');

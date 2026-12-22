@@ -200,7 +200,6 @@ const answerOf = async (port: number, head: string) => {
   return answer;
 };
 
-// the rank a handle names
 const ordinalOf = (connectionHandle: string): number => {
   return Number(/;ordinal=(?<ordinal>\d+)$/u.exec(connectionHandle)?.groups?.['ordinal']);
 };
@@ -3495,7 +3494,6 @@ const answerFromOf = async (port: number, head: string) => {
       Number(answer.text.split(' ')[1]),
       /bead-refusal: (?<mark>.*)\r\n/u.exec(answer.text)?.groups?.['mark'] ?? null,
     ],
-    // the names of the fields its head carries, in lower case
     fields: answer.text
       .split('\r\n\r\n')[0]
       ?.split('\r\n')

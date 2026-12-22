@@ -6327,7 +6327,6 @@ test.describe('createHTTPTransportServer, its head’s delay', () => {
     return read.text.slice(0, read.text.indexOf('\r\n\r\n')).toLowerCase();
   };
 
-  // what a raw socket read after its head
   const afterHeadOf = (read: { text: string }) => {
     return read.text.slice(read.text.indexOf('\r\n\r\n') + 4);
   };

@@ -110,7 +110,6 @@ export const createCredentialSessions = ({
       : kept.get(connectionHandle)?.get(sessionKeyOf(identifier));
   };
 
-  // forgets a session kept, and stops its timer
   const forget = (session: IKept): void => {
     const sessions = kept.get(session.connectionHandle);
 

@@ -103,7 +103,6 @@ export const createPayloadPlacement = (
     return Math.min(procedure?.maximumPayloadBytes ?? Infinity, limits.maximumPayloadBytes);
   };
 
-  // the failure of a payload of `length` bytes, past `limit`
   const tooLargeOf = (length: number, limit: number): IProtocolFailure => {
     return {
       ...failures.payloadTooLarge,
@@ -167,7 +166,6 @@ export const createPayloadPlacement = (
     return createOutgoingTransfer(payload, { openingBytes, payloadBytesPerChunk });
   };
 
-  // a chunk's envelope, on `callId`
   const chunkEnvelopeOf = (callId: CallId, { bytes, isLast, offset }: IChunk): OutgoingEnvelope => {
     return {
       header: { callId, isLast, kind: EnvelopeKind.CHUNK, offset },
