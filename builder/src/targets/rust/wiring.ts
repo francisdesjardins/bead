@@ -66,7 +66,6 @@ interface IWired {
   readonly commands: readonly string[];
 }
 
-// a field of a record: its summary, and its declaration
 interface IField {
   readonly summary: string;
   readonly declaration: string;
@@ -181,7 +180,6 @@ const debugOf = (name: string, shown: readonly string[]): string[] => {
   ];
 };
 
-// a socket kind's own: websocket's or http's
 const socketOf = (transport: IWiredTransport): ISocketKind => {
   return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
 };

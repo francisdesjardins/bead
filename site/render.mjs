@@ -130,7 +130,6 @@ export const hashOf = (source) => {
   return createHash('sha256').update(source, 'utf8').digest('hex');
 };
 
-// the first line of an SVG this script writes
 export const stampOf = (hash) => {
   return `<!-- sha256 of its source: ${hash} -->`;
 };

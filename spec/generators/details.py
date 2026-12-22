@@ -170,7 +170,6 @@ def detail_of(result, maximum):
     left = min(result['more'] + len(result['violations']) - count, LARGEST_COUNT)
     closing = canonical({'stopped': True} if result['stopped'] else {'more': left})
 
-    # the lines, each with the line feed after it, then the closing line
     if sum(utf8(line) + 1 for line in lines) + utf8(closing) > maximum:
         return ''
 

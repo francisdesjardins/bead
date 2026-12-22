@@ -147,7 +147,6 @@ export const topLevel = (text, separator) => {
   });
 };
 
-// the index of the parenthesis that closes the one at `open`
 const closingOf = (text, open) => {
   let depth = 0;
 
@@ -426,7 +425,6 @@ export const cSharpMembersOf = (lines) => {
 
 // ── Rust ───────────────────────────────────────────────────────────────────────
 
-// a Rust parameter list's parameters, its receiver left out
 const rustParametersOf = (text) => {
   if (text.trim() === '') {
     return [];

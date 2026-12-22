@@ -292,7 +292,6 @@ const tokensOf = (source, at, tokens, options = {}) => {
   return index;
 };
 
-// the line of an offset, from one
 const lineAt = (source, at) => {
   let line = 1;
 
@@ -638,12 +637,10 @@ export const rowsOf = (text) => {
   return { comments, folders, rows, problems };
 };
 
-// a row as its line
 const lineOf = (row) => {
   return [row.side, row.file, row.title, row.kind, row.reason].join('\t');
 };
 
-// a folder's row as its line
 const folderLineOf = ({ path, reason }) => {
   return [FOLDER, path, reason].join('\t');
 };

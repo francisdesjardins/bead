@@ -9,7 +9,6 @@ const TEST = new URL('../../test/', import.meta.url);
 const RUN_TESTS = ['against.test.ts', 'breaking.test.ts'].map((file) => {
   return new URL(`../breaking/__tests__/${file}`, import.meta.url);
 });
-// the test of what `generate` holds a blueprint to, beside its targets
 const GENERATE_TEST = new URL('./generate.test.ts', import.meta.url);
 
 // a rule's cases: a fixture under test/proto/ for a .proto's level, a case under test/blueprints/ or

@@ -163,7 +163,6 @@ const bashOf = (): string | undefined => {
   return existsSync(bash) ? bash : undefined;
 };
 
-// pwsh's version, when one runs
 const pwshVersionOf = (): string | undefined => {
   const found = spawnSync(
     'pwsh',
@@ -591,7 +590,6 @@ const upward = (): { cwd: string; root: string } => {
   return { cwd: join(root, 'sub dir'), root };
 };
 
-// the run of a case at its root, from the root itself
 const atRoot = (): { cwd: string; root: string } => {
   const root = projectOf('project', '.');
 

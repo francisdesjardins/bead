@@ -18,7 +18,6 @@ use crate::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUME
 use crate::resolvers::offer_hello;
 use crate::run::{WORKER_STACK_BYTES, line_of};
 
-// the address it listens on, which its clients connect to, and its gateway's callers
 const HOST: &str = "127.0.0.1";
 
 // what it serves with: the server, over its two transports joined, and its gateway

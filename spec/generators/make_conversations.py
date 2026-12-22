@@ -709,7 +709,6 @@ ELSEWHERE_BLOCK = '00 03 00 00'
 
 
 def elsewhere(call_id, procedure, value, carried=None):
-    # a request presenting ELSEWHERE, beside which its transport carried that credential, or none
     return {**presenting(call_id, procedure, value, ELSEWHERE_BLOCK), **({'carried': carried} if carried else {})}
 
 

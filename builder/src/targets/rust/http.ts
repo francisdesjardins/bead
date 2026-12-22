@@ -89,7 +89,6 @@ const bindingsOf = (procedure: IProcedureEntry): IBinding[] => {
   ];
 };
 
-// `text` as an optional string of a route's
 const optionalOf = (text: string | undefined): string => {
   return text === undefined ? 'None' : `Some(${literalOf(text)}.to_owned())`;
 };

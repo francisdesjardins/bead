@@ -449,7 +449,6 @@ test('the wiring sets its own members over what a shaping function gives', () =>
 test("the wiring's stop gives the first error of each client's dispose, the gateway's stop and the server's, a part alone its value", () => {
   const { input } = wiredOf(rustTarget.wiring);
   const { blueprint } = input;
-  // the wiring `sides` names
   const wiringOf = (sides: ISides): string => {
     return contentOf(
       rustTarget.generate({ ...input, cut: cutOf(blueprint, sides) }, DEFAULTS),

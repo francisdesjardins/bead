@@ -176,7 +176,6 @@ const repository = (template) => {
     const merged = backMerge === 'tag' ? `v${version}` : branch;
     git('merge', '-q', '--no-ff', '-m', `Merge ${merged} into develop`, merged);
   };
-  // a document's tag, at a commit
   const tagAt = (name, commit) => {
     git('tag', '-a', name, '-m', name, commit);
   };
@@ -231,7 +230,6 @@ const unstated = once(() => {
   return root;
 });
 
-// a release branch from develop, its tree as given
 const releasing = (template, { branch = 'release/0.2.0', ...options } = {}) => {
   const fixture = repository(template);
   fixture.git('checkout', '-q', '-b', branch, 'develop');
