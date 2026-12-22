@@ -197,14 +197,18 @@ test.describe('tlsServerNameOf', () => {
   // spec 13.4; RFC 6066 §3
   test('gives no TLS server name for an IPv6 address without its brackets', () => {
     expect(
-      ['::1', '::ffff:7f00:1', '[::1]', 'localhost.'].map((host) => {
-        return [host, tlsServerNameOf(host)];
-      })
+      ['::1', '::ffff:7f00:1', '[::1]', 'localhost.', 'ab.cd.ef.gh', 'test.bead.example.org.'].map(
+        (host) => {
+          return [host, tlsServerNameOf(host)];
+        }
+      )
     ).toEqual([
       ['::1', undefined],
       ['::ffff:7f00:1', undefined],
       ['[::1]', undefined],
       ['localhost.', 'localhost'],
+      ['ab.cd.ef.gh', 'ab.cd.ef.gh'],
+      ['test.bead.example.org.', 'test.bead.example.org'],
     ]);
   });
 });
@@ -226,6 +230,7 @@ test.describe('isHostName', () => {
     for (const host of [
       'xn--z.example',
       'xn--99999999999999999999999.example',
+      'xn--m416146o.example',
       'xn--_.example',
       'xn--en32g.example',
     ]) {

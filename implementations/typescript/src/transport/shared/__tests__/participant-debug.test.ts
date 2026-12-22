@@ -2092,6 +2092,15 @@ test('keeps only each parcel kind’s body fields and the prefix when no body re
       kind: ParcelKind.DATA,
     })
   ).toMatchObject({ carriedBytes: undefined, hasCredential: undefined, more: undefined });
+  expect(
+    participantParcelOf({
+      layout,
+      opener,
+      sequence,
+      acceptor: sample.acceptor,
+      kind: ParcelKind.GONE,
+    })
+  ).toMatchObject({ id: undefined, incarnation: undefined });
 });
 
 // debugging 13.4

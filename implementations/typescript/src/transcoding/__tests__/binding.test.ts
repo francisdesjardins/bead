@@ -230,6 +230,8 @@ test('reads a parameter without its = as an empty value, and an enum’s by its 
     create(GetBookRequestSchema, { color: 2, revision: 2n })
   );
   expect(getBook({ query: 'color=1', variables: {} }).color).toBe(1);
+  expect(getBook({ query: 'color=-1', variables: {} }).color).toBe(-1);
+  expect(refusalOf('color=01')).toBe('no value of Color of that name');
   expect(refusalOf('flag')).toBe('no bool');
 
   // * an empty sequence skipped, a name with no `=` an empty value, false a bool, a character

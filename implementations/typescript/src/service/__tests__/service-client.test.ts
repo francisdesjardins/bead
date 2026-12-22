@@ -505,6 +505,19 @@ test.describe('createServiceClient', () => {
         'a window is given for toString, which is no procedure of this service that notifies'
       )
     );
+    expect(() => {
+      return createServiceClient(
+        { ...GreeterProcedures, gone: undefined } as never,
+        connected.client,
+        {
+          windows: { gone: 1 } as never,
+        }
+      );
+    }).toThrow(
+      new ProgrammerError(
+        'a window is given for gone, which is no procedure of this service that notifies'
+      )
+    );
   });
 
   test('sends a command’s unlisted code as written, and reports it', async () => {
