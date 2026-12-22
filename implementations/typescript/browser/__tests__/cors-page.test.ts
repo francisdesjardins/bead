@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import type { ICrossOriginReport, ICrossOriginTarget } from '../cors-page';
+import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 
 // constants
 
@@ -405,6 +406,74 @@ test.describe('a page of its server’s own origin', () => {
       served.close();
       target.close();
       target.closeAllConnections();
+    }
+  });
+});
+
+test.describe('a page under TLS', () => {
+  // spec 13.4; docs/support.md, Differences
+  test('a page leaves the TLS server name to its browser', async ({ browser, browserName }) => {
+    const served = await servePage();
+    // * one front for the transport, one for the gateway
+    const transport = await createNamedFront();
+    const gateway = await createNamedFront();
+    // * the leaf is under no root the browser trusts, and its check is not what this test reads
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+
+    try {
+      const page = await context.newPage();
+      const urls = new Set<string>();
+
+      page.on('request', (request) => {
+        urls.add(request.url());
+      });
+      await page.goto(`http://localhost:${String(served.port)}/`);
+      await page.waitForFunction(() => {
+        return 'reachEach' in globalThis;
+      });
+
+      const [transported, called] = [transport, gateway].map(({ port }) => {
+        return `localhost.:${String(port)}`;
+      });
+      const outcomes = await page.evaluate(
+        (given) => {
+          const { reachEach } = globalThis as unknown as {
+            reachEach: (options: {
+              gateway: string;
+              target: ICrossOriginTarget;
+            }) => Promise<string[]>;
+          };
+
+          return reachEach(given);
+        },
+        {
+          gateway: `https://${called}`,
+          target: { host: 'localhost.', port: transport.port, secured: true },
+        }
+      );
+
+      expect([
+        outcomes[0],
+        [...new Set(transport.serverNames)],
+        [...new Set(transport.hosts)],
+        [...new Set(gateway.serverNames)],
+        [...new Set(gateway.hosts)],
+        [...urls].filter((url) => {
+          return url.startsWith('https:');
+        }),
+      ]).toEqual([
+        'done',
+        [PAGE_SERVER_NAMES[browserName]],
+        [transported],
+        [PAGE_SERVER_NAMES[browserName]],
+        [called],
+        [`https://${transported}/bead`, `https://${called}/api/Transcoding/json`],
+      ]);
+    } finally {
+      await context.close();
+      transport.close();
+      gateway.close();
+      served.close();
     }
   });
 });

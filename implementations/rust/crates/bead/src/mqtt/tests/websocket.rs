@@ -144,6 +144,35 @@ pub(super) async fn identity_over(host: &str, query: &str) {
     patience(PATIENCE, peer).await.unwrap().unwrap();
 }
 
+/// What a link of `adapter` over the WebSocket `listener` takes once gives: its upgrade's `Host`,
+/// and whether it was linked and secure. Its CONNECT is answered, and it stops after.
+pub(super) async fn host_of_a_link_over(
+    listener: TcpListener,
+    adapter: &MqttBrokerAdapter,
+) -> (Option<String>, bool) {
+    let (offered, mut offers) = mpsc::unbounded_channel();
+    let peer = spawn(async move {
+        let mut peer = accepted(&listener, offered).await;
+
+        assert_eq!(binary_of(&mut peer).await[0], 0x10, "a CONNECT");
+        peer.send(Message::Binary(Bytes::from(connack(&Connack::default()))))
+            .await
+            .unwrap();
+
+        while let Some(Ok(_)) = peer.next().await {}
+    });
+
+    adapter.start(BrokerStart::default()).await.unwrap();
+
+    let linked = adapter.is_linked() && adapter.is_secure();
+    let offer = patience(PATIENCE, offers.recv()).await.unwrap().unwrap();
+
+    adapter.stop().await;
+    patience(PATIENCE, peer).await.unwrap().unwrap();
+
+    (offer.host, linked)
+}
+
 /// The upgrade's request `socket` reads, whole, and the `Sec-WebSocket-Accept` its key asks.
 async fn request_on(socket: &mut TcpStream) -> (String, String) {
     let mut request = Vec::new();

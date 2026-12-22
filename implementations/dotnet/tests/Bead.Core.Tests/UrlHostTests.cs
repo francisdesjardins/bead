@@ -152,4 +152,12 @@ public sealed class UrlHostTests
             throw new ArgumentException("refused", nameof(domain));
         }));
     }
+
+    // spec 13.4; RFC 6066 §3
+    [Fact]
+    public void Gives_no_TLS_server_name_for_an_IPv6_address_without_its_brackets()
+    {
+        // * no vector carries an address bare: every connect target's read is bracketed
+        Assert.Equal((null, null), (UrlHost.TlsServerNameOf("::1"), UrlHost.TlsServerNameOf("::ffff:7f00:1")));
+    }
 }

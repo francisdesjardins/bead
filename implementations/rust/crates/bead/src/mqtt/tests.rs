@@ -1233,6 +1233,149 @@ async fn links_over_tls_by_a_host_its_brokers_certificate_names_and_fails_its_st
     }
 }
 
+// an adapter of `url`, trusting the PKI's root, whose resolver answers 127.0.0.1 and records each
+// name it is asked
+fn loopback_resolving(url: &str, asked: &Arc<Mutex<Vec<String>>>) -> MqttBrokerAdapter {
+    let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+    options.password = Some(PASSWORD.to_owned());
+    options.tls = Some(TlsOptions {
+        authorities: Some(tls::pki("root.pem").unwrap()),
+        ..TlsOptions::default()
+    });
+
+    MqttBrokerAdapter::resolving(
+        Some(crate::net::racing::recording_loopback(asked)),
+        &options,
+    )
+    .unwrap()
+}
+
+// a front under the leaf that names `localhost` alone, asking no client certificate
+async fn named_front_to(port: u16) -> tls::TlsFront {
+    tls::TlsFront::to(
+        port,
+        &tls::PkiServerOptions {
+            leaf: Some(tls::PkiLeaf::Named),
+            requires_certificate: Some(false),
+            ..tls::PkiServerOptions::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn links_over_tls_naming_its_broker_without_its_final_dot() {
+    let script = script().await;
+    let port: u16 = script.url().rsplit(':').next().unwrap().parse().unwrap();
+
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let front = named_front_to(port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(&format!("mqtts://localhost.:{}", front.port()), &asked);
+
+        link_up((&adapter, &script), (&Connack::default(), None)).await;
+        assert_eq!(
+            (
+                adapter.is_secure(),
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+            ),
+            "named localhost"
+        );
+        adapter.stop().await;
+    }
+
+    // * a name the leaf does not hold refused on it, the front piping no CONNECT
+    {
+        let front = named_front_to(port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(
+            &format!("mqtts://other.localhost.:{}", front.port()),
+            &asked,
+        );
+        let failed = adapter.start(BrokerStart::default()).await.unwrap_err();
+
+        within(front.ended(1)).await;
+        assert!(
+            tls::is_refused_for_its_name(&failed),
+            "refused for its name: {failed}"
+        );
+        assert_eq!(
+            (front.server_names(), front.piped()),
+            (vec!["other.localhost".to_owned()], 0),
+            "no CONNECT piped"
+        );
+    }
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn links_over_a_secure_websocket_naming_its_broker_without_its_final_dot() {
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = named_front_to(listener.local_addr().unwrap().port()).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter =
+            loopback_resolving(&format!("wss://localhost.:{}/mqtt", front.port()), &asked);
+        let (host, linked) = websocket::host_of_a_link_over(listener, &adapter).await;
+
+        assert_eq!(
+            (
+                linked,
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+                host,
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+                Some(format!("localhost.:{}", front.port())),
+            ),
+            "named localhost, its Host as read"
+        );
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = named_front_to(listener.local_addr().unwrap().port()).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(
+            &format!("wss://other.localhost.:{}/mqtt", front.port()),
+            &asked,
+        );
+        let failed = adapter.start(BrokerStart::default()).await.unwrap_err();
+
+        within(front.ended(1)).await;
+        assert!(
+            tls::is_refused_for_its_name(&failed),
+            "refused for its name: {failed}"
+        );
+        assert_eq!(
+            (front.server_names(), front.piped()),
+            (vec!["other.localhost".to_owned()], 0),
+            "no upgrade piped"
+        );
+    }
+}
+
 // spec 15.26
 #[tokio::test]
 async fn keeps_a_server_keep_alive_shorter_than_its_own_a_pingreq_once_nothing_went_for_that_long()

@@ -957,8 +957,9 @@ public sealed partial class HttpTransportClientTests
     /// <summary>A transport server on a free port, and the connections it drew and closed, in order.</summary>
     private sealed class Started : IAsyncDisposable
     {
-        private Started()
+        private Started(HttpTransportServerOptions? options)
         {
+            Server = new HttpTransportServer(options);
             Server.Connection += (connectionHandle) =>
             {
                 Connections.Writer.TryWrite(connectionHandle);
@@ -969,7 +970,7 @@ public sealed partial class HttpTransportClientTests
             };
         }
 
-        public HttpTransportServer Server { get; } = new();
+        public HttpTransportServer Server { get; }
 
         public int Port { get; private set; }
 
@@ -977,9 +978,9 @@ public sealed partial class HttpTransportClientTests
 
         public Channel<(bool WasClean, string ConnectionHandle)> Closes { get; } = Channel.CreateUnbounded<(bool, string)>();
 
-        public static async Task<Started> Start()
+        public static async Task<Started> Start(HttpTransportServerOptions? options = null)
         {
-            var started = new Started();
+            var started = new Started(options);
 
             started.Port = (await started.Server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
 

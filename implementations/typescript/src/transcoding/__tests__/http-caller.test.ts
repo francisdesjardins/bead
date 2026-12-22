@@ -1549,6 +1549,28 @@ test.describe('createHTTPCaller, on the loopback', () => {
     ]).toEqual([[], [`127.0.0.1:${String(heard.port)}`, `127.0.0.1:${String(heard.port)}`]]);
   });
 
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using heard = await startHeard();
+    await using front = await createTlsFront(heard.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * a gateway off the machine through Node's global fetch, whose roots hold no test root, so
+    // its handshake fails after its ClientHello came
+    const client = new TranscodingHttpClient(`https://localhost.:${String(front.port)}`);
+    const refused = await settledOf(() => {
+      return client.json(null);
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof TypeError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      heard.heard,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
+  });
+
   // spec 13.4; RFC 3696 §2
   test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', () => {
     using resolver = watchResolver();

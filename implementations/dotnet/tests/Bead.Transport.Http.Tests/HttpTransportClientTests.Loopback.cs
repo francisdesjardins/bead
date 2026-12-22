@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Authentication;
 using System.Threading.Channels;
 using Bead.Tests;
 using Microsoft.AspNetCore.Builder;
@@ -290,6 +291,55 @@ public sealed partial class HttpTransportClientTests
                 Assert.Contains($"Host: localhost:{front.Port}\r\n", head, StringComparison.Ordinal);
             });
             Assert.Empty(resolver.Asked);
+        }
+
+        // spec 13.4, 15.39; RFC 6066 §3
+        [Fact]
+        public async Task Connects_over_TLS_naming_its_host_without_its_final_dot()
+        {
+            // * localhost. is off the loopback, so a resolver is asked, which answers the loopback
+            using var resolver = new StandInResolver(IPAddress.Loopback);
+            // * a server that takes the host as its client names it, the dot kept
+            await using var started = await Started.Start(new HttpTransportServerOptions { Hosts = ["*"] });
+            await using var tap = new Tap(started.Port);
+            // ! TLS 1.2 beside 1.3: on Windows, after TLS 1.2 to a host, a front of TLS 1.3 alone at that
+            // host refuses a client given authorities alone, its alert ProtocolVersion
+            var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+            var trusting = NotListening with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } };
+
+            // * the leaf names localhost alone, which the handshake checked, and its Host keeps the dot
+            await using (var front = TlsFront.Start(tap.Port, serving))
+            {
+                await using var client = new HttpTransportClient(trusting);
+
+                await client.Connect(new HttpTransportClientConnectOptions { Host = "localhost.", Port = front.Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                await Next(started.Connections);
+                await client.CloseConnection().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal(["localhost."], resolver.Asked.Distinct());
+                Assert.Equal(["localhost"], front.ServerNames.Distinct());
+                Assert.Contains($"Host: localhost.:{front.Port}\r\n", tap.Written, StringComparison.Ordinal);
+                Assert.DoesNotContain($"Host: localhost:{front.Port}\r\n", tap.Written, StringComparison.Ordinal);
+            }
+
+            // * a name the leaf does not hold refused on it, the front reading no request
+            await using (var front = TlsFront.Start(tap.Port, serving))
+            {
+                await using var client = new HttpTransportClient(trusting);
+                var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+                {
+                    return client.Connect(new HttpTransportClientConnectOptions { Host = "other.localhost.", Port = front.Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                });
+
+                await front.Ended(1).WaitAsync(Patience, Cancelled);
+                Assert.Contains(TlsRefusals.Of(refused), (message) =>
+                {
+                    return message.Contains("RemoteCertificateNameMismatch", StringComparison.Ordinal);
+                });
+                Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+                Assert.Equal(0, front.Piped);
+                Assert.False(started.Connections.Reader.TryRead(out _));
+            }
         }
     }
 }

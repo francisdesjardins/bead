@@ -21,6 +21,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::errors::ProgrammerError;
+use crate::judgement::url_host::tls_server_name_of;
 
 #[cfg(test)]
 mod tests;
@@ -312,10 +313,10 @@ pub(crate) fn serving_config_of(given: &Arc<ServerConfig>) -> Arc<ServerConfig> 
     Arc::new(config)
 }
 
-// the name a handshake gives for `host`: a name without its final dot, as rustls sends it (RFC 6066
-// §3), or an IP address
+// the name a handshake gives for `host`: a name without its final dot (spec 13.4, RFC 6066 §3), or
+// an IP address, which `try_from` reads
 fn server_name_of(host: &str) -> std::io::Result<ServerName<'static>> {
-    let name = host.strip_suffix('.').unwrap_or(host);
+    let name = tls_server_name_of(host).unwrap_or(host);
 
     ServerName::try_from(name.to_owned())
         .map_err(|refused| std::io::Error::new(std::io::ErrorKind::InvalidInput, refused))

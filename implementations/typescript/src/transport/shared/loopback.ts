@@ -6,7 +6,7 @@ import type { Socket } from 'node:net';
 import { type IClock, LONGEST_TIMER, type TimeoutId } from './clock';
 import { toError } from './errors';
 import { noop } from './noop';
-import { isLoopbackHost } from './secure';
+import { isLoopbackHost, tlsServerNameOf } from './secure';
 import { builtinOf, type INodeTlsOptions } from './tls';
 
 // interfaces
@@ -390,6 +390,20 @@ export const loopbackCreateConnection = (
   };
 };
 
+// undici's connect options under `https:`, where the server name it would send, from its Host or its
+// URL's host, ends in a dot: that name without it (spec 13.4); any other options left as they were
+const namedOf = (options: IUndiciConnectOptions): IUndiciConnectOptions => {
+  if (options.protocol !== 'https:') {
+    return options;
+  }
+
+  const given = options['servername'];
+  const named = typeof given === 'string' && given !== '' ? given : options.hostname;
+  const servername = tlsServerNameOf(named);
+
+  return servername === undefined || servername === named ? options : { ...options, servername };
+};
+
 /**
  * undici's `connect` function over `undici.buildConnector(tls)`: a host but a localhost name goes
  * to undici's own connector unchanged. A localhost name races the loopback by
@@ -397,7 +411,8 @@ export const loopbackCreateConnection = (
  * {@link LOOPBACK_CONNECT_TIMEOUT}. Under `https:`, the winner goes to that same connector as its
  * `httpSocket`, so its ALPN, its server name, its session cache, its keep-alive, its `setNoDelay`
  * and its connect timer hold over the TLS handshake; in the clear, the winner takes undici's
- * keep-alive and `setNoDelay` here.
+ * keep-alive and `setNoDelay` here. Under `https:`, either way, the server name a name's handshake
+ * sends and checks drops its final dot (spec 13.4).
  */
 export const loopbackConnector = (
   undici: IUndici,
@@ -405,7 +420,9 @@ export const loopbackConnector = (
 ): UndiciConnector => {
   const connector = undici.buildConnector(tls);
 
-  return (options, callback) => {
+  return (given, callback) => {
+    const options = namedOf(given);
+
     if (!isLocalhostName(options.hostname)) {
       connector(options, callback);
 

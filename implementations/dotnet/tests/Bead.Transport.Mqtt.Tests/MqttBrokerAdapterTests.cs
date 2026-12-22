@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -2460,6 +2461,104 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await starting.WaitAsync(Patience, Cancelled);
         Assert.True(adapter.IsSecure);
         await StoppedOver((adapter, upgraded));
+    }
+
+    // spec 13.4, 15.39; RFC 6066 §3: the platform's resolver stood in for, process-wide, as the broker's classes run alone
+    [Fact]
+    public async Task Links_over_TLS_naming_its_broker_without_its_final_dot()
+    {
+        // * localhost. is off the loopback, so a resolver is asked, which answers the loopback
+        using var resolver = new StandInResolver(IPAddress.Loopback);
+        // ! TLS 1.2 beside 1.3: on Windows, after TLS 1.2 to a host, a front of TLS 1.3 alone at that
+        // host refuses a client given authorities alone, its alert ProtocolVersion
+        var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+
+        MqttBrokerAdapter AdapterTo(string host, int port)
+        {
+            return new MqttBrokerAdapter(new MqttBrokerAdapterOptions { Id = Id, Password = Password, Tls = new TlsOptions { Authorities = Pki.Read("root.pem") }, Uri = new Uri($"mqtts://{host}:{port}") });
+        }
+
+        // * the leaf names localhost alone, which the handshake checked
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("localhost.", front.Port);
+
+            await LinkUp((adapter, _script));
+            await adapter.Stop();
+
+            Assert.Equal(["localhost."], resolver.Asked.Distinct());
+            Assert.Equal(["localhost"], front.ServerNames.Distinct());
+        }
+
+        // * a name the leaf does not hold refused on it, no CONNECT reaching the broker: its own
+        // callback refuses it, which names no reason, and the chain is the one taken above
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var refused = await FailureOf(() =>
+            {
+                return adapter.Start();
+            });
+
+            await front.Ended(1).WaitAsync(Patience, Cancelled);
+            Assert.NotEmpty(TlsRefusals.Of(refused));
+            Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+            Assert.Equal(0, front.Piped);
+        }
+    }
+
+    // spec 13.4, 15.39; RFC 6066 §3
+    [Fact]
+    public async Task Links_over_a_secure_WebSocket_naming_its_broker_without_its_final_dot()
+    {
+        using var resolver = new StandInResolver(IPAddress.Loopback);
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+
+        listener.Start();
+
+        MqttBrokerAdapter AdapterTo(string host, int port)
+        {
+            return WebSocketAdapterOf(listener, (options) =>
+            {
+                return options with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") }, Uri = new Uri($"wss://{host}:{port}/mqtt") };
+            });
+        }
+
+        // * the leaf names localhost alone, which the handshake checked, and the upgrade's Host keeps the dot
+        await using (var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, serving))
+        {
+            await using var adapter = AdapterTo("localhost.", front.Port);
+            var starting = adapter.Start();
+            using var upgraded = await UpgradedOf(listener);
+
+            await ConnectReadOf(upgraded.Broker);
+            await upgraded.Broker.SendAsync(EncodedOf(ScriptedLink.ConnAck()), System.Net.WebSockets.WebSocketMessageType.Binary, true, Cancelled);
+            await starting.WaitAsync(Patience, Cancelled);
+            await adapter.Stop();
+
+            Assert.Contains($"Host: localhost.:{front.Port}\r\n", upgraded.Head, StringComparison.Ordinal);
+            Assert.Equal(["localhost."], resolver.Asked.Distinct());
+            Assert.Equal(["localhost"], front.ServerNames.Distinct());
+        }
+
+        // * a name the leaf does not hold refused on it, no upgrade reaching the broker
+        await using (var front = TlsFront.Start(((IPEndPoint)listener.LocalEndpoint).Port, serving))
+        {
+            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var refused = await FailureOf(() =>
+            {
+                return adapter.Start();
+            });
+
+            await front.Ended(1).WaitAsync(Patience, Cancelled);
+            Assert.Contains(TlsRefusals.Of(refused), (message) =>
+            {
+                return message.Contains("RemoteCertificateNameMismatch", StringComparison.Ordinal);
+            });
+            Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+            Assert.Equal(0, front.Piped);
+        }
     }
 
     [Fact]

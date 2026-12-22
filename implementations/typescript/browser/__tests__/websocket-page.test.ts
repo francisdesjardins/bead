@@ -15,6 +15,7 @@ import { build } from 'esbuild';
 import { WebSocketServer } from 'ws';
 import { createWebSocketServer } from '../../src/server/websocket-server';
 import type { IWebSocketReport, IWebSocketTarget } from '../websocket-page';
+import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 
 // constants
 
@@ -102,6 +103,48 @@ test.describe('the WebSocket client in a page', () => {
       expect([report, offers]).toEqual([{ disconnected: true }, [undefined]]);
     } finally {
       await server.transport.stop();
+      served.close();
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('a page leaves the TLS server name to its browser', async ({ browser, browserName }) => {
+    const served = await servePage();
+    const front = await createNamedFront();
+    // * the leaf is under no root the browser trusts, and its check is not what this test reads
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+
+    try {
+      const page = await context.newPage();
+      const urls: string[] = [];
+
+      page.on('websocket', (socket) => {
+        urls.push(socket.url());
+      });
+      await page.goto(`http://localhost:${String(served.port)}/`);
+      await page.waitForFunction(() => {
+        return 'connectOfferingNone' in globalThis;
+      });
+
+      const target: IWebSocketTarget = { host: 'localhost.', port: front.port, secured: true };
+      const report = await page.evaluate((given) => {
+        const { connectOfferingNone } = globalThis as unknown as {
+          connectOfferingNone: (target: IWebSocketTarget) => Promise<IWebSocketReport>;
+        };
+
+        return connectOfferingNone(given);
+      }, target);
+      const authority = `localhost.:${String(front.port)}`;
+
+      expect([report, [...new Set(front.serverNames)], front.hosts, urls]).toEqual([
+        { disconnected: true },
+        [PAGE_SERVER_NAMES[browserName]],
+        [authority],
+        [`wss://${authority}/`],
+      ]);
+    } finally {
+      await context.close();
+      front.close();
       served.close();
     }
   });

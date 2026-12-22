@@ -18,10 +18,11 @@ export interface IWebSocketReport {
   disconnected?: boolean;
 }
 
-/** Where the page connects: the server's host and its port. */
+/** Where the page connects: the server's host, its port, and whether under TLS. */
 export interface IWebSocketTarget {
   host: string;
   port: number;
+  secured?: boolean | undefined;
 }
 
 // definition

@@ -210,12 +210,21 @@
       }
     },
     "connectTargets": {
-      "description": "A connect's host and port, read once as section 13.4 reads a host: the host as its URL writes it, whether it is on the loopback without TLS, and whether its client connects it by its localhost name (sections 13.4 and 15.15).",
+      "description": "A connect's host and port, read once as section 13.4 reads a host: the host as its URL writes it, whether it is on the loopback without TLS, whether its client connects it by its localhost name, and the TLS server name its client sends and checks its server's certificate against, null for an IP address (sections 13.4, 15.15 and 15.39).",
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["name", "clauses", "host", "port", "read", "loopback", "localhostName"],
+        "required": [
+          "name",
+          "clauses",
+          "host",
+          "port",
+          "read",
+          "loopback",
+          "localhostName",
+          "tlsServerName"
+        ],
         "additionalProperties": false,
         "properties": {
           "name": { "$ref": "common.schema.json#/$defs/name" },
@@ -225,6 +234,7 @@
           "read": { "type": "string", "minLength": 1 },
           "loopback": { "type": "boolean" },
           "localhostName": { "type": "boolean" },
+          "tlsServerName": { "type": ["string", "null"] },
           "differs": { "$ref": "common.schema.json#/$defs/differs" }
         }
       }

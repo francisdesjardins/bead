@@ -1319,6 +1319,112 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
     }
 }
 
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn calls_over_tls_naming_its_gateway_without_its_final_dot() {
+    use crate::TlsOptions;
+    use crate::net::tls::{client_config_of, read_tls};
+    use crate::testing::tls::{PkiLeaf, PkiServerOptions, TlsFront, is_refused_for_its_name, pki};
+
+    let service = Service::new();
+    let routes = service.routes();
+    // * the application's own config, the PKI's root its authority
+    let read = read_tls(&TlsOptions {
+        authorities: Some(pki("root.pem").expect("the PKI's root")),
+        ..TlsOptions::default()
+    })
+    .expect("read");
+    let trusting = HttpCallerOptions {
+        client_config: Some(Arc::new(client_config_of(&read).expect("a config"))),
+        ..HttpCallerOptions::default()
+    };
+    let named_front_to = async |port| {
+        TlsFront::to(
+            port,
+            &PkiServerOptions {
+                leaf: Some(PkiLeaf::Named),
+                requires_certificate: Some(false),
+                ..PkiServerOptions::default()
+            },
+        )
+        .await
+        .expect("the front")
+    };
+    let loopback_resolving = |url: &str, asked: &Arc<Mutex<Vec<String>>>| {
+        HttpCaller::resolving(
+            url,
+            Some(crate::net::racing::recording_loopback(asked)),
+            &trusting,
+        )
+        .expect("the caller")
+    };
+
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let scripted = Scripted::new(vec![whole_answer_of(("200 OK", "text/plain"), "hi!")]).await;
+        let front = named_front_to(scripted.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let caller = loopback_resolving(&format!("https://localhost.:{}", front.port()), &asked);
+        let echo = caller
+            .requester_of(&routes[0], &service.echo)
+            .expect("echo's requester");
+        let answered = settled(echo.call(&"hi".to_owned(), &HttpCallOptions::default()))
+            .await
+            .expect("its answer");
+
+        assert_eq!(
+            (
+                answered.as_str(),
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+            ),
+            (
+                "hi!",
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+            ),
+            "named localhost"
+        );
+        assert!(
+            scripted.requests()[0].contains(&format!("host: localhost.:{}", front.port())),
+            "its Host as read: {:?}",
+            scripted.requests()
+        );
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no request
+    {
+        let scripted = Scripted::new(vec![whole_answer_of(("200 OK", "text/plain"), "hi!")]).await;
+        let front = named_front_to(scripted.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let caller = loopback_resolving(
+            &format!("https://other.localhost.:{}", front.port()),
+            &asked,
+        );
+        let echo = caller
+            .requester_of(&routes[0], &service.echo)
+            .expect("echo's requester");
+        let failed = settled(echo.call(&"hi".to_owned(), &HttpCallOptions::default()))
+            .await
+            .expect_err("refused");
+
+        patience(PATIENCE, front.ended(1)).await.unwrap();
+        assert!(is_refused_for_its_name(&failed), "{}", chain_of(&failed));
+        assert_eq!(
+            (
+                front.server_names(),
+                front.piped(),
+                scripted.requests().len()
+            ),
+            (vec!["other.localhost".to_owned()], 0, 0),
+            "no request read"
+        );
+    }
+}
+
 // spec 13.4
 #[tokio::test]
 async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()

@@ -187,14 +187,11 @@ public sealed class WebSocketTransportClient : IClientTransport
     // ! It follows no redirect (spec 15.6): a 3xx answered to the upgrade fails the connect, its
     // status named, as a page's WebSocket fails; followed, it would carry the upgrade where its
     // credential and its security were never judged
-    private static readonly HttpMessageInvoker Racing = new(new SocketsHttpHandler
+    private static readonly HttpMessageInvoker Racing = new(OwnHandler.Of(HappyEyeballs.ConnectCallback, new OwnHandlerOptions
     {
-        AllowAutoRedirect = false,
-        ConnectCallback = HappyEyeballs.ConnectCallback,
         PooledConnectionLifetime = TimeSpan.Zero,
-        Proxy = LoopbackBypassProxy.Instance,
         UseCookies = false,
-    });
+    }));
 
     private readonly WebSocketTransportClientOptions _options;
     // * the platform's clock its own bounds of a platform run on, its close timeout and its race
@@ -793,15 +790,12 @@ public sealed class WebSocketTransportClient : IClientTransport
                 }
 
                 _ownTls = _options.Tls is { } given ? Bead.Tls.CredentialsOf(given) : null;
-                _own = new HttpMessageInvoker(new SocketsHttpHandler
+                _own = new HttpMessageInvoker(OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions
                 {
-                    AllowAutoRedirect = false,
-                    ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform),
                     PooledConnectionLifetime = TimeSpan.Zero,
-                    Proxy = LoopbackBypassProxy.Instance,
                     SslOptions = _ownTls?.SslOptions() ?? new SslClientAuthenticationOptions(),
                     UseCookies = false,
-                });
+                }));
             }
 
             return _own;

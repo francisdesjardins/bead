@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use bead::internal::connect_target::connect_target_of;
+use bead::internal::url_host::tls_server_name_of;
 use bead::internal::url_path::{pathname_of, pathname_refusal_of};
 use bead::internal::{
     LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH, MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish,
@@ -433,6 +434,12 @@ fn connect_targets() -> Result<Vec<Trial>, String> {
                     })?;
                     hold(target.is_localhost_name == vector.localhost_name, || {
                         format!("a localhost name: {}", target.is_localhost_name)
+                    })?;
+
+                    let named = tls_server_name_of(&vector.read);
+
+                    hold(named == vector.tls_server_name.as_deref(), || {
+                        format!("its TLS server name {named:?}")
                     })
                 },
             )

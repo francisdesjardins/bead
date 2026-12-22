@@ -257,6 +257,20 @@ export const isLoopback = (host: string | undefined): boolean => {
 };
 
 /**
+ * The server name a client sends under TLS and checks its server's certificate against, for a host
+ * as the URL Standard's host parser read it, or that host bare (spec 13.4). A name loses one final
+ * `.`, which marks the DNS root's empty label (RFC 1034 §3.1). An IP address gets none, as RFC 6066
+ * §3 asks: a host that opens with `[`, holds `:`, or is four dotted decimal numbers.
+ */
+export const tlsServerNameOf = (read: string): string | undefined => {
+  if (read.startsWith('[') || read.includes(':') || IPV4.test(read)) {
+    return undefined;
+  }
+
+  return read.endsWith('.') ? read.slice(0, -1) : read;
+};
+
+/**
  * A host as a URL's authority names it: one that holds `:` and does not open with `[` is an IPv6
  * address, bracketed, or its colons would read as the port's (RFC 3986 §3.2.2).
  */

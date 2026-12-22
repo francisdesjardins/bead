@@ -41,6 +41,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- the test PKI every side's TLS tests read (spec 15.39), and the test kit's TLS front, which
+         records the server name a client sends (spec 13.4) -->
+    <Content Include="../../../../spec/pki/*.pem;../../../../spec/pki/*.key" LinkBase="pki" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Shared/Pki.cs" Link="Pki.cs" />
+    <Compile Include="../Shared/TlsFront.cs" Link="TlsFront.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- what a gateway answers of spec/transcoding.proto, which Generated/ holds as beadc writes it,
          its route table and its document among it, an output with a gateway -->
     <Content Include="../../../../spec/transcoding.json" Link="transcoding.json" CopyToOutputDirectory="PreserveNewest" />

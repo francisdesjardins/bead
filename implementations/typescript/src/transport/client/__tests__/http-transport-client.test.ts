@@ -55,7 +55,7 @@ import { dispose } from '../transport-client';
 import type { ITransportMessage } from '../../shared/types';
 import type { ITransportClientInternal } from '../types';
 import { createFakeFetch, type IFakeCall, responseOf } from './fake-fetch';
-import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
@@ -4551,6 +4551,126 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
       [],
       `localhost:${String(front.port)}`,
     ]);
+  });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('connects over TLS naming its host without its final dot', async () => {
+    await using server = await startDrawing();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const tls = { authorities: PKI.root };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+
+      await client.connect({ host: 'localhost.', port: front.port, secured: true });
+      await client.disconnect({ isQuick: true });
+
+      expect([
+        [...new Set(resolver.asked)],
+        [...new Set(front.serverNames)],
+        server.heard[0]?.host,
+      ]).toEqual([['localhost.'], ['localhost'], `localhost.:${String(front.port)}`]);
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no request
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+      const heard = server.heard.length;
+      const refused = await settledOf(() => {
+        return client.connect({ host: 'other.localhost.', port: front.port, secured: true });
+      });
+
+      await front.ended(1);
+      expect([
+        refused instanceof ConnectError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        [...new Set(front.serverNames)],
+        server.heard.length,
+      ]).toEqual([true, true, ['other.localhost'], heard]);
+    }
+
+    // * over HTTP/2, which undici's agent asks of a server that offers it, its :authority keeps the
+    // dot as its Host does
+    const serverNames: string[] = [];
+    const heard: string[] = [];
+    const sockets = new Set<Socket>();
+    const h2 = createSecureServer(
+      {
+        allowHTTP1: true,
+        cert: PKI.namedServer,
+        key: PKI.namedServerKey,
+        SNICallback: (serverName, done) => {
+          serverNames.push(serverName);
+          done(null, undefined);
+        },
+      },
+      (request, response) => {
+        const isConnect = request.headers[CONNECTION_TOKEN_HEADER] === undefined;
+
+        heard.push(`${request.method} ${request.httpVersion} ${request.authority}`);
+        request.resume();
+        response.writeHead(
+          isConnect && request.method === 'POST' ? 201 : 204,
+          isConnect ? { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) } : {}
+        );
+        response.end();
+      }
+    );
+
+    h2.on('connection', (socket: Socket) => {
+      sockets.add(socket);
+    });
+    h2.listen(0, '127.0.0.1');
+    await once(h2, 'listening');
+
+    try {
+      const port = (h2.address() as AddressInfo).port;
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+
+      await client.connect({ host: 'localhost.', port, secured: true });
+      await client.disconnect({ isQuick: true });
+
+      expect([[...new Set(serverNames)], heard[0]]).toEqual([
+        ['localhost'],
+        `POST 2.0 localhost.:${String(port)}`,
+      ]);
+    } finally {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
+      await new Promise<void>((resolve) => {
+        h2.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using server = await startDrawing();
+    await using front = await createTlsFront(server.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * no tls: a host off the machine through Node's global fetch, whose roots hold no test root,
+    // so its handshake fails after its ClientHello came
+    await using client = createHTTPTransportClient({ isListening: false });
+    const refused = await settledOf(() => {
+      return client.connect({ host: 'localhost.', port: front.port, secured: true });
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof ConnectError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      server.heard,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
   });
 
   test('reaches a host on the loopback through undici’s own dialer where undici resolves, and through Node’s global one where it does not', async () => {

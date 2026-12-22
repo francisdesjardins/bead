@@ -268,26 +268,23 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         var socket = new ClientWebSocket();
         var dialing = HappyEyeballs.ConnectCallbackOn(settings.Platform);
 
-        // * a handler of its own: no connection of its pooled for another link, no cookie, no
+        // * a handler of Bead's own: no connection of its pooled for another link, no cookie, no
         // redirect followed, a host on the loopback connected to the loopback itself through no
         // proxy, and under wss the adapter's TLS, which judges its broker's name and its authorities
-        // as over TCP (spec 13.4, 15.39)
-        var upgrading = new HttpMessageInvoker(new SocketsHttpHandler
+        // as over TCP, a domain's final dot left out of its server name (spec 13.4, 15.39)
+        var upgrading = new HttpMessageInvoker(OwnHandler.Of(async (context, token) =>
         {
-            AllowAutoRedirect = false,
-            ConnectCallback = async (context, token) =>
-            {
-                var stream = await dialing(context, token).ConfigureAwait(false);
+            var stream = await dialing(context, token).ConfigureAwait(false);
 
-                _tcp = (stream as NetworkStream)?.Socket;
+            _tcp = (stream as NetworkStream)?.Socket;
 
-                return stream;
-            },
+            return stream;
+        }, new OwnHandlerOptions
+        {
             PooledConnectionLifetime = TimeSpan.Zero,
-            Proxy = LoopbackBypassProxy.Instance,
             UseCookies = false,
             SslOptions = settings.Tls?.SslOptions() ?? new SslClientAuthenticationOptions(),
-        });
+        }));
 
         try
         {
