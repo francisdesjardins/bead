@@ -280,7 +280,8 @@ fn assert_refusal(file: &Value, entry: &Value, reason: &str) {
         );
     } else {
         let limit = entry["names"].as_str().expect("named limit");
-        let value = &entry["given"][limit];
+        let given = |limit: &str| entry["given"].get(limit);
+        let value = given(limit).unwrap_or(&Value::Null);
         let expected = match limit {
             "transferInactivityTimeout" => format!(
                 "a transfer's inactivity is a duration of whole milliseconds from 1 to 2147483647, not {value} milliseconds"
@@ -297,10 +298,10 @@ fn assert_refusal(file: &Value, entry: &Value, reason: &str) {
             }
             "maximumMessageBytes" => format!(
                 "maximumMessageBytes is a whole number from {} to {}, not {}",
-                entry["given"]["maximumEnvelopeBytes"]
-                    .as_u64()
+                given("maximumEnvelopeBytes")
+                    .and_then(Value::as_u64)
                     .unwrap_or(16_778_240),
-                file["messageBytes"]["maximum"],
+                file.pointer("/messageBytes/maximum").expect("its maximum"),
                 entry["messageBytes"]
             ),
             _ => {
