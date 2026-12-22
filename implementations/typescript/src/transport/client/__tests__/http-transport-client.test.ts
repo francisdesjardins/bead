@@ -2651,6 +2651,27 @@ test.describe('createHTTPTransportClient, listening', () => {
     await atLimit.client.disconnect({ isQuick: true });
   });
 
+  // spec 15.12
+  test('refuses a maximumBodyBytes that is no whole number above 0, as it is built', async () => {
+    // ! NaN taken would bound nothing: no length is past it
+    for (const [value, written] of [
+      [0, '0'],
+      [-1, '-1'],
+      [1.5, '1.5'],
+      [Number.NaN, 'NaN'],
+      [Infinity, 'Infinity'],
+      [2 ** 53, '9007199254740992'],
+    ] as const) {
+      expect(() => {
+        return createHTTPTransportClient({ maximumBodyBytes: value });
+      }).toThrow(new ProgrammerError(`maximumBodyBytes is a whole number above 0, not ${written}`));
+    }
+
+    await using client = createHTTPTransportClient({ maximumBodyBytes: 1 });
+
+    expect(client.isUninitialized()).toBe(true);
+  });
+
   // spec 15.1
   test('tells an envelope past maximumBodyBytes, an answer’s or a batch’s, on error before its close, naming the bound and its value', async () => {
     const answers = [

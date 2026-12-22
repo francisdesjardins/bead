@@ -57,7 +57,11 @@ public sealed record HttpTransportClientOptions
     /// <summary>Whether it listens for what the server sends of its own, once the server says it back at connect.</summary>
     public bool IsListening { get; init; } = true;
 
-    /// <summary>The largest answer, and the largest envelope a batch brings, it reads: an envelope's limit by default.</summary>
+    /// <summary>
+    /// The largest answer, and the largest envelope a batch brings, it reads: an envelope's limit by
+    /// default. A whole number above 0; any other is an <see cref="ArgumentOutOfRangeException"/> as
+    /// the client is built.
+    /// </summary>
     public int? MaximumBodyBytes { get; init; }
 
     /// <summary>
@@ -223,9 +227,10 @@ public sealed class HttpTransportClient : IClientTransport
 
     /// <summary>
     /// A transport client, not yet connected, its durations held. An inactivity timeout neither
-    /// infinite nor from 1 to <see cref="Clocks.LongestTimer"/> milliseconds, or a wait or a pause
-    /// neither zero nor in that range, is an <see cref="ArgumentOutOfRangeException"/>; a handler
-    /// given that would follow a redirect, an <see cref="ArgumentException"/> naming
+    /// infinite nor from 1 to <see cref="Clocks.LongestTimer"/> milliseconds, a wait or a pause
+    /// neither zero nor in that range, or a <see cref="HttpTransportClientOptions.MaximumBodyBytes"/>
+    /// under 1, is an <see cref="ArgumentOutOfRangeException"/>; a handler given that would follow a
+    /// redirect, an <see cref="ArgumentException"/> naming
     /// <c>AllowAutoRedirect</c>; a <see cref="HttpTransportClientOptions.Tls"/> beside a handler, or
     /// one its rules refuse, an <see cref="ArgumentException"/> too (spec 15.39).
     /// </summary>
@@ -247,6 +252,7 @@ public sealed class HttpTransportClient : IClientTransport
             Tls = Bead.Tls.Assert(given.Tls, nameof(options)),
             InactivityTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.InactivityTimeout), nameof(HttpTransportClientOptions.InactivityTimeout)), given.InactivityTimeout),
             ExchangeTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.ExchangeTimeout), nameof(HttpTransportClientOptions.ExchangeTimeout)), given.ExchangeTimeout),
+            MaximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
             Pause = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Pause), nameof(HttpTransportClientOptions.Pause)), given.Pause),
             Wait = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Wait), nameof(HttpTransportClientOptions.Wait)), given.Wait),
         };
@@ -254,7 +260,7 @@ public sealed class HttpTransportClient : IClientTransport
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
         _clock = _options.Clock ?? _platform;
-        _maximumBodyBytes = _options.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes;
+        _maximumBodyBytes = _options.MaximumBodyBytes!.Value;
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);

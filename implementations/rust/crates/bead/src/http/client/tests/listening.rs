@@ -773,6 +773,27 @@ async fn loses_the_connection_on_a_batch_that_does_not_read_and_on_a_refusal_of_
     disconnected(&at_limit.client, &quick()).await;
 }
 
+// spec 15.12: a u64 holds no other value that is no whole number above 0
+#[tokio::test]
+async fn refuses_a_maximum_body_bytes_that_is_no_whole_number_above_0_as_it_is_built() {
+    let options_of = |maximum_body_bytes| HttpTransportClientOptions {
+        maximum_body_bytes: Some(maximum_body_bytes),
+        ..HttpTransportClientOptions::default()
+    };
+
+    assert_eq!(
+        HttpTransportClient::new(&options_of(0))
+            .expect_err("a bound of 0")
+            .to_string(),
+        "maximumBodyBytes is a whole number above 0, not 0"
+    );
+
+    let client = HttpTransportClient::new(&options_of(1)).expect("a bound of 1");
+
+    assert_eq!(client.ready_state(), ReadyState::Uninitialized);
+    client.dispose().await.expect("disposed");
+}
+
 // spec 15.1
 #[tokio::test]
 async fn tells_an_envelope_past_maximum_body_bytes_an_answer_s_or_a_batch_s_on_error_before_its_close_naming_the_bound_and_its_value()
