@@ -144,7 +144,7 @@ public sealed partial class HttpTransportServer
                         HttpServerFields.CloseBehind(context);
                     }
 
-                    end = envelope is { } bytes ? await Hand(context, (connection, waiting, bytes)) : await Reply(context, (connection, waiting));
+                    end = envelope is { } whole ? await Hand(context, (connection, waiting, whole)) : await Reply(context, (connection, waiting));
                 }
 
                 if (end is not null)
@@ -214,7 +214,7 @@ public sealed partial class HttpTransportServer
 
         // the body, read whole and counted against the limit and the budget as it comes; or how its
         // exchange ends early, no more of it read
-        private async Task<(byte[]? Envelope, End? End)> BodyOf(HttpContext context, (TConnection Connection, Waiting Waiting, long HeadAt) call)
+        private async Task<((byte[] Bytes, uint CallId, EnvelopeKind Kind)? Envelope, End? End)> BodyOf(HttpContext context, (TConnection Connection, Waiting Waiting, long HeadAt) call)
         {
             var (connection, waiting, headAt) = call;
             var declared = context.Request.ContentLength;
@@ -347,25 +347,24 @@ public sealed partial class HttpTransportServer
                 return (null, null);
             }
 
-            if (waiting.Prefix is null)
+            if (waiting.Prefix is not { } prefix)
             {
                 return (null, Malformed);
             }
 
             // its cancel came first, or while it came: dropped, and ended empty
-            return waiting.IsCancelled ? (null, Nothing) : (body.AsSpan(0, length).ToArray(), null);
+            return waiting.IsCancelled ? (null, Nothing) : ((body.AsSpan(0, length).ToArray(), prefix.CallId, prefix.Kind), null);
         }
 
         // an envelope whole, handed on: a request waits for its answer, its head waiting 40 ms for it;
         // a cancel ends the exchange of its call, or buries its call id; any other ends empty
-        private async Task<End?> Hand(HttpContext context, (TConnection Connection, Waiting Waiting, byte[] Envelope) call)
+        private async Task<End?> Hand(HttpContext context, (TConnection Connection, Waiting Waiting, (byte[] Bytes, uint CallId, EnvelopeKind Kind) Envelope) call)
         {
-            var (connection, waiting, envelope) = call;
-            var (callId, kind) = waiting.Prefix!.Value;
+            var (connection, waiting, (bytes, callId, kind)) = call;
 
             // * each envelope with the address and port of its own exchange, read as section 15.12 reads
             // them, which may differ from its connect's (spec 15.1)
-            var handed = new TransportMessage(envelope, false) { Address = _port.AddressOf(context), Port = context.Connection.RemotePort };
+            var handed = new TransportMessage(bytes, false) { Address = _port.AddressOf(context), Port = context.Connection.RemotePort };
 
             // a request is handed on with the credential its exchange carried; no other envelope is
             if (kind == EnvelopeKind.Request)
