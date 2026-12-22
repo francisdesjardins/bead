@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use super::locked;
 use super::server::{
-    Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, init, loud, not_empty, pair,
+    Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, at, init, loud, not_empty, pair,
 };
 use crate::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
@@ -331,6 +331,42 @@ async fn refuses_a_window_for_a_procedure_that_does_not_notify() {
 
     windowed(&pair, ("sayHello", 1)).expect_err("a window for a request");
     windowed(&pair, ("news", 0)).expect_err("a window of 0");
+}
+
+fn paced(name: &str, window: u64) -> ServiceClientOptions {
+    ServiceClientOptions {
+        windows: Some([(name.to_owned(), window)].into()),
+        ..ServiceClientOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name() {
+    let pair = pair().await;
+    let news = [(9, 1), (9, 2)]
+        .map(|address| notifying_of(at(address, "news"), TextCodec).expect("one that notifies"));
+    let client = ServiceClient::new(
+        news.iter().map(ServiceProcedure::from).collect(),
+        &pair.client,
+        &paced("news", 3),
+    )
+    .expect("its client side");
+
+    for described in &news {
+        let procedure = described.descriptor().procedure();
+        let notification = client.notification_of(described).expect("its notification");
+
+        assert_eq!(notification.procedure(), procedure);
+        assert_eq!(
+            client
+                .requester_of(described.descriptor())
+                .expect("its requester")
+                .procedure(),
+            procedure
+        );
+        // * a window is given by name, so it paces both
+        assert_eq!(notification.as_like().window(), Some(3));
+    }
 }
 
 #[tokio::test]

@@ -317,6 +317,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
   under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+- On the Rust side, a service's procedures of one name at two addresses are kept apart where its
+  router counts nothing. A command's requester called the other command of its name, and
+  `procedures_without_resolver` left out a procedure once the other of its name had its resolver. `on`
+  refused the second resolver as registered already, and takes it now. A router given a metrics
+  registry refuses the second procedure (debugging 7.3): a client side as it is built, a service
+  server at its `offer`.
 
 ### Security
 

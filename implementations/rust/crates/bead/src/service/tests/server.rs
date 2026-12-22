@@ -15,8 +15,8 @@ use crate::managers::service::{
 use crate::payloads::TextCodec;
 use crate::service::{
     AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedFailure, NotifyingDescriptor,
-    ServiceProcedure, ServiceServer, ServiceServerOptions, command_of, failures_of, notifying_of,
-    request_of,
+    ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions,
+    command_of, failures_of, notifying_of, request_of,
 };
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::surface::Consumer;
@@ -85,6 +85,19 @@ pub(super) fn init(
         request: TextCodec,
         result: TextCodec,
         validate: None,
+    }
+}
+
+// what describes a procedure of the name given, at one address
+pub(super) fn at((service_id, id): (u16, u16), name: &str) -> DescriptorInit<TextCodec, TextCodec> {
+    let init = init((id, name), AdmissionRule::None);
+
+    DescriptorInit {
+        procedure: crate::identity::Procedure {
+            service_id,
+            ..init.procedure
+        },
+        ..init
     }
 }
 
@@ -1123,4 +1136,156 @@ async fn fails_a_command_whose_rule_panics_as_it_judges_with_that_panic_before_a
     assert!(locked(&heard).is_empty());
     assert!(locked(&pair.server_reports).is_empty());
     assert!(locked(&pair.client_reports).is_empty());
+}
+
+// a resolver that answers `said`, its requester subscribed first when it notifies
+fn saying(said: &'static str, notifies: bool) -> ResolverCallback<TextCodec, TextCodec> {
+    Arc::new(move |_, response| {
+        Box::pin(async move {
+            if notifies {
+                response
+                    .register_notification()
+                    .await
+                    .map_err(ResolverError::other)?;
+            }
+
+            response.result(said.to_owned()).await
+        })
+    })
+}
+
+async fn answer_of(client: &ServiceClient, descriptor: &TextDescriptor) -> String {
+    client
+        .requester_of(descriptor)
+        .expect("its requester")
+        .call(String::new(), &RequestOptions::default())
+        .expect("a call")
+        .await
+        .expect("answered")
+}
+
+async fn command_answer_of(
+    (service, pair): (&ServiceServer, &Pair),
+    descriptor: &TextDescriptor,
+) -> String {
+    service
+        .command_of(descriptor)
+        .expect("its requester")
+        .call(
+            String::new(),
+            &CommandOptions::new(Arc::clone(&pair.connection_handle)),
+        )
+        .expect("a call")
+        .await
+        .expect("answered")
+}
+
+#[tokio::test]
+async fn serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address() {
+    let pair = pair().await;
+    let asks = [(9, 1), (9, 2)].map(|address| request_of(at(address, "ask")).expect("a request"));
+    let news = [(9, 3), (9, 4)]
+        .map(|address| notifying_of(at(address, "news"), TextCodec).expect("one that notifies"));
+    let ticks = [(9, 5), (9, 6)].map(|address| command_of(at(address, "tick")).expect("a command"));
+    let procedures: Vec<ServiceProcedure> = asks
+        .iter()
+        .map(ServiceProcedure::from)
+        .chain(news.iter().map(ServiceProcedure::from))
+        .chain(ticks.iter().map(ServiceProcedure::from))
+        .collect();
+    let places = ["here", "too"];
+    let service = ServiceServer::new(procedures.clone(), &ServiceServerOptions::default())
+        .expect("its service");
+    let client = ServiceClient::new(procedures, &pair.client, &ServiceClientOptions::default())
+        .expect("its client side");
+    // * a handle given before the offer looks its own procedure up once offered
+    let early = service.command_of(&ticks[0]).expect("given early");
+    let notifiers = news
+        .each_ref()
+        .map(|described| service.notifier_of(described).expect("given early"));
+
+    service.on(&asks[0], saying("here", false)).expect("asked");
+
+    // * the resolver of one is no resolver of the other of its name
+    assert_eq!(
+        service
+            .procedures_without_resolver()
+            .iter()
+            .map(|left| (left.service_id, left.procedure_id))
+            .collect::<Vec<_>>(),
+        [(9, 2), (9, 3), (9, 4)]
+    );
+
+    service.on(&asks[1], saying("too", false)).expect("asked");
+
+    for (place, described) in places.into_iter().zip(&news) {
+        service
+            .on_notifying(described, saying(place, true))
+            .expect("subscribed to");
+    }
+
+    for (place, tick) in places.into_iter().zip(&ticks) {
+        client.on(tick, saying(place, false)).expect("commanded");
+    }
+
+    service.offer(&pair.server).expect("offered");
+
+    for (place, ask) in places.into_iter().zip(&asks) {
+        assert_eq!(answer_of(&client, ask).await, place);
+    }
+
+    for (place, tick) in places.into_iter().zip(&ticks) {
+        assert_eq!(command_answer_of((&service, &pair), tick).await, place);
+    }
+
+    assert_eq!(
+        early
+            .call(
+                String::new(),
+                &CommandOptions::new(Arc::clone(&pair.connection_handle)),
+            )
+            .expect("a call")
+            .await
+            .expect("answered"),
+        "here"
+    );
+
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mut registrations = Vec::new();
+
+    for (place, described) in places.into_iter().zip(&news) {
+        let hearing = Arc::clone(&heard);
+
+        registrations.push(
+            client
+                .notification_of(described)
+                .expect("its notification")
+                .register(
+                    String::new(),
+                    Arc::new(move |said| {
+                        locked(&hearing).push((place, said));
+                        Box::pin(async { Ok(()) })
+                    }),
+                    &RegistrationOptions::default(),
+                )
+                .await
+                .expect("subscribed"),
+        );
+    }
+
+    for (place, notifier) in places.into_iter().zip(&notifiers) {
+        notifier
+            .notify(place.to_owned(), &NotifyOptions::default())
+            .await;
+    }
+
+    pair.settle().await;
+    assert_eq!(
+        *locked(&heard),
+        places.map(|place| (place, place.to_owned()))
+    );
+
+    for registration in registrations {
+        registration.unregister().await.expect("unregistered");
+    }
 }
