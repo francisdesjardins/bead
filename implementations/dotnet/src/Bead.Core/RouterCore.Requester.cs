@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -802,7 +803,7 @@ internal sealed partial class RouterCore
 
             if (receiving is null)
             {
-                EndPending(RefusedOf(refusal!), (call, pendingRequest));
+                EndPending(RefusedOf(refusal ?? throw new UnreachableException()), (call, pendingRequest));
 
                 return;
             }
@@ -837,18 +838,21 @@ internal sealed partial class RouterCore
 
             var (outcome, refusal) = _receivings.Place(receiving.Transfer, chunk);
 
+            if (refusal is not null)
+            {
+                EndPending(
+                    new FailureException(refusal, new FailureException.Raised(FailureOrigin.Local, _side))
+                    {
+                        DestinationId = pendingRequest.DestinationId,
+                        ProcedureAddress = pendingRequest.ProcedureAddress,
+                    },
+                    (call, pendingRequest));
+
+                return;
+            }
+
             switch (outcome)
             {
-                case ChunkOutcome.Refused:
-                    EndPending(
-                        new FailureException(refusal!, new FailureException.Raised(FailureOrigin.Local, _side))
-                        {
-                            DestinationId = pendingRequest.DestinationId,
-                            ProcedureAddress = pendingRequest.ProcedureAddress,
-                        },
-                        (call, pendingRequest));
-                    break;
-
                 // bytes placed are progress
                 case ChunkOutcome.Placed:
                     Wait(_limits.TransferInactivityTimeout, (call, pendingRequest));
