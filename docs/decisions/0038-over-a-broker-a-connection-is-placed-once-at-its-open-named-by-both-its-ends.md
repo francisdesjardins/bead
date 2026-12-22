@@ -117,11 +117,12 @@ every connection it held, and no raw id reaches a refusal's listener.
 `layout-refused`, naming the layouts read, as 15.2's step 5 answers a WebSocket version it does not
 read ([RFC 9110 §15.5.22](https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22)); a receive bound
 under 1,024, 400 `malformed`; a copy, an OPEN whose id and half name a connection held already,
-dropped in silence; once its stop or its participant's began, 503 `busy`. Past
-`maximumConnectionsPerAddress`, counting the connections of the OPEN's id, an OPEN takes the place
-of that id's oldest half-open connection; past `maximumConnections`, of the oldest half-open one it
-holds; where there is none to take, it is refused 503 `busy`. The oldest is the one whose ACCEPT went first. A
-half-open connection whose place is taken is forgotten, telling nothing, its `acceptTimeout`
+dropped in silence; one its server is not open to take, never started, its start not settled, or its
+stop or its participant's begun, 503 `busy`. Past `maximumConnectionsPerAddress`, counting the
+connections of the OPEN's id, an OPEN takes the place of that id's oldest half-open connection; past
+`maximumConnections`, of the oldest half-open one it holds; where there is none to take, it is
+refused 503 `busy`. The oldest is the one whose ACCEPT went first. A half-open connection whose
+place is taken is forgotten, telling nothing, its `acceptTimeout`
 cancelled, and a RESET of its pair goes to the inbox its OPEN named before the new OPEN's ACCEPT, so
 that its client learns at once rather than at its heartbeat. This is how TCP recycles its oldest
 half-open connection under a SYN flood
@@ -155,8 +156,8 @@ the participant connects again by its own reconnection and draws another incarna
 inbox, then asks the names of its started servers' transports together, none awaiting another's
 answer, in the order those transports were made, and tells `up` once each has settled (spec 15.21).
 `up` then comes within one `connectTimeout` of that ask, whatever the number of started servers. On
-the C# and Rust sides a server whose start is under way has its names asked first, one server at a
-time, so that a refusal there fails the attempt before any started server's name is asked; until
+the C# and Rust sides the servers whose start is under way have their names asked first, together,
+and the first refusal fails the attempt before any started server's name is asked; until
 then, over MQTT 5, an OPEN to a started server's name finds no subscriber.
 [`docs/support.md`](../support.md) records that difference. Asking together has two costs. A
 capacity its broker sets on a link's subscriptions, AMQP 1.0's `channel-max` or an MQTT 5 broker's
@@ -254,6 +255,13 @@ A failure a client's connect meets as its participant links, its adapter's misus
 failure of that connect, which another attempt may mend. Eclipse Paho's `MqttClient` connects again
 after `disconnect()` and never after `close()`, and MQTTnet's client after `DisconnectAsync` and
 never after `Dispose`: the participant's stop and its dispose are those two, in Bead's words.
+
+**A server's start that fails keeps no name** (spec 15.21). It fails at the first of its names
+refused, and in that turn hands the let-go of each name it was granted or asked for, with what its
+stop uses. Its broker would otherwise hand that name's OPENs to a server that refuses them, beside a
+member that serves. It does not await those let-gos: an answer that never comes would hold back a
+failure already known. A participant's stop asks no name again either, though the CLOSEs it sends
+bring a full group back under its bound.
 
 **A will, where the adapter leaves one**: the broker publishes the participant's GONE, of its
 incarnation, to its departure once it loses the link without a clean end, MQTT's Will with a delay of

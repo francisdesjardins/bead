@@ -150,8 +150,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A broker participant that links anew asks every name of its started servers' transports together
   once its broker holds its inbox, in the order the transports were made, and tells `up` once each
   has settled. The C# and Rust sides waited for each server in turn, and the TypeScript side asked
-  them in the order the servers first started. On the C# and Rust sides a server whose start is
-  under way still has its names asked one server at a time, now before the others'. Once it tells
+  them in the order the servers first started. On the C# and Rust sides the servers whose start is
+  under way have their names asked together, before the others'. Once it tells
   `up` and its servers' transports have answered the OPENs they held, the participant resets each
   peer whose CLOSE its broker did not take as it stopped. The TypeScript side reset them before
   `up`, so a peer read that RESET before its new connection's ACCEPT (spec 15.21).
@@ -299,8 +299,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side over MQTT 5, a request awaiting its answer keeps its Packet Identifier
   until that answer comes or the link ends, and a request that finds none free fails. MQTT.js gave
   the identifier again 65,535 requests later (spec 15.27).
-- On the TypeScript side over AMQP 1.0, a session its adapter ended counts against its broker's
-  channel-max until that broker's END comes, so no session begins past channel-max (spec 15.34).
+- Over AMQP 1.0, each session counts against its broker's channel-max until that broker's END comes,
+  and none begins past it. A name, or a sending session, whose channel an ended session still
+  holds waits for it, within `connectTimeout`. On the TypeScript side a server restarted with many
+  names lost its participant's link, and a link under a channel-max of 3 did not start. On the C#
+  side such a name was refused, and a link that its broker's channel-max leaves under four
+  sessions now fails its start: it linked, and its stop could not ask its inbox's deletion (spec
+  15.33, 15.34).
+- Over AMQP 1.0, a link whose next sending session has no sender attached within `connectTimeout` is
+  lost, and its participant links anew. Where a broker gave no answer to that session's BEGIN or
+  ATTACH, the link stayed up with nothing sent and nothing reported (spec 15.34).
+- On the C# side over AMQP 1.0, the session of a sender its broker detached is ended. It held its
+  channel until its link ended, so that enough publications to a missing exchange, at most once,
+  left no session to publish on (spec 15.33).
+- A server's start that fails over a broker lets go of the names it was granted. On every side the
+  server kept them and refused their OPENs 503 beside the members that serve, and on the
+  TypeScript side each new link asked for them again (spec 15.21).
+- On the C# and Rust sides, a server's start that links its participant fails at its own name's
+  refusal, whatever another server's name still awaits. On the Rust side a start also fails at its
+  first refusal, where it waited for the names before it (spec 15.21).
+- On the TypeScript side, a stopping participant served in a full group no longer asks its broker
+  for its name again as its connections close. An OPEN placed there was refused, or timed out
+  (spec 15.21).
+- Every transport client judges its timeout before its target. The C# clients in memory and over a
+  broker and the Rust client over a broker read their target first (spec 15.15).
 - On the C# and Rust sides, the `departures` gauge counts the peers whose departure its broker
   holds, as its documentation says; it counted those asked (debugging 13.8).
 - On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
