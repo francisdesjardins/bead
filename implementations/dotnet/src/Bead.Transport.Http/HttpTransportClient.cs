@@ -252,7 +252,7 @@ public sealed class HttpTransportClient : IClientTransport
             Tls = Bead.Tls.Assert(given.Tls, nameof(options)),
             InactivityTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.InactivityTimeout), nameof(HttpTransportClientOptions.InactivityTimeout)), given.InactivityTimeout),
             ExchangeTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.ExchangeTimeout), nameof(HttpTransportClientOptions.ExchangeTimeout)), given.ExchangeTimeout),
-            MaximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
+            MaximumBodyBytes = _maximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
             Pause = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Pause), nameof(HttpTransportClientOptions.Pause)), given.Pause),
             Wait = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Wait), nameof(HttpTransportClientOptions.Wait)), given.Wait),
         };
@@ -260,7 +260,6 @@ public sealed class HttpTransportClient : IClientTransport
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
         _clock = _options.Clock ?? _platform;
-        _maximumBodyBytes = _options.MaximumBodyBytes!.Value;
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);
@@ -469,6 +468,8 @@ public sealed class HttpTransportClient : IClientTransport
         var isQuick = options?.IsQuick ?? false;
         var dropped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Drawn connection;
+
+        // what its DELETE goes through; none where it is quick, which waits on none
         HttpClient? http = null;
 
         lock (_gate)
@@ -493,7 +494,7 @@ public sealed class HttpTransportClient : IClientTransport
 
         // ! nothing awaited between closing and its close: a dispose made right after it finds the
         // client closed, its close told
-        if (isQuick)
+        if (http is null)
         {
             try
             {
@@ -514,7 +515,7 @@ public sealed class HttpTransportClient : IClientTransport
             return;
         }
 
-        var deleting = Deleting(connection, http!);
+        var deleting = Deleting(connection, http);
         var failure = await Task.WhenAny(deleting, dropped.Task) == deleting ? await deleting : null;
 
         try
@@ -998,27 +999,20 @@ public sealed class HttpTransportClient : IClientTransport
     // HTTP client, it goes through one of its own, let go of in turn, so none outlives the client
     private void Release(Drawn connection)
     {
-        HttpClient? own = null;
         TlsCredentials? ownTls = null;
         HttpClient http;
         bool isShared;
 
         lock (_gate)
         {
-            if (_http is null)
-            {
-                own = NewHttp(out ownTls);
-            }
+            isShared = _http is not null;
+            http = _http ?? NewHttp(out ownTls);
 
             // counted through its HTTP client, which a dispose then keeps to its end
-            isShared = _http is not null;
-
             if (isShared)
             {
                 _deletes++;
             }
-
-            http = _http ?? own!;
         }
 
         _ = Released();
@@ -1041,9 +1035,11 @@ public sealed class HttpTransportClient : IClientTransport
                 {
                     DeleteEnded();
                 }
-
-                own?.Dispose();
-                ownTls?.Dispose();
+                else
+                {
+                    http.Dispose();
+                    ownTls?.Dispose();
+                }
             }
         }
     }
@@ -1295,11 +1291,16 @@ public sealed class HttpTransportClient : IClientTransport
         _ = Exchanging(sent, settled).ContinueWith(
             (exchanging) =>
             {
-                settled.TrySetResult();
-                Fail(sent.Connection, ExecutorFailureOf(exchanging.Exception!.GetBaseException(), sent.Connection.Exchanges.Token) ?? exchanging.Exception.GetBaseException());
+                if (exchanging.Exception is { } failed)
+                {
+                    var reason = failed.GetBaseException();
+
+                    settled.TrySetResult();
+                    Fail(sent.Connection, ExecutorFailureOf(reason, sent.Connection.Exchanges.Token) ?? reason);
+                }
             },
             CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
         return settled.Task;
