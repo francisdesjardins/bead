@@ -74,3 +74,16 @@ fn the_connect_target_refusals() {
         );
     }
 }
+
+// docs/support.md; RFC 5893 §2: a label with a letter written right to left opens with a letter
+#[test]
+fn reads_a_name_that_breaks_the_bidi_rule_off_the_loopback_as_its_platform_does() {
+    for host in ["x.a\u{5be}", "0.xn--4db"] {
+        let refused = connect_target_of(host, 8_080);
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST),
+            "{host}: {refused:?}"
+        );
+    }
+}

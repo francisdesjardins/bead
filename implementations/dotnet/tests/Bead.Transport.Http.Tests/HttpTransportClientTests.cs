@@ -20,6 +20,42 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportClientTests
 {
+    // docs/support.md
+    [Fact]
+    public async Task Dials_a_port_that_Fetch_blocks_as_its_platform_does()
+    {
+        using var listener = BlockedPorts.Listen();
+        await using var client = new HttpTransportClient(NotListening);
+        var accepting = listener.AcceptTcpClientAsync(Cancelled).AsTask();
+        var connecting = client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled });
+
+        // reached: its peer closes the socket at once
+        (await accepting.WaitAsync(Patience, Cancelled)).Dispose();
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return connecting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Dials_an_IPv4_mapped_address_as_its_platform_does()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        await using var client = new HttpTransportClient(NotListening);
+
+        listener.Start();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = "::ffff:127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        // ! .NET keeps an IPv6 socket to IPv6 on every platform: none it opens reaches an IPv4 node
+        Assert.IsType<SocketException>(refused.GetBaseException());
+        Assert.False(listener.Pending());
+    }
+
     [Fact]
     public async Task Uses_HTTP_1_1_against_a_TLS_server_that_offers_HTTP_2_too()
     {
@@ -3627,6 +3663,25 @@ public sealed partial class HttpTransportClientTests
         Assert.Equal("1", (await atLimit.Fetch.CallOf(2)).After);
         Assert.Equal([largest], atLimit.Heard);
         await atLimit.Client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
+    }
+
+    // spec 15.12: an int holds no other value that is no whole number above 0
+    [Fact]
+    public async Task Refuses_a_maximumBodyBytes_that_is_no_whole_number_above_0_as_it_is_built()
+    {
+        foreach (var value in new[] { 0, -1 })
+        {
+            var refusal = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                return new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = value });
+            });
+
+            Assert.Equal(("MaximumBodyBytes", $"MaximumBodyBytes is a whole number above 0, not {value}"), (refusal.ParamName, refusal.Message.Split(" (Parameter", 2)[0]));
+        }
+
+        await using var client = new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = 1 });
+
+        Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
     }
 
     // spec 15.1

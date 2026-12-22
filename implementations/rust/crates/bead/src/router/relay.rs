@@ -790,16 +790,19 @@ async fn answer_of(route: &Route, props: &RequestResolverProps) -> Option<Router
     let made = match &route.registration.target {
         RelayTarget::Connection(handle) => request_on(
             &route.owner,
-            (props.payload.clone(), {
-                let mut options = options.clone();
+            (
+                (props.payload.clone(), {
+                    let mut options = options.clone();
 
-                options.connection_handle = Some(Arc::clone(handle));
+                    options.connection_handle = Some(Arc::clone(handle));
 
-                let mut request = RouterRequest::new(procedure.clone(), &options);
+                    let mut request = RouterRequest::new(procedure.clone(), &options);
 
-                request.on_sent = Some(on_sent);
-                request
-            }),
+                    request.on_sent = Some(on_sent);
+                    request
+                }),
+                None,
+            ),
         ),
         RelayTarget::Router(router) => router.request(
             props.payload.clone(),

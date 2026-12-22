@@ -100,7 +100,7 @@ export interface IUndiciWatched {
  */
 export interface IUndici {
   Agent: new (options: { connect: UndiciConnector }) => IUndiciAgent;
-  buildConnector: (options: INodeTlsOptions) => UndiciConnector;
+  buildConnector: (options: INodeTlsOptions & { allowH2?: boolean }) => UndiciConnector;
   fetch: (url: string, init: { dispatcher: IUndiciAgent }) => Promise<unknown>;
   WebSocket: new (url: string, init: { dispatcher: IUndiciAgent; protocols: string[] }) => unknown;
 }
@@ -412,16 +412,26 @@ const namedOf = (options: IUndiciConnectOptions): IUndiciConnectOptions => {
  * `httpSocket`, so its ALPN, its server name, its session cache, its keep-alive, its `setNoDelay`
  * and its connect timer hold over the TLS handshake; in the clear, the winner takes undici's
  * keep-alive and `setNoDelay` here. Under `https:`, either way, the server name a name's handshake
- * sends and checks drops its final dot (spec 13.4).
+ * sends and checks drops its final dot (spec 13.4). A connect undici asks without HTTP/2, `allowH2`
+ * `false`, offers HTTP/1.1 alone by ALPN: a `WebSocket` whose Extended CONNECT its server refused
+ * asks again so (RFC 8441 §3).
  */
 export const loopbackConnector = (
   undici: IUndici,
   { clock, tls }: { clock: IClock; tls: INodeTlsOptions }
 ): UndiciConnector => {
-  const connector = undici.buildConnector(tls);
+  const either = undici.buildConnector(tls);
+  let http1: UndiciConnector | undefined;
 
   return (given, callback) => {
     const options = namedOf(given);
+    let connector = either;
+
+    // ! undici's own connector settles its ALPN as it is built, and reads no allowH2 at a connect
+    if (options['allowH2'] === false) {
+      http1 ??= undici.buildConnector({ ...tls, allowH2: false });
+      connector = http1;
+    }
 
     if (!isLocalhostName(options.hostname)) {
       connector(options, callback);

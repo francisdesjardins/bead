@@ -1004,19 +1004,39 @@ empty one. The C# side's `ProceduresWithoutResolver` is a method, as `Gauges` is
 
 What the layer refuses, as it is built or used:
 
-| Mistake                                                                                            | TypeScript                                      | C#                                                                 | Rust                                                                                          |
-| -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `on` twice for one procedure, offered or not                                                       | `ProgrammerError`                               | `ArgumentException`, as the router's second resolver               | `ProgrammerError`                                                                             |
-| `on` of a name the service lacks, or of a command on the server side, a request on the client side | compile error; `ProgrammerError` past the types | compile error                                                      | compile error through the generated classes; `ProgrammerError` past them                      |
-| `on` of a command admitted by a hook, on the client side                                           | `ProgrammerError`                               | `ArgumentException`                                                | `ProgrammerError`                                                                             |
-| `offer` twice                                                                                      | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
-| a command's requester called before `offer`                                                        | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
-| a hook a procedure names, missing from the options; one the options give that no procedure names   | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated options; `ProgrammerError` past them, as the service is built |
-| a hook that is no hook                                                                             | `ProgrammerError`                               | `ArgumentException`                                                | compile error                                                                                 |
-| a window for a procedure that does not notify                                                      | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated windows; `ProgrammerError` past them                          |
-| a window that is not a whole number above 0                                                        | `ProgrammerError`, the notification's           | `ArgumentException`, the notification's                            | `ProgrammerError` for 0, a `u64` holding no fraction                                          |
-| a second client side over one Bead client, at another window                                       | `ProgrammerError`, item 8's                     | `InvalidOperationException`, item 8's                              | `ProgrammerError`                                                                             |
-| an unlisted failure code answered                                                                  | sent as written; `ProgrammerError` reported     | no counterpart: the failure class holds its procedure's list alone | sent as written; reported                                                                     |
+| Mistake                                                                                                                  | TypeScript                                      | C#                                                                 | Rust                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `on` twice for one procedure, offered or not                                                                             | `ProgrammerError`                               | `ArgumentException`, as the router's second resolver               | `ProgrammerError`                                                                             |
+| `on` of a name the service lacks, or of a command on the server side, a request on the client side                       | compile error; `ProgrammerError` past the types | compile error                                                      | compile error through the generated classes; `ProgrammerError` past them                      |
+| `on` of a command admitted by a hook, on the client side                                                                 | `ProgrammerError`                               | `ArgumentException`                                                | `ProgrammerError`                                                                             |
+| `offer` twice                                                                                                            | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
+| a command's requester called before `offer`                                                                              | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
+| a hook a procedure names, missing from the options; one the options give that no procedure names                         | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated options; `ProgrammerError` past them, as the service is built |
+| a hook that is no hook                                                                                                   | `ProgrammerError`                               | `ArgumentException`                                                | compile error                                                                                 |
+| two procedures at one address in one list, on either side, whatever their names and kinds, or one descriptor given twice | `ProgrammerError`, before a hook or a window    | `ArgumentException`, before a hook or a window                     | `ProgrammerError`, before a hook or a window                                                  |
+| a window for a procedure that does not notify                                                                            | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated windows; `ProgrammerError` past them                          |
+| a window that is not a whole number above 0                                                                              | `ProgrammerError`, the notification's           | `ArgumentException`, the notification's                            | `ProgrammerError` for 0, a `u64` holding no fraction                                          |
+| a second client side over one Bead client, at another window                                                             | `ProgrammerError`, item 8's                     | `InvalidOperationException`, item 8's                              | `ProgrammerError`                                                                             |
+| an unlisted failure code answered                                                                                        | sent as written; `ProgrammerError` reported     | no counterpart: the failure class holds its procedure's list alone | sent as written; reported                                                                     |
+
+**One list holds one procedure an address.** Were such a list built, a call of the second, a client's
+request or a server's command, would be answered by the first's resolver, and a service server given
+a resolver of each would fail at its `offer` with part of it registered. The address alone decides,
+so a request and a command at one address are refused too: a procedure has one kind (spec 16.11), and
+`beadc check` refuses a blueprint that gives an id twice (`PROCEDURE_ID_UNIQUE`). A service that
+needs both is two service servers and two client sides. A list describes a procedure once, whatever
+its codecs and its revision.
+
+The refusal reads the list before anything is declared, so it comes before the reasons of spec
+16.10, which each procedure meets as it is declared. It reads one list. What two service servers or
+two client sides declare meets at their router, which refuses a second resolver, at their service
+manager, which refuses a notification asked for otherwise, and at a registry where a side counts
+([0017](0017-ids-are-for-life-and-a-procedures-name-takes-one-ascii-form.md)).
+
+A list is of one service, and no side compares its service ids. A service SHOULD hold a name at one
+address (spec 16.7); given one name at two, a side that counts nothing keeps the two apart by their
+addresses. A registry refuses the second (debugging 7.3): a client side as it is built, and a
+service server at its `offer`, with part of it registered.
 
 **A generated class is printed over its side's pick.** beadc writes a service's `<Svc>Procedures`
 whole, every procedure its output's `server`, `client` or `gateway` selects, and prints the server
@@ -1418,8 +1438,8 @@ two banned types, `T:Bead.IServiceManagerClient` and `T:Bead.IServiceManagerServ
 ## Consequences
 
 **What a peer receives is the protocol's alone.** The layer adds no envelope, no code and no
-conversation; what it adds is what a side refuses as it is built: a procedure declared against its
-kind, a notification asked for again at another window.
+conversation; what it adds is what a side refuses as it is built: two procedures of one list at one
+address, a procedure declared against its kind, a notification asked for again at another window.
 
 **On the TypeScript side, a member joining `IProcedure` must not be named as a function's member**
 (`call`, `apply`, `bind`, `name`, `length`): the runtime merges the procedure into the callable it

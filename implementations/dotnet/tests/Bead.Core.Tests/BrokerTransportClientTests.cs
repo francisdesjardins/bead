@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -662,6 +663,11 @@ public sealed class BrokerTransportClientTests
             return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = new CancellationToken(true) });
         });
         Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+        // and its target kept nowhere: a client never connected still
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect();
+        })).Message);
 
         var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
 
@@ -676,6 +682,71 @@ public sealed class BrokerTransportClientTests
         {
             return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
         });
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        await using var pair = await BrokerPair.Of();
+        var signal = new CancellationToken(true);
+        var untimed = new BrokerTransportClientConnectOptions { Server = "not a token", Timeout = TimeSpan.Zero, CancellationToken = signal };
+        var unnamed = new BrokerTransportClientConnectOptions { Server = "not a token", CancellationToken = signal };
+        var other = new BrokerTransportClientConnectOptions { Server = "other", CancellationToken = signal };
+
+        // ! a participant's dispose closes its clients: up to it, no check meets a client open
+        (BrokerTransportClientConnectOptions Given, (bool Itself, bool Participant) Disposed, string Refusal)[] checks =
+        [
+            // its dispose before its timeout
+            (untimed, (true, true), "the transport client is disposed"),
+
+            // its timeout before its server's name
+            (untimed, (false, true), "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0 (Parameter 'Timeout')"),
+
+            // its server's name before its participant's dispose
+            (unnamed, (false, true), "a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"not a token\" (Parameter 'given')"),
+
+            // its participant's dispose before its signal
+            (other, (false, true), "the participant ada-3 is disposed"),
+
+            // its state before its signal
+            (other, (false, false), "the transport client is already open"),
+        ];
+
+        foreach (var (index, (given, disposed, refusal)) in checks.Index())
+        {
+            await using var ada = new BrokerParticipant(pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = string.Create(CultureInfo.InvariantCulture, $"ada-{index}") }));
+            await using var client = ada.Client();
+
+            await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+            if (disposed.Itself)
+            {
+                await client.DisposeAsync();
+            }
+
+            if (disposed.Participant)
+            {
+                await ada.DisposeAsync();
+            }
+
+            Assert.Equal(refusal, (await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return client.Connect(given);
+            })).Message);
+        }
+
+        // * its signal, on a client that connected before: its state and its kept target as they were
+        await using var last = await pair.Connect();
+
+        await last.CloseConnection();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return last.Connect(other);
+        });
+        Assert.Equal(ReadyState.Closed, last.ReadyState);
+        await last.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
+        Assert.Equal(ReadyState.Open, last.ReadyState);
     }
 
     // spec 1.4

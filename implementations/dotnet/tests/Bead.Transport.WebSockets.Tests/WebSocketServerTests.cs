@@ -332,7 +332,9 @@ public sealed class WebSocketServerTests
     }
 
     // a resolver that waits for its call's cancel, says it heard it, then throws
-    private static RequestResolverCallback<string, string> StoppedOnCancel(ConcurrentQueue<bool> heard)
+    private static RequestResolverCallback<string, string> StoppedOnCancel(
+        ConcurrentQueue<bool> heard,
+        TaskCompletionSource? started = null)
     {
         return async (request, _) =>
         {
@@ -344,6 +346,7 @@ public sealed class WebSocketServerTests
                 stopped.TrySetResult();
             }))
             {
+                started?.TrySetResult();
                 await stopped.Task;
             }
 
@@ -1076,10 +1079,15 @@ public sealed class WebSocketServerTests
     [Fact]
     public async Task A_command_whose_timeout_passes_is_cancelled_and_the_client_s_resolver_hears_it()
     {
-        await using var ends = new Ends(new WebSocketServer<string>(), new WebSocketClient());
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var timeout = TimeSpan.FromMilliseconds(50);
+        await using var ends = new Ends(
+            new WebSocketServer<string>(new WebSocketServerOptions { Transport = new WebSocketTransportServerOptions { Clock = clock } }),
+            new WebSocketClient());
         var port = await PortOf(ends.Server);
         var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancels = new ConcurrentQueue<bool>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         ends.Server.Services.GetRequestResolver(OpenSession, TextAnswered)((request, response) =>
         {
@@ -1087,20 +1095,26 @@ public sealed class WebSocketServerTests
 
             return response.Answer("");
         });
-        ends.Client.Services.GetCommandResolver(Ping, TextAnswered)(StoppedOnCancel(cancels));
+        ends.Client.Services.GetCommandResolver(Ping, TextAnswered)(StoppedOnCancel(cancels, started));
 
         await Connect(ends.Client, port);
         await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
 
         var connectionHandle = await opened.Task.WaitAsync(Patience, Cancelled);
 
+        var asking = ends.Server.Services.GetCommand(Ping, TextAsked)("ping")(new CommandOptions
+        {
+            ConnectionHandle = connectionHandle,
+            Timeout = timeout,
+        });
+
+        // ! a cancel read before the resolver runs ends the call with no resolver to hear it
+        await started.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(timeout);
+
         await Assert.ThrowsAsync<TimeoutException>(() =>
         {
-            return ends.Server.Services.GetCommand(Ping, TextAsked)("ping")(new CommandOptions
-            {
-                ConnectionHandle = connectionHandle,
-                Timeout = TimeSpan.FromMilliseconds(50),
-            }).WaitAsync(Patience, Cancelled);
+            return asking.WaitAsync(Patience, Cancelled);
         });
         // a token carries no reason: that it was cancelled is what this side's resolver hears
         Assert.True(await Eventually(() =>
@@ -1114,23 +1128,33 @@ public sealed class WebSocketServerTests
     [Fact]
     public async Task A_request_whose_timeout_passes_is_cancelled_and_the_server_s_resolver_hears_it()
     {
-        await using var ends = new Ends(new WebSocketServer<string>(), new WebSocketClient());
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var timeout = TimeSpan.FromMilliseconds(50);
+        await using var ends = new Ends(
+            new WebSocketServer<string>(),
+            new WebSocketClient(new WebSocketClientOptions { Transport = new WebSocketTransportClientOptions { Clock = clock } }));
         var port = await PortOf(ends.Server);
         var cancels = new ConcurrentQueue<bool>();
         var errors = new ConcurrentQueue<Exception>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         ends.Server.Router.Error += (reason, _) =>
         {
             errors.Enqueue(reason);
         };
-        ends.Server.Services.GetRequestResolver(Echo, TextAnswered)(StoppedOnCancel(cancels));
+        ends.Server.Services.GetRequestResolver(Echo, TextAnswered)(StoppedOnCancel(cancels, started));
 
         await Connect(ends.Client, port);
 
+        var asking = ends.Client.Services.GetRequest(Echo, TextAsked)("hi")(new RequestOptions { Timeout = timeout });
+
+        // ! a cancel read before the resolver runs ends the call with no resolver to hear it
+        await started.Task.WaitAsync(Patience, Cancelled);
+        clock.Advance(timeout);
+
         await Assert.ThrowsAsync<TimeoutException>(() =>
         {
-            return ends.Client.Services.GetRequest(Echo, TextAsked)("hi")(new RequestOptions { Timeout = TimeSpan.FromMilliseconds(50) })
-                .WaitAsync(Patience, Cancelled);
+            return asking.WaitAsync(Patience, Cancelled);
         });
         Assert.True(await Eventually(() =>
         {

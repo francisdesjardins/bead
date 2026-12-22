@@ -62,6 +62,7 @@ import {
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -266,6 +267,30 @@ test('sends the path its pathname writes, octet for octet, in its POST and its D
       JSON.stringify(pathname)
     ).toEqual([`POST ${path}`, `DELETE ${path}`]);
   }
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  // the client's words, then fetch's own, then its reason
+  await expect(client.connect({ host, port: listener.port })).rejects.toMatchObject({
+    cause: { cause: { message: 'bad port' } },
+  });
+  expect(listener.counted.sockets).toBe(0);
+});
+
+// docs/support.md
+test('dials an IPv4-mapped address as its platform does', async () => {
+  await using listener = await startCounting();
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  await expect(
+    client.connect({ host: '::ffff:127.0.0.1', port: listener.port })
+  ).rejects.toBeInstanceOf(ConnectError);
+  // reached: its listener closes what it accepts
+  expect(listener.counted.sockets).toBeGreaterThan(0);
 });
 
 // spec 15.40
@@ -2649,6 +2674,27 @@ test.describe('createHTTPTransportClient, listening', () => {
     expect((await atLimit.callOf(2))?.init.headers).toMatchObject({ [AFTER_HEADER]: '1' });
     expect(atLimit.heard).toEqual([[...largest]]);
     await atLimit.client.disconnect({ isQuick: true });
+  });
+
+  // spec 15.12
+  test('refuses a maximumBodyBytes that is no whole number above 0, as it is built', async () => {
+    // ! NaN taken would bound nothing: no length is past it
+    for (const [value, written] of [
+      [0, '0'],
+      [-1, '-1'],
+      [1.5, '1.5'],
+      [Number.NaN, 'NaN'],
+      [Infinity, 'Infinity'],
+      [2 ** 53, '9007199254740992'],
+    ] as const) {
+      expect(() => {
+        return createHTTPTransportClient({ maximumBodyBytes: value });
+      }).toThrow(new ProgrammerError(`maximumBodyBytes is a whole number above 0, not ${written}`));
+    }
+
+    await using client = createHTTPTransportClient({ maximumBodyBytes: 1 });
+
+    expect(client.isUninitialized()).toBe(true);
   });
 
   // spec 15.1

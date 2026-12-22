@@ -516,8 +516,6 @@ public sealed class MemoryTransportClient : IClientTransport
         }
 
         ArgumentNullException.ThrowIfNull(given);
-        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
-        AssertClient(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
         var options = given with
@@ -528,6 +526,10 @@ public sealed class MemoryTransportClient : IClientTransport
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+
+        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
+        AssertClient(given);
+
         var (token, isAttempt) = call;
         var connecting = new CancellationTokenSource();
 
@@ -548,14 +550,15 @@ public sealed class MemoryTransportClient : IClientTransport
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
-            // honoured before anything moves, so one cancelled already leaves the state as it was
+            // honoured before anything moves, so one cancelled already leaves the state and the
+            // target as they were
             if (token.IsCancellationRequested)
             {
                 connecting.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            _lastConnectOptions = options;
 
             if (!isAttempt)
             {

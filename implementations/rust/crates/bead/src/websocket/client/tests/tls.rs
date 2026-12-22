@@ -473,3 +473,53 @@ async fn connects_over_tls_naming_its_host_without_its_final_dot() {
         client.inner.drop_all();
     }
 }
+
+// spec 13.4, 15.2
+#[tokio::test]
+async fn opens_over_wss_on_the_loopback_behind_a_server_that_prefers_http_2_and_upgrades_over_http_1_1()
+ {
+    let mut config = rustls::ServerConfig::clone(
+        &crate::testing::tls::pki_server_config(&PkiServerOptions {
+            requires_certificate: Some(false),
+            ..PkiServerOptions::default()
+        })
+        .unwrap(),
+    );
+
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind((LOOPBACK, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for host in ["localhost", LOOPBACK] {
+        let client = tls_client(&tls_of((Some("root.pem"), None), None));
+        let options = WebSocketTransportClientConnectOptions {
+            secured: Some(true),
+            ..WebSocketTransportClientConnectOptions::new(host, port)
+        };
+        let serving = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let secured = acceptor.accept(socket).await.unwrap();
+            let negotiated = secured.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
+
+            (
+                tokio_tungstenite::accept_async(secured).await.unwrap(),
+                negotiated,
+            )
+        };
+        let (connected, (_upgraded, negotiated)) = Box::pin(patience(PATIENCE, async {
+            tokio::join!(client.connect(&options), serving)
+        }))
+        .await
+        .unwrap();
+
+        connected.unwrap();
+        assert_eq!(
+            (client.is_secure(), negotiated),
+            (true, Some(b"http/1.1".to_vec())),
+            "{host}: HTTP/1.1 alone offered"
+        );
+        client.inner.drop_all();
+    }
+}

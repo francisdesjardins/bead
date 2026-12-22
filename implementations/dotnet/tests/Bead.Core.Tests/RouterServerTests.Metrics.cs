@@ -264,6 +264,61 @@ public sealed partial class RouterServerTests
             CountedOf((registry, "echo")));
     }
 
+    // spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in
+    // a later turn
+    [Fact]
+    public async Task Counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_as_disposed_and_one_whose_signal_ended_before_it_as_cancelled()
+    {
+        foreach (var isSignalFirst in new[] { true, false })
+        {
+            var registry = new MetricsRegistry();
+            var transport = new ScriptedTransport { Clock = _time };
+
+            using var router = new RouterServer(transport, new RouterServerOptions { MetricsRegistry = registry });
+            using var ending = new CancellationTokenSource();
+
+            transport.Open(First);
+
+            var command = CommandOf(First);
+            var waiting = router.Request(BytesOf("x"), command with
+            {
+                Options = command.Options with { CancellationToken = ending.Token },
+                Series = router.DeclareRequester(Echo),
+            });
+
+            // its request gone, once the router's loop is behind it
+            await router.Gauges().WaitAsync(Patience, Cancelled);
+
+            if (isSignalFirst)
+            {
+                await ending.CancelAsync();
+                router.Dispose();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return waiting.WaitAsync(Patience, Cancelled);
+                });
+            }
+            else
+            {
+                router.Dispose();
+                await ending.CancelAsync();
+                Assert.Equal("the router was disposed before the answer", (await Assert.ThrowsAsync<DisconnectException>(() =>
+                {
+                    return waiting.WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+
+            Assert.Equal(
+                [
+                    "bead_client_call_duration_seconds_bucket{type=\"command\",le=\"0.0\"} 1",
+                    "bead_client_call_duration_seconds_count{type=\"command\"} 1",
+                    $"bead_client_call_handled_total{{type=\"command\",outcome=\"{(isSignalFirst ? "cancelled" : "closed")}\"}} 1",
+                    "bead_client_call_started_total{type=\"command\"} 1",
+                ],
+                CountedOf((registry, "echo")));
+        }
+    }
+
     [Fact]
     public async Task Answers_a_call_whose_handler_fails_before_it_answers_PROCEDURE_FAILED_and_counts_it_so()
     {

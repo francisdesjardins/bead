@@ -104,6 +104,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // 2⁶³ − 1, the largest Content-Length spec 15.12 counts
     private const string CountedLength = "9223372036854775807";
 
+    // what brackets hold without being RFC 3986's IPv6address
+    private static readonly string[] BracketsWithNoAddress = ["[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0"];
+
     // 2⁶³ − 1, then what passes it: 2⁶³ in 19 digits and in 23, 19 nines, 2⁶⁴ − 2, 2⁶⁴ − 1, 2⁶⁴
     // and 23 nines
     private static readonly string[] PastCountedLengths =
@@ -2284,6 +2287,134 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Single(_server.Clients);
     }
 
+    // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "bead.test" })
+        {
+            await Start(new HttpTransportServerOptions { Hosts = [hosts] });
+
+            foreach (var authority in BracketsWithNoAddress)
+            {
+                using var wire = await Wire.Open(_port);
+
+                await wire.Write($"POST /bead HTTP/1.1\r\nHost: {authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+                var (head, body) = await wire.Read();
+
+                Assert.Equal((hosts, authority, 400, (string?)null, 0, ""), (hosts, authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader), body.Length, StampedOf(head.Headers)));
+                Assert.True(await wire.IsClosed(), authority);
+            }
+
+            // brackets that hold one are a host
+            using var taken = await Wire.Open(_port);
+
+            await taken.Write($"POST /bead HTTP/1.1\r\nHost: [::1.2.3.4]\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+            Assert.Equal(201, (await taken.Read()).Head.Status);
+        }
+
+        Assert.Empty(_refusals);
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_1_1_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start();
+
+        (string Line, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("POST /bead HTTP/1.1", "[::]", 400, null),
+            ("POST http://localhost:65536/bead HTTP/1.1", "localhost", 400, null),
+            ("POST http://~/bead HTTP/1.1", "localhost", 400, null),
+            ("POST * HTTP/1.1", "localhost", 405, null),
+            ("POST /bead  HTTP/1.1", "localhost", 201, null),
+            ("POST /bead HTTP/2.0", "localhost", 505, null),
+            ("POST /bead HTTP/1.2", "localhost", 505, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"{expected.Line}\r\nHost: {expected.Authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Line, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_a_CONNECT_at_an_HTTP_address_as_its_platform_hands_it_on()
+    {
+        await Start();
+
+        // ! Kestrel answers 400 one in authority-form whose Host is not its target
+        (string Target, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("/bead", "localhost:80", 405, HttpRefusals.Method),
+            ("localhost:80", "localhost:80", 404, HttpRefusals.Path),
+            ("localhost:80", "localhost:81", 400, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"CONNECT {expected.Target} HTTP/1.1\r\nHost: {expected.Authority}\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Target, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+        Assert.Equal(new TlsAnswer(404, HttpRefusals.Path, null), await Http2Of((":method", "CONNECT"), (":authority", "localhost")));
+    }
+
+    // RFC 9112 §3.2; spec 15.12
+    [Fact]
+    public async Task Serves_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        await Start();
+
+        // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+        // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the transport
+        (string Target, int Status, string? Allow)[] targets =
+        [
+            ("http:localhost/", 400, null),
+            ("localhost/", 400, null),
+            ("?x", 400, null),
+            ("localhost:80", 405, "CONNECT"),
+            ("x:y", 405, "CONNECT"),
+            ("mailto:a@b", 405, "CONNECT"),
+            ("a", 405, "CONNECT"),
+        ];
+
+        async Task<Head> AnswerOf(string target)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            return (await wire.Read()).Head;
+        }
+
+        foreach (var expected in targets)
+        {
+            var answer = await AnswerOf(expected.Target);
+
+            Assert.Equal((expected, ""), ((expected.Target, answer.Status, answer.Headers.GetValueOrDefault("allow")), StampedOf(answer.Headers)));
+        }
+
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(201, (await AnswerOf("http://localhost/bead")).Status);
+    }
+
     // spec 15.12; RFC 9110 §8.6
     [Fact]
     public async Task Answers_400_unmarked_a_Content_Length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()
@@ -3093,16 +3224,16 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 return sameSession.AskNext(fields);
             }
 
-            // ! Kestrel resets an authority off its grammar and two host lines itself; the transport
-            // resets an empty authority and a missing one, an unmet Expect beside them among them,
-            // before its 417
+            // ! Kestrel resets an authority off its own grammar and two host lines itself; the
+            // transport resets brackets that hold no IPv6 address, an empty authority and a missing
+            // one, an unmet Expect beside them among them, before its 417
             foreach (var form in NoHostForms.All)
             {
                 answers.Add((form.Name, await Answer([.. form.Fields, bead])));
             }
 
             // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn or told
-            Assert.Equal(20, answers.Count);
+            Assert.Equal(23, answers.Count);
             Assert.All(answers, (answer) =>
             {
                 Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
@@ -3114,6 +3245,46 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             Assert.Equal(drawn, _connections.Count);
             Assert.Empty(_refusals);
         }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var bead = ("content-type", HttpTransport.MediaType);
+        (string, string)[][] heads =
+        [
+            [(":authority", "[::]")],
+            [(":authority", "localhost"), (":scheme", "http")],
+            [(":authority", "localhost"), (":scheme", "ftp")],
+            [(":authority", "localhost"), (":scheme", "ws")],
+            [(":authority", "localhost"), (":path", "*")],
+            [(":scheme", ""), ("host", "localhost")],
+        ];
+
+        foreach (var head in heads)
+        {
+            Assert.Equal((head, new TlsAnswer(null, null, 0x1)), (head, await Http2Of([.. head, bead])));
+        }
+
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+    }
+
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        (string, string)[] own = [(":authority", $"127.0.0.1:{_port}"), ("content-type", HttpTransport.MediaType)];
+
+        // Kestrel resets it before the transport reads the request
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of([(":scheme", ""), .. own]));
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own));
     }
 
     // one request over HTTP/2, written by hand on a socket of its own: its answer, or its reset

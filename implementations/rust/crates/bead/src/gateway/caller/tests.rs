@@ -1467,3 +1467,45 @@ async fn refuses_a_url_whose_host_is_no_host_name_as_it_is_built_as_a_example() 
         }
     }
 }
+
+// transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
+#[tokio::test]
+async fn refuses_a_url_whose_port_is_none_or_whose_ip_literal_is_followed_by_no_port_as_it_is_built()
+ {
+    for url in [
+        "http://127.0.0.1:65536",
+        "http://127.0.0.1:65616",
+        "http://127.0.0.1:99999/api",
+        "http://127.0.0.1:abc",
+        "http://127.0.0.1:-1",
+        "http://127.0.0.1:+80",
+        "http://[::1]80",
+        "http://[::1]x/api",
+        "http://[::1]:99999",
+        "https://localhost:84430",
+    ] {
+        let refused =
+            HttpCaller::new(url, &HttpCallerOptions::default()).expect_err("a port that is none");
+
+        assert_eq!(
+            refused.message(),
+            URL_REFUSED,
+            "{url}: refused as it is built"
+        );
+    }
+
+    for url in [
+        "http://127.0.0.1",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:0080",
+        "http://127.0.0.1:65535/api",
+        "http://[::1]",
+        "http://[::1]:",
+        "http://[::1]:0080/api",
+    ] {
+        assert!(
+            HttpCaller::new(url, &HttpCallerOptions::default()).is_ok(),
+            "{url}: taken"
+        );
+    }
+}

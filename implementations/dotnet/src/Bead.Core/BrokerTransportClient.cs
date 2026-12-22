@@ -710,11 +710,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         ArgumentNullException.ThrowIfNull(given);
 
-        if (!BrokerParcels.IsToken(given.Server))
-        {
-            throw new ArgumentException($"a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{given.Server}\"", nameof(given));
-        }
-
         var options = given with
         {
             Timeout = Clocks.AssertHeld(("a connect's timeout", nameof(BrokerTransportClientConnectOptions.Timeout)), given.Timeout),
@@ -723,6 +718,12 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+
+        if (!BrokerParcels.IsToken(given.Server))
+        {
+            throw new ArgumentException($"a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{given.Server}\"", nameof(given));
+        }
+
         var (token, reconnection) = call;
         var isAttempt = reconnection is not null;
 
@@ -752,13 +753,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
             if (token.IsCancellationRequested)
             {
                 connecting.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            _lastConnectOptions = options;
 
             if (!isAttempt)
             {

@@ -4916,6 +4916,43 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
     ]);
   });
 
+  // RFC 9112 §3.2; spec 15.12
+  test('upgrades no request whose target is in none of HTTP’s four forms', async () => {
+    await using started = await startDated({ hosts: ['bead.test'] });
+    const { port, server } = started;
+    const answers: unknown[] = [];
+
+    for (const target of [
+      'http:localhost/',
+      'localhost/',
+      '?x',
+      'localhost:80',
+      'x:y',
+      'mailto:a@b',
+      'a',
+    ]) {
+      answers.push([
+        target,
+        (await answerFromOf(port, requestOf(`GET ${target} HTTP/1.1`))).answer,
+      ]);
+    }
+
+    expect(answers).toEqual([
+      ['http:localhost/', [400, null]],
+      ['localhost/', [400, null]],
+      ['?x', [400, null]],
+      ['localhost:80', [400, null]],
+      ['x:y', [400, null]],
+      ['mailto:a@b', [400, null]],
+      ['a', [400, null]],
+    ]);
+    expect(server.clients).toHaveLength(0);
+    expect((await answerFromOf(port, requestOf('GET http://bead.test/ HTTP/1.1'))).answer).toEqual([
+      101,
+      null,
+    ]);
+  });
+
   test('refuses 400 a head HTTP does not read, a control character in its target or a value among it, and answers a version but 1.1 426 upgrade-required', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
