@@ -49,7 +49,7 @@ import {
   watchResolver,
 } from './loopback-fixtures';
 import { createMqttScript, type IMqttScript, type IScriptedLink } from './mqtt-script';
-import { createTlsFront, PKI } from './tls-front';
+import { codesOf, createTlsFront, PKI } from './tls-front';
 import { createTestClock, duesOn } from './fixtures';
 
 // constants
@@ -5619,6 +5619,97 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
     }
 
     expect(resolver.asked).toEqual([]);
+  });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('links over TLS naming its broker without its final dot', async () => {
+    await using script = await createMqttScript();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const { port } = new URL(script.url);
+    const adapterTo = (host: string, frontPort: number) => {
+      return createMqttBrokerAdapter({
+        id: ID,
+        password: PASSWORD,
+        tls: { authorities: PKI.root },
+        url: `mqtts://${host}:${String(frontPort)}`,
+      });
+    };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(Number(port), { serves: 'named' });
+      const adapter = adapterTo('localhost.', front.port);
+      const { connect } = await linkUp({ adapter, script });
+
+      await adapter.stop();
+      expect([connect.cmd, resolver.asked, front.serverNames]).toEqual([
+        'connect',
+        ['localhost.'],
+        ['localhost'],
+      ]);
+    }
+
+    // * a name the leaf does not hold refused on it, no CONNECT reaching the broker
+    {
+      await using front = await createTlsFront(Number(port), { serves: 'named' });
+      const refused = await failureOf(adapterTo('other.localhost.', front.port).start());
+
+      await front.ended(1);
+      expect([
+        refused instanceof GenericError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        front.serverNames,
+        front.piped,
+      ]).toEqual([true, true, ['other.localhost'], 0]);
+    }
+  });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('links over a secure WebSocket naming its broker without its final dot', async () => {
+    await using broker = await wsBrokerOf();
+    using resolver = replaceResolver('127.0.0.1');
+    const { port } = new URL(broker.url);
+    const adapterTo = (host: string, frontPort: number) => {
+      return createMqttBrokerAdapter({
+        id: ID,
+        password: PASSWORD,
+        tls: { authorities: PKI.root },
+        url: `wss://${host}:${String(frontPort)}/mqtt`,
+      });
+    };
+
+    // * the leaf names `localhost` alone, which the handshake checked, and the upgrade's Host keeps
+    // the dot
+    {
+      await using front = await createTlsFront(Number(port), { serves: 'named' });
+      const adapter = adapterTo('localhost.', front.port);
+
+      try {
+        await adapter.start();
+        expect([(await broker.captured).host, resolver.asked, front.serverNames]).toEqual([
+          `localhost.:${String(front.port)}`,
+          ['localhost.'],
+          ['localhost'],
+        ]);
+      } finally {
+        await adapter.stop();
+      }
+    }
+
+    // * a name the leaf does not hold refused on it, no upgrade reaching the broker
+    {
+      await using front = await createTlsFront(Number(port), { serves: 'named' });
+      const refused = await failureOf(adapterTo('other.localhost.', front.port).start());
+
+      await front.ended(1);
+      expect([
+        refused instanceof GenericError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        front.serverNames,
+        front.piped,
+      ]).toEqual([true, true, ['other.localhost'], 0]);
+    }
   });
 
   // spec 13.4; RFC 3696 §2

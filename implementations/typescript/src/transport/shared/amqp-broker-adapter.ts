@@ -51,6 +51,7 @@ import {
   isBrokerUrlWellFormed,
   isSecureUrl,
   schemeOf,
+  tlsServerNameOf,
   urlHostOf,
 } from './secure';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
@@ -593,8 +594,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   const isAtMostOnce = delivery === BROKER_DELIVERIES.AT_MOST_ONCE;
   const isTls = parsed.protocol === 'amqps:';
   const host = read.replace(/^\[(.*)\]$/, '$1');
-  // the parser writes an IPv6 address in brackets and an IPv4 one as four decimal numbers
-  const isAddress = read.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  // * a name without its final dot, none for an address (spec 13.4)
+  const serverName = tlsServerNameOf(read);
   const port = parsed.port === '' ? (isTls ? 5671 : 5672) : Number(parsed.port);
   // * a localhost name connected to the loopback itself, asking no resolver; rhea reads no proxy
   const loopbackSaid = loopbackSentenceOf(host);
@@ -1764,13 +1765,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       port,
       reconnect: false,
       ...(virtualHost === undefined ? {} : { hostname: `vhost:${virtualHost}` }),
+      // * its SASL init's hostname, in the clear as under TLS: its server name, or an address as
+      // read without brackets (spec 15.33); rhea would put its host there as given
+      sasl_init_hostname: serverName ?? host,
       ...(raced === undefined ? {} : { connect: loopbackConnectOf(raced) }),
       ...(isTls
         ? {
             // ! an address is no server name (RFC 6066 §3), and Node refuses one: an empty name sends
             // none, where rhea would put the host in place of none, and Node checks the certificate
             // against the host
-            servername: isAddress ? '' : host,
+            servername: serverName ?? '',
             transport: 'tls' as const,
             ...nodeTlsOf(tls),
             ...(tls?.certificate === undefined ? {} : { enable_sasl_external: true }),

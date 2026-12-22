@@ -106,8 +106,8 @@ public sealed class ConnectTargetTests
         var target = ConnectTarget.Of(host, port);
 
         Assert.Equal(
-            (read, read.StartsWith('[') ? read[1..^1] : read, port, entry.GetProperty("loopback").GetBoolean(), entry.GetProperty("localhostName").GetBoolean()),
-            (target.Host, target.Bare, target.Port, target.IsLoopback, target.IsLocalhostName));
+            (read, read.StartsWith('[') ? read[1..^1] : read, port, entry.GetProperty("loopback").GetBoolean(), entry.GetProperty("localhostName").GetBoolean(), entry.GetProperty("tlsServerName").GetString()),
+            (target.Host, target.Bare, target.Port, target.IsLoopback, target.IsLocalhostName, UrlHost.TlsServerNameOf(read)));
     }
 
     // spec 13.4, 15.15

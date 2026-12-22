@@ -41,6 +41,12 @@ fn the_connect_targets() {
             "{}: {target:?}",
             vector.name
         );
+        assert_eq!(
+            crate::judgement::url_host::tls_server_name_of(&vector.read),
+            vector.tls_server_name.as_deref(),
+            "{}: its TLS server name",
+            vector.name
+        );
     }
 }
 

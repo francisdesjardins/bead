@@ -389,3 +389,27 @@ pub fn is_host_name(read: &str) -> bool {
             )
             .is_ok_and(|ascii| ascii == read)
 }
+
+// whether `text` is four decimal numbers of one to three digits, joined by `.`
+fn is_dotted_quad(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+
+    parts.len() == 4
+        && parts.iter().all(|part| {
+            (1..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+/// The server name a client sends under TLS and checks its server's certificate against (spec 13.4).
+///
+/// `read` is a host as [`url_host_of`] reads it, or that host bare. A name loses one final `.`,
+/// which marks the DNS root's empty label (RFC 1034 §3.1). An IP address gets none, as RFC 6066 §3
+/// asks: a host that opens with `[`, holds `:`, or is four dotted decimal numbers.
+#[must_use]
+pub fn tls_server_name_of(read: &str) -> Option<&str> {
+    if read.starts_with('[') || read.contains(':') || is_dotted_quad(read) {
+        return None;
+    }
+
+    Some(read.strip_suffix('.').unwrap_or(read))
+}

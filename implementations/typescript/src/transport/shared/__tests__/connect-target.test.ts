@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import { connectTargetOf } from '../connect-target';
 import { ConnectError, ProgrammerError } from '../errors';
+import { tlsServerNameOf } from '../secure';
 
 // constants
 
@@ -42,15 +43,18 @@ test('the connect targets', () => {
   for (const entry of VECTORS.connectTargets.filter((given) => {
     return !isExcused(given);
   })) {
-    const { host, localhostName, loopback, name, port, read } = entry;
+    const { host, localhostName, loopback, name, port, read, tlsServerName } = entry;
 
-    expect(connectTargetOf(host, port), name).toEqual({
-      bare: read.startsWith('[') ? read.slice(1, -1) : read,
-      host: read,
-      isLocalhostName: localhostName,
-      isLoopback: loopback,
-      port,
-    });
+    expect([connectTargetOf(host, port), tlsServerNameOf(read) ?? null], name).toEqual([
+      {
+        bare: read.startsWith('[') ? read.slice(1, -1) : read,
+        host: read,
+        isLocalhostName: localhostName,
+        isLoopback: loopback,
+        port,
+      },
+      tlsServerName,
+    ]);
   }
 });
 

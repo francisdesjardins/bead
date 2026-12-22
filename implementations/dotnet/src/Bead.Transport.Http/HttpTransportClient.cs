@@ -917,7 +917,7 @@ public sealed class HttpTransportClient : IClientTransport
             return new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         }
 
-        var own = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform), Proxy = LoopbackBypassProxy.Instance, PooledConnectionIdleTimeout = HttpPool.IdleTimeout };
+        var own = OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions { PooledConnectionIdleTimeout = HttpPool.IdleTimeout });
 
         if (_options.Tls is { } given)
         {

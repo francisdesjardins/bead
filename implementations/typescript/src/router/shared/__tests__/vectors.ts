@@ -186,6 +186,8 @@ export interface IConnectTargetVector {
   name: string;
   port: number;
   read: string;
+  /** The server name a client sends under TLS for the host it read, none for an address. */
+  tlsServerName: string | null;
 }
 
 /** A connect's host and port, which a transport client refuses for one of them (spec 15.15). */

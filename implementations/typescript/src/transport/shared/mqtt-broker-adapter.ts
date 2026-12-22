@@ -53,6 +53,7 @@ import {
   isBrokerUrlWellFormed,
   isLoopbackUrl,
   isSecureUrl,
+  tlsServerNameOf,
   urlHostOf,
 } from './secure';
 import { withSlicedSends } from './sliced-sends';
@@ -407,14 +408,13 @@ const loopbackLinkOf = (
     }
 
     const rejectUnauthorized = built.options.rejectUnauthorized !== false;
+    const servername = tlsServerNameOf(host);
     const { path: _path, ...rest } = built.options as IClientOptions & { path?: unknown };
     const connection = (builtinOf('node:tls') as ITlsConnectLike).connect({
       ...rest,
       ...connect,
       rejectUnauthorized,
-      ...(net.isIP(host) === 0 && built.options.servername === undefined
-        ? { servername: host }
-        : {}),
+      ...(servername !== undefined && built.options.servername === undefined ? { servername } : {}),
     });
     const onError = (error: Error): void => {
       if (rejectUnauthorized) {
@@ -1122,6 +1122,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     }
 
     const left = leftOf();
+    // * the server name its TLS sends and checks, a final dot dropped (spec 13.4): MQTT.js and `ws`
+    // keep one given, and name the host as read otherwise
+    const servername = tlsServerNameOf(hostname);
+    const named = servername === undefined ? {} : { servername };
 
     // the incarnation its hook hands messages on in, once its client is built
     const hooked: { incarnation?: IIncarnation | undefined } = {};
@@ -1140,6 +1144,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         ? {
             wsOptions: {
               ...mqttWebSocketOptions(maximumPacketSize),
+              ...(protocol === 'wss:' ? named : {}),
               ...(isLocalhostName(hostname)
                 ? {
                     // ! `http`'s callback form, which `ws` hands its request, and its types leave out
@@ -1189,6 +1194,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       // * its User Name its id, unless its client certificate authenticates it (spec 15.26)
       ...(tls?.certificate === undefined ? { username: id } : {}),
       ...nodeTlsOf(tls),
+      ...(protocol === 'mqtts:' ? named : {}),
       ...(secret === undefined ? {} : { password: secret }),
       ...(will === undefined
         ? {}

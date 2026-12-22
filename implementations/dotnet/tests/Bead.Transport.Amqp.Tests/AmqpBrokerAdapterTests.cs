@@ -744,6 +744,66 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.Empty(resolver.Asked);
     }
 
+    // spec 13.4, 15.33, 15.39; RFC 6066 §3; AMQP 1.0 security §5.3.3.2
+    [Fact]
+    public async Task Links_over_AMQP_1_0_naming_its_broker_without_its_final_dot_in_its_TLS_server_name_and_its_SASL_hostname()
+    {
+        // * localhost. is off the loopback, so a resolver is asked, which answers the loopback
+        using var resolver = new StandInResolver(IPAddress.Loopback);
+        // ! TLS 1.2 beside 1.3: on Windows, after TLS 1.2 to a host, a front of TLS 1.3 alone at that
+        // host refuses a client given authorities alone, its alert ProtocolVersion. ! No client
+        // certificate asked: given as a collection, it goes as its leaf alone on Linux, which the
+        // front chains to no root; its SASL is EXTERNAL all the same
+        var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+
+        AmqpBrokerAdapter AdapterTo(string host, int port)
+        {
+            return new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { ConnectTimeout = TimeSpan.FromSeconds(2), Id = Id, Tls = Pki.Client(), Uri = new Uri($"amqps://{host}:{port}") });
+        }
+
+        // * under TLS, the leaf naming localhost alone, which the handshake checked: EXTERNAL
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("localhost.", front.Port);
+            var connection = await Started((adapter, _script));
+
+            await adapter.Stop();
+
+            Assert.Equal(["localhost."], resolver.Asked.Distinct());
+            Assert.Equal(["localhost"], front.ServerNames.Distinct());
+            Assert.Equal(("EXTERNAL", "localhost", 0), (connection.SaslInit!.Mechanism.ToString(), connection.SaslInit.HostName, connection.SaslInit.InitialResponse.Length));
+        }
+
+        // * a name the leaf does not hold refused on it, no SASL reaching the peer
+        await using (var front = TlsFront.Start(_script.Uri.Port, serving))
+        {
+            await using var adapter = AdapterTo("other.localhost.", front.Port);
+            var refused = await FailureOf(() =>
+            {
+                return adapter.Start();
+            });
+
+            await front.Ended(1).WaitAsync(Patience, Cancelled);
+            Assert.NotEmpty(TlsRefusals.Of(refused));
+            Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+            Assert.Equal(0, front.Piped);
+        }
+
+        // * in the clear, PLAIN over a leg its application says is secured elsewhere
+        await using (var adapter = AdapterOf((options) =>
+        {
+            return options with { SecuredElsewhere = true, Uri = new Uri($"amqp://localhost.:{_script.Uri.Port}") };
+        }))
+        {
+            var connection = await Started((adapter, _script));
+
+            await adapter.Stop();
+
+            Assert.Equal(("PLAIN", "localhost"), (connection.SaslInit!.Mechanism.ToString(), connection.SaslInit.HostName));
+            Assert.Equal([0, .. Encoding.UTF8.GetBytes(Id), 0, .. Encoding.UTF8.GetBytes(Password)], connection.SaslInit.InitialResponse);
+        }
+    }
+
     // spec 13.4; RFC 3696 §2
     [Fact]
     public void Refuses_a_host_the_URL_Standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()

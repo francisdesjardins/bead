@@ -68,7 +68,7 @@ import { createWebSocketTransportServer } from '../../server/websocket-transport
 import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
 import { createFakeWebSocket } from './fake-websocket';
-import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
@@ -5415,5 +5415,74 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     }
 
     expect([resolver.asked, server.hosts.length]).toEqual([[PROBE], 2]);
+  });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('connects over TLS naming its host without its final dot', async () => {
+    await using server = await startNoting();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const clientOf = () => {
+      return createWebSocketTransportClient({
+        tls: { authorities: PKI.root },
+        WebSocket: WsClient as unknown as IWebSocketConstructor,
+      });
+    };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+
+      await client.connect({ host: 'localhost.', port: front.port, secured: true });
+      const isOpen = client.isOpen();
+      await client.disconnect();
+
+      expect([isOpen, resolver.asked, front.serverNames, server.hosts]).toEqual([
+        true,
+        ['localhost.'],
+        ['localhost'],
+        [`localhost.:${String(front.port)}`],
+      ]);
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+      const refused = await settledOf(() => {
+        return client.connect({ host: 'other.localhost.', port: front.port, secured: true });
+      });
+
+      await front.ended(1);
+      expect([
+        refused instanceof ConnectError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        front.serverNames,
+        server.hosts.length,
+      ]).toEqual([true, true, ['other.localhost'], 1]);
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using server = await startNoting();
+    await using front = await createTlsFront(server.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * its default constructor, Node's global WebSocket for a host off the machine, whose roots
+    // hold no test root, so its handshake fails after its ClientHello came
+    const client = createWebSocketTransportClient();
+    const refused = await settledOf(() => {
+      return client.connect({ host: 'localhost.', port: front.port, secured: true });
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof ConnectError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      server.hosts,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
   });
 });

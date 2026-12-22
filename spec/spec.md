@@ -934,8 +934,21 @@ not counted (`debugging.md` 9.3), and no failure: nothing was asked of its trans
    an in-memory transport or a router called in process. A broker's transport is secure while its
    own leg and its peer's are (section 15.22). Every client reads a host alike, once, as that parser
    reads a special scheme's host whatever its URL's scheme, `mqtt` and `amqp` among them, and
-   judges, connects and names the host it read: `127.0.0.1.` and `127.1`, which the parser reads as
-   127.0.0.1, are on the loopback, connected to 127.0.0.1 and named so, and ask no resolver. A
+   judges and connects the host it read, and names it so in its request's authority: `127.0.0.1.`
+   and `127.1`, which the parser reads as 127.0.0.1, are on the loopback, connected to 127.0.0.1 and
+   named so, and ask no resolver. Under TLS, over every dialer it owns (item 2), a client sends a
+   domain it read without its final dot as its server name, and sends none for an IP address, as
+   [RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066#section-3) writes a `HostName`: the dot only
+   marks the DNS root's empty label
+   ([RFC 1034 §3.1](https://www.rfc-editor.org/rfc/rfc1034#section-3.1)). It checks its server's
+   certificate against that name (section 15.39). It still dials and judges the host it read, and
+   writes it as it read it in its request's authority, its `Host` or its `:authority`, `localhost.`
+   with its dot, since each repeats the target URI's authority
+   ([RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2),
+   [RFC 9113 §8.3.1](https://www.rfc-editor.org/rfc/rfc9113#section-8.3.1),
+   [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1)). A dialer it does not own,
+   a page's among them, names its server as its platform does
+   ([`docs/support.md`](../docs/support.md), "Differences"). A
    transport client's host that holds a `:` and does not open with `[` is an IPv6 address, read in
    brackets as a URL writes one
    ([RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)); `localhost:80` is then
@@ -3036,13 +3049,20 @@ that ([AMQP 1.0 §2.4.5](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core
 Its SASL is PLAIN, its id the user, with its password, or EXTERNAL where its TLS client certificate
 authenticates it, and never ANONYMOUS: its adapter is refused as it is built given neither a
 password nor a client certificate, since PLAIN's password is one octet at least
-([RFC 4616 §2](https://www.rfc-editor.org/rfc/rfc4616#section-2)). Its password is given or asked,
-and refused, as an MQTT 5 link's is (section 15.26), asked before its connection opens and within
-the `connectTimeout` that bounds its start. PLAIN carries its password in the clear unless something
-beneath it keeps it confidential ([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)):
-its adapter is refused as it is built given a password or a provider over `amqp` to a host off the
-loopback, unless its application says that its leg is secured elsewhere, as section 15.26 says. Its
-URL holds no user information, as section 15.26 says. A URL that names no port takes 5672 for `amqp`
+([RFC 4616 §2](https://www.rfc-editor.org/rfc/rfc4616#section-2)). Its SASL init carries as its
+hostname the host its URL names as section 13.4 reads it, a domain without its final dot and an IP
+address without its brackets, in the clear as under TLS. For a domain under TLS that is its server
+name, as
+[AMQP 1.0 security §5.3.3.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-security-v1.0-os.html#type-sasl-init)
+asks; over `amqp` it is the same name, since `localhost.` and `localhost` name one domain
+([RFC 1034 §3.1](https://www.rfc-editor.org/rfc/rfc1034#section-3.1)). Its password is given or
+asked, and refused, as an MQTT 5 link's is (section 15.26), asked before its connection opens and
+within the `connectTimeout` that bounds its start. PLAIN carries its password in the clear unless
+something beneath it keeps it confidential
+([RFC 4616 §5](https://www.rfc-editor.org/rfc/rfc4616#section-5)): its adapter is refused as it is
+built given a password or a provider over `amqp` to a host off the loopback, unless its application
+says that its leg is secured elsewhere, as section 15.26 says. Its URL holds no user information, as
+section 15.26 says. A URL that names no port takes 5672 for `amqp`
 ([AMQP 1.0 §2.8.19](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#definition-PORT))
 and 5671 for `amqps`
 ([AMQP 1.0 §5.2.1](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-security-v1.0-os.html#doc-tls-alternative-establishment)).
@@ -3201,9 +3221,10 @@ each as PEM text ([RFC 7468](https://www.rfc-editor.org/rfc/rfc7468)). The autho
 anchors, in place of its platform's roots and never added to them
 ([RFC 5280 §6.1.1](https://www.rfc-editor.org/rfc/rfc5280#section-6.1.1)); given none, its
 platform's roots and verifier judge its server. Under either, it takes its server's certificate only
-where that certificate names the host its URL names, as section 13.4 reads that host: a name in a
-`dNSName` of its subjectAltName, an address in an `iPAddress` of it, byte for byte, and never in its
-subject's common name ([RFC 9525 §6](https://www.rfc-editor.org/rfc/rfc9525#section-6),
+where that certificate names the host its URL names, as section 13.4 reads that host and names it
+under TLS, a domain without its final dot: a name in a `dNSName` of its subjectAltName, an address
+in an `iPAddress` of it, byte for byte, and never in its subject's common name
+([RFC 9525 §6](https://www.rfc-editor.org/rfc/rfc9525#section-6),
 [RFC 9110 §4.3.4](https://www.rfc-editor.org/rfc/rfc9110#section-4.3.4)). Under its authorities it
 checks no revocation ([RFC 5280 §6.1.3](https://www.rfc-editor.org/rfc/rfc5280#section-6.1.3));
 under its platform's roots, revocation is its verifier's. It presents its certificate when its

@@ -10,7 +10,7 @@
     "side is the side that reads: a failure says which side raised it.",
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
     "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
-    "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver.",
+    "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
     "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
     "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
@@ -2853,7 +2853,8 @@
       "port": 8080,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "localhost in upper case, read in lower case",
@@ -2864,7 +2865,8 @@
       "port": 8080,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "a name under .localhost",
@@ -2875,7 +2877,8 @@
       "port": 8080,
       "read": "dev.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "dev.localhost"
     },
     {
       "name": "127.1, read as 127.0.0.1",
@@ -2886,7 +2889,8 @@
       "port": 8080,
       "read": "127.0.0.1",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "127.0.0.1 with a final dot, read as 127.0.0.1",
@@ -2897,7 +2901,8 @@
       "port": 8080,
       "read": "127.0.0.1",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "an IPv4 address with a hexadecimal part, read as 127.0.0.1",
@@ -2908,7 +2913,8 @@
       "port": 8080,
       "read": "127.0.0.1",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "a percent-escaped letter, decoded to localhost",
@@ -2919,7 +2925,8 @@
       "port": 8080,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "the IPv6 loopback without brackets, read in brackets",
@@ -2930,7 +2937,8 @@
       "port": 8080,
       "read": "[::1]",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "the IPv6 loopback in brackets",
@@ -2941,7 +2949,8 @@
       "port": 8080,
       "read": "[::1]",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "the IPv6 loopback written whole, read compressed",
@@ -2952,7 +2961,8 @@
       "port": 8080,
       "read": "[::1]",
       "loopback": true,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "the IPv6 address that maps 127.0.0.1, off the loopback",
@@ -2963,7 +2973,8 @@
       "port": 8080,
       "read": "[::ffff:7f00:1]",
       "loopback": false,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": null
     },
     {
       "name": "localhost with a final dot, kept and off the loopback",
@@ -2974,7 +2985,8 @@
       "port": 8080,
       "read": "localhost.",
       "loopback": false,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": "localhost"
     },
     {
       "name": "a name under .localhost with a final dot, kept and off the loopback",
@@ -2985,7 +2997,8 @@
       "port": 8080,
       "read": "dev.localhost.",
       "loopback": false,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": "dev.localhost"
     },
     {
       "name": "a name off the machine",
@@ -2996,7 +3009,8 @@
       "port": 8080,
       "read": "evil.example",
       "loopback": false,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": "evil.example"
     },
     {
       "name": "a label in xn-- in upper case, read in lower case as UTS #46 maps it",
@@ -3007,7 +3021,8 @@
       "port": 8080,
       "read": "xn--ls8h.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "xn--ls8h.localhost"
     },
     {
       "name": "localhost in fullwidth letters, mapped to localhost",
@@ -3018,7 +3033,8 @@
       "port": 8080,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "a label outside ASCII under .localhost, written in Punycode",
@@ -3029,7 +3045,8 @@
       "port": 8080,
       "read": "xn--bcher-kva.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "xn--bcher-kva.localhost"
     },
     {
       "name": "port 0, the lowest",
@@ -3040,7 +3057,8 @@
       "port": 0,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "port 65535, the highest",
@@ -3051,7 +3069,8 @@
       "port": 65535,
       "read": "localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "localhost"
     },
     {
       "name": "an underscore that opens a label, kept",
@@ -3062,7 +3081,8 @@
       "port": 8080,
       "read": "_a.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "_a.localhost"
     },
     {
       "name": "a label of 63 octets, the longest",
@@ -3073,7 +3093,8 @@
       "port": 8080,
       "read": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost"
     },
     {
       "name": "a name of 253 octets, the longest",
@@ -3084,7 +3105,8 @@
       "port": 8080,
       "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
       "loopback": true,
-      "localhostName": true
+      "localhostName": true,
+      "tlsServerName": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost"
     },
     {
       "name": "a name of 253 octets and a final dot, the longest with one",
@@ -3095,7 +3117,8 @@
       "port": 8080,
       "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost.",
       "loopback": false,
-      "localhostName": false
+      "localhostName": false,
+      "tlsServerName": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost"
     }
   ],
   "connectTargetRefusals": [

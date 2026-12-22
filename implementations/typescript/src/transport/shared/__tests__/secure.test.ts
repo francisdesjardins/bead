@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { isLoopbackHost, isSecureUrl, urlHostOf } from '../secure';
+import { isLoopbackHost, isSecureUrl, tlsServerNameOf, urlHostOf } from '../secure';
 
 // constants
 
@@ -182,5 +182,21 @@ test.describe('the URL Standard’s host parser', () => {
         scheme
       ).toEqual(PARSED_HOSTS);
     }
+  });
+});
+
+test.describe('tlsServerNameOf', () => {
+  // spec 13.4; RFC 6066 §3
+  test('gives no TLS server name for an IPv6 address without its brackets', () => {
+    expect(
+      ['::1', '::ffff:7f00:1', '[::1]', 'localhost.'].map((host) => {
+        return [host, tlsServerNameOf(host)];
+      })
+    ).toEqual([
+      ['::1', undefined],
+      ['::ffff:7f00:1', undefined],
+      ['[::1]', undefined],
+      ['localhost.', 'localhost'],
+    ]);
   });
 });

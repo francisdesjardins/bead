@@ -614,10 +614,19 @@ connect_targets = [
      'a.' * 122 + 'localhost.', False, False),
 ]
 
+# the TLS server name a client sends for a host read, and checks its certificate against (13.4,
+# 15.39): none for an address, else the domain without its final dot (RFC 6066 §3)
+def tls_server_name_of(read):
+    """The TLS server name of a host read, None for an IP address."""
+    if read.startswith('[') or ':' in read or re.fullmatch(r'\d+\.\d+\.\d+\.\d+', read):
+        return None
+    return read[:-1] if read.endswith('.') else read
+
+
 def connect_target(name, clauses, host, port, read, loopback, localhost_name):
     """An entry of connectTargets."""
     return {'name': name, 'clauses': clauses, 'host': host, 'port': port, 'read': read, 'loopback': loopback,
-            'localhostName': localhost_name}
+            'localhostName': localhost_name, 'tlsServerName': tls_server_name_of(read)}
 
 
 # a host the host parser fails on, which every transport client refuses at its connect
@@ -1487,7 +1496,7 @@ document = {
         "side is the side that reads: a failure says which side raised it.",
         "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
         "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
-        "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver.",
+        "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
         "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
         "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
         'clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.',

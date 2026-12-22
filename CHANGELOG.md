@@ -282,6 +282,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
   cultures, a refused value under zero was written with U+2212, where the TypeScript side writes
   `-1`.
+- A client leaves a host's final dot out of its TLS server name over every dialer it owns, and
+  checks its server's certificate against that name (spec 13.4, 15.39; RFC 6066 §3). `localhost.`
+  is named `localhost` there, while its dial, its judgement and its request's `Host` keep the dot.
+  C# on Linux sent `localhost.`, and so did, in Node, the HTTP client's `tls`, a `ws` given and the
+  MQTT 5 and AMQP 1.0 adapters. The C# side's handlers lay such a host's TLS in their connect
+  callback. In Node, the default WebSocket client, the HTTP client without `tls` and the caller
+  still send `localhost.` through Node's global `fetch` and `WebSocket`, two rows of
+  `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
+  `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
+  under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
 
 ### Security
 

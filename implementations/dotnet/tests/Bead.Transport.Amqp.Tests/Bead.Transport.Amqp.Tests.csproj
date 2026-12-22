@@ -50,5 +50,7 @@
     <!-- what stands in for the platform's resolver and its proxy, and the listener that reads what
          reaches the loopback (spec 13.4) -->
     <Compile Include="../Shared/StandIns.cs" Link="StandIns.cs" />
+    <!-- the test kit's TLS front, which records the server name a client sends (spec 13.4) -->
+    <Compile Include="../Shared/TlsFront.cs" Link="TlsFront.cs" />
   </ItemGroup>
 </Project>

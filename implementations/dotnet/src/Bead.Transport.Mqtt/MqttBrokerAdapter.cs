@@ -183,15 +183,12 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // * a handler of its own: no cookie, no redirect followed, a host on the loopback connected to
         // the loopback itself through no proxy, and under wss its TLS, which judges its broker's name
         // and its authorities as over TCP (spec 13.4, 15.39)
-        _upgrading = new HttpMessageInvoker(new SocketsHttpHandler
+        _upgrading = new HttpMessageInvoker(OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions
         {
-            AllowAutoRedirect = false,
-            ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform),
             PooledConnectionLifetime = TimeSpan.Zero,
-            Proxy = LoopbackBypassProxy.Instance,
             UseCookies = false,
             SslOptions = _tls?.SslOptions() ?? new SslClientAuthenticationOptions(),
-        });
+        }));
     }
 
     /// <inheritdoc/>
@@ -1174,7 +1171,8 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
             builder = builder.WithTlsOptions((tls) =>
             {
-                tls.UseTls(true).WithTargetHost(host);
+                // * its server name without a domain's final dot (spec 13.4, RFC 6066 §3)
+                tls.UseTls(true).WithTargetHost(UrlHost.TlsServerNameOf(host) ?? host);
 
                 // ! a collection, which the platform presents as its leaf alone, or none, where it
                 // builds no chain to the authorities its broker names: its intermediates are its

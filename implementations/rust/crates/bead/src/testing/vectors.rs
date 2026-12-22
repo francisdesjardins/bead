@@ -282,6 +282,10 @@ pub struct ConnectTargetVector {
     /// Whether the host read is a localhost name, which picks the loopback's own dialer.
     #[serde(rename = "localhostName")]
     pub localhost_name: bool,
+    /// The server name its client sends under TLS and checks the certificate against: the host
+    /// read without one final dot, none for an IP address (RFC 6066 §3).
+    #[serde(rename = "tlsServerName")]
+    pub tls_server_name: Option<String>,
     /// The rows of `docs/support.md` it crosses, each with the side whose player plays what it
     /// states.
     pub differs: Option<Vec<Difference>>,

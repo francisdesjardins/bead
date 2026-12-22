@@ -100,3 +100,16 @@ fn reads_a_host_as_the_url_standard_s_host_parser_does_and_serializes_it_alike()
 
     assert_eq!(read, expected, "each host as the URL Standard reads it");
 }
+
+// spec 13.4; RFC 6066 §3
+#[test]
+fn gives_no_tls_server_name_for_an_ipv6_address_without_its_brackets() {
+    // * no vector carries an address bare: every connect target's read is bracketed
+    assert_eq!(
+        (
+            tls_server_name_of("::1"),
+            tls_server_name_of("::ffff:7f00:1")
+        ),
+        (None, None)
+    );
+}

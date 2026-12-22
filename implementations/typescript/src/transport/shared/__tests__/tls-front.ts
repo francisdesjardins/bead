@@ -72,14 +72,26 @@ const SERVED = Object.freeze({
 export const createTlsFront = async (port: number, options?: ITlsFrontOptions) => {
   const { maxVersion = 'TLSv1.3', requiresCertificate = false, serves = 'server' } = options ?? {};
   const sockets = new Set<Socket>();
+  const serverNames: string[] = [];
+  // how many of its connections it piped to the plain server, each once its handshake completed
+  let piped = 0;
+  // how many of its connections have ended, and who waits on a count of them
+  const ends = { count: 0, waiting: [] as { count: number; resolve: () => void }[] };
   const front = createTlsServer(
     {
       ...SERVED[serves],
       maxVersion,
       ...(requiresCertificate ? { ca: PKI.root, rejectUnauthorized: true, requestCert: true } : {}),
+      // * read from the ClientHello before a certificate is picked, the one it serves either way
+      SNICallback: (serverName, done) => {
+        serverNames.push(serverName);
+        done(null, undefined);
+      },
     },
     (accepted: TLSSocket) => {
       const plain = connectTcp(port, '127.0.0.1');
+
+      piped += 1;
 
       sockets.add(accepted).add(plain);
       accepted.on('error', () => {
@@ -94,11 +106,39 @@ export const createTlsFront = async (port: number, options?: ITlsFrontOptions) =
 
   // a handshake refused is the test's outcome, never the front's failure
   front.on('tlsClientError', () => {});
+  // * a connection ends by its raw socket's close, whether its handshake completed or not
+  front.on('connection', (raw: Socket) => {
+    sockets.add(raw);
+    raw.once('close', () => {
+      ends.count += 1;
+      ends.waiting = ends.waiting.filter(({ count, resolve }) => {
+        if (count <= ends.count) {
+          resolve();
+        }
+
+        return count > ends.count;
+      });
+    });
+  });
   front.listen(0, '127.0.0.1');
   await once(front, 'listening');
 
   return {
+    /** Settles once `count` of the connections it accepted have ended. */
+    ended: (count: number): Promise<void> => {
+      return count <= ends.count
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            ends.waiting.push({ count, resolve });
+          });
+    },
+    /** How many of its connections completed their handshake and went on to the plain server. */
+    get piped(): number {
+      return piped;
+    },
     port: (front.address() as AddressInfo).port,
+    /** The server name of each ClientHello that sent one, as it came. */
+    serverNames,
     [Symbol.asyncDispose]: async () => {
       for (const socket of sockets) {
         socket.destroy();
@@ -111,4 +151,22 @@ export const createTlsFront = async (port: number, options?: ITlsFrontOptions) =
       });
     },
   };
+};
+
+/**
+ * The codes of Node's errors along a reason's causes and an aggregate's errors, so that a twin tells
+ * a certificate refused for its name, `ERR_TLS_CERT_ALTNAME_INVALID`, from any other failure.
+ */
+export const codesOf = (reason: unknown): string[] => {
+  if (!(reason instanceof Error)) {
+    return [];
+  }
+
+  const { code } = reason as Error & { code?: unknown };
+
+  return [
+    ...(typeof code === 'string' ? [code] : []),
+    ...codesOf(reason.cause),
+    ...(reason instanceof AggregateError ? reason.errors.flatMap(codesOf) : []),
+  ];
 };

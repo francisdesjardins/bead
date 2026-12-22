@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -24,6 +25,12 @@ public sealed record HttpCallerOptions
 
     /// <summary>The largest unary body or event, in bytes; the gateway's body bound by default.</summary>
     public int MaximumBodyBytes { get; init; } = LimitDefaults.MaximumEnvelopeBytes;
+
+    /// <summary>
+    /// The TLS options of its own handler, where no <see cref="Handler"/> is given: the platform's
+    /// when none. The seam a test trusts its PKI's root through.
+    /// </summary>
+    internal SslClientAuthenticationOptions? SslOptions { get; init; }
 
     // every member as the compiler writes it, but its authorization, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
@@ -126,7 +133,7 @@ public sealed class HttpCaller : IDisposable
         }
 
         // its own handler lets a pooled connection go once idle 4 s; one the application gives stays its own
-        var handler = _options.Handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectCallback = HappyEyeballs.ConnectCallback, Proxy = LoopbackBypassProxy.Instance, PooledConnectionIdleTimeout = HttpPool.IdleTimeout };
+        var handler = _options.Handler ?? OwnHandler.Of(HappyEyeballs.ConnectCallback, new OwnHandlerOptions { UseCookies = false, PooledConnectionIdleTimeout = HttpPool.IdleTimeout, SslOptions = _options.SslOptions });
         HttpRedirects.AssertHandler(handler, nameof(options));
 
         _url = new UriBuilder(url) { Host = host }.Uri;
