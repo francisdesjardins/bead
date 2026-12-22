@@ -928,6 +928,7 @@ public sealed class HttpGateway : IAsyncDisposable
         var headAt = _clock.GetTimestamp();
         var reader = context.Request.BodyReader;
         long charged = 0;
+        var isTooSlow = false;
         ITimer? rate = null;
 
         try
@@ -941,6 +942,7 @@ public sealed class HttpGateway : IAsyncDisposable
                     rate = _clock.CreateTimer(
                         (_) =>
                         {
+                            Volatile.Write(ref isTooSlow, true);
                             reader.CancelPendingRead();
                         },
                         null,
@@ -951,12 +953,19 @@ public sealed class HttpGateway : IAsyncDisposable
                 var result = await coming;
                 var pieces = result.Buffer;
 
-                // cancelled by its rate alone
                 if (result.IsCanceled)
                 {
                     reader.AdvanceTo(pieces.Start);
 
-                    return new Refused(StatusCodes.Status408RequestTimeout, "too-slow", "a body slower than minimumBodyBytesPerSecond");
+                    if (Volatile.Read(ref isTooSlow))
+                    {
+                        return new Refused(StatusCodes.Status408RequestTimeout, "too-slow", "a body slower than minimumBodyBytesPerSecond");
+                    }
+
+                    // cancelled by what the gateway is mounted in: a body of nothing
+                    body.SetLength(0);
+
+                    return null;
                 }
 
                 var count = pieces.Length;
