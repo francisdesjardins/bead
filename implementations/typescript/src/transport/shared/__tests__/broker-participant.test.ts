@@ -275,6 +275,72 @@ const holdingKindsOf = (
   return { held, holding, refused, settles };
 };
 
+/**
+ * An adapter that writes `handed <name>` into `log` for each name its participant hands it, in
+ * their order; that holds each name's answer in `answers`, by name, while `holding.isHolding`, until the
+ * test gives it; that admits `holding.capacity` names of a link and refuses each further one as it
+ * is handed, as an AMQP 1.0 broker's `channel-max` makes its adapter do (spec 15.34), its inbox not
+ * counted; and that holds its inbox's answer in `inbox.grants` while `inbox.isHolding`.
+ */
+const handingOf = (adapter: IBrokerAdapter, log: string[]) => {
+  const answers = new Map<string, () => void>();
+  const holding = { capacity: Infinity, isHolding: false };
+  const inbox = { grants: [] as (() => void)[], isHolding: false };
+  // the names its link admitted, counted anew at each start
+  let admitted = 0;
+  const handing = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+    start: (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+      admitted = 0;
+
+      return adapter.start(options);
+    },
+    subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+      if (topic[1] === 'i' && inbox.isHolding) {
+        return new Promise<void>((resolve, reject) => {
+          inbox.grants.push(() => {
+            adapter.subscribe(topic, options).then(resolve, reject);
+          });
+        });
+      }
+
+      if (topic[1] !== 's') {
+        return adapter.subscribe(topic, options);
+      }
+
+      const name = topic[2] ?? '';
+
+      log.push(`handed ${name}`);
+
+      if (admitted >= holding.capacity) {
+        return Promise.reject(
+          new GenericError(
+            `its broker refused the subscription to bead/s/${name}: no channel left under its channel-max`
+          )
+        );
+      }
+
+      admitted += 1;
+
+      const subscribing = adapter.subscribe(topic, options);
+
+      if (!holding.isHolding) {
+        return subscribing;
+      }
+
+      subscribing.catch(noop);
+
+      return new Promise<void>((resolve, reject) => {
+        answers.set(name, () => {
+          answers.delete(name);
+          subscribing.then(resolve, reject);
+        });
+      });
+    },
+  });
+
+  return { answers, handing, holding, inbox };
+};
+
 /** What a peer's publication to the inbox of `id` meets over `broker`: a subscriber, or none. */
 const inboxOf = async (broker: IMemoryBroker, id: string) => {
   const peer = broker.adapter({ id: `${id}-peer` });
@@ -604,9 +670,11 @@ const listenedOf = (adapter: IBrokerAdapter, log: string[]): IBrokerAdapter => {
 /**
  * A participant `srv` over the MQTT 5 adapter, linked to a scripted broker of a Receive Maximum of
  * 1, whose server transport holds `count` connections, each of a peer `c1`, `c2`… the script plays:
- * what the broker read, in its order, from each SUBSCRIBE to its DISCONNECT, each PUBLISH answered
- * while `acknowledging` says so, each UNSUBSCRIBE at once, and its next link once its participant
- * starts again.
+ * what the broker read, in its order, from each SUBSCRIBE to its DISCONNECT, and each parcel it read;
+ * each PUBLISH answered while `acknowledging` says so; each SUBSCRIBE granted at once, but one of a
+ * topic `subscribing.refuses` names, refused once with 0x80, and one of a topic `subscribing.holds`
+ * names, whose SUBACK waits in `subacks` for the test; each UNSUBSCRIBE at once; and its next link
+ * once its participant starts again, each link in `links`.
  */
 const scriptedServerOf = async ({
   connectTimeout,
@@ -629,6 +697,10 @@ const scriptedServerOf = async ({
   const acknowledging = { answers: 0, isAcknowledging: true };
   const held: { link: IScriptedLink; messageId: number }[] = [];
   const accepts = new Map<string, Uint8Array>();
+  const read: { parcel: IParcel | undefined; topic: string }[] = [];
+  const subscribing = { holds: [] as string[], refuses: [] as string[] };
+  const subacks: (() => void)[] = [];
+  const links: IScriptedLink[] = [];
   let opened = 0;
 
   server.on('connection', () => {
@@ -646,18 +718,35 @@ const scriptedServerOf = async ({
       }
 
       if (packet.cmd === 'subscribe') {
-        seen.push(`SUBSCRIBE ${packet.subscriptions[0]?.topic ?? ''}`);
-        link.send({
-          cmd: 'suback',
-          granted: [1],
-          messageId: packet.messageId ?? 0,
-          properties: {},
-        });
+        const topic = packet.subscriptions[0]?.topic ?? '';
+        const refused = subscribing.refuses.indexOf(topic);
+        const answer = (code: number): void => {
+          link.send({
+            cmd: 'suback',
+            granted: [code],
+            messageId: packet.messageId ?? 0,
+            properties: {},
+          });
+        };
+
+        seen.push(`SUBSCRIBE ${topic}`);
+
+        if (refused !== -1) {
+          subscribing.refuses.splice(refused, 1);
+          answer(0x80);
+        } else if (subscribing.holds.includes(topic)) {
+          subacks.push(() => {
+            answer(1);
+          });
+        } else {
+          answer(1);
+        }
       } else if (packet.cmd === 'publish') {
-        const read = readParcel(new Uint8Array(packet.payload as Buffer));
-        const parcel = 'parcel' in read ? read.parcel : undefined;
+        const payload = readParcel(new Uint8Array(packet.payload as Buffer));
+        const parcel = 'parcel' in payload ? payload.parcel : undefined;
         const code = parcel?.code === undefined ? '' : ` ${String(parcel.code)}`;
 
+        read.push({ parcel, topic: packet.topic });
         seen.push(
           `PUBLISH ${packet.topic} ${parcel === undefined ? 'none' : (KIND_NAMES[parcel.kind] ?? '')}${code}`
         );
@@ -700,6 +789,7 @@ const scriptedServerOf = async ({
   const linked = async (starting: Promise<unknown>): Promise<IScriptedLink> => {
     const link = await script.link();
 
+    links.push(link);
     link.send({
       cmd: 'connack',
       properties: { receiveMaximum: 1 },
@@ -774,9 +864,14 @@ const scriptedServerOf = async ({
   await settled();
 
   return {
+    accepts,
     acknowledging,
+    links,
     participant,
+    read,
     seen,
+    subacks,
+    subscribing,
     acknowledgeHeld: () => {
       for (const each of held.splice(0)) {
         each.link.send({ cmd: 'puback', messageId: each.messageId, reasonCode: 0 });
@@ -4530,24 +4625,107 @@ test.describe('broker participant', () => {
       'DISCONNECT 0x00',
     ]);
 
-    // * its next link resets the second, whose CLOSE did not go, and no other, once its inbox and
-    // its name are subscribed again
     scripted.acknowledging.isAcknowledging = true;
 
-    const next = scripted.seen.length;
+    // * an attempt that fails before its up, its inbox refused: no RESET goes, each kept for the
+    // next link that tells up
+    const failed = scripted.seen.length;
 
-    await scripted.relinked();
+    scripted.subscribing.refuses.push('bead/i/srv');
+    await expect(scripted.relinked(), 'its start failed').rejects.toThrow(
+      'the broker of srv refused the subscription to bead/i/srv'
+    );
     await until(() => {
-      return scripted.seen.some((line, index) => {
-        return index >= next && line.includes('RESET');
-      });
-    }, 'a RESET read');
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
+      return scripted.seen.slice(failed).includes('DISCONNECT 0x00');
+    }, "that attempt's DISCONNECT read");
+    expect(scripted.seen.slice(failed), 'no RESET').toEqual([
+      'SUBSCRIBE bead/i/srv',
+      'DISCONNECT 0x00',
+    ]);
+
+    // * its next link, its name's SUBACK held while the second opens a new pair: its ACCEPT, then
+    // the RESET of its old pair, on its inbox, nothing before them nor between them
+    const formerAcceptor = scripted.accepts.get('bead/i/c2') ?? new Uint8Array(8);
+    const formerOpener = Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 2);
+    const newOpener = Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0x12);
+    const next = scripted.seen.length;
+    const readFrom = scripted.read.length;
+    let opens = 0;
+
+    scripted.participant.on('debug', (event) => {
+      if (event.direction === 'rx' && event.kind === 'OPEN') {
+        opens += 1;
+      }
     });
+    scripted.subscribing.holds.push('bead/s/interop');
+
+    const relinking = scripted.relinked();
+
+    await until(() => {
+      return scripted.subacks.length === 1;
+    }, "its name's SUBACK held");
+    scripted.links.at(-1)?.send({
+      cmd: 'publish',
+      dup: false,
+      messageId: 900,
+      payload: Buffer.from(
+        writeParcel({
+          acceptor: new Uint8Array(8),
+          bound: 65_536,
+          flags: 0,
+          id: 'c2',
+          incarnation: INCARNATION,
+          kind: ParcelKind.OPEN,
+          opener: newOpener,
+          sequence: 1,
+        })
+      ),
+      qos: 1,
+      retain: false,
+      topic: 'bead/s/interop',
+    });
+    await until(() => {
+      return opens === 1;
+    }, 'its OPEN read');
+    scripted.subscribing.holds.length = 0;
+    scripted.subacks.shift()?.();
+    await relinking;
+
+    const toSecond = () => {
+      return scripted.read.slice(readFrom).filter(({ topic }) => {
+        return topic === 'bead/i/c2';
+      });
+    };
+
+    await until(() => {
+      return toSecond().length >= 2;
+    }, 'two parcels read on its inbox');
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
+    expect(
+      toSecond()
+        .slice(0, 2)
+        .map(({ parcel }) => {
+          return {
+            acceptor: parcel?.kind === ParcelKind.RESET ? hexadecimalOf(parcel.acceptor) : '',
+            kind: KIND_NAMES[parcel?.kind ?? -1],
+            opener: hexadecimalOf(parcel?.opener ?? new Uint8Array(0)),
+          };
+        }),
+      'the ACCEPT of its new pair, then the RESET of its old one'
+    ).toEqual([
+      { acceptor: '', kind: 'ACCEPT', opener: hexadecimalOf(newOpener) },
+      {
+        acceptor: hexadecimalOf(formerAcceptor),
+        kind: 'RESET',
+        opener: hexadecimalOf(formerOpener),
+      },
+    ]);
     expect(scripted.seen.slice(next), 'its link, then a RESET of the second alone').toEqual([
       'SUBSCRIBE bead/i/srv',
       'SUBSCRIBE bead/s/interop',
+      'PUBLISH bead/i/c2 ACCEPT',
       'PUBLISH bead/i/c2 RESET',
     ]);
 
@@ -4558,7 +4736,7 @@ test.describe('broker participant', () => {
 
     await scripted.relinked();
     await new Promise((resolve) => {
-      setTimeout(resolve, 100);
+      setTimeout(resolve, 200);
     });
     expect(
       scripted.seen.slice(last).filter((line) => {
@@ -4566,6 +4744,7 @@ test.describe('broker participant', () => {
       }),
       'no RESET again'
     ).toEqual([]);
+    expect(scripted.subacks, 'no SUBACK left held').toEqual([]);
     await scripted.participant[Symbol.asyncDispose]();
   });
 
@@ -6609,6 +6788,265 @@ test.describe('broker participant', () => {
     } finally {
       await Promise.all([participant.stop(), clientele.stop()]);
     }
+  });
+
+  test('asks every name of its started servers’ transports before awaiting any answer, in the order they were made, and tells up once each is answered, as it links anew (spec 15.21)', async () => {
+    const broker = createMemoryBroker();
+    const inner = broker.adapter({ id: 'server' });
+    // * what its adapter is handed and what its participant tells, in one order
+    const log: string[] = [];
+    const { answers, handing, holding, inbox } = handingOf(inner, log);
+    const participant = createBrokerParticipant({
+      adapter: handing,
+      heartbeat: Infinity,
+      reconnect: { delay: 0 },
+    });
+
+    participant.on('debug', (event) => {
+      if (event.event === 'link') {
+        log.push(`link ${String(event.state)}`);
+      } else if (event.event === 'names') {
+        log.push(`${String(event.name)} ${event.isHeld === true ? 'held' : 'let go'}`);
+      } else if (event.event === 'report') {
+        log.push('report');
+      }
+    });
+
+    const reported = hearing(participant);
+    // * made A, then S, then B: their creation order, which their names are asked in
+    const first = participant.transportServer({ names: ['a1', 'a2'] });
+    const underWay = participant.transportServer({ names: ['s'] });
+    const third = participant.transportServer({ names: ['b'] });
+    const heard: string[] = [];
+    const answerEach = (names: string[]): void => {
+      for (const name of names) {
+        answers.get(name)?.();
+      }
+    };
+
+    for (const [label, server] of [
+      ['A', first],
+      ['S', underWay],
+      ['B', third],
+    ] as const) {
+      server.on('error', ({ message }) => {
+        heard.push(`${label} ${message}`);
+      });
+    }
+
+    try {
+      // * B started before A: its first-start order is not its creation order
+      await third.start();
+      await first.start();
+
+      // * leg 1: no name asked before its inbox is held, then every one at once, in their order
+      let from = log.length;
+
+      inbox.isHolding = true;
+      holding.isHolding = true;
+      inner.lose();
+      await until(() => {
+        return inbox.grants.length === 1;
+      }, 'its inbox asked anew');
+      await settled();
+      expect(toldOf(log, { from, prefix: 'handed' }), 'no name before its inbox').toEqual([]);
+      inbox.isHolding = false;
+      inbox.grants.shift()?.();
+      await until(() => {
+        return toldOf(log, { from, prefix: 'handed' }).length === 3;
+      }, 'three names handed');
+      expect(toldOf(log, { from, prefix: 'handed' }), 'each once, in their order').toEqual([
+        'handed a1',
+        'handed a2',
+        'handed b',
+      ]);
+      expect(answers.size, 'none answered').toBe(3);
+      expect(log.slice(from), 'up not told').not.toContain('link up');
+      answerEach(['b', 'a2']);
+      await until(() => {
+        return participant.names.has('b') && participant.names.has('a2');
+      }, 'b and a2 held');
+      await settled();
+      expect(log.slice(from), 'up awaits a1').not.toContain('link up');
+      answerEach(['a1']);
+      await until(() => {
+        return log.slice(from).includes('link up');
+      }, 'up again');
+      expect(log.slice(from), 'its names in its broker’s order, then up').toEqual([
+        'link down',
+        'handed a1',
+        'handed a2',
+        'handed b',
+        'b held',
+        'a2 held',
+        'a1 held',
+        'link up',
+      ]);
+
+      // * leg 2: a capacity of two refuses the last name in that order, and up goes without it
+      from = log.length;
+      holding.isHolding = false;
+      holding.capacity = 2;
+      inner.lose();
+      await until(() => {
+        return log.slice(from).includes('link up');
+      }, 'up without b');
+      await settled();
+      const refusal =
+        'the name b is not served: its broker refused the subscription to bead/s/b: no channel left under its channel-max';
+
+      expect(wordsOf(reported), 'b reported once, by its participant').toEqual([refusal]);
+      // ! each server's transport re-emits what its participant reports of its names: that same
+      // report, and no other
+      expect(heard, 'its participant’s report alone').toEqual([
+        `A ${refusal}`,
+        `S ${refusal}`,
+        `B ${refusal}`,
+      ]);
+      expect(log.slice(from), 'up without it').toEqual([
+        'link down',
+        'handed a1',
+        'handed a2',
+        'handed b',
+        'report',
+        'a1 held',
+        'a2 held',
+        'link up',
+      ]);
+      expect([...participant.names].toSorted(), 'a1 and a2 held').toEqual(['a1', 'a2']);
+
+      // * leg 3: a start under way's names after up, A's and B's asked first (support.md)
+      holding.capacity = Infinity;
+      await participant.stop();
+      from = log.length;
+      holding.isHolding = true;
+
+      const starting = outcomeOf(underWay.start());
+
+      await until(() => {
+        return toldOf(log, { from, prefix: 'handed' }).length === 3;
+      }, 'three names handed');
+      await settled();
+      expect(toldOf(log, { from, prefix: 'handed' }), 'A’s and B’s, not s').toEqual([
+        'handed a1',
+        'handed a2',
+        'handed b',
+      ]);
+      answerEach(['a1', 'a2', 'b']);
+      await until(() => {
+        return answers.has('s');
+      }, 's handed');
+      expect(log.slice(from), 'up, then s').toEqual([
+        'handed a1',
+        'handed a2',
+        'handed b',
+        'a1 held',
+        'a2 held',
+        'b held',
+        'link up',
+        'handed s',
+      ]);
+      answerEach(['s']);
+      await until(() => {
+        return starting.isSettled;
+      }, 'S started');
+      expect(starting.error, 'S started').toBeUndefined();
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+
+      // * leg 4: a capacity of three with a start under way refuses s, after up, and fails S's
+      // start alone; its link and A's and B's names kept (support.md)
+      await underWay.stop();
+      await participant.stop();
+      from = log.length;
+      holding.isHolding = false;
+      holding.capacity = 3;
+      await expect(underWay.start(), 'S’s start failed, naming s').rejects.toThrow(
+        'its broker refused the subscription to bead/s/s'
+      );
+      expect(log.slice(from), 'a1, a2 and b held, up, then s refused').toEqual([
+        'handed a1',
+        'handed a2',
+        'handed b',
+        'a1 held',
+        'a2 held',
+        'b held',
+        'link up',
+        'handed s',
+      ]);
+      expect(
+        [participant.isLinked, [...participant.names].toSorted()],
+        'linked, A’s and B’s names held'
+      ).toEqual([true, ['a1', 'a2', 'b']]);
+      expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
+    } finally {
+      holding.isHolding = false;
+      answerEach([...answers.keys()]);
+      await participant.stop();
+    }
+  });
+
+  test('links anew past the refusal of a name whose started server stopped as its answer was awaited, reporting nothing (spec 15.21)', async () => {
+    const broker = createMemoryBroker();
+    const inner = broker.adapter({ id: 'server' });
+    const refusals: ((reason: Error) => void)[] = [];
+    let isRefusing = false;
+    let starts = 0;
+    const refusing = Object.assign(Object.create(inner) as IBrokerAdapter, {
+      start: (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+        starts += 1;
+
+        return inner.start(options);
+      },
+      subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+        if (!isRefusing || topic[1] !== 's' || topic[2] !== 'a') {
+          return inner.subscribe(topic, options);
+        }
+
+        return new Promise<void>((_resolve, reject) => {
+          refusals.push(reject);
+        });
+      },
+    });
+    const participant = createBrokerParticipant({
+      adapter: refusing,
+      heartbeat: Infinity,
+      reconnect: { delay: 0 },
+    });
+    const links = linkStatesOf(participant);
+    const reported = hearing(participant);
+    const server = participant.transportServer({ names: ['a'] });
+    const heard: string[] = [];
+
+    server.on('error', ({ message }) => {
+      heard.push(message);
+    });
+    await server.start();
+
+    const before = starts;
+    const from = links.length;
+
+    isRefusing = true;
+    inner.lose();
+    await until(() => {
+      return refusals.length === 1;
+    }, 'its name asked anew');
+
+    // * its server stopped as its name's answer is awaited, then that name refused
+    const stopping = server.stop();
+
+    refusals.shift()?.(new GenericError('its broker refused the subscription to bead/s/a'));
+    await stopping;
+    await until(() => {
+      return links.slice(from).includes('up');
+    }, 'up again');
+    await settled();
+
+    // * that attempt went on: one start, up told, and nothing reported
+    expect(starts - before, 'one start').toBe(1);
+    expect(links.slice(from), 'down, then up').toEqual(['down', 'up']);
+    expect([wordsOf(reported), heard], 'nothing reported').toEqual([[], []]);
+    expect(participant.isLinked, 'linked').toBe(true);
+    await participant.stop();
   });
 
   test('reports nothing of a name whose subscription its adapter’s stop fails, at a stop as its link connects (spec 15.21)', async () => {

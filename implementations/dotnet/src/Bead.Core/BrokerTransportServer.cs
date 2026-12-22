@@ -741,6 +741,15 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
     }
 
+    /// <summary>Whether it is started: its names a link anew asks together (spec 15.21).</summary>
+    internal bool IsStarted
+    {
+        get
+        {
+            return _life.ReadyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>
     /// In its participant's turn: its names subscribed, as it starts, a name refused failing its
     /// start, and as its participant's link connects again or a rejoin, a name refused by its broker

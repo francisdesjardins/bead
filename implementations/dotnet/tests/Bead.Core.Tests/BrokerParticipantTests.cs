@@ -4514,6 +4514,24 @@ public sealed class BrokerParticipantTests
         return links;
     }
 
+    // the starts its adapter was called for
+    private static int StartsOf(CallingAdapter calling)
+    {
+        return calling.Calls.Count((call) =>
+        {
+            return call == "start";
+        });
+    }
+
+    // the names a log tells handed from `from` on, in their order
+    private static string[] HandedSince((ConcurrentQueue<string> Log, int From) since)
+    {
+        return [.. since.Log.Skip(since.From).Where((line) =>
+        {
+            return line.StartsWith("handed ", StringComparison.Ordinal);
+        })];
+    }
+
     // the words of each report
     private static string[] WordsOf(ConcurrentQueue<Exception> reported)
     {
@@ -5878,6 +5896,304 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
+    public async Task Asks_every_name_of_its_started_servers_transports_before_awaiting_any_answer_in_the_order_they_were_made_and_tells_up_once_each_is_answered_as_it_links_anew_spec_15_21()
+    {
+        const string Refusal = "the name b is not served: its broker refused the subscription to bead/s/b: no channel left under its channel-max";
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+
+        // * what its adapter is handed and what its participant tells, in one order
+        var log = new ConcurrentQueue<string>();
+        var handing = new HandingNames(inner, log);
+        await using var participant = new BrokerParticipant(new CallingAdapter(inner) { AtSubscribe = handing.Answer }, new BrokerParticipantOptions
+        {
+            Scheduler = scheduler,
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = Immediately },
+        });
+
+        participant.Debug += (debugEvent) =>
+        {
+            var line = debugEvent switch
+            {
+                { Event: "link" } => $"link {debugEvent.State}",
+                { Event: "names" } => $"{debugEvent.Name} {(debugEvent.IsHeld == true ? "held" : "let go")}",
+                { Event: "report" } => "report",
+                _ => null,
+            };
+
+            if (line is not null)
+            {
+                log.Enqueue(line);
+            }
+        };
+
+        var reported = new ConcurrentQueue<string>();
+
+        participant.Error += (reason) =>
+        {
+            reported.Enqueue($"participant {reason.Message}");
+        };
+
+        // * made A, then S, then B: their creation order, which their names are asked in
+        await using var first = participant.Server(new BrokerTransportServerOptions { Names = ["a1", "a2"] });
+        await using var underWay = participant.Server(new BrokerTransportServerOptions { Names = ["s"] });
+        await using var third = participant.Server(new BrokerTransportServerOptions { Names = ["b"] });
+
+        foreach (var (label, server) in new[] { ("A", first), ("S", underWay), ("B", third) })
+        {
+            server.Error += (reason, _) =>
+            {
+                reported.Enqueue($"{label} {reason.Message}");
+            };
+        }
+
+        try
+        {
+            // * B started before A: its first-start order is not its creation order
+            await third.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            await first.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+            // * leg 1: no name asked before its inbox is held, then every one at once, in their order
+            var from = log.Count;
+
+            handing.HoldsInbox = true;
+            handing.HoldsNames = true;
+            inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return handing.InboxAsked == 1;
+                },
+                "its inbox asked anew");
+            await BrokerPair.Drained(scheduler);
+            Assert.Empty(HandedSince((log, from)));
+            handing.HoldsInbox = false;
+            handing.GrantInbox();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return HandedSince((log, from)).Length == 3;
+                },
+                "three names handed");
+            Assert.Equal(["handed a1", "handed a2", "handed b"], HandedSince((log, from)));
+            Assert.Equal(3, handing.Holding);
+            Assert.DoesNotContain("link up", log.Skip(from));
+
+            // * b answered first, then a2, each held before the next answer goes, so that the order
+            // its broker acknowledged them in is the test's
+            handing.AnswerEach(["b"]);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return participant.Names.Contains("b");
+                },
+                "b held");
+            handing.AnswerEach(["a2"]);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return participant.Names.Contains("a2");
+                },
+                "a2 held");
+            await BrokerPair.Drained(scheduler);
+            Assert.DoesNotContain("link up", log.Skip(from));
+            handing.AnswerEach(["a1"]);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return log.Skip(from).Contains("link up");
+                },
+                "up again");
+            Assert.Equal(["link down", "handed a1", "handed a2", "handed b", "b held", "a2 held", "a1 held", "link up"], log.Skip(from));
+
+            // * leg 2: a capacity of two refuses the last name in that order, reported on B alone,
+            // and up goes without it
+            from = log.Count;
+            handing.HoldsNames = false;
+            handing.Capacity = 2;
+            inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return log.Skip(from).Contains("link up");
+                },
+                "up without b");
+            await BrokerPair.Drained(scheduler);
+            Assert.Equal([$"B {Refusal}"], reported);
+            Assert.Equal(["link down", "handed a1", "handed a2", "handed b", "report", "a1 held", "a2 held", "link up"], log.Skip(from));
+            Assert.Equal(["a1", "a2"], participant.Names.Order(StringComparer.Ordinal));
+
+            // * leg 3: a start under way's name asked first, alone, and A's and B's only once it
+            // settled (support.md)
+            handing.Capacity = int.MaxValue;
+            await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            from = log.Count;
+            handing.HoldsNames = true;
+
+            var starting = underWay.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return HandedSince((log, from)).Length == 1;
+                },
+                "s handed");
+            await BrokerPair.Drained(scheduler);
+            Assert.Equal(["handed s"], HandedSince((log, from)));
+            handing.AnswerEach(["s"]);
+            await BrokerPair.Until(
+                () =>
+                {
+                    return HandedSince((log, from)).Length == 4;
+                },
+                "three more names handed");
+            Assert.Equal(["handed s", "handed a1", "handed a2", "handed b"], HandedSince((log, from)));
+            handing.AnswerEach(["a1", "a2", "b"]);
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            await BrokerPair.Drained(scheduler);
+            Assert.Equal(ReadyState.Open, underWay.ReadyState);
+            Assert.True(
+                log.Skip(from).ToList().IndexOf("link up") > log.Skip(from).ToList().IndexOf("handed b"),
+                "up told once every name settled");
+            Assert.Equal(["a1", "a2", "b", "s"], participant.Names.Order(StringComparer.Ordinal));
+            Assert.Equal([$"B {Refusal}"], reported);
+
+            // * leg 4: a capacity of three with a start under way refuses B's name, the last in its
+            // order, and its link and S's start are kept
+            await underWay.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            handing.HoldsNames = false;
+            handing.Capacity = 3;
+            await underWay.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            await BrokerPair.Drained(scheduler);
+            Assert.Equal([$"B {Refusal}", $"B {Refusal}"], reported);
+            Assert.Equal(ReadyState.Open, underWay.ReadyState);
+            Assert.True(participant.IsLinked, "its link kept");
+            Assert.Equal(["a1", "a2", "s"], participant.Names.Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            handing.Unhold();
+        }
+    }
+
+    [Fact]
+    public async Task Links_anew_past_the_refusal_of_a_name_whose_started_server_stopped_as_its_answer_was_awaited_reporting_nothing_spec_15_21()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        var refusal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var isRefusing = false;
+        var calling = new CallingAdapter(inner)
+        {
+            AtSubscribe = (topic) =>
+            {
+                if (!Volatile.Read(ref isRefusing) || topic is not [_, "s", "a"])
+                {
+                    return null;
+                }
+
+                return () =>
+                {
+                    return refusal.Task;
+                };
+            },
+        };
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions
+        {
+            Scheduler = scheduler,
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = Immediately },
+        });
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["a"] });
+        var links = new ConcurrentQueue<string>();
+        var reported = new ConcurrentQueue<string>();
+
+        participant.Debug += (debugEvent) =>
+        {
+            if (debugEvent.Event == "link")
+            {
+                links.Enqueue($"link {debugEvent.State}");
+            }
+        };
+        participant.Error += (reason) =>
+        {
+            reported.Enqueue($"participant {reason.Message}");
+        };
+        server.Error += (reason, _) =>
+        {
+            reported.Enqueue($"server {reason.Message}");
+        };
+        await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        var starts = StartsOf(calling);
+        var from = links.Count;
+
+        Volatile.Write(ref isRefusing, true);
+        inner.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return calling.Calls.Count((call) =>
+                {
+                    return call == "subscribe bead/s/a";
+                }) == 2;
+            },
+            "its name asked anew");
+
+        // ! its scheduler held while its name is refused, then its server stopped: the refusal's
+        // turn queued, then its stop's, so that its refusal is judged with its server closing,
+        // before its stop lets its name go
+        using var holding = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+
+        scheduler.Post(() =>
+        {
+            holding.Set();
+            release.Wait(BrokerPair.Patience, Cancelled);
+        });
+        Assert.True(holding.Wait(BrokerPair.Patience, Cancelled), "its scheduler held");
+        refusal.TrySetException(new IOException("its broker refused the subscription to bead/s/a"));
+        Assert.True(
+            SpinWait.SpinUntil(
+                () =>
+                {
+                    return scheduler.Queued >= 1;
+                },
+                BrokerPair.Patience),
+            "its refusal's turn queued");
+
+        var stopping = server.Stop();
+
+        Assert.True(
+            SpinWait.SpinUntil(
+                () =>
+                {
+                    return scheduler.Queued >= 2;
+                },
+                BrokerPair.Patience),
+            "its stop's turn queued behind it");
+        release.Set();
+        await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+        await BrokerPair.Until(
+            () =>
+            {
+                return links.Skip(from).Contains("link up");
+            },
+            "up again");
+        await BrokerPair.Drained(scheduler);
+
+        // * that attempt went on: one start, up told, and nothing reported
+        Assert.Equal(starts + 1, StartsOf(calling));
+        Assert.Equal(["link down", "link up"], links.Skip(from));
+        Assert.Empty(reported);
+        Assert.True(participant.IsLinked, "linked");
+    }
+
+    [Fact]
     public async Task Reports_nothing_of_a_name_whose_subscription_its_adapter_s_stop_fails_at_a_stop_as_its_link_connects_spec_15_21()
     {
         await using var pair = await LinkingPair.Of(new LinkingPairOptions());
@@ -6359,6 +6675,232 @@ public sealed class BrokerParticipantTests
             }
 
             await Participant.DisposeAsync();
+        }
+    }
+
+    // what answers a participant's subscriptions in a CallingAdapter's place: each name it is handed
+    // written into `log` as `handed <name>`, in their order; each name's answer held, by name, while
+    // HoldsNames says so, until the test answers it; Capacity names of a link admitted, each further
+    // one refused as it is handed, as an AMQP 1.0 broker's channel-max makes its adapter do (spec
+    // 15.34), its inbox not counted; and its inbox's answer held while HoldsInbox says so
+    private sealed class HandingNames(MemoryBrokerAdapter inner, ConcurrentQueue<string> log)
+    {
+        private readonly Lock _gate = new();
+
+        private readonly Dictionary<string, TaskCompletionSource> _answers = new(StringComparer.Ordinal);
+
+        private readonly List<TaskCompletionSource> _inbox = [];
+
+        private bool _holdsInbox;
+
+        private bool _holdsNames;
+
+        private int _capacity = int.MaxValue;
+
+        // the names its link admitted
+        private int _admitted;
+
+        public bool HoldsInbox
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _holdsInbox;
+                }
+            }
+
+            set
+            {
+                lock (_gate)
+                {
+                    _holdsInbox = value;
+                }
+            }
+        }
+
+        public bool HoldsNames
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _holdsNames;
+                }
+            }
+
+            set
+            {
+                lock (_gate)
+                {
+                    _holdsNames = value;
+                }
+            }
+        }
+
+        public int Capacity
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _capacity;
+                }
+            }
+
+            set
+            {
+                lock (_gate)
+                {
+                    _capacity = value;
+                }
+            }
+        }
+
+        // the inbox subscriptions it holds, ungranted
+        public int InboxAsked
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _inbox.Count;
+                }
+            }
+        }
+
+        // the names whose answer it holds
+        public int Holding
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _answers.Count;
+                }
+            }
+        }
+
+        // what answers `topic` in its adapter's place, or none, its adapter then passing it on
+        public Func<Task>? Answer(IReadOnlyList<string> topic)
+        {
+            if (topic is [_, "i", _])
+            {
+                lock (_gate)
+                {
+                    // * a link's first subscription, its inbox's: its names counted anew
+                    _admitted = 0;
+
+                    if (!_holdsInbox)
+                    {
+                        return null;
+                    }
+
+                    var grant = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                    _inbox.Add(grant);
+
+                    return () =>
+                    {
+                        return Granted((grant.Task, topic));
+                    };
+                }
+            }
+
+            if (topic is not [_, "s", var name])
+            {
+                return null;
+            }
+
+            log.Enqueue($"handed {name}");
+
+            lock (_gate)
+            {
+                if (_admitted >= _capacity)
+                {
+                    return () =>
+                    {
+                        return Task.FromException(new IOException($"its broker refused the subscription to bead/s/{name}: no channel left under its channel-max"));
+                    };
+                }
+
+                _admitted += 1;
+
+                if (!_holdsNames)
+                {
+                    return null;
+                }
+
+                var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                _answers[name] = answer;
+
+                return () =>
+                {
+                    return Granted((answer.Task, topic));
+                };
+            }
+        }
+
+        // grants the inbox subscription it holds first
+        public void GrantInbox()
+        {
+            TaskCompletionSource? grant = null;
+
+            lock (_gate)
+            {
+                if (_inbox.Count > 0)
+                {
+                    grant = _inbox[0];
+                    _inbox.RemoveAt(0);
+                }
+            }
+
+            grant?.TrySetResult();
+        }
+
+        // answers each name of `names` whose answer it holds, in their order
+        public void AnswerEach(IReadOnlyList<string> names)
+        {
+            foreach (var name in names)
+            {
+                TaskCompletionSource? answer;
+
+                lock (_gate)
+                {
+                    _answers.Remove(name, out answer);
+                }
+
+                answer?.TrySetResult();
+            }
+        }
+
+        // holds nothing from now on, and answers each it holds: what the test calls before its
+        // participant's dispose, which awaits them
+        public void Unhold()
+        {
+            List<TaskCompletionSource> held;
+
+            lock (_gate)
+            {
+                _holdsInbox = false;
+                _holdsNames = false;
+                held = [.. _inbox, .. _answers.Values];
+                _inbox.Clear();
+                _answers.Clear();
+            }
+
+            foreach (var each in held)
+            {
+                each.TrySetResult();
+            }
+        }
+
+        // its broker asked once the test answered
+        private async Task Granted((Task Answer, IReadOnlyList<string> Topic) held)
+        {
+            await held.Answer;
+            await inner.Subscribe(held.Topic);
         }
     }
 

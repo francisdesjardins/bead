@@ -147,6 +147,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   side, a start called while the participant links anew settles at once, sharing its first start,
   as on the C# and Rust sides; it waited for that reconnection's `up` (spec 15.18, 15.21, debugging
   13.5, 13.8).
+- A broker participant that links anew asks every name of its started servers' transports together
+  once its broker holds its inbox, in the order the transports were made, and tells `up` once each
+  has settled. The C# and Rust sides waited for each server in turn, and the TypeScript side asked
+  them in the order the servers first started. On the C# and Rust sides a server whose start is
+  under way still has its names asked one server at a time, now before the others'. Once it tells
+  `up` and its servers' transports have answered the OPENs they held, the participant resets each
+  peer whose CLOSE its broker did not take as it stopped. The TypeScript side reset them before
+  `up`, so a peer read that RESET before its new connection's ACCEPT (spec 15.21).
 - Over MQTT 5, a subscription whose SUBACK has not come within `connectTimeout` fails, its link
   kept, and its adapter lets its filter go by an UNSUBSCRIBE sent then, so a SUBACK that comes later
   holds nothing. Over AMQP 1.0, a name's subscription not held within `connectTimeout` fails, its
@@ -215,6 +223,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `reconnect` as never connected, with its security unchanged, on every side.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
+- On the C# side, a broker participant that links anew no longer fails that attempt when a started
+  server's stop begins as its broker refuses one of that server's names. The refusal fails nothing
+  and is reported nowhere, as on the TypeScript and Rust sides (spec 15.21).
 - An MQTT 5 link's Client Identifier is its participant's id whatever its URL's query
   names: the TypeScript side took a `clientId` from it. Every side's CONNECT leaves out its
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
