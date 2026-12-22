@@ -89,8 +89,14 @@ test('refuses a port outside 0 to 65,535 or not a whole number, in the port’s 
 
 // docs/support.md; RFC 5893 §2: a label with a letter written right to left opens with a letter
 test('reads a name that breaks the Bidi rule off the loopback as its platform does', () => {
-  // ! `URL` reads an ASCII name as it came, so the rule meets the first name alone
-  expect(refusalOf('x.a\u05BE', 8_080)?.message).toBe(NO_HOST);
+  // ! `URL` reads an ASCII name as it came, so the rule meets the first name alone. Node 26 refuses
+  // that name, and Node 24.9, whose ada is older, reads it as the C# side does
+  if (URL.canParse('http://x.a\u05BE/')) {
+    expect(connectTargetOf('x.a\u05BE', 8_080).host).toBe('x.xn--a-zgc');
+  } else {
+    expect(refusalOf('x.a\u05BE', 8_080)?.message).toBe(NO_HOST);
+  }
+
   expect(connectTargetOf('0.xn--4db', 8_080)).toMatchObject({
     host: '0.xn--4db',
     isLoopback: false,
