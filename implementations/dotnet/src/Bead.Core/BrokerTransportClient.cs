@@ -904,6 +904,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
     }
 
+    private sealed record OpenPublication(BrokerPendingConnect Pending, Task<BrokerPublished> Published)
+    {
+        public required BrokerParcel Parcel { get; init; }
+
+        public required long Epoch { get; init; }
+    }
+
     // its OPEN, once its link is up, to the server's name, living in its broker the connect's time
     // left, none when it is without end (spec 15.18); its connection once the first ACCEPT naming its
     // half came, failed as its link goes down before its answer; settled by the first of its answer
@@ -914,12 +921,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         await _participant.WhenLinked(record, cancellationToken);
 
-        BrokerPendingConnect? pending = null;
-        BrokerParcel? open = null;
-        Task<BrokerPublished>? published = null;
-        var epoch = 0L;
-
-        await _participant.Scheduler.Run(() =>
+        var opening = await _participant.Scheduler.Run(() =>
         {
             // ! given up, or its participant's stop come, as its link came up: no OPEN goes
             if (record.IsMarked)
@@ -929,13 +931,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            pending = new BrokerPendingConnect
+            var pending = new BrokerPendingConnect
             {
                 Opener = _participant.DrawHalf(),
                 Accept = Accepted,
             };
             _participant.Await(pending);
-            open = new BrokerParcel
+            var open = new BrokerParcel
             {
                 Kind = BrokerParcelKinds.Open,
                 Flags = _participant.Adapter.IsSecure ? BrokerParcelFlags.Secure : (byte)0,
@@ -947,8 +949,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             };
 
             // * the link it goes on, which its word is judged against
-            epoch = _participant.LinkEpoch;
-            published = _participant.Publish(new BrokerPublication
+            var epoch = _participant.LinkEpoch;
+            var published = _participant.Publish(new BrokerPublication
             {
                 Topic = _participant.NameOf(options.Server),
                 ExpiresAfter = LeftOf((options.Timeout, started)),
@@ -966,13 +968,18 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            return Task.CompletedTask;
+            return Task.FromResult(new OpenPublication(pending, published)
+            {
+                Parcel = open,
+                Epoch = epoch,
+            });
         });
+        var (pending, published) = opening;
 
         try
         {
             // * the first of its answer and its OPEN's word, an answer already come first
-            if (await Task.WhenAny(pending!.Settled, published!).WaitAsync(cancellationToken) == published)
+            if (await Task.WhenAny(pending.Settled, published).WaitAsync(cancellationToken) == published)
             {
                 if (published.IsCompletedSuccessfully)
                 {
@@ -996,9 +1003,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // (spec 15.15, 15.18)
             _participant.Scheduler.Post(() =>
             {
-                _participant.GiveUp(pending!);
+                _participant.GiveUp(pending);
 
-                if (pending!.Settled.IsCompletedSuccessfully)
+                if (pending.Settled.IsCompletedSuccessfully)
                 {
                     pending.Settled.Result.Reset();
                     _early = null;
@@ -1024,7 +1031,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                     return Task.CompletedTask;
                 }
 
-                if (_participant.RefusalOf(open!, (published, epoch)) is { } refused)
+                if (_participant.RefusalOf(opening.Parcel, (published, opening.Epoch)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
                     failed = new ConnectException(refused.Message, refused.InnerException!);
