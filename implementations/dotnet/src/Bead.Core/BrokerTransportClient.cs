@@ -1034,7 +1034,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 if (_participant.RefusalOf(opening.Parcel, (published, opening.Epoch)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
-                    failed = new ConnectException(refused.Message, refused.InnerException!);
+                    failed = refused.InnerException is { } reason
+                        ? new ConnectException(refused.Message, reason)
+                        : new ConnectException(refused.Message);
                 }
                 else
                 {
@@ -1050,17 +1052,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     // in its participant's turn: the first ACCEPT naming its half taken, its connection held and
     // opened, its third leg sent at once
-    private BrokerConnection Accepted(BrokerParcel accept)
+    private BrokerConnection Accepted(BrokerHandshake accept)
     {
         var connection = new BrokerConnection(_participant, new BrokerConnectionSetup
         {
             Owner = this,
-            Opener = accept.Opener,
-            Acceptor = accept.Acceptor,
-            PeerId = accept.Id!,
-            PeerIncarnation = accept.Incarnation!.Value,
-            PeerBound = accept.Bound!.Value,
-            IsPeerSecure = accept.Has(BrokerParcelFlags.Secure),
+            Opener = accept.Parcel.Opener,
+            Acceptor = accept.Parcel.Acceptor,
+            PeerId = accept.Id,
+            PeerIncarnation = accept.Incarnation,
+            PeerBound = accept.Bound,
+            IsPeerSecure = accept.Parcel.Has(BrokerParcelFlags.Secure),
             Sent = 1,
             Awaited = 2,
             MaximumUnsentBytes = _maximumUnsentBytes,

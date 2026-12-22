@@ -18,11 +18,11 @@ internal static class ProceduresTaken
     /// </summary>
     public static FrozenSet<ProcedureAddress>? Of(IReadOnlyCollection<ProcedureAddress>? procedures, (string Transport, string Parameter) named)
     {
-        if (procedures is null)
-        {
-            return null;
-        }
+        return procedures is null ? null : OfRequired(procedures, named);
+    }
 
+    internal static FrozenSet<ProcedureAddress> OfRequired(IReadOnlyCollection<ProcedureAddress> procedures, (string Transport, string Parameter) named)
+    {
         foreach (var (serviceId, procedureId) in procedures)
         {
             if (serviceId == 0 || procedureId == 0)

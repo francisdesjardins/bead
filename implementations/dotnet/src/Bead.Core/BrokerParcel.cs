@@ -155,7 +155,88 @@ internal sealed record BrokerParcel
 /// A message read as a parcel: what it is; its parcel, whole, or, where it does not read, its prefix
 /// alone, which names the connection it closes; and why it does not read.
 /// </summary>
-internal readonly record struct BrokerParcelReading(ParcelVerdict Verdict, BrokerParcel? Parcel, string? Why);
+internal readonly struct BrokerParcelReading
+{
+    internal readonly record struct Taken(BrokerParcel Value);
+
+    internal readonly record struct Unread(BrokerParcel Prefix, string Reason);
+
+    internal readonly record struct Refused(string Reason);
+
+    private readonly Taken? _taken;
+    private readonly Unread? _unread;
+    private readonly Refused? _refused;
+
+    internal BrokerParcelReading(Taken taken)
+    {
+        _taken = taken;
+    }
+
+    internal BrokerParcelReading(Unread unread)
+    {
+        _unread = unread;
+    }
+
+    internal BrokerParcelReading(Refused refused)
+    {
+        _refused = refused;
+    }
+
+    internal Taken? Whole
+    {
+        get
+        {
+            return _taken;
+        }
+    }
+
+    internal Unread? Partial
+    {
+        get
+        {
+            return _unread;
+        }
+    }
+
+    internal Refused? Refusal
+    {
+        get
+        {
+            return _refused;
+        }
+    }
+
+    internal ParcelVerdict Verdict
+    {
+        get
+        {
+            return _taken.HasValue ? ParcelVerdict.Taken : _unread.HasValue ? ParcelVerdict.DoesNotRead : ParcelVerdict.NoParcel;
+        }
+    }
+
+    internal BrokerParcel? Parcel
+    {
+        get
+        {
+            return _taken?.Value ?? _unread?.Prefix;
+        }
+    }
+
+    internal string? Why
+    {
+        get
+        {
+            return _unread?.Reason ?? _refused?.Reason;
+        }
+    }
+}
+
+internal readonly record struct BrokerHandshake(BrokerParcel Parcel, string Id)
+{
+    internal required UInt128 Incarnation { get; init; }
+
+    internal required long Bound { get; init; }
+}
 
 /// <summary>
 /// The parcel's codec (spec 15.17): its 28 bytes of prefix, which every layout keeps, then its body
@@ -252,12 +333,12 @@ internal static class BrokerParcels
 
         if (bytes.Length < PrefixBytes)
         {
-            return new BrokerParcelReading(ParcelVerdict.NoParcel, null, string.Create(CultureInfo.InvariantCulture, $"{FailureException.ByteCountOf(bytes.Length)}, under a parcel's {PrefixBytes}"));
+            return NoParcel(string.Create(CultureInfo.InvariantCulture, $"{FailureException.ByteCountOf(bytes.Length)}, under a parcel's {PrefixBytes}"));
         }
 
         if (!IsLayout(bytes[0]))
         {
-            return new BrokerParcelReading(ParcelVerdict.NoParcel, null, $"a first byte of {HexOf(bytes[0])}, outside 0xB1 to 0xBF");
+            return NoParcel($"a first byte of {HexOf(bytes[0])}, outside 0xB1 to 0xBF");
         }
 
         var prefix = new BrokerParcel
@@ -304,7 +385,7 @@ internal static class BrokerParcels
         // ! read back: what does not read as written is no parcel this side may send
         var reading = Read(bytes);
 
-        if (reading.Verdict != ParcelVerdict.Taken || reading.Parcel!.Layout != Layout)
+        if (reading.Whole is not { Value.Layout: Layout })
         {
             throw new ArgumentException($"a parcel this side refuses is never written: {reading.Why}", nameof(parcel));
         }
@@ -392,7 +473,7 @@ internal static class BrokerParcels
         {
             return prefix.Sequence is 0 or > LargestSequence
                 ? Refused(prefix, "an advisory parcel with no sequence")
-                : new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0 }, null);
+                : Taken(prefix with { Flags = 0 });
         }
 
         if (prefix.Kind == 0 || BrokerParcelKinds.IsToCome(prefix.Kind))
@@ -453,9 +534,19 @@ internal static class BrokerParcels
         return null;
     }
 
+    private static BrokerParcelReading Taken(BrokerParcel parcel)
+    {
+        return new BrokerParcelReading(new BrokerParcelReading.Taken(parcel));
+    }
+
     private static BrokerParcelReading Refused(BrokerParcel prefix, string why)
     {
-        return new BrokerParcelReading(ParcelVerdict.DoesNotRead, prefix, why);
+        return new BrokerParcelReading(new BrokerParcelReading.Unread(prefix, why));
+    }
+
+    private static BrokerParcelReading NoParcel(string why)
+    {
+        return new BrokerParcelReading(new BrokerParcelReading.Refused(why));
     }
 
     // a layout to come, read as every layout keeps it: its prefix; an OPEN's id at the head of its
@@ -477,19 +568,17 @@ internal static class BrokerParcels
             var id = Encoding.Latin1.GetString(span.Slice(1, span[0]));
 
             return IsToken(id)
-                ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0, Id = id }, null)
+                ? Taken(prefix with { Flags = 0, Id = id })
                 : Refused(prefix, "an id that is no token");
         }
 
         if (prefix.Kind != BrokerParcelKinds.Refuse)
         {
-            return new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Flags = 0 }, null);
+            return Taken(prefix with { Flags = 0 });
         }
 
         // * a REFUSE every layout keeps: read as its own, its layout kept
-        var whole = ReadOfLayout((prefix with { Layout = Layout }, body, kept));
-
-        return whole with { Parcel = whole.Parcel! with { Layout = prefix.Layout } };
+        return ReadOfLayout((prefix, body, kept));
     }
 
     private static BrokerParcelReading ReadBody((BrokerParcel Prefix, ReadOnlyMemory<byte> Body) parcel)
@@ -528,12 +617,12 @@ internal static class BrokerParcels
                         return Refused(prefix, Longer);
                     }
 
-                    return new BrokerParcelReading(ParcelVerdict.Taken, prefix with
+                    return Taken(prefix with
                     {
                         Id = id,
                         Incarnation = BinaryPrimitives.ReadUInt128BigEndian(span.Slice(1 + span[0], 16)),
                         Bound = bound,
-                    }, null);
+                    });
                 }
 
             case BrokerParcelKinds.Refuse:
@@ -550,12 +639,12 @@ internal static class BrokerParcels
                     if (status != 426)
                     {
                         return layouts.Length == 0
-                            ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Status = status }, null)
+                            ? Taken(prefix with { Status = status })
                             : Refused(prefix, Longer);
                     }
 
                     return layouts.Length > 0 && layouts.All(IsLayout)
-                        ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Status = status, Layouts = layouts }, null)
+                        ? Taken(prefix with { Status = status, Layouts = layouts })
                         : Refused(prefix, "a 426 that names no layout it reads");
                 }
 
@@ -584,13 +673,13 @@ internal static class BrokerParcels
                     }
 
                     return span.Length > at
-                        ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Credential = credential, Carried = body[at..] }, null)
+                        ? Taken(prefix with { Credential = credential, Carried = body[at..] })
                         : Refused(prefix, "a DATA that carries nothing");
                 }
 
             case BrokerParcelKinds.Ping:
             case BrokerParcelKinds.Reset:
-                return span.Length == 0 ? new BrokerParcelReading(ParcelVerdict.Taken, prefix, null) : Refused(prefix, Longer);
+                return span.Length == 0 ? Taken(prefix) : Refused(prefix, Longer);
 
             case BrokerParcelKinds.Pong:
                 {
@@ -601,7 +690,7 @@ internal static class BrokerParcels
                     }
 
                     return span.Length == 8
-                        ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Answers = BinaryPrimitives.ReadUInt64BigEndian(span) }, null)
+                        ? Taken(prefix with { Answers = BinaryPrimitives.ReadUInt64BigEndian(span) })
                         : Refused(prefix, Longer);
                 }
 
@@ -615,7 +704,7 @@ internal static class BrokerParcels
                     }
 
                     return span.Length == 2
-                        ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Code = code }, null)
+                        ? Taken(prefix with { Code = code })
                         : Refused(prefix, Longer);
                 }
 
@@ -635,7 +724,7 @@ internal static class BrokerParcels
                     }
 
                     return span.Length == 17 + span[16]
-                        ? new BrokerParcelReading(ParcelVerdict.Taken, prefix with { Incarnation = BinaryPrimitives.ReadUInt128BigEndian(span), Id = id }, null)
+                        ? Taken(prefix with { Incarnation = BinaryPrimitives.ReadUInt128BigEndian(span), Id = id })
                         : Refused(prefix, Longer);
                 }
         }
