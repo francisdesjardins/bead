@@ -1191,12 +1191,12 @@ public sealed class ParticipantDebugEventTests
             Assert.Equal(["names b held", "names a held", "up"], heard);
         }
 
-        // * b let go before its up: never told, neither held nor let go. Its participant asks each
-        // server's transport's names after the one before it, so b's serves first, a's after
+        // * b let go before its up: never told, neither held nor let go. Its participant asks its
+        // started servers' names together, b's server made first, so b is asked first (spec 15.21)
         {
             await using var served = await Served.Of([["b"], ["a"]]);
 
-            await served.Relinked(1);
+            await served.Relinked(2);
             Assert.True(served.Calling.GrantName());
             await BrokerPair.Until(
                 () =>

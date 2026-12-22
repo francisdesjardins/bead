@@ -5986,22 +5986,93 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await stopping.WaitAsync(Patience, Cancelled);
         Assert.Equal(BrokerParcelKinds.Close, ParcelOf(untaken).Kind);
 
-        // * its next link resets the second, whose CLOSE its broker did not take, and no other
+        // * an attempt that fails before its up, its inbox refused: no RESET goes, each kept for the
+        // next link that tells up
+        var failing = participant.Start();
+        var failed = await _script.Link();
+
+        await failed.Send(ConnAckOf(1));
+
+        var inbox = await SubAckOf((failed, 0x80));
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return failing.WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Contains($"refused the subscription to bead/i/{Id}", refused.Message, StringComparison.Ordinal);
+        await failed.Next<MqttDisconnectPacket>();
+        Assert.Equal([$"bead/i/{Id}"], inbox.TopicFilters.Select((filter) =>
+        {
+            return filter.Topic;
+        }));
+        Assert.Single(failed.PacketsOf<MqttSubscribePacket>());
+        Assert.Empty(failed.PacketsOf<MqttPublishPacket>());
+
+        // * its next link, its name's SUBACK held while the second opens a new pair: its ACCEPT,
+        // then the RESET of its old pair, on its inbox, nothing before them nor between them
+        var opens = 0;
+
+        participant.Debug += (debugEvent) =>
+        {
+            if (debugEvent is { Event: "parcel", Direction: "rx", Kind: "OPEN" })
+            {
+                Interlocked.Increment(ref opens);
+            }
+        };
+
         var starting = participant.Start();
         var next = await _script.Link();
 
         await next.Send(ConnAckOf(1));
         await SubAckOf((next, 1));
-        await SubAckOf((next, 1));
+
+        var name = await next.Next<MqttSubscribePacket>();
+        var open = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Open, Opener = 0x12, Sequence = 1, Id = "bob", Incarnation = 0xB0B, Bound = 65_536 });
+
+        await next.Send(PublishOf(("bead/s/interop", open, 900)));
+        await Until(() =>
+        {
+            return Volatile.Read(ref opens) == 1;
+        });
+        Assert.Equal(1, Volatile.Read(ref opens));
+        await next.Send(new MqttSubAckPacket { PacketIdentifier = name.PacketIdentifier, ReasonCodes = [MqttSubscribeReasonCode.GrantedQoS1] });
         await starting.WaitAsync(Patience, Cancelled);
+
+        var accept = await next.Next<MqttPublishPacket>();
+
+        await PubAckOf((next, accept.PacketIdentifier, 0));
 
         var reset = await next.Next<MqttPublishPacket>();
 
         await PubAckOf((next, reset.PacketIdentifier, 0));
+        Assert.Equal(("bead/i/bob", BrokerParcelKinds.Accept, 0x12UL), (accept.Topic, ParcelOf(accept).Kind, ParcelOf(accept).Opener));
         Assert.Equal("bead/i/bob", reset.Topic);
         Assert.Equal((BrokerParcelKinds.Reset, ParcelOf(untaken).Opener, ParcelOf(untaken).Acceptor), (ParcelOf(reset).Kind, ParcelOf(reset).Opener, ParcelOf(reset).Acceptor));
         await Task.Delay(200, Cancelled);
-        Assert.Single(next.PacketsOf<MqttPublishPacket>());
+        Assert.Equal(2, next.PacketsOf<MqttPublishPacket>().Count);
+
+        // * a stop and a start again: none left to reset, the new pair's CLOSE taken
+        var stoppingAgain = participant.Stop();
+        var closing = await next.Next<MqttPublishPacket>();
+
+        await PubAckOf((next, closing.PacketIdentifier, 0));
+        await next.Next<MqttDisconnectPacket>();
+        await stoppingAgain.WaitAsync(Patience, Cancelled);
+        Assert.Equal((BrokerParcelKinds.Close, 0x12UL), (ParcelOf(closing).Kind, ParcelOf(closing).Opener));
+
+        var startingAgain = participant.Start();
+        var last = await _script.Link();
+
+        await last.Send(ConnAckOf(1));
+        await SubAckOf((last, 1));
+        await SubAckOf((last, 1));
+        await startingAgain.WaitAsync(Patience, Cancelled);
+        await Task.Delay(200, Cancelled);
+        Assert.DoesNotContain(last.PacketsOf<MqttPublishPacket>(), (publish) =>
+        {
+            return ParcelOf(publish).Kind == BrokerParcelKinds.Reset;
+        });
 
         // its link ended before its server's names are let go, which no UNSUBACK would answer
         await participant.DisposeAsync();

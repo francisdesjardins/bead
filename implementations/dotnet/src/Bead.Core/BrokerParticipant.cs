@@ -1976,10 +1976,22 @@ public sealed class BrokerParticipant : IAsyncDisposable
             servers = [.. _servers];
         }
 
-        foreach (var server in servers)
+        // * a start under way's names go first, one server at a time, since its refusal fails this
+        // attempt: no started server's name is then granted only to be dropped by its adapter's stop.
+        // The started servers' names are then asked together, in the order they were made, and up
+        // waits for each to settle (spec 15.21)
+        var started = servers.Where((server) =>
+        {
+            return server.IsStarted;
+        }).ToList();
+        var others = servers.Except(started).ToList();
+
+        foreach (var server in others)
         {
             await server.Relink();
         }
+
+        await Task.WhenAll(started.Select(RelinkStarted).ToList());
 
         lock (_gate)
         {
@@ -2027,6 +2039,20 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         _unreset.Clear();
+    }
+
+    // in its turn: a started server's names asked again as its link connects; a refusal judged once
+    // its stop began, before that stop let its names go, fails nothing and is reported nowhere, as
+    // one that stop met (spec 15.21)
+    private static async Task RelinkStarted(BrokerTransportServer server)
+    {
+        try
+        {
+            await server.Relink();
+        }
+        catch (Exception) when (server.ReadyState is ReadyState.Closing or ReadyState.Closed)
+        {
+        }
     }
 
     // in its turn: its link lost: each connection closed, unclean, each connect to send its OPEN
