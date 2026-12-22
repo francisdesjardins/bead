@@ -349,6 +349,7 @@ test.describe('createAmqpBrokerAdapter', () => {
       'amqp://sentinel.example:+1883',
       'amqp://sentinel.example:65536',
       'amqp://[::1]junk?token=sentinel',
+      'amqp://[:::1]/',
       'amqp://sentinel.123/',
       'amqp://sentinel.example\\x',
     ];
@@ -2312,6 +2313,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     });
     expect([creditOf(sender), adapter.unsettled]).toEqual([3, 0]);
     await adapter.stop();
+  });
+
+  test('deletes its inbox by name when it has no local receiving link', async () => {
+    const adapter = adapterOf(script);
+
+    try {
+      const link = await linkUp({ adapter, script });
+      await adapter.unsubscribe(INBOX);
+      expect(
+        link.requests.map(({ method, path }) => {
+          return { method, path };
+        })
+      ).toEqual([{ method: 'DELETE', path: INBOX_QUEUE }]);
+      await adapter.subscribe(INBOX);
+      expect(adapter.isLinked).toBe(true);
+    } finally {
+      await adapter.stop();
+    }
   });
 
   // spec 15.37.2

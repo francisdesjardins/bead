@@ -98,6 +98,39 @@ const failureOf = (call: PromiseLike<unknown>): Promise<FailureError> => {
 // definition
 
 test.describe('createServiceClient', () => {
+  test('a command registration refused by the router leaves the service registration free', async () => {
+    await using connected = await connectWorker();
+    const procedures = { clock: GreeterProcedures.clock };
+    const client = createServiceClient(procedures, connected.client);
+    const other = createServiceClient(procedures, connected.client);
+    other.on('clock', (_request, response) => {
+      return response('noon');
+    });
+    const register = () => {
+      client.on('clock', (_request, response) => {
+        return response('midnight');
+      });
+    };
+
+    const errors: unknown[] = [];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        register();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toBeInstanceOf(ProgrammerError);
+    expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+
+    const greeter = createServiceServer(procedures);
+    greeter.offer(connected.server);
+    await expect(greeter.command.clock('now')({ connectionHandle: CONNECTION })).resolves.toBe(
+      'noon'
+    );
+  });
+
   test('reads a typed proto message nested 100 deep over a Bead transport', async () => {
     await using connected = await connectWorker();
     const codec = protoCodecOf(ProbeSchema);

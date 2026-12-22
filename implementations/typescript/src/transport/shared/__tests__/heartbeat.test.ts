@@ -430,3 +430,44 @@ test.describe('heartbeat', () => {
     expect(heard).toEqual(['ping']);
   });
 });
+
+test('ignores timer callbacks that arrive after a heartbeat stops', () => {
+  const callbacks: (() => void)[] = [];
+  let now = 0;
+  const clock = {
+    ...createTestClock(),
+    performance: {
+      now: () => {
+        return now;
+      },
+    },
+    setTimeout: (callback: () => void) => {
+      callbacks.push(callback);
+
+      return {};
+    },
+    clearTimeout: () => {},
+  };
+  const signals: string[] = [];
+  const callbacksOfHeartbeat = {
+    drop: () => {
+      signals.push('drop');
+    },
+    ping: () => {
+      signals.push('ping');
+    },
+  };
+  const heartbeat = createHeartbeat(100, callbacksOfHeartbeat, { clock });
+  const silence = createSilenceHeartbeat(100, callbacksOfHeartbeat, { clock });
+
+  heartbeat.stop();
+  silence.stop();
+  now = 200;
+  expect(callbacks).toHaveLength(2);
+  for (const callback of callbacks) {
+    callback();
+  }
+
+  expect(signals).toEqual([]);
+  expect(callbacks).toHaveLength(2);
+});

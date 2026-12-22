@@ -2,7 +2,7 @@ import { checkServerIdentity } from 'node:tls';
 import { createPrivateKey, X509Certificate } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../errors';
-import { assertTls, isNode, nodeTlsOf, tlsOf } from '../tls';
+import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from '../tls';
 import { PKI } from './tls-front';
 
 // constants
@@ -146,5 +146,67 @@ test('refuses TLS certificates with unreadable PEM or DER', () => {
     expect(refusalOf({ certificate: pem, key: PKI.clientKey })).toBe(
       'certificate reads as no certificate'
     );
+  }
+});
+
+test('reports the cause when Node refuses to build a TLS context', () => {
+  const original = process.getBuiltinModule;
+  let reason = new Error('the context is unavailable');
+  process.getBuiltinModule = (id: string) => {
+    if (id === 'node:tls') {
+      return {
+        createSecureContext: () => {
+          throw reason;
+        },
+      };
+    }
+
+    return original(id);
+  };
+
+  try {
+    for (const { fields, message } of [
+      { fields: { authorities: PKI.root }, message: 'authorities reads as no certificate' },
+      {
+        fields: { certificate: PKI.clientChain, key: PKI.clientKey },
+        message: 'key reads as no key',
+      },
+    ]) {
+      expect(() => {
+        assertTls(fields);
+      }).toThrow(expect.objectContaining({ cause: reason, message }));
+    }
+
+    reason = Object.assign(new Error('OpenSSL reports a mismatch'), {
+      code: 'ERR_OSSL_X509_KEY_VALUES_MISMATCH',
+    });
+    expect(() => {
+      assertTls({ certificate: PKI.clientChain, key: PKI.clientKey });
+    }).toThrow(
+      expect.objectContaining({ cause: reason, message: "the key is not the certificate's" })
+    );
+  } finally {
+    process.getBuiltinModule = original;
+  }
+});
+
+test('refuses a Node built-in on a platform without Node module loading', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  expect(descriptor).toBeDefined();
+  Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+
+  try {
+    expect(isNode()).toBe(false);
+    expect(() => {
+      return builtinOf('node:tls');
+    }).toThrow(
+      new ProgrammerError(
+        "a page chooses no TLS client certificate, its browser does: node:tls is Node's"
+      )
+    );
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
   }
 });

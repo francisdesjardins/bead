@@ -164,3 +164,19 @@ test.describe('reconnection', () => {
     ).rejects.toBe(thrown);
   });
 });
+
+test('reports a clock failure while scheduling a reconnection delay', async () => {
+  const reason = new Error('the clock cannot arm a timer');
+  const clock = {
+    ...createTestClock(),
+    setTimeout: () => {
+      throw reason;
+    },
+  };
+  const retrying = failingOf(Infinity);
+
+  await expect(
+    attemptReconnection(retrying.attempt, { clock, delay: 10, maximumAttempts: 3 })
+  ).rejects.toBe(reason);
+  expect(retrying.attempts).toEqual([undefined]);
+});

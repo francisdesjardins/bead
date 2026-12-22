@@ -22,6 +22,7 @@ import {
   startHeard,
   startPlatformProxy,
   watchResolver,
+  withoutUndici,
 } from '../../transport/shared/__tests__/loopback-fixtures';
 import { GOOD_CREDENTIAL, SESSION, startTranscoding } from './transcoding-service';
 
@@ -1511,6 +1512,30 @@ test('refuses a stream failure with an invalid HTTP problem status and no Bead c
 
 // spec 13.4.2: a caller connects a gateway it judges on the loopback to the loopback itself
 test.describe('createHTTPCaller, on the loopback', () => {
+  test('uses the platform fetch for a loopback URL when undici cannot be resolved', async () => {
+    using _absent = withoutUndici();
+    const platformFetch = globalThis.fetch;
+    const urls: unknown[] = [];
+    globalThis.fetch = (input) => {
+      urls.push(input);
+
+      return Promise.resolve(
+        new Response('{}', {
+          headers: { 'content-type': 'application/json' },
+        })
+      );
+    };
+
+    try {
+      const client = new TranscodingHttpClient('http://127.0.0.1:8888');
+      await client.echo({});
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toMatch(/^http:\/\/127\.0\.0\.1:8888\//u);
+    } finally {
+      globalThis.fetch = platformFetch;
+    }
+  });
+
   test('reaches a localhost name on the loopback whatever the platform’s resolver answers', async () => {
     await using fixture = await startTranscoding();
     using resolver = replaceResolver();
