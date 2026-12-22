@@ -91,6 +91,8 @@ public sealed class TrustedProxiesTests
         "::ffff:127.0.0.1",
         "::ffff:7f00:1",
         "::ffff:10.0.0.0/104",
+        "::1.2.3.04",
+        "::1.2.3.04/128",
         "127.1",
         "10.0.0.0/0",
         "0.0.0.0/0",
@@ -138,7 +140,7 @@ public sealed class TrustedProxiesTests
 
     // no address: a zone, a name, unknown, an obfuscated node, an IPv4 address in brackets, an IPv6
     // one with a port and no brackets, a port past 5 digits or none, a lenient form
-    private static readonly string[] NoAddresses = ["2001:db8::2%eth0", "[fe80::1%25eth0]", "[fe80::1%25eth0]:80", "bead.test", "proxy.example", "unknown", "_hidden", "\"[2001:db8::1]:443\"", "[192.0.2.7]", "[2001:db8::1]:", "[2001:db8::1]:123456", "192.0.2.7:", "192.0.2.7:123456", "127.1", "010.0.0.1", "", "\"192.0.2.7\""];
+    private static readonly string[] NoAddresses = ["2001:db8::2%eth0", "[fe80::1%25eth0]", "[fe80::1%25eth0]:80", "bead.test", "proxy.example", "unknown", "_hidden", "\"[2001:db8::1]:443\"", "[192.0.2.7]", "[2001:db8::1]:", "[2001:db8::1]:123456", "192.0.2.7:", "192.0.2.7:123456", "127.1", "010.0.0.1", "::1.2.3.04", "[::1.2.3.04]:80", "", "\"192.0.2.7\""];
 
     // a socket's own address, in each of its forms, a zone among them
     private static readonly string[] SocketAddresses = ["::ffff:127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "::192.0.2.1", "127.0.0.1", "2001:DB8::1%3", "fe80::1%3", "::ffff:192.0.2.7"];
@@ -169,7 +171,7 @@ public sealed class TrustedProxiesTests
         TrustedProxies.Assert(null, "TrustedProxies");
         TrustedProxies.Assert([], "TrustedProxies");
         TrustedProxies.Assert(
-            ["127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.1.178", "192.0.2.0/24", "192.0.2.1/32", "192.0.2.7/32", "0.0.0.0/1", "fd00::/8", "2001:DB8::/32", "2001:db8::1/128", "::/1"],
+            ["127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.1.178", "192.0.2.0/24", "192.0.2.1/32", "192.0.2.7/32", "0.0.0.0/1", "fd00::/8", "2001:DB8::/32", "2001:db8::1/128", "::/1", "::ffff:a", "::ffff:a/128"],
             "TrustedProxies");
 
         // each refused naming the option and the entry

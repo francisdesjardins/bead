@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer as createNodeServer } from 'node:http';
+import { createServer as createNodeServer, type Server } from 'node:http';
+import { createSecureServer } from 'node:http2';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mock } from 'node:test';
-import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { getCACertificates, setDefaultCACertificates, type TLSSocket } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../../router/client/router-client';
@@ -75,6 +76,7 @@ import {
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -199,6 +201,23 @@ test('a connect cancelled before its handshake changes nothing, and one cancelle
   await expect(connecting).rejects.toBeInstanceOf(CancelError);
   expect(client.isClosed()).toBe(true);
   expect(fake.sockets[0]?.readyState).toBe(3);
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  const target = { host, port: listener.port };
+
+  // * the platform's own WebSocket, the default, opens no socket; `ws` dials
+  await using own = createWebSocketTransportClient();
+
+  await expect(own.connect(target)).rejects.toThrow('1006');
+  expect(listener.counted.sockets).toBe(0);
+
+  await using given = createWebSocketTransportClient({ WebSocket: WsClient });
+
+  await expect(given.connect(target)).rejects.toBeInstanceOf(ConnectError);
+  expect(listener.counted.sockets).toBe(1);
 });
 
 test('its own close or dispose raises a clean close, not quick, on both ends', async () => {
@@ -5461,6 +5480,103 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
         front.serverNames,
         server.hosts.length,
       ]).toEqual([true, true, ['other.localhost'], 1]);
+    }
+  });
+
+  // spec 13.4, 15.2
+  test('opens over wss on the loopback behind a server that prefers HTTP/2 and upgrades over HTTP/1.1', async () => {
+    // * the default client takes no tls: its dialer trusts the process's own authorities
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+    });
+    const websocket = new WebSocketServer({ server: secured as unknown as Server });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+        const connection = nextConnection(websocket);
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        await connection;
+        expect([named, client.isOpen(), client.isSecure]).toEqual([named, true, true]);
+        await client.disconnect();
+      }
+
+      // * each connect asks HTTP/2 first, then HTTP/1.1 alone once its Extended CONNECT is refused
+      expect(negotiated).toEqual(['h2', 'http/1.1', 'h2', 'http/1.1']);
+    } finally {
+      await stopServer(websocket);
+      secured.close();
+      setDefaultCACertificates(roots);
+    }
+  });
+
+  // spec 13.4; RFC 8441 §4
+  test('opens over the HTTP/2 stream of a front on the loopback that takes an Extended CONNECT', async () => {
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const asked: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+      settings: { enableConnectProtocol: true },
+    });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    secured.on('stream', (stream, headers) => {
+      asked.push([headers[':method'], headers[':protocol']]);
+      stream.on('error', () => {});
+      stream.respond({ ':status': 200 });
+      // its client's close, answered 1000 in a frame of its own (RFC 6455 §5.5.1)
+      stream.once('data', () => {
+        stream.end(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
+      });
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        expect([named, client.isOpen()]).toEqual([named, true]);
+        await client.disconnect();
+      }
+
+      expect([negotiated, asked]).toEqual([
+        ['h2', 'h2'],
+        [
+          ['CONNECT', 'websocket'],
+          ['CONNECT', 'websocket'],
+        ],
+      ]);
+    } finally {
+      secured.close();
+      setDefaultCACertificates(roots);
     }
   });
 

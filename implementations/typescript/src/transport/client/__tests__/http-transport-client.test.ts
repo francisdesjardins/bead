@@ -62,6 +62,7 @@ import {
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -266,6 +267,30 @@ test('sends the path its pathname writes, octet for octet, in its POST and its D
       JSON.stringify(pathname)
     ).toEqual([`POST ${path}`, `DELETE ${path}`]);
   }
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  // the client's words, then fetch's own, then its reason
+  await expect(client.connect({ host, port: listener.port })).rejects.toMatchObject({
+    cause: { cause: { message: 'bad port' } },
+  });
+  expect(listener.counted.sockets).toBe(0);
+});
+
+// docs/support.md
+test('dials an IPv4-mapped address as its platform does', async () => {
+  await using listener = await startCounting();
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  await expect(
+    client.connect({ host: '::ffff:127.0.0.1', port: listener.port })
+  ).rejects.toBeInstanceOf(ConnectError);
+  // reached: its listener closes what it accepts
+  expect(listener.counted.sockets).toBeGreaterThan(0);
 });
 
 // spec 15.40

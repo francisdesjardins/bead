@@ -73,6 +73,28 @@ public sealed partial class HttpCallerTests
         }
     }
 
+    // transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
+    [Fact]
+    public void Refuses_a_URL_whose_port_is_none_or_whose_IP_literal_is_followed_by_no_port_as_it_is_built()
+    {
+        foreach (var url in new[] { "http://127.0.0.1:65536", "http://127.0.0.1:65616", "http://127.0.0.1:99999/api", "http://127.0.0.1:abc", "http://127.0.0.1:-1", "http://127.0.0.1:+80", "http://[::1]:99999", "https://localhost:84430" })
+        {
+            Assert.Throws<UriFormatException>(() => { return new Uri(url); });
+        }
+
+        // * .NET's Uri builds both, what follows the bracket dropped: the refusal is the caller's own
+        foreach (var url in new[] { "http://[::1]80", "http://[::1]x/api" })
+        {
+            var refused = Assert.Throws<ArgumentException>(() => { return new TranscodingHttpClient(new Uri(url)); });
+            Assert.Equal((url, "an HTTP client URL uses HTTP or HTTPS without user information, query or fragment (Parameter 'url')"), (url, refused.Message));
+        }
+
+        foreach (var url in new[] { "http://127.0.0.1", "http://127.0.0.1:", "http://127.0.0.1:0080", "http://127.0.0.1:65535/api", "http://[::1]", "http://[::1]:", "http://[::1]:0080/api", " http://[::1] " })
+        {
+            using var taken = new TranscodingHttpClient(new Uri(url));
+        }
+    }
+
     [Fact]
     public async Task Presents_its_credential_or_the_call_s_own_and_none_when_empty_or_omitted()
     {
@@ -1005,6 +1027,51 @@ public sealed partial class HttpCallerTests
             Assert.Equal(JsonValueKind.Null, (await client.Json(Json("null"))).ValueKind);
             Assert.Equal(1, sent);
         }
+    }
+
+    // docs/support.md
+    [Fact]
+    public void Takes_the_forms_of_a_base_URL_that_its_platform_s_parser_takes()
+    {
+        var taken = new List<string>();
+
+        foreach (var url in new[] { "http:/localhost", "http:\\\\localhost\\", "http:localhost", "http://@localhost/", "http://localhost/?", "http://localhost/#", " http://localhost ", "http://%31%32%37.0.0.1/" })
+        {
+            try
+            {
+                using var client = new TranscodingHttpClient(new Uri(url));
+
+                taken.Add(url);
+            }
+            catch (Exception refused) when (refused is ArgumentException or UriFormatException)
+            {
+                // left out
+            }
+        }
+
+        Assert.Equal(["http://@localhost/", " http://localhost "], taken);
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Writes_a_base_URL_s_path_as_its_platform_s_parser_does()
+    {
+        var called = new List<string>();
+
+        foreach (var path in new[] { "/api%41|x/./b/", "/é/", "/\"{}/" })
+        {
+            using var handler = new StubHandler((request, _) =>
+            {
+                called.Add(request.RequestUri!.PathAndQuery);
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("null", Encoding.UTF8, "application/json") });
+            });
+            using var client = new TranscodingHttpClient(new Uri($"http://localhost{path}"), new HttpCallerOptions { Handler = handler });
+
+            await client.Json(Json("null"));
+        }
+
+        Assert.Equal(["/apiA%7Cx/b/api/Transcoding/json", "/%C3%A9/api/Transcoding/json", "/%22%7B%7D/api/Transcoding/json"], called);
     }
 
     [Fact]

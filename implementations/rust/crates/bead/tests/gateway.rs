@@ -5109,8 +5109,8 @@ async fn reset_over_http_2_without_authority_of(port: u16, fields: &[(&str, &str
     reset_over_http_2_written(port, fields).await
 }
 
-// how the gateway on `port` ends a GET over HTTP/2 of `:method`, `:scheme` and `:path`, then the
-// fields given, in their order, a pseudo-field among them first (RFC 9113 §8.3)
+// how the gateway on `port` ends a GET over HTTP/2 of `:method`, `:scheme` and `:path`, each but one
+// the fields given name, then those fields, in their order, a pseudo-field among them first (RFC 9113 §8.3)
 async fn reset_over_http_2_written(port: u16, fields: &[(&str, &str)]) -> Option<u32> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -5140,6 +5140,7 @@ async fn reset_over_http_2_written(port: u16, fields: &[(&str, &str)]) -> Option
         (":path", "/v1/books/2"),
     ]
     .iter()
+    .filter(|(name, _)| !fields.iter().any(|(given, _)| given == name))
     .chain(fields)
     {
         block.push(0x10);
@@ -5624,6 +5625,96 @@ async fn closed_answer_of(port: u16, request: &str) -> (String, Option<String>) 
         .map(str::to_owned);
 
     (came.get(9..12).unwrap_or_default().to_owned(), refusal)
+}
+
+// spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_400_unmarked_a_host_whose_brackets_hold_no_ipv6_address_and_closes_its_connection_whatever_its_hosts()
+ {
+    let book_of = |authority: &str, fields: &str| {
+        format!("GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n{fields}\r\n")
+    };
+
+    for hosts in ["*", "api.example"] {
+        let fixture = started_with((
+            move |options: &mut HttpGatewayOptions| {
+                options.hosts = Some(vec![hosts.to_owned()]);
+            },
+            true,
+        ))
+        .await;
+
+        for authority in [
+            "[abcd]",
+            "[1234]",
+            "[:::::]",
+            "[::1::2]",
+            "[12345::1]",
+            "[::1.2.3]",
+            "[::1.2.3.04]",
+            "[ffff]:0",
+        ] {
+            assert_eq!(
+                closed_answer_of(fixture.port, &book_of(authority, "")).await,
+                ("400".to_owned(), None),
+                "{hosts} {authority}"
+            );
+        }
+
+        // brackets that hold one are a host
+        assert_eq!(
+            closed_answer_of(
+                fixture.port,
+                &book_of("[::1.2.3.4]", "connection: close\r\n")
+            )
+            .await,
+            ("200".to_owned(), None),
+            "{hosts}"
+        );
+        fixture.dispose().await.expect("disposed");
+    }
+}
+
+// RFC 9112 §3.2; spec 15.12; transcoding 10.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn serves_at_a_gateway_no_request_whose_target_is_in_none_of_http_s_four_forms() {
+    let fixture = started().await;
+    let port = fixture.port;
+    let line_of =
+        |line: &str| format!("{line} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n");
+
+    for target in [
+        "http:localhost/",
+        "localhost/",
+        "?x",
+        "localhost:80",
+        "x:y",
+        "mailto:a@b",
+        "a",
+    ] {
+        assert_eq!(
+            closed_answer_of(port, &line_of(&format!("GET {target}"))).await,
+            ("400".to_owned(), None),
+            "{target}"
+        );
+    }
+
+    assert_eq!(
+        closed_answer_of(port, &line_of("GET http://localhost/v1/books/2")).await,
+        ("200".to_owned(), None),
+        "absolute-form"
+    );
+
+    // asterisk-form, and authority-form under CONNECT alone, are forms HTTP has
+    for line in ["GET *", "CONNECT localhost:80"] {
+        assert_eq!(
+            closed_answer_of(port, &line_of(line)).await.0,
+            "404",
+            "{line}"
+        );
+    }
+
+    fixture.dispose().await.expect("disposed");
 }
 
 // spec 15.12; transcoding 10.1; RFC 9110 §8.6
@@ -6326,7 +6417,7 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
         })
         .collect();
 
-    assert_eq!(forms.len(), 20, "the twins' 20 forms");
+    assert_eq!(forms.len(), 23, "the twins' 23 forms");
 
     // * its own listener under TLS, HTTP/2 by ALPN, whatever its hosts, * among them: each form
     // reset before its hosts are read, nothing drawn, no 417; then its own authority, an IP
@@ -6376,6 +6467,31 @@ async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_authority
 
         fixture.dispose().await.expect("disposed");
     }
+}
+
+// RFC 9113 §8.3.1, §8.1.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resets_over_http_2_at_a_gateway_the_stream_of_a_request_whose_scheme_is_empty_protocol_error_nothing_written()
+ {
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));
+        },
+        true,
+    ))
+    .await;
+    let port = fixture.port;
+    let drawn = drawn_by(&fixture);
+    let own = format!("{HOST}:{port}");
+
+    assert_eq!(
+        reset_over_http_2_written(port, &[(":scheme", ""), (":authority", &own)]).await,
+        Some(u32::from(h2::Reason::PROTOCOL_ERROR)),
+        "an empty one"
+    );
+    assert_eq!(drawn.count.load(Ordering::SeqCst), 0, "nothing drawn");
+    assert_eq!(own_book_over_http_2(port).await.0, 200, "https");
+    fixture.dispose().await.expect("disposed");
 }
 
 // the Rust cell of docs/support.md's row "An empty `:authority` beside a `host`, over HTTP/2": h2

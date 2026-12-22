@@ -125,6 +125,15 @@ const MALFORMED_HOSTS: &[&str] = &[
     "!$&'()*+,;=",
     "[v1.bead]",
     "[v1.fe80::a+en1]",
+    "[abcd]",
+    "[ffff]:0",
+    "[:::::]",
+    "[::1::2]",
+    "[12345::1]",
+    "[1:2:3:4:5:6:7:8:9]",
+    "[::1.2.3]",
+    "[::1.2.3.04]",
+    "[::01.2.3.4]",
     "bad host",
     "user@bead.test",
     "bead/test",
@@ -335,6 +344,7 @@ const NO_LISTENING_ADDRESSES: &[&str] = &[
     "[::1]",
     "fe80::1%4",
     "::ffff:127.0.0.1",
+    "::1.2.3.04",
 ];
 
 fn owned(entries: &[&str]) -> Vec<String> {
@@ -810,6 +820,18 @@ fn is_ip_address_takes_a_bare_ip_address_by_rfc_3986_s_grammar_and_refuses_a_nam
         .map(is_ip_address),
         [true, true, false, false, false],
         "the long forms, and a mapped one in any of them"
+    );
+    // an address is mapped by its 80 leading zero bits, which ::ffff:a and ::ffff:0:c000:201 lack
+    assert_eq!(
+        [
+            "::ffff:a",
+            "::ffff:0:192.0.2.1",
+            "::ffff:0:a",
+            "::ffff:0.0.0.10",
+        ]
+        .map(is_ip_address),
+        [true, true, false, false],
+        "two close to a mapped one, then two mapped ones in short"
     );
 }
 

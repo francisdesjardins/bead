@@ -123,6 +123,44 @@ test('refuses a URL whose host is no host name as it is built, as -a.example', (
   }
 });
 
+// transcoding 12.2 (RFC 3986 §3.2.3; the URL Standard's port)
+test('refuses a URL whose port is none, or whose IP literal is followed by no port, as it is built', () => {
+  for (const url of [
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:65616',
+    'http://127.0.0.1:99999/api',
+    'http://127.0.0.1:abc',
+    'http://127.0.0.1:-1',
+    'http://127.0.0.1:+80',
+    'http://[::1]80',
+    'http://[::1]x/api',
+    'http://[::1]:99999',
+    'https://localhost:84430',
+  ]) {
+    expect(() => {
+      return createHTTPCaller([], url);
+    }, url).toThrow(
+      new ProgrammerError(
+        'an HTTP client URL uses HTTP or HTTPS without user information, query or fragment'
+      )
+    );
+  }
+
+  for (const url of [
+    'http://127.0.0.1',
+    'http://127.0.0.1:',
+    'http://127.0.0.1:0080',
+    'http://127.0.0.1:65535/api',
+    'http://[::1]',
+    'http://[::1]:',
+    'http://[::1]:0080/api',
+  ]) {
+    expect(() => {
+      return createHTTPCaller([], url);
+    }, url).not.toThrow();
+  }
+});
+
 test('presents its credential or the call’s own, and none when empty or omitted', async () => {
   const presented: (string | null)[] = [];
   const client = new TranscodingHttpClient('http://localhost', {
@@ -817,6 +855,61 @@ test('joins a base URL path to its default routes and treats an empty authorizat
     expect(await client.json(null)).toBeNull();
     expect(sent).toBe(1);
   }
+});
+
+// docs/support.md
+test('takes the forms of a base URL that its platform’s parser takes', () => {
+  const taken = (url: string): boolean => {
+    try {
+      createHTTPCaller([], url);
+
+      return true;
+    } catch (error) {
+      expect(error, url).toBeInstanceOf(ProgrammerError);
+
+      return false;
+    }
+  };
+
+  expect(
+    [
+      'http:/localhost',
+      'http:\\\\localhost\\',
+      'http:localhost',
+      'http://@localhost/',
+      'http://localhost/?',
+      'http://localhost/#',
+      ' http://localhost ',
+      'http://%31%32%37.0.0.1/',
+    ].filter((url) => {
+      return !taken(url);
+    })
+  ).toEqual([]);
+});
+
+// docs/support.md
+test('writes a base URL’s path as its platform’s parser does', async () => {
+  const called: string[] = [];
+
+  for (const path of ['/api%41|x/./b/', '/é/', '/"{}/']) {
+    const client = new TranscodingHttpClient(`http://localhost${path}`, {
+      fetch: (url) => {
+        called.push(new URL(url as string).pathname);
+
+        return Promise.resolve(
+          new Response('null', { headers: { 'content-type': 'application/json' } })
+        );
+      },
+    });
+
+    await client.json(null);
+  }
+
+  expect(called).toEqual([
+    '/api%41|x/b/api/Transcoding/json',
+    '/%C3%A9/api/Transcoding/json',
+    '/%22%7B%7D/api/Transcoding/json',
+  ]);
 });
 
 test('reads a leading stream BOM and media types without case', async () => {
