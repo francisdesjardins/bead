@@ -20,14 +20,21 @@ public sealed class LimitsTests
 
     // helpers
 
+    // whether `entry`'s side presents its JWT, for each way it is played: a client that takes a JWT
+    // and one that presents it are judged apart, and a server takes one alone
+    private static bool[] WaysOf(JsonElement entry)
+    {
+        return LimitCases.TakesJwt(entry) && entry.GetProperty("builder").GetString() is "httpClient" or "webSocketClient" ? [false, true] : [false];
+    }
+
     // the facade or the gateway `entry` builds: its limits, its message bound and the option beside
-    // them as the case gives them, a JWT taken or presented when it says so
-    private static async Task<Built> BuiltOf(JsonElement entry)
+    // them as the case gives them, a JWT, when it says so, taken or, when `isPresented`, presented
+    private static async Task<Built> BuiltOf(JsonElement entry, bool isPresented)
     {
         var limits = LimitCases.LimitsOf(entry);
         var takesJwt = LimitCases.TakesJwt(entry);
-        var credentials = takesJwt ? LimitCases.JwtCredentials : null;
-        Credential? credential = takesJwt ? LimitCases.Jwt : null;
+        var credentials = takesJwt && !isPresented ? LimitCases.JwtCredentials : null;
+        Credential? credential = takesJwt && isPresented ? LimitCases.Jwt : null;
         int? messageBytes = entry.TryGetProperty("messageBytes", out var given) ? given.GetInt32() : null;
         var beside = entry.TryGetProperty("beside", out var option) ? option.EnumerateObject().Single() : (JsonProperty?)null;
 
@@ -61,6 +68,7 @@ public sealed class LimitsTests
                     var client = new BeadHttpClient(new BeadHttpClientOptions
                     {
                         Credential = credential,
+                        Credentials = credentials,
                         Limits = limits,
                         Transport = beside?.Name == "exchangeTimeout" ? transport with { ExchangeTimeout = Time() } : transport,
                     });
@@ -86,6 +94,7 @@ public sealed class LimitsTests
                     var client = new WebSocketClient(new WebSocketClientOptions
                     {
                         Credential = credential,
+                        Credentials = credentials,
                         Limits = limits,
                         Transport = beside?.Name == "heartbeat" ? transport with { Heartbeat = Time() } : transport,
                     });
@@ -151,33 +160,36 @@ public sealed class LimitsTests
 
                 played += 1;
 
-                if (entry.GetProperty("outcome").GetString() == "taken")
+                foreach (var isPresented in WaysOf(entry))
                 {
-                    await using var built = await BuiltOf(entry);
-                    var name = entry.GetProperty("name").GetString();
-
-                    if (entry.TryGetProperty("ceilings", out var ceilings))
+                    if (entry.GetProperty("outcome").GetString() == "taken")
                     {
-                        foreach (var ceiling in ceilings.EnumerateObject())
+                        await using var built = await BuiltOf(entry, isPresented);
+                        var name = entry.GetProperty("name").GetString();
+
+                        if (entry.TryGetProperty("ceilings", out var ceilings))
                         {
-                            Assert.Equal((name, ceiling.Name, ceiling.Value.GetInt64()), (name, ceiling.Name, built.Ceilings![ceiling.Name]));
+                            foreach (var ceiling in ceilings.EnumerateObject())
+                            {
+                                Assert.Equal((name, ceiling.Name, ceiling.Value.GetInt64()), (name, ceiling.Name, built.Ceilings![ceiling.Name]));
+                            }
                         }
                     }
-                }
-                else
-                {
-                    Exception? reason = null;
-
-                    try
+                    else
                     {
-                        await using var built = await BuiltOf(entry);
-                    }
-                    catch (Exception refused)
-                    {
-                        reason = refused;
-                    }
+                        Exception? reason = null;
 
-                    LimitCases.AssertRefused(file.RootElement, (entry, reason));
+                        try
+                        {
+                            await using var built = await BuiltOf(entry, isPresented);
+                        }
+                        catch (Exception refused)
+                        {
+                            reason = refused;
+                        }
+
+                        LimitCases.AssertRefused(file.RootElement, (entry, reason));
+                    }
                 }
             }
         }

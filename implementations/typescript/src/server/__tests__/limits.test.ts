@@ -35,9 +35,14 @@ interface IBuilt extends AsyncDisposable {
   ceilings: Readonly<Record<string, number>> | undefined;
 }
 
+// types
+
+/** How a case's side meets a JWT: by the keys it takes one with, or by the one it presents. */
+type JwtWay = 'presented' | 'taken';
+
 // constants
 
-// the audience and the key of a server that takes a JWT, and the JWT a client presents
+// the audience and the key of a side that takes a JWT, and the JWT a client presents
 const AUDIENCE = 'https://bead.example';
 const KEY: IJwtKey = Object.freeze({
   algorithm: 'HS256',
@@ -57,9 +62,21 @@ const FACADES: ReadonlySet<string> = new Set([
 
 // helpers
 
+// the ways `entry` is played, each in its turn: a client that takes a JWT and one that presents it
+// are judged apart, and a server takes one alone
+const waysOf = ({ builder, takesJwt }: ILimitCase): readonly (JwtWay | undefined)[] => {
+  if (takesJwt !== true) {
+    return [undefined];
+  }
+
+  return builder === 'httpClient' || builder === 'webSocketClient'
+    ? ['taken', 'presented']
+    : ['taken'];
+};
+
 // the facade or the gateway `entry` builds, its limits, its message bound and the option beside
-// them as the case gives them
-const builtOf = (entry: ILimitCase): IBuilt => {
+// them as the case gives them, a JWT met in `way`
+const builtOf = (entry: ILimitCase, way: JwtWay | undefined): IBuilt => {
   const limits = limitsGivenOf(entry);
   const beside = Object.fromEntries(
     Object.entries(entry.beside ?? {}).map(([name, value]) => {
@@ -70,8 +87,8 @@ const builtOf = (entry: ILimitCase): IBuilt => {
     entry.messageBytes === undefined
       ? {}
       : { maximumMessageBytes: valueOf(entry.messageBytes) as number };
-  const credentials = entry.takesJwt === true ? { audience: AUDIENCE, keys: [KEY] } : undefined;
-  const credential = entry.takesJwt === true ? JWT : undefined;
+  const credentials = way === 'taken' ? { audience: AUDIENCE, keys: [KEY] } : undefined;
+  const credential = way === 'presented' ? JWT : undefined;
 
   switch (entry.builder) {
     case 'httpServer': {
@@ -94,7 +111,12 @@ const builtOf = (entry: ILimitCase): IBuilt => {
       };
     }
     case 'httpClient': {
-      const client = createHTTPClient({ credential, limits, transport: { ...beside } });
+      const client = createHTTPClient({
+        credential,
+        credentials,
+        limits,
+        transport: { ...beside },
+      });
 
       return {
         [Symbol.asyncDispose]: () => {
@@ -120,6 +142,7 @@ const builtOf = (entry: ILimitCase): IBuilt => {
     case 'webSocketClient': {
       const client = createWebSocketClient({
         credential,
+        credentials,
         limits,
         transport: { ...message, ...beside },
       });
@@ -180,21 +203,25 @@ test('plays every facade case of the limits but those a row of the support matri
 
     played += 1;
 
-    if (entry.outcome === 'taken') {
-      await using built = builtOf(entry);
+    for (const way of waysOf(entry)) {
+      const name = way === undefined ? entry.name : `${entry.name}, a JWT ${way}`;
 
-      expect(built.ceilings ?? {}, entry.name).toMatchObject(entry.ceilings ?? {});
-    } else {
-      let reason: unknown;
+      if (entry.outcome === 'taken') {
+        await using built = builtOf(entry, way);
 
-      try {
-        await using _built = builtOf(entry);
-      } catch (error) {
-        reason = error;
+        expect(built.ceilings ?? {}, name).toMatchObject(entry.ceilings ?? {});
+      } else {
+        let reason: unknown;
+
+        try {
+          await using _built = builtOf(entry, way);
+        } catch (error) {
+          reason = error;
+        }
+
+        expect(reason, name).toBeInstanceOf(ProgrammerError);
+        expect((reason as Error).message, name).toBe(limitRefusalOf(file, entry));
       }
-
-      expect(reason, entry.name).toBeInstanceOf(ProgrammerError);
-      expect((reason as Error).message, entry.name).toBe(limitRefusalOf(file, entry));
     }
   }
 
