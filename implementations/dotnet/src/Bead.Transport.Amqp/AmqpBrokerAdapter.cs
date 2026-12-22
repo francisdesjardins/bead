@@ -1945,8 +1945,7 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // ! a session given up ended once its BEGIN came, at once where it did: its library, ending one
-    // whose BEGIN has not come, forgets its channel, and the BEGIN that follows ends its connection
+    // a session given up: ended once its broker's BEGIN came, at once where it did (spec 15.34)
     private static void EndOnceBegun((Session Session, Task Begun) ending)
     {
         var (session, begun) = ending;
