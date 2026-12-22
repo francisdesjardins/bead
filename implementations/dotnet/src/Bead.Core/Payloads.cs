@@ -609,7 +609,7 @@ internal static class Payloads
         {
             try
             {
-                return value.GetString()!;
+                return value.GetString() ?? throw new InvalidOperationException("a JSON string token has no string value");
             }
             catch (InvalidOperationException reason)
             {
