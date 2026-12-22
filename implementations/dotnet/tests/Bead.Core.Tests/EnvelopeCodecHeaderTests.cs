@@ -53,6 +53,8 @@ public sealed class EnvelopeCodecHeaderTests
             new ResultHeader { CallId = 2, Credential = Credential.Of((CredentialScheme)4, []) },
         ["a JWT of no character"] =
             new RequestHeader { CallId = 1, ServiceId = 1, ProcedureId = 1, Credential = Credential.Jwt("") },
+        ["a JWT of its scheme alone"] =
+            new RequestHeader { CallId = 1, ServiceId = 1, ProcedureId = 1, Credential = Credential.SchemeOf(CredentialScheme.Jwt) },
         ["a JWT of a character past U+00FF"] =
             new RequestHeader { CallId = 1, ServiceId = 1, ProcedureId = 1, Credential = Credential.Jwt("aĀ") },
         ["a JWT of 1,005 characters"] =

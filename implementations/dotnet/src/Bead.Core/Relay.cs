@@ -315,11 +315,16 @@ internal sealed class Relay
 
     /// <summary>
     /// The handler of a request that names a destination, its header given, bound to the destination
-    /// as it is now; none while none is registered at all: the router relays nothing.
+    /// as it is now; none for one that names none, nor while none is registered at all: the router
+    /// relays nothing.
     /// </summary>
     public IDestinationHandler? HandlerOf(RequestHeader header)
     {
-        var destinationId = header.DestinationId!.Value;
+        if (header.DestinationId is not { } destinationId)
+        {
+            return null;
+        }
+
         Registration? registration;
 
         lock (_gate)

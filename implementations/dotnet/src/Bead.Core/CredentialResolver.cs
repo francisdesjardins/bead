@@ -700,11 +700,11 @@ internal sealed class CredentialResolver
             null);
     }
 
-    // an ELSEWHERE, by the application's verifier: its end rounded up to a millisecond, E, against
-    // the wall clock read as it settles, W; W ≥ E does not hold
+    // an ELSEWHERE, by the application's verifier, held by none without one: its end rounded up to a
+    // millisecond, E, against the wall clock read as it settles, W; W ≥ E does not hold
     private async ValueTask<CredentialResolution> ResolveElsewhere(string carried, CancellationToken signal)
     {
-        var session = await _credentials.Verify!(carried, signal);
+        var session = _credentials.Verify is { } verify ? await verify(carried, signal) : null;
 
         if (session is null)
         {

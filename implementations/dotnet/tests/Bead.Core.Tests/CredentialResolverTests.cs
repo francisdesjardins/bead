@@ -1467,6 +1467,9 @@ public sealed class CredentialResolverTests
             session);
         Assert.Null(await resolver.Resolve(RequestOf(Credential.Elsewhere()), call.Token));
         Assert.Equal([(" Interop  sub=ada ", call.Token)], asked);
+
+        // a resolver of no verifier holds none
+        Assert.Null(await ResolverOf(new Credentials(), new FakeTimeProvider(Start)).Resolve(RequestOf(Credential.Elsewhere(), " Interop  sub=ada "), call.Token));
     }
 
     [Fact]
