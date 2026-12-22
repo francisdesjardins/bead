@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -388,9 +389,10 @@ public sealed class ServiceServer<TService, TData>
 
         return rule.Kind switch
         {
+            AdmissionKind.None => null,
             AdmissionKind.Session => server.RequireSession,
-            AdmissionKind.Hook when rule.HookName is { } hook => _admissions[hook],
-            _ => null,
+            AdmissionKind.Hook => _admissions[rule.HookName ?? throw new UnreachableException()],
+            _ => throw new UnreachableException(),
         };
     }
 }
