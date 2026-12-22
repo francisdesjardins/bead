@@ -1434,6 +1434,55 @@ test('refuses 500 a body read before it by the server it is mounted on, reported
   expect(parted).toEqual([]);
 });
 
+// transcoding 7.6.26
+test('refuses 500 over HTTP/2 a body read before it, reported, with no connection field, its session serving the next', async () => {
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      return createHTTP2Server((request, response) => {
+        readBefore(request as unknown as IncomingMessage, () => {
+          listener(request, response);
+        });
+      });
+    },
+  });
+  const reported = reportedBy(fixture.gateway);
+  const session = connectHTTP2(`http://127.0.0.1:${String(fixture.port)}`);
+
+  session.on('error', () => {});
+
+  const answerOf = async (fields: Record<string, string>) => {
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': '/api/Transcoding/echo',
+      'content-type': 'application/json',
+      ...fields,
+    });
+
+    stream.end('{"anInt32":1}');
+
+    const [headers] = (await once(stream, 'response')) as [
+      IncomingHttpHeaders & { ':status'?: number },
+    ];
+    const chunks = (await stream.toArray()) as Buffer[];
+
+    return { body: Buffer.concat(chunks).toString('utf8'), headers };
+  };
+
+  try {
+    const refused = await answerOf({ 'x-reader': 'end' });
+
+    expect(refused.headers[':status']).toBe(500);
+    expect(refused.headers.connection).toBeUndefined();
+    expect(refused.body).toBe(
+      '{"status":500,"title":"Internal Server Error","type":"about:blank"}'
+    );
+    expect(reported).toEqual(['a body read before the gateway took its request']);
+    expect((await answerOf({})).headers[':status']).toBe(200);
+  } finally {
+    session.close();
+  }
+});
+
 // transcoding 10.1.10
 test('reads a body that came empty as empty, whatever read it before', async () => {
   await using fixture = await mountedBehindReader();
