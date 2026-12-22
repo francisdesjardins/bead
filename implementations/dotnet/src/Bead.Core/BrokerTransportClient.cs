@@ -905,13 +905,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
     }
 
-    private sealed record OpenPublication(BrokerPendingConnect Pending, Task<BrokerPublished> Published)
-    {
-        public required BrokerParcel Parcel { get; init; }
-
-        public required long Epoch { get; init; }
-    }
-
     // its OPEN, once its link is up, to the server's name, living in its broker the connect's time
     // left, none when it is without end (spec 15.18); its connection once the first ACCEPT naming its
     // half came, failed as its link goes down before its answer; settled by the first of its answer
@@ -969,23 +962,24 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            return Task.FromResult(new OpenPublication(pending, published)
+            return Task.FromResult(new OpenPublication
             {
+                Pending = pending,
+                Published = published,
                 Parcel = open,
                 Epoch = epoch,
             });
         });
-        var (pending, published) = opening;
 
         try
         {
             // * the first of its answer and its OPEN's word, an answer already come first
-            if (await Task.WhenAny(pending.Settled, published).WaitAsync(cancellationToken) == published)
+            if (await Task.WhenAny(opening.Pending.Settled, opening.Published).WaitAsync(cancellationToken) == opening.Published)
             {
-                if (published.IsCompletedSuccessfully)
+                if (opening.Published.IsCompletedSuccessfully)
                 {
                     // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
-                    if (await published == BrokerPublished.NoSubscriber)
+                    if (await opening.Published == BrokerPublished.NoSubscriber)
                     {
                         throw BrokerRefusedException.ConnectOf(new BrokerRefusal { Reason = BrokerRefusal.NoSubscriber });
                     }
@@ -996,7 +990,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 }
             }
 
-            return await pending.Settled.WaitAsync(cancellationToken);
+            return await opening.Pending.Settled.WaitAsync(cancellationToken);
         }
         catch
         {
@@ -1004,11 +998,11 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // (spec 15.15, 15.18)
             _participant.Scheduler.Post(() =>
             {
-                _participant.GiveUp(pending);
+                _participant.GiveUp(opening.Pending);
 
-                if (pending.Settled.IsCompletedSuccessfully)
+                if (opening.Pending.Settled.IsCompletedSuccessfully)
                 {
-                    pending.Settled.Result.Reset();
+                    opening.Pending.Settled.Result.Reset();
                     _early = null;
                     _endedAsItOpened = null;
                 }
@@ -1027,12 +1021,12 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             await _participant.Scheduler.Run(() =>
             {
-                if (pending.Settled.IsCompleted)
+                if (opening.Pending.Settled.IsCompleted)
                 {
                     return Task.CompletedTask;
                 }
 
-                if (_participant.RefusalOf(opening.Parcel, (published, opening.Epoch)) is { } refused)
+                if (_participant.RefusalOf(opening.Parcel, (opening.Published, opening.Epoch)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
                     failed = new ConnectException(refused.Message, refused.InnerException!);
@@ -1086,5 +1080,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         connection.Ping();
 
         return connection;
+    }
+
+    // a connect's OPEN, published: what awaits its answer, its word, and what its refusal is judged by
+    private sealed record OpenPublication
+    {
+        public required BrokerPendingConnect Pending { get; init; }
+
+        public required Task<BrokerPublished> Published { get; init; }
+
+        public required BrokerParcel Parcel { get; init; }
+
+        public required long Epoch { get; init; }
     }
 }
