@@ -71,7 +71,7 @@ async fn plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_th
             }
         } else {
             let reason = result.expect_err(name).to_string();
-            assert_refusal(&file, entry, &reason);
+            assert_refusal((&file, entry), &reason);
         }
     }
 }
@@ -249,7 +249,7 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
             }
         } else {
             let reason = result.expect_err(name).to_string();
-            assert_refusal(&file, entry, &reason);
+            assert_refusal((&file, entry), &reason);
         }
     }
 }
@@ -259,7 +259,7 @@ async fn plays_every_facade_case_of_the_limits_but_those_a_row_of_the_support_ma
     clippy::panic,
     reason = "the conformance fixture names its refusal"
 )]
-fn assert_refusal(file: &Value, entry: &Value, reason: &str) {
+fn assert_refusal((file, entry): (&Value, &Value), reason: &str) {
     let name = entry["name"].as_str().expect("name");
     if let Some(rule) = entry["rule"].as_str() {
         let words = match rule {
