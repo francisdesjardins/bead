@@ -656,6 +656,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // then its link's own, and each name held then kept for its `up`, in its broker's order
   let isDrawn = false;
   const heldForUp: string[] = [];
+  // ! its stop letting its names go, until its link reads down: a name asked meanwhile, as a full
+  // group's room its CLOSEs free, is kept for its next link, unasked (spec 15.18, 15.21)
+  let isLettingAll = false;
   // ! a stop of a link not up: what its broker answers of that link's names tells nothing until
   // that stop settles (debugging 13.5)
   let isNamesQuiet = false;
@@ -1070,6 +1073,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     if (!isWanted) {
       return letGo(name, entry, {});
+    }
+
+    if (isLettingAll) {
+      return Promise.resolve();
     }
 
     // ! one asked while an operation of its name is under way waits for it, unhanded (spec 15.21)
@@ -2431,6 +2438,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       // * in its turn, before its CLOSEs and before it reads its link down: each name its broker
       // holds or was asked to hold let go, one under way joined, each kept wanted for its next link
       // (spec 15.18, 15.21)
+      isLettingAll = true;
+
       const letting = isLinked
         ? [...names].map(([name, entry]) => {
             return letGo(name, entry, { isStop: true });
@@ -2457,6 +2466,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       record.isMarked = true;
       epoch += 1;
       isLinked = false;
+      isLettingAll = false;
       isDrawn = false;
       heldForUp.length = 0;
       // * its adapter's start under way, given up, settles before its stop: the two never overlap,

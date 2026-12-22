@@ -1484,9 +1484,10 @@ Its `[Symbol.asyncDispose]()` stops it and ends it for good, its adapter's liste
 announcement let go: its `start()`, or a connect, reconnect or server's start over it, made after it,
 is refused as a misuse, a `ProgrammerError`, before anything moves. A participant no longer in use is
 disposed, by `await using` or that call. While its link is up, a server transport waits for the
-broker to acknowledge each subscription at start and each release at stop. Its start fails if a
-subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
-gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+broker to acknowledge each subscription at start and each release at stop. Its start fails at the
+first subscription refused, and lets go of each name it asked. Its stop refuses any OPEN it still
+holds with 503 `busy`. The `names` gauge counts each name from its subscription acknowledgement to
+its release acknowledgement.
 If the link is lost or the participant stops, a pending start can settle with a name still wanted
 for the next link, and a pending stop can settle without a release acknowledgement.
 
