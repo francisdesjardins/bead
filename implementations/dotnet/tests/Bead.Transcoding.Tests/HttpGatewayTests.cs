@@ -1732,6 +1732,55 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // transcoding 7.6.26
+    [Fact]
+    public async Task Refuses_500_over_HTTP_2_a_body_read_before_it_reported_with_no_connection_field_its_session_serving_the_next()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<string>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason.Message); };
+
+        var (application, port) = await MountedBehindReader(gateway, HttpProtocols.Http2);
+
+        try
+        {
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+            using var read = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            read.Version = HttpVersion.Version20;
+            read.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            read.Headers.Add("x-reader", "taken");
+
+            using var refused = await client.SendAsync(read, Cancelled);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+            Assert.Empty(refused.Headers.Connection);
+            Assert.Equal("{\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}", await refused.Content.ReadAsStringAsync(Cancelled));
+            Assert.Equal(["a body read before the gateway took its request"], told);
+
+            using var untouched = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            untouched.Version = HttpVersion.Version20;
+            untouched.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+
+            using var next = await client.SendAsync(untouched, Cancelled);
+
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
     // transcoding 10.1.10
     [Fact]
     public async Task Reads_a_body_that_came_empty_as_empty_whatever_read_it_before()
@@ -6071,14 +6120,17 @@ public sealed class HttpGatewayTests
     // a gateway mapped as the fallback of an application of Kestrel's, behind a middleware that
     // reads each request's body first, by its x-reader, as the server it is mounted on may; and
     // the port it listens on
-    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway)
+    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway, HttpProtocols protocols = HttpProtocols.Http1)
     {
         var builder = WebApplication.CreateSlimBuilder();
 
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel((kestrel) =>
         {
-            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                listen.Protocols = protocols;
+            });
         });
 
         var application = builder.Build();
