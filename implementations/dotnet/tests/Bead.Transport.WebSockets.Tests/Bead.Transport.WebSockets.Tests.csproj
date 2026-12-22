@@ -48,6 +48,7 @@
     <!-- the test PKI every side's TLS tests read (spec 15.39), and the TLS front of their twins,
          whose assembly fixture cleans the user's CA store on Windows -->
     <Content Include="../../../../spec/pki/*.pem;../../../../spec/pki/*.key" LinkBase="pki" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Shared/BlockedPorts.cs" Link="BlockedPorts.cs" />
     <Compile Include="../Shared/Pki.cs" Link="Pki.cs" />
     <!-- what stands in for the platform's resolver and its proxy, and the listener that reads what
          reaches the loopback (spec 13.4), with the collection of the tests that set them -->

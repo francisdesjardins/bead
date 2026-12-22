@@ -5446,6 +5446,23 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     // spec 13.4, 15.2
+    // docs/support.md
+    [Fact]
+    public async Task Dials_a_port_that_Fetch_blocks_as_its_platform_does()
+    {
+        using var listener = BlockedPorts.Listen();
+        await using var client = new WebSocketTransportClient();
+        var accepting = listener.AcceptTcpClientAsync(Cancelled).AsTask();
+        var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled });
+
+        // reached: its peer closes the socket at once
+        (await accepting.WaitAsync(Patience, Cancelled)).Dispose();
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return connecting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
     [Fact]
     public async Task Opens_over_wss_on_the_loopback_behind_a_server_that_prefers_HTTP_2_and_upgrades_over_HTTP_1_1()
     {

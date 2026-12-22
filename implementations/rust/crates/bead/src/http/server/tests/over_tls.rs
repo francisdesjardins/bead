@@ -587,6 +587,46 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_p
     }
 }
 
+// docs/support.md
+#[tokio::test]
+async fn answers_over_http_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does() {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let bead = ("content-type", BEAD_MEDIA_TYPE);
+    let own = (":authority", "localhost");
+    let mut session = TlsWire::open(started.port).await;
+
+    for (fields, answer) in [
+        (vec![(":authority", "[::]"), bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":scheme", "http"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (
+            vec![(":scheme", "ftp"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (vec![(":scheme", "ws"), own, bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":path", "*"), own, bead],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // a CONNECT, which names no path
+        (
+            vec![(":method", "CONNECT"), own],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // ! h2 hands on no :scheme where no :authority comes, an empty one lost with it
+        (
+            vec![(":scheme", ""), ("host", "localhost"), bead],
+            TlsAnswer::of(201, None),
+        ),
+    ] {
+        assert_eq!(session.ask(&fields).await, answer, "{fields:?}");
+    }
+
+    started.stop().await;
+}
+
 // RFC 9113 §8.3.1, §8.1.1
 #[tokio::test]
 async fn resets_over_http_2_the_stream_of_a_request_whose_scheme_is_empty_protocol_error_nothing_written()

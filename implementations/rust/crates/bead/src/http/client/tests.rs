@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use super::*;
 use crate::http::peer::{BEARER, HOST, PATIENCE, batch_of, envelope_of, started};
 use crate::http::server::HttpTransportServerOptions;
+use crate::testing::closed_port::blocked_port_listener;
 use crate::testing::{SteppingClock, is_excused, patience, rest, spawn, vectors};
 
 mod busy;
@@ -955,6 +956,65 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
         "{refused:?}"
     );
     assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
+    client.inner.drop_all();
+}
+
+// docs/support.md
+#[tokio::test]
+async fn dials_a_port_that_fetch_blocks_as_its_platform_does() {
+    let listener = blocked_port_listener().await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = client_of(&not_listening());
+    let connecting = client.connect(&HttpTransportClientConnectOptions::new(HOST, port));
+
+    // reached: its peer closes the socket at once
+    drop(
+        patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    drop(listener);
+    assert!(
+        matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+        "no answer came"
+    );
+    client.inner.drop_all();
+}
+
+// docs/support.md
+#[tokio::test]
+async fn dials_an_ipv4_mapped_address_as_its_platform_does() {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let client = client_of(&not_listening());
+    let connecting = client.connect(&HttpTransportClientConnectOptions::new(
+        "::ffff:127.0.0.1",
+        port,
+    ));
+
+    // ! an IPv6 socket reaches an IPv4 node where IPV6_V6ONLY is off: Windows sets it on every
+    // socket, and Linux leaves it off
+    if cfg!(windows) {
+        assert!(
+            matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+            "no socket reaches it"
+        );
+        assert!(
+            patience(NO_ACCEPT, listener.accept()).await.is_err(),
+            "none accepted"
+        );
+    } else {
+        drop(
+            patience(PATIENCE, listener.accept())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        drop(listener);
+        assert!(settled(connecting).await.is_err(), "no answer came");
+    }
+
     client.inner.drop_all();
 }
 

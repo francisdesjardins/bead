@@ -2317,6 +2317,64 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Empty(_refusals);
     }
 
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_1_1_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start();
+
+        (string Line, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("POST /bead HTTP/1.1", "[::]", 400, null),
+            ("POST http://localhost:65536/bead HTTP/1.1", "localhost", 400, null),
+            ("POST http://~/bead HTTP/1.1", "localhost", 400, null),
+            ("POST * HTTP/1.1", "localhost", 405, null),
+            ("POST /bead  HTTP/1.1", "localhost", 201, null),
+            ("POST /bead HTTP/2.0", "localhost", 505, null),
+            ("POST /bead HTTP/1.2", "localhost", 505, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"{expected.Line}\r\nHost: {expected.Authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Line, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_a_CONNECT_at_an_HTTP_address_as_its_platform_hands_it_on()
+    {
+        await Start();
+
+        // ! Kestrel answers 400 one in authority-form whose Host is not its target
+        (string Target, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("/bead", "localhost:80", 405, HttpRefusals.Method),
+            ("localhost:80", "localhost:80", 404, HttpRefusals.Path),
+            ("localhost:80", "localhost:81", 400, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"CONNECT {expected.Target} HTTP/1.1\r\nHost: {expected.Authority}\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Target, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+        Assert.Equal(new TlsAnswer(404, HttpRefusals.Path, null), await Http2Of((":method", "CONNECT"), (":authority", "localhost")));
+    }
+
     // RFC 9112 §3.2; spec 15.12
     [Fact]
     public async Task Serves_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
@@ -3187,6 +3245,32 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             Assert.Equal(drawn, _connections.Count);
             Assert.Empty(_refusals);
         }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var bead = ("content-type", HttpTransport.MediaType);
+        (string, string)[][] heads =
+        [
+            [(":authority", "[::]")],
+            [(":authority", "localhost"), (":scheme", "http")],
+            [(":authority", "localhost"), (":scheme", "ftp")],
+            [(":authority", "localhost"), (":scheme", "ws")],
+            [(":authority", "localhost"), (":path", "*")],
+            [(":scheme", ""), ("host", "localhost")],
+        ];
+
+        foreach (var head in heads)
+        {
+            Assert.Equal((head, new TlsAnswer(null, null, 0x1)), (head, await Http2Of([.. head, bead])));
+        }
+
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
     }
 
     [Fact]

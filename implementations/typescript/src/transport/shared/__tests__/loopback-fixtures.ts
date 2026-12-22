@@ -452,3 +452,44 @@ export const settledOf = async (run: () => Promise<unknown>): Promise<unknown> =
     }
   );
 };
+
+// ports Fetch blocks (https://fetch.spec.whatwg.org/#port-blocking), tried in turn: another process
+// may hold one
+const BLOCKED_PORTS: readonly number[] = [10_080, 6_697, 6_669, 6_668, 6_667, 6_666, 6_665, 6_000];
+
+/**
+ * A listener on the IPv4 loopback that closes each socket it accepts and counts them: on a port
+ * Fetch blocks when `isBlocked`, else on one the system draws.
+ */
+export const startCounting = async (isBlocked = false) => {
+  const counted = { sockets: 0 };
+  const server = createTcpServer((socket) => {
+    counted.sockets += 1;
+    socket.on('error', () => {});
+    socket.destroy();
+  });
+
+  for (const port of isBlocked ? BLOCKED_PORTS : [0]) {
+    const isListening = await new Promise<boolean>((resolve) => {
+      server.once('error', () => {
+        resolve(false);
+      });
+      server.listen(port, '127.0.0.1', () => {
+        resolve(true);
+      });
+    });
+
+    if (isListening) {
+      break;
+    }
+  }
+
+  return {
+    counted,
+    port: (server.address() as AddressInfo).port,
+    [Symbol.asyncDispose]: async () => {
+      server.close();
+      await once(server, 'close');
+    },
+  };
+};

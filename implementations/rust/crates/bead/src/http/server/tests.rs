@@ -1742,6 +1742,86 @@ async fn answers_400_unmarked_a_host_whose_brackets_hold_no_ipv6_address_and_clo
     }
 }
 
+// docs/support.md
+#[tokio::test]
+async fn answers_over_http_1_1_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+{
+    let started = started(&HttpTransportServerOptions::default()).await;
+
+    for (line, authority, answer) in [
+        ("POST /bead HTTP/1.1", "[::]", (201, None)),
+        (
+            "POST http://localhost:65536/bead HTTP/1.1",
+            "localhost",
+            (201, None),
+        ),
+        (
+            "POST http://~/bead HTTP/1.1",
+            "localhost",
+            (403, Some(HTTP_REFUSALS.host)),
+        ),
+        (
+            "POST * HTTP/1.1",
+            "localhost",
+            (404, Some(HTTP_REFUSALS.path)),
+        ),
+        ("POST /bead  HTTP/1.1", "localhost", (400, None)),
+        ("POST /bead HTTP/2.0", "localhost", (400, None)),
+        ("POST /bead HTTP/1.2", "localhost", (400, None)),
+    ] {
+        let mut socket = RawSocket::on(started.port).await;
+
+        socket
+            .write(
+                format!(
+                    "{line}\r\nHost: {authority}\r\nContent-Type: {BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+
+        let head = socket.head(PATIENCE).await.expect("its answer");
+
+        assert_eq!(
+            refusal_of(&head),
+            (answer.0, answer.1.map(str::to_owned)),
+            "{line} of {authority}"
+        );
+    }
+
+    started.stop().await;
+}
+
+// docs/support.md
+#[tokio::test]
+async fn answers_a_connect_at_an_http_address_as_its_platform_hands_it_on() {
+    let started = started(&HttpTransportServerOptions::default()).await;
+
+    for (target, authority, answer) in [
+        ("/bead", "localhost:80", (405, HTTP_REFUSALS.method)),
+        ("localhost:80", "localhost:80", (404, HTTP_REFUSALS.path)),
+        ("localhost:80", "localhost:81", (404, HTTP_REFUSALS.path)),
+    ] {
+        let mut socket = RawSocket::on(started.port).await;
+
+        socket
+            .write(format!("CONNECT {target} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+
+        let head = socket.head(PATIENCE).await.expect("its answer");
+
+        assert_eq!(
+            refusal_of(&head),
+            (answer.0, Some(answer.1.to_owned())),
+            "{target} of {authority}"
+        );
+    }
+
+    started.stop().await;
+}
+
 // RFC 9112 §3.2; spec 15.12
 #[tokio::test]
 async fn serves_no_request_whose_target_is_in_none_of_http_s_four_forms() {

@@ -149,6 +149,18 @@ public sealed class ConnectTargetTests
         }
     }
 
+    // docs/support.md; RFC 5893 §2: a label with a letter written right to left opens with a letter
+    [Fact]
+    public void Reads_a_name_that_breaks_the_Bidi_rule_off_the_loopback_as_its_platform_does()
+    {
+        foreach (var (host, read) in new[] { ("x.a\u05BE", "x.xn--a-zgc"), ("0.xn--4db", "0.xn--4db") })
+        {
+            var target = ConnectTarget.Of(host, 8_080);
+
+            Assert.Equal((read, false), (target.Host, target.IsLoopback));
+        }
+    }
+
     // spec 15.15; a C# int holds no fraction, and a Rust u16 no port outside 0 to 65,535
     [Fact]
     public void Refuses_a_port_outside_0_to_65_535_or_not_a_whole_number_in_the_ports_words()

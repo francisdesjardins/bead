@@ -76,6 +76,7 @@ import {
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -200,6 +201,23 @@ test('a connect cancelled before its handshake changes nothing, and one cancelle
   await expect(connecting).rejects.toBeInstanceOf(CancelError);
   expect(client.isClosed()).toBe(true);
   expect(fake.sockets[0]?.readyState).toBe(3);
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  const target = { host, port: listener.port };
+
+  // * the platform's own WebSocket, the default, opens no socket; `ws` dials
+  await using own = createWebSocketTransportClient();
+
+  await expect(own.connect(target)).rejects.toThrow('1006');
+  expect(listener.counted.sockets).toBe(0);
+
+  await using given = createWebSocketTransportClient({ WebSocket: WsClient });
+
+  await expect(given.connect(target)).rejects.toBeInstanceOf(ConnectError);
+  expect(listener.counted.sockets).toBe(1);
 });
 
 test('its own close or dispose raises a clean close, not quick, on both ends', async () => {

@@ -1029,6 +1029,51 @@ public sealed partial class HttpCallerTests
         }
     }
 
+    // docs/support.md
+    [Fact]
+    public void Takes_the_forms_of_a_base_URL_that_its_platform_s_parser_takes()
+    {
+        var taken = new List<string>();
+
+        foreach (var url in new[] { "http:/localhost", "http:\\\\localhost\\", "http:localhost", "http://@localhost/", "http://localhost/?", "http://localhost/#", " http://localhost ", "http://%31%32%37.0.0.1/" })
+        {
+            try
+            {
+                using var client = new TranscodingHttpClient(new Uri(url));
+
+                taken.Add(url);
+            }
+            catch (Exception refused) when (refused is ArgumentException or UriFormatException)
+            {
+                // left out
+            }
+        }
+
+        Assert.Equal(["http://@localhost/", " http://localhost "], taken);
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Writes_a_base_URL_s_path_as_its_platform_s_parser_does()
+    {
+        var called = new List<string>();
+
+        foreach (var path in new[] { "/api%41|x/./b/", "/é/", "/\"{}/" })
+        {
+            using var handler = new StubHandler((request, _) =>
+            {
+                called.Add(request.RequestUri!.PathAndQuery);
+
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("null", Encoding.UTF8, "application/json") });
+            });
+            using var client = new TranscodingHttpClient(new Uri($"http://localhost{path}"), new HttpCallerOptions { Handler = handler });
+
+            await client.Json(Json("null"));
+        }
+
+        Assert.Equal(["/apiA%7Cx/b/api/Transcoding/json", "/%C3%A9/api/Transcoding/json", "/%22%7B%7D/api/Transcoding/json"], called);
+    }
+
     [Fact]
     public async Task Reads_a_leading_stream_BOM_and_media_types_without_case()
     {
