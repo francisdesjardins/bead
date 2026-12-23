@@ -28,11 +28,11 @@ use crate::owner::{Owner, WeakOwner};
 use crate::platform::runtime_of;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED,
-    ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
-    TransportClientDisconnectOptions, TransportClientReconnectOptions, TransportServerAddress,
-    TransportServerClient, attempting, first_of, hold_reconnection, is_field_value,
-    refused_unless_open, tell_server,
+    CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
+    Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent, ServerListener,
+    ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions,
+    TransportServerAddress, TransportServerClient, attempting, first_of, hold_reconnection,
+    is_field_value, refused_unless_open, tell_client, tell_server,
 };
 
 #[cfg(test)]
@@ -184,7 +184,7 @@ impl ServerInner {
         self.later(move || {
             // a connect its client gave up on draws no connection
             if given_up.is_cancelled() {
-                drop(reply.send(Err(TransportError::cancelled("the connect was cancelled"))));
+                drop(reply.send(Err(TransportError::cancelled(CONNECT_CANCELLED))));
 
                 return;
             }
@@ -775,21 +775,7 @@ impl ClientPeer {
 
 impl ClientInner {
     fn tell<C: Fn(&dyn ClientListener)>(&self, call: C) {
-        let listeners = self.listeners.all();
-
-        self.listeners.each((
-            |listener: &(dyn ClientListener + 'static)| call(listener),
-            |error: RouterError| {
-                for heard in &listeners {
-                    // ! a listener of errors that panics would loop: its panic is dropped
-                    // (spec 15.1)
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        heard.on_error(&error);
-                    }))
-                    .ok();
-                }
-            },
-        ));
+        tell_client(&self.listeners, call);
     }
 
     // a message of the connection `serial` names told, or held behind what is held while its
@@ -866,16 +852,16 @@ impl ClientInner {
             }
 
             let outcome = match outcome {
-                Ok(_) if held.is_given_up => Err(TransportError::Connect(ConnectError::new(
-                    "the transport client was disposed as it connected",
-                ))),
+                Ok(_) if held.is_given_up => {
+                    Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
+                }
                 Ok(_) if held.is_closed_early => Err(TransportError::Connect(ConnectError::new(
                     "the in-memory transport server closed the connection as it opened",
                 ))),
                 // its signal cancelled in the turn its server drew it, before it settled: the
                 // cancel holds, and what was drawn is closed at once, unclean
                 Ok(_) if attempt.given_up.is_cancelled() => {
-                    Err(TransportError::cancelled("the connect was cancelled"))
+                    Err(TransportError::cancelled(CONNECT_CANCELLED))
                 }
                 outcome => outcome,
             };
@@ -1035,10 +1021,7 @@ impl MemoryTransportClient {
 
     /// Connects to its server, started as it is called: open once its server drew the connection.
     pub fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect {
-        match self.start_connect(options) {
-            Ok(outcome) => Connect::of(outcome),
-            Err(error) => Connect::refused(error),
-        }
+        Connect::started(self.start_connect(options))
     }
 
     #[expect(
@@ -1091,7 +1074,7 @@ impl MemoryTransportClient {
                 .as_ref()
                 .is_some_and(CancellationToken::is_cancelled)
             {
-                return Err(TransportError::cancelled("the connect was cancelled"));
+                return Err(TransportError::cancelled(CONNECT_CANCELLED));
             }
 
             // without its signal: a reconnection brings its own
@@ -1161,10 +1144,7 @@ impl MemoryTransportClient {
                     first_of((signal.cancelled(), attempt.given_up.cancelled())).await;
 
                 if is_cancelled && let Some(client) = client.upgrade() {
-                    client.settle((
-                        &attempt,
-                        Err(TransportError::cancelled("the connect was cancelled")),
-                    ));
+                    client.settle((&attempt, Err(TransportError::cancelled(CONNECT_CANCELLED))));
                 }
             });
         }
@@ -1221,9 +1201,7 @@ impl MemoryTransportClient {
     pub(crate) fn drop_all(&self) {
         let inner = &self.inner;
 
-        inner.give_up(TransportError::Connect(ConnectError::new(
-            "the transport client was disposed as it connected",
-        )));
+        inner.give_up(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)));
 
         let end = inner.drop_current();
 

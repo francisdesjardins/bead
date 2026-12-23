@@ -49,9 +49,10 @@ use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, connect_tls,
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
-    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    attempting, hold_reconnection, is_field_value, refused_unless_open,
+    CONNECT_CANCELLED as CANCELLED, CONNECT_DISPOSED as DISPOSED, ClientListener, ClientTransport,
+    Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting,
+    hold_reconnection, is_field_value, refused_unless_open, report_client, tell_client,
 };
 
 #[cfg(test)]
@@ -88,10 +89,6 @@ const LENGTH_BYTES: usize = 4;
 
 // where an envelope's kind stands in its prefix
 const KIND_OFFSET: usize = 1;
-
-const DISPOSED: &str = "the transport client was disposed as it connected";
-
-const CANCELLED: &str = "the connect was cancelled";
 
 const NO_FIELD_VALUE: &str =
     "a credential holds visible ASCII, spaces and tabs alone, none first or last";
@@ -771,29 +768,11 @@ impl fmt::Debug for HttpTransportClient {
 
 impl ClientInner {
     fn tell<C: Fn(&dyn ClientListener)>(&self, call: C) {
-        let listeners = self.listeners.all();
-
-        self.listeners.each((
-            |listener: &(dyn ClientListener + 'static)| call(listener),
-            |error: RouterError| {
-                for heard in &listeners {
-                    // ! a listener of errors that panics would loop: its panic is dropped
-                    // (spec 15.1)
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        heard.on_error(&error);
-                    }))
-                    .ok();
-                }
-            },
-        ));
+        tell_client(&self.listeners, call);
     }
 
     fn report(&self, error: &RouterError) {
-        for listener in self.listeners.all() {
-            // ! a listener of errors that panics is dropped, as its throw goes to no one
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.on_error(error)))
-                .ok();
-        }
+        report_client(&self.listeners, error);
     }
 
     fn is_current(&self, drawn: &Arc<Drawn>) -> bool {
@@ -1639,10 +1618,7 @@ impl HttpTransportClient {
     /// (spec 15.40). No socket opens, and its state, its security and the target a reconnection replays
     /// stay as they were.
     pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
-        match self.start_connect(options) {
-            Ok(outcome) => Connect::of(outcome),
-            Err(error) => Connect::refused(error),
-        }
+        Connect::started(self.start_connect(options))
     }
 
     fn start_connect(

@@ -58,7 +58,8 @@ use crate::failure::byte_count_of;
 use crate::owner::{Owner, WeakOwner};
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
-    ListenerId, Listeners, TransportClientReconnectOptions, attempting, hold_reconnection, joined,
+    CONNECT_CANCELLED, ListenerId, Listeners, TransportClientReconnectOptions, attempting,
+    hold_reconnection, joined,
 };
 
 /// How long a connection is silent before it is pinged, and a ping unanswered before it is closed,
@@ -3358,7 +3359,7 @@ impl BrokerParticipant {
             cancelled
                 .as_mut()
                 .poll(context)
-                .map(|()| Err(TransportError::cancelled("the connect was cancelled")))
+                .map(|()| Err(TransportError::cancelled(CONNECT_CANCELLED)))
         })
         .await
     }

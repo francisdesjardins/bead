@@ -35,17 +35,15 @@ use crate::life::ClientLife;
 use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED,
-    ReadyState, RouterClientTransport, Sent, TransportClientDisconnectOptions,
-    TransportClientReconnectOptions, attempting, first_of, hold_reconnection, is_field_value,
-    joined, refused_unless_open,
+    CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
+    Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting, first_of,
+    hold_reconnection, is_field_value, joined, refused_unless_open, report_client, tell_client,
 };
 
 /// What may wait on a connection for its broker, by default: a WebSocket's own bound, since a
 /// broker carries the same router's envelopes (spec 15.12).
 pub const MAXIMUM_UNSENT_BYTES: u64 = 184_551_424;
-
-const DISPOSED: &str = "the transport client was disposed as it connected";
 
 /// How a broker's client transport is built.
 #[derive(Debug, Clone, Default)]
@@ -148,29 +146,11 @@ impl fmt::Debug for BrokerTransportClient {
 
 impl ClientInner {
     fn tell<C: Fn(&dyn ClientListener)>(&self, call: C) {
-        let listeners = self.listeners.all();
-
-        self.listeners.each((
-            |listener: &(dyn ClientListener + 'static)| call(listener),
-            |error: RouterError| {
-                for heard in &listeners {
-                    // ! a listener of errors that panics would loop: its panic is dropped
-                    // (spec 15.1)
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        heard.on_error(&error);
-                    }))
-                    .ok();
-                }
-            },
-        ));
+        tell_client(&self.listeners, call);
     }
 
     fn report(&self, error: &RouterError) {
-        for listener in self.listeners.all() {
-            // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.on_error(error)))
-                .ok();
-        }
+        report_client(&self.listeners, error);
     }
 
     // the connect settles, once: a failure lets go of what it drew, its half and its connection
@@ -462,7 +442,7 @@ async fn opening(
         let failed = if attempt.record.is_marked() {
             stopped()
         } else {
-            TransportError::Connect(ConnectError::new(DISPOSED))
+            TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))
         };
 
         return client.settle((&attempt, Err(failed)));
@@ -519,7 +499,7 @@ async fn opening(
         Err(_dropped) => {
             return client.settle((
                 &attempt,
-                Err(TransportError::Connect(ConnectError::new(DISPOSED))),
+                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
             ));
         }
     };
@@ -590,7 +570,7 @@ async fn opening(
         }
         Ok((false, true)) | Err(_) => client.settle((
             &attempt,
-            Err(TransportError::Connect(ConnectError::new(DISPOSED))),
+            Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
         )),
     }
 }
@@ -624,7 +604,7 @@ async fn judged(
             "the link of {} went down as it connected",
             config.id
         ))),
-        Err(_) => TransportError::Connect(ConnectError::new(DISPOSED)),
+        Err(_) => TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)),
     }
 }
 
@@ -679,10 +659,7 @@ impl BrokerTransportClient {
     /// disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
     /// before anything moves, its state and its target kept (spec 15.21).
     pub fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
-        match self.start_connect(options) {
-            Ok(outcome) => Connect::of(outcome),
-            Err(error) => Connect::refused(error),
-        }
+        Connect::started(self.start_connect(options))
     }
 
     fn start_connect(
@@ -739,7 +716,7 @@ impl BrokerTransportClient {
                 .as_ref()
                 .is_some_and(CancellationToken::is_cancelled)
             {
-                return Err(TransportError::cancelled("the connect was cancelled"));
+                return Err(TransportError::cancelled(CONNECT_CANCELLED));
             }
 
             // without its signal: a reconnection brings its own
@@ -808,7 +785,7 @@ impl BrokerTransportClient {
                 if is_cancelled && let Some(client) = client.upgrade() {
                     client.settle((
                         &cancelled,
-                        Err(TransportError::cancelled("the connect was cancelled")),
+                        Err(TransportError::cancelled(CONNECT_CANCELLED)),
                     ));
                 }
             });
@@ -840,7 +817,7 @@ impl BrokerTransportClient {
         if let Some(attempt) = connecting {
             inner.settle((
                 &attempt,
-                Err(TransportError::Connect(ConnectError::new(DISPOSED))),
+                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
             ));
         }
 

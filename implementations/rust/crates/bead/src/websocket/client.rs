@@ -40,9 +40,11 @@ use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
-    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    attempting, caught, caught_future, hold_reconnection, is_field_value, refused_unless_open,
+    CONNECT_CANCELLED as CANCELLED, CONNECT_DISPOSED as DISPOSED, ClientListener, ClientTransport,
+    Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting, caught,
+    caught_future, hold_reconnection, is_field_value, refused_unless_open, report_client,
+    tell_client,
 };
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
@@ -61,12 +63,6 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 // the path a connect asks for when it names none
 const PATHNAME: &str = "/";
-
-// what a connect given up by its client's dispose says
-const DISPOSED: &str = "the transport client was disposed as it connected";
-
-// what a connect its signal gave up says
-const CANCELLED: &str = "the connect was cancelled";
 
 // the field that marks a refusal of a transport's own (spec 15.6)
 const REFUSAL_HEADER: &str = "bead-refusal";
@@ -445,29 +441,11 @@ fn timer_of(clock: &SharedClock, timeout: Duration) -> Option<Armed> {
 
 impl ClientInner {
     fn tell<C: Fn(&dyn ClientListener)>(&self, call: C) {
-        let listeners = self.listeners.all();
-
-        self.listeners.each((
-            |listener: &(dyn ClientListener + 'static)| call(listener),
-            |error: RouterError| {
-                for heard in &listeners {
-                    // ! a listener of errors that panics would loop: its panic is dropped
-                    // (spec 15.1)
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        heard.on_error(&error);
-                    }))
-                    .ok();
-                }
-            },
-        ));
+        tell_client(&self.listeners, call);
     }
 
     fn report(&self, error: &RouterError) {
-        for listener in self.listeners.all() {
-            // ! a listener of errors that panics is dropped, as its throw goes to no one
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.on_error(error)))
-                .ok();
-        }
+        report_client(&self.listeners, error);
     }
 
     // the TLS a secured connect speaks: the one given, of its `tls`, or the platform's, built once
@@ -1064,10 +1042,7 @@ impl WebSocketTransportClient {
     /// provider is asked, and its state, its security and the target a reconnection replays stay
     /// as they were.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
-        match self.start_connect(options) {
-            Ok(outcome) => Connect::of(outcome),
-            Err(error) => Connect::refused(error),
-        }
+        Connect::started(self.start_connect(options))
     }
 
     fn start_connect(
