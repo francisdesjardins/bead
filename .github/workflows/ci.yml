@@ -84,8 +84,8 @@ jobs:
   # identical to the committed ones, byte for byte. Then spec/check.py, from its hash-locked
   # dependencies: each file under its schema, the version of its document, the spec's sections and
   # the vector groups naming each other, the companion's expositions read as 0.0.4, each side's
-  # tests reading every group, and each count the tables of files of docs/support.md and the README
-  # state.
+  # tests reading every group, and each count the tables of files of docs/support.md and
+  # spec/README.md state.
   spec:
     name: Spec
     needs: scope

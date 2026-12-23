@@ -207,7 +207,7 @@ that meets the Tenth Man:
   `tools/protobuf-conformance.mjs differential` holds a `proto` payload
   ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md)):
   the parsers the sides fuzz, the ten every side shares
-  ([the root README](../../README.md#fuzzing)), each read on one corpus by every side and compared,
+  ([Fuzzing](../maintaining.md#fuzzing)), each read on one corpus by every side and compared,
   beside the seeded mutations of the envelope and the parcel that each side's suite reads alike and
   judges alone; and the `envelope` target's writer held to the refusals it documents, as
   `broker-parcel`'s is ([0006](0006-a-rule-has-its-gate.md));
@@ -304,12 +304,12 @@ that meets the Tenth Man:
   keeps ahead of each release's libraries: packed reproducibly by one tool, and packed again from a
   fresh clone of the tag to be compared byte for byte; attached once, from a draft that holds every
   file, checked, then published by its id; immutable releases, checked by the run once it
-  publishes; the dispatch on the tag alone; the attestation's one bundle attached; the README's
+  publishes; the dispatch on the tag alone; the attestation's one bundle attached; Installing Bead's
   check in POSIX shell and PowerShell 7, by the tag's commit held on `main`, every sum, GitHub's CLI
-  and cosign; the README's C# part judged by what restore took, and a Rust block that checks the
-  commit `Cargo.lock` holds; the README's blocks run before publishing, and by `guides.yml` on
-  every push that changes them, beside the guide's library block; `BEADC-TODO.md` giving the
-  README's check whole; and beadc's image's signature weighed against its attestation, in a round of
+  and cosign; its C# part judged by what restore took, and a Rust block that checks the
+  commit `Cargo.lock` holds; its blocks run before publishing, and by `guides.yml` on
+  every push that changes them, beside Getting started's library block; `BEADC-TODO.md` giving
+  that check whole; and beadc's image's signature weighed against its attestation, in a round of
   0055's own.
 
 A part that lands leaves this list, and brings its gates to [0006](0006-a-rule-has-its-gate.md)'s

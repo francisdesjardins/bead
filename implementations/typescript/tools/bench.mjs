@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // node --expose-gc implementations/typescript/tools/bench.mjs [--runs 3] [--seconds 3] [--json] [--transcoding] [--filter id-or-name]
-// The README defines bead-bench/1 and the scope of each measurement.
+// docs/maintaining.md defines bead-bench/1 and the scope of each measurement.
 
 import { build } from 'esbuild';
 import { execFileSync, spawn } from 'node:child_process';

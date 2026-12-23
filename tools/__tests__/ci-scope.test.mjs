@@ -373,7 +373,8 @@ const CASES = [
   ['.github/workflows/drift.yml', ['commits']],
   ['.github/workflows/packages.yml', ['commits']],
   ['tools/pack-typescript.mjs', ['commits', 'typescript']],
-  ['README.md', ['commits', 'spec']],
+  ['README.md', ['commits']],
+  ['spec/README.md', ['commits', 'spec']],
   ['tools/twins.tsv', ['commits']],
   ['tools/wire-names.tsv', ['commits', 'typescript', 'dotnet', 'rust']],
   ['tools/check-versions.mjs', ['commits', 'spec']],
@@ -627,6 +628,8 @@ describe('the rules', () => {
       areasOf([
         'CHANGELOG.md',
         'CLAUDE.md',
+        'README.md',
+        'docs/building.md',
         'docs/decisions/README.md',
         'docs/guides/getting-started.md',
         'docs/maintaining.md',
@@ -641,7 +644,7 @@ describe('the rules', () => {
 
   test('the documents another job reads run that job too', () => {
     assert.deepEqual(areasOf(['docs/support.md']), ['spec', 'commits']);
-    assert.deepEqual(areasOf(['README.md']), ['spec', 'commits']);
+    assert.deepEqual(areasOf(['spec/README.md']), ['spec', 'commits']);
     assert.deepEqual(areasOf(['implementations/typescript/README.md']), [
       'playwright',
       'typescript',

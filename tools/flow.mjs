@@ -448,7 +448,7 @@ const onDevelop = (root, branch) => {
   }
   if (FLOWED.test(branch)) {
     throw new Error(
-      `${branch}: a release or a hotfix is finished by git flow and tools/release.mjs (README, Releasing), never by this tool`
+      `${branch}: a release or a hotfix is finished by git flow and tools/release.mjs (docs/maintaining.md, The release), never by this tool`
     );
   }
   if (

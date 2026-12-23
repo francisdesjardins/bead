@@ -1,0 +1,140 @@
+# Installing Bead
+
+Bead's libraries come from its GitHub releases. Nothing is on npm, NuGet or crates.io yet. You download
+the TypeScript tarball or the C# packages, or point Cargo at the release's Git tag, and your project
+pins that version. Everything else a library needs comes from its usual registry.
+
+Pick a version on the [releases page](https://github.com/francisdesjardins/bead/releases) whose files
+include the libraries and `SHA256SUMS`, and put it in place of `X.Y.Z` below.
+
+`beadc`, the generator, is a container image.
+[The image and its wrappers](../../builder/README.md#the-image-and-its-wrappers) shows how to verify it
+and pin it. If you are starting from an empty folder, [Getting started](getting-started.md) takes you
+through all of this with a working service at the end.
+
+## Check the release's archives
+
+You need the [GitHub CLI](https://cli.github.com/). This downloads the TypeScript tarball, the eight C#
+packages and their sums, then checks each file twice: its sum, and the attestation that says which
+workflow built it, from which tag.
+
+```sh
+set -eu
+gh release download vX.Y.Z --repo francisdesjardins/bead \
+  --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
+(
+  cd bead-release-X.Y.Z
+  sha256sum --check SHA256SUMS
+  for archive in *.tgz *.nupkg SHA256SUMS; do
+    gh attestation verify "$archive" --repo francisdesjardins/bead \
+      --signer-workflow francisdesjardins/bead/.github/workflows/packages.yml \
+      --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+  done
+)
+```
+
+The sum tells you the file arrived whole. The attestation tells you it came from this repository's
+packages workflow, on a GitHub-hosted runner, at that tag. If your team trusts a particular commit, add
+`--source-digest <commit>` to hold the check to it as well.
+
+In PowerShell, `Get-FileHash <archive> -Algorithm SHA256` gives the sum to compare with its line in
+`SHA256SUMS`. The `gh attestation verify` command is the same.
+
+## TypeScript
+
+You need Node 24.9 or later. From your application's folder, install the tarball you checked:
+
+```sh
+npm install --save-exact ./bead-release-X.Y.Z/francisdesjardins-bead-X.Y.Z.tgz
+```
+
+The package is `@francisdesjardins/bead`, and you import from its subpaths, such as
+`@francisdesjardins/bead/service`. It ships JavaScript with its type declarations.
+
+Some features need a package of their own, which you install when you use them:
+
+| For                                     | Install              |
+| --------------------------------------- | -------------------- |
+| protobuf payloads, and the HTTP gateway | `@bufbuild/protobuf` |
+| the WebSocket transport in Node         | `ws`                 |
+| the HTTP client in Node                 | `undici`             |
+| MQTT 5                                  | `mqtt`               |
+| AMQP 1.0                                | `rhea`               |
+
+If your application is in TypeScript, also install `@types/node`, and `@types/ws` when you use `ws`. Add
+`"node"` to `compilerOptions.types` in your `tsconfig.json`.
+
+## C#
+
+The packages target .NET 10. Keep all the release's `.nupkg` files in one folder, because the libraries
+refer to each other at that version.
+
+Save this as `nuget.config` in your application's folder. It takes every `FrancisDesjardins.Bead.*`
+package from the folder you checked, and everything else from nuget.org:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="bead-release" value="bead-release-X.Y.Z" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="bead-release">
+      <package pattern="FrancisDesjardins.Bead.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+You write this file by hand, since no `dotnet` command writes a source mapping. NuGet reads one from
+version 6.0 on.
+
+Then add the packages your application calls, and build. NuGet restores the others they need from the
+same folder.
+
+```sh
+dotnet add package FrancisDesjardins.Bead.Core --version X.Y.Z
+dotnet build
+```
+
+The eight packages are:
+
+- `FrancisDesjardins.Bead.Core`
+- `FrancisDesjardins.Bead.Protobuf`
+- `FrancisDesjardins.Bead.Transcoding`
+- `FrancisDesjardins.Bead.Transcoding.Http`
+- `FrancisDesjardins.Bead.Transport.Http`
+- `FrancisDesjardins.Bead.Transport.WebSockets`
+- `FrancisDesjardins.Bead.Transport.Mqtt`
+- `FrancisDesjardins.Bead.Transport.Amqp`
+
+When a restore goes wrong, the code says why:
+
+| Code   | What happened                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| NU1101 | The package is not in the folder. It is never looked for on nuget.org.                                                 |
+| NU1102 | You asked for a version above the folder's.                                                                            |
+| NU1603 | You asked for a version below the folder's and got the folder's. A warning, or an error under `TreatWarningsAsErrors`. |
+
+A package already in your machine's global packages folder is used from there, without a lookup.
+
+## Rust
+
+You need Rust 1.99.1 or later and edition 2024. There is no archive to download: Cargo takes the crate
+from the repository, at the release's tag. In your `Cargo.toml`:
+
+```toml
+[dependencies]
+bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "vX.Y.Z" }
+```
+
+Turn on the features you need on that line, such as `websocket`, `http`, `mqtt`, `transcoding` or
+`gateway`. `francisdesjardins-bead-protobuf` and `francisdesjardins-bead-protobuf-build` take the same
+Git URL and tag.
+
+Commit your `Cargo.lock`. It pins the commit the tag resolved to.

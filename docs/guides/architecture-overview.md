@@ -1,19 +1,16 @@
 # How Bead fits together
 
-The mental model a team needs before it adopts Bead: what it writes, what beadc makes of it, what
-runs, and where Bead stands beside gRPC-Web, Connect and SignalR.
+Read this before you decide whether to use Bead. It says what you write, what `beadc` makes of it, what
+runs, and how Bead compares with gRPC-Web, Connect and SignalR.
 
-> **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
-> its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
-> release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
-> crates.io: their publication is ahead. beadc's image is on GitHub's container registry at each
-> release, attested and signed, and a team pins it by its digest. [The support matrix](../support.md)
-> says what each side plays and what is ahead.
+> Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
+> on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). The [support matrix](../support.md)
+> says what each side has.
 
 ## From a `.proto` to what runs
 
-A team writes three things: the `.proto` that declares its services, `beadc.yaml`, which says what
-each language gets, and the resolvers and calls. beadc writes everything between them.
+You write three things: the `.proto` that declares your services, `beadc.yaml`, which says what each
+language gets, and the resolvers and calls. beadc writes what goes between them.
 
 ```mermaid
 flowchart LR
@@ -89,8 +86,8 @@ flowchart TB
 
 ## One call, one command, one paced subscription
 
-The three kinds of call the getting-started project makes, as envelopes. A command is a request
-the server makes, on an even call id; a client's calls are odd.
+These are the three kinds of call of the getting-started project, as envelopes. A client numbers its calls
+with odd ids, and a server its commands with even ones.
 
 ```mermaid
 sequenceDiagram
@@ -110,16 +107,14 @@ sequenceDiagram
   S->>C: NOTIFICATION the latest sample of its key
 ```
 
-A paced subscription's request is its first credit. Past its credit, a notification waits in its
-subscription's queue, and one of the same key replaces the one waiting; a queue past its bounds,
-64 notifications or 1 MiB by default, ends the subscription `CAPACITY_EXCEEDED` rather than drop
-anything in silence.
+The subscription's request gives the first credit. Once the credit is used, a notification waits in a queue,
+and a newer one of the same key takes its place. If the queue passes its bounds, 64 notifications or 1 MiB
+by default, the subscription ends with `CAPACITY_EXCEEDED`, so the client knows it missed something.
 
 ## Bead beside gRPC-Web, Connect and SignalR
 
-Each cell is what Bead's sources say of Bead, or what the other project's own documentation, linked
-below the table, says of it. A cell that reads "not stated" means the pages linked do not say;
-it claims nothing either way.
+Each column says what that project's own documentation says, linked below the table. "Not stated" means those
+pages do not say, and nothing more.
 
 | What a team asks                             | Bead                                                                                                                                                                                      | gRPC-Web                                                                                     | Connect                                                                                                                                                                                      | SignalR                                                                                                                                                                                                        |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -148,13 +143,9 @@ SignalR's [overview](https://learn.microsoft.com/en-us/aspnet/core/signalr/intro
 Bead's cells come from [the root README](../../README.md), [the support matrix](../support.md),
 [the builder's README](../../builder/README.md) and the implementations' READMEs.
 
-**What Bead is for.** Calls in which a client and its server hold a conversation rather than
-trade messages: state the client follows as it changes, a server that asks its client
-something mid-call, a large upload beside other calls, calls across a topic-based broker that
-already joins services and devices. A browser speaks it with no translating proxy in between, and
-the TypeScript, C# and Rust sides keep one behaviour.
+Bead suits a client and a server that hold a conversation: state the client follows as it changes, a server
+that asks its client something in the middle of a call, a large upload beside other calls, or calls across a
+broker that already joins your services and devices. A browser speaks it directly, with no translating
+proxy.
 
-**Where it stands.** beadc's image is published at each release, and so are the TypeScript tarball
-and the C# packages, attached to the release's GitHub Release; Rust is taken by the release's Git
-tag. No package is on npm, NuGet or crates.io. Bead has not run in production. What each side
-plays, and what is ahead, is in [the support matrix](../support.md).
+Bead has not run in production, and it has no package on npm, NuGet or crates.io.

@@ -69,7 +69,7 @@ lock, the builder's resolution set again to the TypeScript side's locked version
 **The blueprint reader is fuzzed by hand and every week**, guided by coverage, from
 [`tools/fuzz/`](tools/fuzz/blueprint.ts), a Yarn project of its own that `yarn install` there
 installs, so neither this project's install nor a pull request's CI fetches Jazzer.js; the root's
-`tools/fuzz.mjs` seeds, bundles and runs it ([the root README](../README.md#fuzzing), Fuzzing).
+`tools/fuzz.mjs` seeds, bundles and runs it ([Fuzzing](../docs/maintaining.md#fuzzing)).
 
 **protoc is pinned by [`protoc.json`](protoc.json)**: its version, 36.2, the oldest Google.Protobuf
 the C# it writes runs on, 3.36.2, the runtime its release pairs it with, and each release archive's
@@ -344,8 +344,8 @@ ignores: what the service needs before it runs, and the commands that build and 
 **Its dependencies** are the least its choices need, each at the floor its side states, held by
 `tools/check-examples.mjs`. Bead's own libraries come at beadc's version, the release's way: the
 TypeScript tarball, or the C# packages, downloaded into `bead-release/` and checked by the release's
-`SHA256SUMS`, which shows a download whole, not who made it. The root README's
-[Check the release's archives](../README.md#check-the-releases-archives) checks who made them. The
+`SHA256SUMS`, which shows a download whole, not who made it. Installing Bead's
+[Check the release's archives](../docs/guides/installing.md#check-the-releases-archives) checks who made them. The
 Rust crates come by the release's git tag.
 
 **What each part answers:**

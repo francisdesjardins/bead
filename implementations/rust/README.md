@@ -31,7 +31,7 @@ its gateway [decision 0052](../../docs/decisions/0052-the-rust-sides-gateway-is-
 ## Install
 
 Take `francisdesjardins-bead` as a Cargo Git dependency pinned to a release tag, with its library
-named `bead`. The root's [Install](../../README.md#install) gives the `Cargo.toml` line and the
+named `bead`. [Installing Bead](../../docs/guides/installing.md#rust) gives the `Cargo.toml` line and the
 features; the protobuf crates use the same URL and tag. Commit `Cargo.lock` to pin the resolved
 commit. Rust packages are consumed through Git; the release carries no Rust archive.
 
@@ -456,7 +456,7 @@ named by the TypeScript side's sentence in snake case, play the Rust client agai
 C# and Rust servers, over WebSocket, over HTTP and, where `BEAD_MQTT_URL` names a broker, over
 MQTT 5, once `BEAD_INTEROP_REQUIRED=1` asks, and are ignored otherwise, saying so; the
 other sides' interop tests start the binary `BEAD_INTEROP_RUST_SERVER` names
-([the root README](../../README.md#interop-every-way)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
+([the interop](../../docs/building.md#the-interop)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
 crate's list of its public items anew, its diff the change's to review.
 
 ## Fuzzing and the bench
@@ -470,7 +470,7 @@ bytes; `mqtt-packets`, its MQTT 5 client's reader of a broker's packets, and
 `mqtt-websocket-frames`, its reader of an MQTT 5 WebSocket's frames, the Rust side's alone, since
 the other sides read a broker's bytes through MQTT.js and MQTTnet.
 [`fuzz.yml`](../../.github/workflows/fuzz.yml) runs the twelve every week, each ten minutes, its
-corpus kept between runs ([the root README](../../README.md#fuzzing)).
+corpus kept between runs ([Fuzzing](../../docs/maintaining.md#fuzzing)).
 `crates/bead/tests/envelope_fuzz.rs` and `broker_parcel_fuzz.rs` feed the envelope readers and the
 parcel's seeded mutations of `spec/vectors.json` in the suite, from `bead::testing::mutations`, the
 generator every side shares; `mqtt_packets_fuzz.rs` feeds the MQTT 5 packets' reader seeded

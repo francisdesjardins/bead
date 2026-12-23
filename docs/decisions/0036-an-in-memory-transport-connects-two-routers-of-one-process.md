@@ -87,7 +87,7 @@ with a `ConnectError` at once.
 draws one per HTTP exchange opens and closes a connection in the trace and the connections' gauge
 for each, which is what HTTP is. Each side's bench measures a connection drawn, called once and
 closed over the in-memory transport against calls on one connection kept, so that cost is a number
-and a regression shows ([Measurement](../../README.md#measurement)).
+and a regression shows ([the benches](../maintaining.md#the-benches)).
 
 **No conformance case holds the in-memory transport**: `spec/transports.json` plays HTTP and
 WebSocket over real sockets and a broker's transport over its brokers, the in-memory broker among

@@ -292,7 +292,7 @@ one an envelope, one a parcel, is the whole cost. A side that counts reads the m
 a call, at its router's gates, never the wall clock, and adds to series it reaches through what it
 holds already, with no lookup of its own and no allocation. Where Bead goes
 ([the index](README.md#where-bead-goes)), a counted call is measured against one not counted, on
-each side, a measure beside those the benches take ([the root README](../../README.md#measurement)),
+each side, a measure beside those the benches take ([the benches](../maintaining.md#the-benches)),
 and it gates nothing: what the clause bounds, the readings and the allocations, its gates hold.
 
 - **Its gates** ([0006](0006-a-rule-has-its-gate.md)): each side's test clock counts its readings;
