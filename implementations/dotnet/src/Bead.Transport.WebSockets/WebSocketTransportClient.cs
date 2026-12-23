@@ -618,30 +618,8 @@ public sealed class WebSocketTransportClient : IClientTransport
 
         lock (_gate)
         {
-            if (_readyState == ReadyState.Reconnecting)
-            {
-                throw new InvalidOperationException("the transport client is already reconnecting");
-            }
-
-            if (_lastConnectOptions is null)
-            {
-                throw new InvalidOperationException("the transport client was never connected");
-            }
-
-            if (_readyState is ReadyState.Connecting or ReadyState.Closing)
-            {
-                throw new InvalidOperationException($"the transport client cannot reconnect while {NameOf(_readyState)}");
-            }
-
-            // * a fixed delay held as it is called, after the state's guards and before its token,
-            // so a refused one moves nothing (spec 1.4)
-            TransportReconnection.Held(reconnect);
-
-            // before the drop below, so a token cancelled already leaves an open connection alone
-            if (token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
+            TransportClientLife.AssertReconnects(_readyState, _lastConnectOptions);
+            TransportReconnection.AssertStarts(reconnect);
 
             // taken out as the state turns to reconnecting, so its end, however soon, tells nothing
             target = _lastConnectOptions;
@@ -784,10 +762,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             if (_own is null)
             {
                 // ! none built anew once disposed: nothing would let go of it
-                if (_life.IsDisposed)
-                {
-                    throw TransportClientLife.Disposed();
-                }
+                _life.ThrowIfDisposed();
 
                 _ownTls = _options.Tls is { } given ? Bead.Tls.CredentialsOf(given) : null;
                 _own = new HttpMessageInvoker(OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions
@@ -866,12 +841,6 @@ public sealed class WebSocketTransportClient : IClientTransport
         }
 
         return lines.Count == 1 && offered.Contains(lines[0], StringComparer.Ordinal);
-    }
-
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
     }
 
     // the credential a connect is given, refused before anything moves: one beside a provider, one a
@@ -1044,19 +1013,7 @@ public sealed class WebSocketTransportClient : IClientTransport
 
         lock (_gate)
         {
-            // ! a dispose since its first guard: what it would open, nothing would let go of
-            if (!isAttempt && _life.IsDisposed)
-            {
-                throw TransportClientLife.Disposed();
-            }
-
-            if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
-            {
-                throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
-            }
-
-            // honoured before anything moves, so one cancelled already leaves the state as it was
-            token.ThrowIfCancellationRequested();
+            _life.AssertConnects(_readyState, (token, isAttempt));
 
             _lastConnectOptions = options;
             _lastConnectTarget = target;
@@ -1117,7 +1074,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                 linked.Token.ThrowIfCancellationRequested();
                 using var upgrading = gate.Upgrading(InvokerOf());
                 var opening = socket.ConnectAsync(uri, upgrading, linked.Token);
-                _ = opening.ContinueWith((completed) => { _ = completed.Exception; }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                LateFailures.Observe(opening);
                 await opening.WaitAsync(linked.Token);
             }
             catch (OperationCanceledException reason) when (timeout is { IsCancellationRequested: true } && !token.IsCancellationRequested)

@@ -601,7 +601,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
             catch (TimeoutException reason)
             {
-                Observed(answered);
+                LateFailures.Observe(answered);
 
                 // * let go at once, as a filter asked before its SUBACK is: its broker reads that
                 // UNSUBSCRIBE after the SUBSCRIBE ([MQTT-3.10.4-2])
@@ -661,20 +661,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
         }
 
-        Observed(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
-    }
-
-    // a task whose failure nobody awaits any more, observed
-    private static void Observed(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        LateFailures.Observe(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
     }
 
     /// <summary>
@@ -713,7 +700,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         catch (TimeoutException reason)
         {
-            Observed(leaving);
+            LateFailures.Observe(leaving);
 
             throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the subscription of {Id} to {filter} had no UNSUBACK within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
         }
