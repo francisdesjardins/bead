@@ -503,6 +503,40 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
+    public async Task A_command_unanswered_in_time_closes_its_connection_then_tells_debug_why_it_failed()
+    {
+        var late = new TimeoutException("no answer came in 10 milliseconds");
+        var told = new List<string>();
+        var router = new RecordingRouter
+        {
+            Answer = (_) =>
+            {
+                return Task.FromException<RouterResult>(late);
+            },
+        };
+        var manager = new ServiceManager(router, new ServiceManagerOptions
+        {
+            CloseConnection = (connectionHandle) =>
+            {
+                told.Add($"closes {connectionHandle}");
+            },
+        });
+
+        manager.Debug += (error, step) =>
+        {
+            Assert.Null(step.Rx);
+            told.Add($"{step.Direction} {error?.Message ?? "sent"}");
+        };
+
+        Assert.Same(late, await Assert.ThrowsAsync<TimeoutException>(() =>
+        {
+            return manager.GetCommand(Echo, Asked)(new Text("run"))(new CommandOptions { CloseOnTimeout = true, ConnectionHandle = Handle })
+                .WaitAsync(Patience, Cancelled);
+        }));
+        Assert.Equal(["Tx sent", $"closes {Handle}", "Rx no answer came in 10 milliseconds"], told);
+    }
+
+    [Fact]
     public async Task Get_command_asks_one_connection_as_a_server_request_does_and_tells_debug_it_is_a_command()
     {
         var router = new RecordingRouter();

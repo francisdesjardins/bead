@@ -471,6 +471,34 @@ test('raises reconnect once as it starts, open or closed, and not on a misuse', 
   expect(client.isOpen()).toBe(true);
 });
 
+test('cancels a reconnection before its first attempt when its start listener cancels', async () => {
+  await using started = await startServer();
+  await using client = createHTTPTransportClient({ isListening: false });
+  const cancelling = new AbortController();
+  const told: string[] = [];
+
+  client.on('close', () => {
+    told.push('close');
+  });
+  client.on('reconnect', () => {
+    told.push('reconnect');
+    cancelling.abort();
+  });
+  await client.connect({ host, port: started.port });
+  await expect(
+    client.reconnect({ maximumAttempts: 1, signal: cancelling.signal })
+  ).rejects.toMatchObject({ name: 'CancelError', message: 'the reconnection was cancelled' });
+  // the connection it replaced let go of, which its server hears
+  await expect
+    .poll(() => {
+      return started.server.clients.length;
+    })
+    .toBe(0);
+
+  // its start told and no close, no attempt made
+  expect([client.isClosed(), told, started.connections.length]).toEqual([true, ['reconnect'], 1]);
+});
+
 test('throws a ReconnectException carrying the last failure, ending closed', async () => {
   const fake = createFakeFetch();
   await using client = createHTTPTransportClient({ isListening: false, fetch: fake.fetch });

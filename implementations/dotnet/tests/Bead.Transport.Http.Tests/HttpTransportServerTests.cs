@@ -268,25 +268,6 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         };
     }
 
-    // whether nothing came on a socket for the window given, on the real clock, polled: an
-    // abandoned read would take what comes after it
-    private static async Task<bool> IsSilentFor(Wire wire, TimeSpan window)
-    {
-        var watch = Stopwatch.StartNew();
-
-        while (watch.Elapsed < window)
-        {
-            if (wire.Available > 0)
-            {
-                return false;
-            }
-
-            await Task.Delay(20, Cancelled);
-        }
-
-        return wire.Available == 0;
-    }
-
     private static HttpRequestMessage Over(HttpRequestMessage request, Version version)
     {
         request.Version = version;

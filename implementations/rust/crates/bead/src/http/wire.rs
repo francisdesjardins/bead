@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
@@ -32,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clock::{HyperTimer, Schedule, SharedClock};
 use crate::judgement::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
+use crate::lock::locked;
 use crate::net::bounds::{LINGER, SendPace};
 use crate::net::linger::close_in_stages;
 use crate::net::listening::{unless_cancelled, unmarked, within};
@@ -120,7 +121,7 @@ impl Flow {
 
     /// Holds `pace` until its connection ends, or it judges nothing waits.
     pub(crate) fn pace(&self, pace: SendPace) {
-        let mut paces = self.paces.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut paces = locked(&self.paces);
 
         paces.retain(SendPace::is_running);
         paces.push(pace);
@@ -128,16 +129,11 @@ impl Flow {
 
     // whether a pace still judges what waits for its socket
     fn is_paced(&self) -> bool {
-        self.paces
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(SendPace::is_running)
+        locked(&self.paces).iter().any(SendPace::is_running)
     }
 
     fn stop_paces(&self) {
-        let paces =
-            core::mem::take(&mut *self.paces.lock().unwrap_or_else(PoisonError::into_inner));
+        let paces = core::mem::take(&mut *locked(&self.paces));
 
         for pace in paces {
             pace.stop();

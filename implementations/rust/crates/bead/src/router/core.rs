@@ -1589,27 +1589,31 @@ pub(crate) fn admit<S: Side>(state: &mut S, admitted: Vec<Admitted>) {
         }
 
         if let Some(credit_end) = credit_end {
-            send_credits(state, vec![(call, credit_end)]);
+            send_credit(state, (call, credit_end));
         }
     }
 }
 
-/// Sends each credit the budget let a transfer grant.
-pub(crate) fn send_credits<S: Side>(state: &mut S, credits: Vec<(CallAddress, u64)>) {
-    for (call, credit_end) in credits {
-        send_reporting(
-            state,
-            (
-                Envelope::Credit {
-                    header: CreditHeader {
-                        call_id: call.call_id,
-                        credit_end,
-                        paced: false,
-                    },
+fn send_credit<S: Side>(state: &mut S, (call, credit_end): (CallAddress, u64)) {
+    send_reporting(
+        state,
+        (
+            Envelope::Credit {
+                header: CreditHeader {
+                    call_id: call.call_id,
+                    credit_end,
+                    paced: false,
                 },
-                &call.connection_handle,
-            ),
-        );
+            },
+            &call.connection_handle,
+        ),
+    );
+}
+
+/// Grants `transfer` the credit it is due, if any.
+pub(crate) fn grant_credit<S: Side>(state: &mut S, transfer: u64) {
+    if let Some(credit) = state.core().receivings.grant(transfer) {
+        send_credit(state, credit);
     }
 }
 
@@ -2280,14 +2284,7 @@ fn admit_routed<S: Side>(
 
     touch_request_transfer(state, (transfer, timeout));
 
-    let credits = state
-        .core()
-        .receivings
-        .grant(transfer)
-        .into_iter()
-        .collect();
-
-    send_credits(state, credits);
+    grant_credit(state, transfer);
 }
 
 // arms the wait of a request's opening the budget does not admit yet, in its transfer's timer:
@@ -2963,14 +2960,7 @@ fn receive_request_chunk<S: Side>(
         Ok(ChunkOutcome::Placed) => {
             touch_request_transfer(state, (transfer, timeout));
 
-            let credits = state
-                .core()
-                .receivings
-                .grant(transfer)
-                .into_iter()
-                .collect();
-
-            send_credits(state, credits);
+            grant_credit(state, transfer);
         }
         Ok(ChunkOutcome::Complete) => {
             let (payload, admitted) = state.core().receivings.complete(transfer);

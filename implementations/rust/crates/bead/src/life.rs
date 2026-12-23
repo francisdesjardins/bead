@@ -8,12 +8,13 @@
 //! gives is awaited by its server's cover, so a future dropped leaves the server's life as it goes.
 
 use core::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::errors::{ProgrammerError, TransportError};
+use crate::lock::locked;
 use crate::router::types::{BoxFuture, RouterError};
 use crate::transport::{
     CONNECT_CANCELLED, RECONNECTION_CANCELLED, ReadyState, TransportClientReconnectOptions,
@@ -51,10 +52,6 @@ impl core::fmt::Debug for Life {
             .field("ready", &self.ready_state())
             .finish_non_exhaustive()
     }
-}
-
-fn locked(state: &Mutex<LifeState>) -> MutexGuard<'_, LifeState> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 // what a refusal of the life's own is: its application's misuse
@@ -371,7 +368,7 @@ impl ClientLife {
         };
         // * one given, a child of it, which its dispose cancels from the list it keeps
         let signal = given.child_token();
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = locked(&self.state);
 
         // ! under its lock, as its dispose cancels: a signal kept after it is cancelled here
         if self.lifetime.is_cancelled() {
@@ -434,7 +431,7 @@ impl ClientLife {
         S: FnOnce() -> BoxFuture<Result<(), RouterError>>,
     {
         let settle = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = locked(&self.state);
 
             if let Some(settled) = &state.disposed {
                 return shared(settled.clone());

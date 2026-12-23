@@ -135,8 +135,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // is (spec 15.24); under its gate
     private long _downsHeard;
     private long _downsTaken;
-    // its link went down as it stopped: a let-go that fails then is that loss, never reported; set
-    // under its gate
+    // its link went down as it stopped, held until its stop settles: a let-go that fails then is that
+    // loss, never reported (spec 15.21); set under its gate
     private bool _isDownAsItStops;
     // what gives up the reconnection under way, as its link is taken over
     private CancellationTokenSource? _relinking;
@@ -443,19 +443,6 @@ public sealed class BrokerParticipant : IAsyncDisposable
             lock (_gate)
             {
                 return _isStopping || _isDisposed;
-            }
-        }
-    }
-
-    // whether its link went down as it stops, so that what its stop lets go of then is told
-    // nothing, its link having let it go of its own, and held until its stop settles (spec 15.21)
-    private bool IsDownAsItStops
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _isDownAsItStops;
             }
         }
     }

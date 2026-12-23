@@ -390,6 +390,36 @@ test.describe('createServiceManager', () => {
       expect(closed).toHaveLength(2);
     });
 
+    test('a command unanswered in time closes its connection, then tells debug why it failed', async () => {
+      const { control, router } = createFakeRouter();
+      const told: unknown[] = [];
+      const late = new TimeoutError(10, 'no answer came in 10 milliseconds');
+      const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>, {
+        closeConnection: (handle) => {
+          told.push(`closes ${handle}`);
+        },
+      });
+
+      manager.on('debug', (error, { direction, rx }) => {
+        told.push([direction, error, rx]);
+      });
+      control.answer = () => {
+        return Promise.reject(late);
+      };
+
+      await expect(
+        manager.getCommand(echo, { serializer })({ text: 'run' })({
+          closeOnTimeout: true,
+          connectionHandle,
+        })
+      ).rejects.toBe(late);
+      expect(told).toEqual([
+        ['tx', null, undefined],
+        `closes ${connectionHandle}`,
+        ['rx', late, undefined],
+      ]);
+    });
+
     test("getCommand asks one connection, as a server's request does, and tells debug it is a command", async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>);

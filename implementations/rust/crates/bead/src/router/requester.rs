@@ -19,8 +19,8 @@ use crate::errors::{CallError, ProgrammerError};
 use crate::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::metrics::{CallEnding, ProcedureSeries};
 use crate::router::core::{
-    Answer, CallSignal, Deliver, Side, admit, deliver, microseconds_of, receive_unplaced, reported,
-    send_credits, send_reporting,
+    Answer, CallSignal, Deliver, Side, admit, deliver, grant_credit, microseconds_of,
+    receive_unplaced, reported, send_reporting,
 };
 use crate::router::parts::{
     CallReply, OnSent, OpeningOf, PendingRequest, Placed, Placement, Reservation, ResultReceiving,
@@ -898,14 +898,7 @@ pub(crate) fn receive_result_chunk<S: Side>(
         Ok(ChunkOutcome::Placed) => {
             request_progress(state, (&call, id));
 
-            let credits = state
-                .core()
-                .receivings
-                .grant(transfer)
-                .into_iter()
-                .collect();
-
-            send_credits(state, credits);
+            grant_credit(state, transfer);
         }
         Ok(ChunkOutcome::Complete) => {
             let core = state.core();
@@ -1084,14 +1077,7 @@ pub(crate) fn receive_answer<S: Side>(
 
             request_progress(state, (&call, id));
 
-            let credits = state
-                .core()
-                .receivings
-                .grant(transfer)
-                .into_iter()
-                .collect();
-
-            send_credits(state, credits);
+            grant_credit(state, transfer);
         }
     }
 }
