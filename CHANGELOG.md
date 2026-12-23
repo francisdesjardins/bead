@@ -334,6 +334,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a connect waiting on a broker participant's link fails with a
   `ConnectError` when that link's reconnection ends, in the words its end is reported in, as on the
   C# and Rust sides. It failed with a `GenericError` (spec 15.21).
+- A connect made as a broker participant's link goes down, from its client's `close` listener say,
+  waits for that participant's next link. On the TypeScript side it failed at once with `the link of
+  ada is not up`. Over a participant that doesn't reconnect by itself, it waited on a link nothing
+  started until its timeout, on the C# side and, as threads fell, on the Rust side (spec 15.21).
+- On the Rust side, an HTTP server and the HTTP/JSON gateway write an answer whole before they close
+  its connection over HTTP/1.1. Where the request's body was still to come and the socket could not
+  take the answer at once, a 417 among them, its client read part of it, or nothing. A server that
+  stops also lets the last answer of an idle connection go whole (spec 15.12; RFC 9112 §9.6).
 - On the C# side, a broker participant tells its link down before it settles a server's start
   whose name's subscription that loss ended, when its adapter fails that subscription after
   telling the loss (spec 15.21, 15.24).
