@@ -25,7 +25,7 @@ import {
 import { reflect, type ReflectMessage } from '@bufbuild/protobuf/reflect';
 import { FeatureSet_FieldPresence } from '@bufbuild/protobuf/wkt';
 
-import { messageOfField } from '../descriptors.ts';
+import { fieldTypeOf, messageOfField, WRAPPERS } from '../descriptors.ts';
 import { diagnosticOf, type IDiagnostic } from '../diagnostics.ts';
 import {
   field as fieldExtension,
@@ -40,12 +40,10 @@ import {
 } from '../generated/buf/validate/validate_pb.ts';
 import type {
   FieldRulesValue,
-  FieldType,
   IFieldRulesEntry,
   IMessageRules,
   IOneofRulesEntry,
   RuleValue,
-  ScalarName,
 } from '../model/blueprint.ts';
 import { compilePattern, PATTERN_CELLS_MAXIMUM } from '../patterns/pattern.ts';
 import { VALIDATE_VERSION } from '../roots.ts';
@@ -82,38 +80,6 @@ const FIELD_OPTIONS = 8;
 const ONEOF_OPTIONS = 2;
 const FILE_MESSAGE_TYPE = 4;
 const MESSAGE_NESTED_TYPE = 3;
-
-// the scalars by their numbers in descriptor.proto's FieldDescriptorProto.Type
-const SCALAR_NAMES: Readonly<Record<number, ScalarName>> = Object.freeze({
-  1: 'double',
-  2: 'float',
-  3: 'int64',
-  4: 'uint64',
-  5: 'int32',
-  6: 'fixed64',
-  7: 'fixed32',
-  8: 'bool',
-  9: 'string',
-  12: 'bytes',
-  13: 'uint32',
-  15: 'sfixed32',
-  16: 'sfixed64',
-  17: 'sint32',
-  18: 'sint64',
-});
-
-/** `google/protobuf/wrappers.proto`'s messages, by the scalar each wraps (T10). */
-export const WRAPPERS: Readonly<Record<string, ScalarName>> = Object.freeze({
-  'google.protobuf.DoubleValue': 'double',
-  'google.protobuf.FloatValue': 'float',
-  'google.protobuf.Int64Value': 'int64',
-  'google.protobuf.UInt64Value': 'uint64',
-  'google.protobuf.Int32Value': 'int32',
-  'google.protobuf.UInt32Value': 'uint32',
-  'google.protobuf.BoolValue': 'bool',
-  'google.protobuf.StringValue': 'string',
-  'google.protobuf.BytesValue': 'bytes',
-});
 
 // the members of a number's rules beadc compiles, `finite` besides for a float and a double
 const NUMBER_MEMBERS = ['const', 'lt', 'lte', 'gt', 'gte', 'in', 'not_in', 'example'] as const;
@@ -190,15 +156,18 @@ export const messagePathOf = (message: DescMessage): number[] => {
   }
 };
 
-/** Where a field's `(buf.validate.field)` is, as source info paths name it. */
-export const fieldRulesPathOf = (field: DescField): number[] => {
+/** Where a field is declared in its file, as source info paths name it. */
+export const fieldPathOf = (field: DescField): number[] => {
   return [
     ...messagePathOf(field.parent),
     MESSAGE_FIELD,
     field.parent.proto.field.indexOf(field.proto),
-    FIELD_OPTIONS,
-    VALIDATE_EXTENSION,
   ];
+};
+
+/** Where a field's `(buf.validate.field)` is, as source info paths name it. */
+export const fieldRulesPathOf = (field: DescField): number[] => {
+  return [...fieldPathOf(field), FIELD_OPTIONS, VALIDATE_EXTENSION];
 };
 
 const messageRulesPathOf = (message: DescMessage): number[] => {
@@ -333,63 +302,6 @@ const patternsOf = (
   }
 
   return [];
-};
-
-const fieldTypeOf = (
-  field: DescField
-): { readonly type: FieldType; readonly label?: 'repeated' | 'map'; readonly key?: ScalarName } => {
-  // * a wrapper is its scalar where it stands alone, as both libraries unbox it there; an item's or
-  // a map value's stays its message, whose rules VALIDATE_RULE_UNSUPPORTED refuses
-  const messageType = (message: DescMessage, alone: boolean): FieldType => {
-    const wrapped = WRAPPERS[message.typeName];
-
-    return wrapped === undefined || !alone ? { message: message.typeName } : { wrapper: wrapped };
-  };
-
-  switch (field.fieldKind) {
-    case 'scalar': {
-      return { type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' } };
-    }
-    case 'enum': {
-      return { type: { enum: field.enum.typeName } };
-    }
-    case 'message': {
-      return { type: messageType(field.message, true) };
-    }
-    case 'list': {
-      switch (field.listKind) {
-        case 'scalar': {
-          return { type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' }, label: 'repeated' };
-        }
-        case 'enum': {
-          return { type: { enum: field.enum.typeName }, label: 'repeated' };
-        }
-        case 'message': {
-          return { type: messageType(field.message, false), label: 'repeated' };
-        }
-      }
-    }
-    // falls through: every list kind returns above
-    case 'map': {
-      const key = SCALAR_NAMES[field.mapKey] ?? 'string';
-
-      switch (field.mapKind) {
-        case 'scalar': {
-          return {
-            type: { scalar: SCALAR_NAMES[field.scalar] ?? 'bytes' },
-            label: 'map',
-            key,
-          };
-        }
-        case 'enum': {
-          return { type: { enum: field.enum.typeName }, label: 'map', key };
-        }
-        case 'message': {
-          return { type: messageType(field.message, false), label: 'map', key };
-        }
-      }
-    }
-  }
 };
 
 // the message a field holds, a singular one's, an item's or a map value's; none for a wrapper

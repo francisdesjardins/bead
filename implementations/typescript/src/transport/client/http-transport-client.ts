@@ -28,9 +28,10 @@ import { createPromise } from '../shared/create-promise';
 import {
   byteCountOf,
   ConnectError,
+  credentialRefusal,
   GenericError,
-  ProgrammerError,
   notOpenOf,
+  ProgrammerError,
   ReadyStateError,
   reasonMessage,
   toError,
@@ -1112,11 +1113,7 @@ export const createHTTPTransportClient = (
           // refused before it goes, the connection kept: a field could not carry it as it is, and
           // one with a space or a tab first or last the server would read trimmed
           if (credential !== undefined && !isFieldValue(credential)) {
-            return Promise.reject(
-              new ProgrammerError(
-                'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-              )
-            );
+            return Promise.reject(credentialRefusal());
           }
 
           // * an envelope that is no request, refused busy, is sent again once its `Retry-After`

@@ -23,6 +23,14 @@ import {
 } from './clock';
 import { isOfTokens, isToken } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from './constants';
+import {
+  askPassword,
+  assertAuthentication,
+  awaitedAmong,
+  createLinkStarts,
+  type IAwaitedOptions,
+  USER_INFORMATION,
+} from './broker-link';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
 import {
@@ -629,45 +637,10 @@ const secondsOf = (milliseconds: number): number => {
   return Math.min(LONGEST_LIFE_SECONDS, Math.max(1, Math.ceil(milliseconds / 1_000)));
 };
 
-// ! no refusal names the password it refuses: a word never carries the secret
-const NOT_A_PASSWORD = 'a password is a non-empty string holding no NUL';
-// ! nor what its URL holds: its user information may be a secret
-const USER_INFORMATION =
-  "a broker's URL holds no user information: its id is its user, and its password its own";
+const NOT_A_BROKER_URL =
+  'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host';
 const IN_THE_CLEAR =
   'a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere';
-
-/** Whether `password` is one: UTF-8 text, never empty and holding no NUL (spec 15.26). */
-const isPassword = (password: unknown): password is string => {
-  return typeof password === 'string' && password.length > 0 && !password.includes('\0');
-};
-
-/**
- * What its link authenticates by, held as it is built: a password, its provider, or a client
- * certificate alone, the authorities its broker is judged by beside any of them.
- */
-const assertAuthentication = ({
-  password,
-  passwordProvider,
-  tls,
-}: Pick<IMqttBrokerAdapterOptions, 'password' | 'passwordProvider' | 'tls'>): void => {
-  if (password !== undefined && passwordProvider !== undefined) {
-    throw new ProgrammerError('a link takes a password or a password provider, not both');
-  }
-
-  if (
-    (password !== undefined || passwordProvider !== undefined) &&
-    tls?.certificate !== undefined
-  ) {
-    throw new ProgrammerError(
-      'a link authenticates by its client certificate or by a password, not both'
-    );
-  }
-
-  if (password !== undefined && !isPassword(password)) {
-    throw new ProgrammerError(NOT_A_PASSWORD);
-  }
-};
 
 // definition
 
@@ -764,9 +737,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   }
 
   if (!isBrokerUrlWellFormed(url)) {
-    throw new ProgrammerError(
-      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
-    );
+    throw new ProgrammerError(NOT_A_BROKER_URL);
   }
 
   let parsed: URL;
@@ -774,9 +745,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   try {
     parsed = new URL(url);
   } catch {
-    throw new ProgrammerError(
-      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
-    );
+    throw new ProgrammerError(NOT_A_BROKER_URL);
   }
 
   const protocol = parsed.protocol;
@@ -787,9 +756,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     read === undefined ||
     !isHostName(read)
   ) {
-    throw new ProgrammerError(
-      'an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host'
-    );
+    throw new ProgrammerError(NOT_A_BROKER_URL);
   }
 
   if (!isNode() && (protocol === 'mqtt:' || protocol === 'mqtts:')) {
@@ -840,17 +807,17 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     noSubscriber: !isAtMostOnce,
   });
   let current: IIncarnation | undefined;
-  // each start and each stop its own, so that a stop as a start asks its password ends that start
-  let starts = 0;
-  let isStarting = false;
-  // the start under way's ask, its provider's signal, which its stop aborts
-  let asking: AbortController | undefined;
+  const starts = createLinkStarts(id, { asksPassword: passwordProvider !== undefined });
   // what its last link's CONNACK said, read while it is down
   let lastMaximumPacketSize = LARGEST_PACKET_SIZE;
   let unsettled = 0;
 
   const notUp = (): GenericError => {
     return new GenericError(`the link of ${id} is not up`);
+  };
+
+  const afterConnectTimeout = (callback: () => void): TimeoutId => {
+    return platform.setTimeout(callback, Math.min(connectTimeout, LONGEST_TIMER));
   };
 
   const live = (): IIncarnation | undefined => {
@@ -969,63 +936,22 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     );
   };
 
-  // an operation of `incarnation`, failed as it ends, given up as `signal` aborts: `retiring` where
-  // what it asked may have gone, so that nothing of it enters another incarnation
+  // an operation of `incarnation`, failed as it ends, given up as `signal` aborts, its link then
+  // retired: what it asked may have gone, and nothing of it enters another incarnation
   const awaited = <T>(
     incarnation: IIncarnation,
-    {
-      begin,
-      signal,
-    }: {
-      begin: (settle: { reject: (error: Error) => void; resolve: (value: T) => void }) => void;
-      signal?: AbortSignal | undefined;
-    }
+    given: Omit<IAwaitedOptions<T>, 'onAbort'>
   ): Promise<T> => {
-    return new Promise<T>((resolve, reject) => {
-      let isSettled = false;
-      const done = (): void => {
-        isSettled = true;
-        incarnation.failures.delete(failure);
-        signal?.removeEventListener('abort', abort);
-      };
-      const failure = (error: Error): void => {
-        if (!isSettled) {
-          done();
-          reject(error);
-        }
-      };
-      const abort = (): void => {
-        if (!isSettled && signal !== undefined) {
-          const error = toCancelError(signal);
-
-          done();
-          reject(error);
-          retire(
-            incarnation,
-            new GenericError(
-              `the link of ${id} was retired: what it was asked was given up once it may have gone`
-            )
-          );
-        }
-      };
-
-      if (signal?.aborted === true) {
-        reject(toCancelError(signal));
-
-        return;
-      }
-
-      incarnation.failures.add(failure);
-      signal?.addEventListener('abort', abort, { once: true });
-      begin({
-        reject: failure,
-        resolve: (value) => {
-          if (!isSettled) {
-            done();
-            resolve(value);
-          }
-        },
-      });
+    return awaitedAmong(incarnation.failures, {
+      ...given,
+      onAbort: () => {
+        retire(
+          incarnation,
+          new GenericError(
+            `the link of ${id} was retired: what it was asked was given up once it may have gone`
+          )
+        );
+      },
     });
   };
 
@@ -1052,7 +978,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         incarnation.drained = undefined;
         resolve();
       };
-      const timer = platform.setTimeout(done, Math.min(connectTimeout, LONGEST_TIMER));
+      const timer = afterConnectTimeout(done);
 
       incarnation.drained = () => {
         if (
@@ -1207,7 +1133,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           settle();
         };
-        const timer = platform.setTimeout(end, Math.min(connectTimeout, LONGEST_TIMER));
+        const timer = afterConnectTimeout(end);
 
         // * over TCP it closes in stages: its writing ended, its broker's end awaited 5 seconds from
         // its DISCONNECT and within its connectTimeout, nothing it reads handed on (spec 15.26); over
@@ -1272,94 +1198,19 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     });
   };
 
-  // * its password asked of its provider, raced against its start's own signal, its stop and its
-  // connectTimeout: whichever ends the ask aborts its provider's signal with that start's outcome,
-  // and a later answer serves nothing (spec 15.26)
-  const askPassword = (
-    provider: NonNullable<IMqttBrokerAdapterOptions['passwordProvider']>,
-    { ask, signal }: { ask: AbortController; signal: AbortSignal | undefined }
-  ): Promise<string> => {
-    return new Promise<string>((resolve, reject) => {
-      let isSettled = false;
-      const settle = (): boolean => {
-        if (isSettled) {
-          return false;
-        }
-
-        isSettled = true;
-        platform.clearTimeout(timer);
-        signal?.removeEventListener('abort', cancel);
-        ask.signal.removeEventListener('abort', giveUp);
-
-        return true;
-      };
-      const giveUp = (): void => {
-        if (settle()) {
-          reject(toError(ask.signal.reason));
-        }
-      };
-      const cancel = (): void => {
-        ask.abort(toCancelError(signal as AbortSignal));
-      };
-      const timer = platform.setTimeout(
-        () => {
-          ask.abort(
-            new GenericError(
-              `the link of ${id} had no password within ${String(connectTimeout)} ms, its connectTimeout`
-            )
-          );
-        },
-        Math.min(connectTimeout, LONGEST_TIMER)
-      );
-
-      ask.signal.addEventListener('abort', giveUp, { once: true });
-
-      if (signal?.aborted === true) {
-        cancel();
-
-        return;
-      }
-
-      signal?.addEventListener('abort', cancel, { once: true });
-      // * a throw as it is called fails its start as a rejection does
-      void Promise.resolve()
-        .then(() => {
-          return provider({ signal: ask.signal });
-        })
-        .then(
-          (answer: unknown) => {
-            if (!settle()) {
-              return;
-            }
-
-            if (isPassword(answer)) {
-              resolve(answer);
-            } else {
-              reject(new ProgrammerError(NOT_A_PASSWORD));
-            }
-          },
-          (reason: unknown) => {
-            if (settle()) {
-              reject(new GenericError('the password provider failed', { cause: reason }));
-            }
-          }
-        );
-    });
-  };
-
   const linkWith = async (
     will: IBrokerStart['will'],
     { ask, signal }: { ask: AbortController; signal: AbortSignal | undefined }
   ): Promise<void> => {
-    const asked = starts;
+    const asked = starts.count;
     // * one connectTimeout from its start's call: its password's ask, then its CONNACK
     const deadline = platform.performance.now() + connectTimeout;
     const secret =
       passwordProvider === undefined
         ? password
-        : await askPassword(passwordProvider, { ask, signal });
+        : await askPassword(passwordProvider, { ask, clock: platform, connectTimeout, id, signal });
 
-    if (asked !== starts) {
+    if (asked !== starts.count) {
       throw new GenericError(`the link of ${id} stopped as it started`);
     }
 
@@ -1397,7 +1248,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         );
       }
 
-      if (asked !== starts) {
+      if (asked !== starts.count) {
         raced.destroy();
 
         throw new GenericError(`the link of ${id} stopped as it started`);
@@ -1812,10 +1663,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           });
 
           // * its start is over: its down's listener may start anew
-          if (asking === ask) {
-            asking = undefined;
-            isStarting = false;
-          }
+          starts.end(ask);
 
           resolve();
         });
@@ -1890,16 +1738,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
         // * its UNSUBACK awaited within connectTimeout, past which it fails, its link kept so that
         // no will goes, and its filter kept, which its stop lets go (spec 15.27)
-        timer = platform.setTimeout(
-          () => {
-            reject(
-              new GenericError(
-                `the subscription of ${id} to ${filter} had no UNSUBACK within ${String(connectTimeout)} ms, its connectTimeout`
-              )
-            );
-          },
-          Math.min(connectTimeout, LONGEST_TIMER)
-        );
+        timer = afterConnectTimeout(() => {
+          reject(
+            new GenericError(
+              `the subscription of ${id} to ${filter} had no UNSUBACK within ${String(connectTimeout)} ms, its connectTimeout`
+            )
+          );
+        });
         // ! its request never given up: MQTT.js reads a late UNSUBACK, which drops its record
         incarnation.client.unsubscribe(filter, (error, unsuback) => {
           if (isLostBy(incarnation, { answer: unsuback, error })) {
@@ -2116,48 +1961,18 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     receiveBound: (topic) => {
       return largestPayload(topicOf(topic), maximumPacketSize) ?? 0;
     },
-    start: async (startOptions) => {
-      if (current !== undefined || isStarting) {
-        throw new ProgrammerError(`the link of ${id} is up already`);
-      }
-
-      isStarting = true;
-
-      const ask = new AbortController();
-
-      asking = ask;
-
-      try {
-        await linkWith(startOptions?.will, { ask, signal: startOptions?.signal });
-      } finally {
-        // * a start its stop ended no longer holds the next
-        if (asking === ask) {
-          asking = undefined;
-          isStarting = false;
-        }
-
-        // ! its provider's signal aborted once its start ended, linked or not, in a later turn,
-        // so that its listeners run outside the start's own stack
-        if (passwordProvider !== undefined) {
-          // oxlint-disable-next-line no-restricted-properties -- a deferral to the next turn, which no clock times
-          globalThis.setTimeout(() => {
-            ask.abort();
-          }, 0);
-        }
-      }
+    start: (startOptions) => {
+      return starts.run(
+        (ask) => {
+          return linkWith(startOptions?.will, { ask, signal: startOptions?.signal });
+        },
+        { isUp: current !== undefined }
+      );
     },
     stop: async () => {
       const incarnation = current;
 
-      starts += 1;
-
-      // * a start that asks its password ends at once, whether or not its provider hears its
-      // signal, and the next start links and asks anew
-      if (asking !== undefined) {
-        asking.abort(new GenericError(`the link of ${id} stopped as it started`));
-        asking = undefined;
-        isStarting = false;
-      }
+      starts.stop();
 
       if (incarnation === undefined) {
         return;
@@ -2250,22 +2065,19 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           // * its SUBACK awaited within connectTimeout, past which it fails, its link kept so that no
           // will goes: its filter let go at once, its request kept, so that a later SUBACK is read and
           // holds nothing (spec 15.27)
-          timer = platform.setTimeout(
-            () => {
-              reject(
-                new GenericError(
-                  `the subscription of ${id} to ${filter} had no SUBACK within ${String(connectTimeout)} ms, its connectTimeout`
-                )
-              );
+          timer = afterConnectTimeout(() => {
+            reject(
+              new GenericError(
+                `the subscription of ${id} to ${filter} had no SUBACK within ${String(connectTimeout)} ms, its connectTimeout`
+              )
+            );
 
-              // ! its own record alone, on its link up: one asked again meanwhile keeps its own, and
-              // a stop under way lets it go itself
-              if (incarnation.isLinked && incarnation.filters.get(key) === record) {
-                letGoOf(incarnation, { key, record }).catch(noop);
-              }
-            },
-            Math.min(connectTimeout, LONGEST_TIMER)
-          );
+            // ! its own record alone, on its link up: one asked again meanwhile keeps its own, and
+            // a stop under way lets it go itself
+            if (incarnation.isLinked && incarnation.filters.get(key) === record) {
+              letGoOf(incarnation, { key, record }).catch(noop);
+            }
+          });
         },
         signal: subscription?.signal,
       }).finally(() => {

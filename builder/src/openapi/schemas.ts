@@ -13,6 +13,7 @@
 
 // dependencies
 
+import { WRAPPERS } from '../descriptors.ts';
 import type {
   FieldType,
   IBlueprint,
@@ -117,19 +118,6 @@ const WELL_KNOWN: Readonly<Record<string, Schema>> = Object.freeze({
   'google.protobuf.Empty': { type: 'object', additionalProperties: false },
 });
 
-// a wrapper's full name, by the scalar it wraps
-const WRAPPED: Readonly<Record<string, ScalarName>> = Object.freeze({
-  'google.protobuf.DoubleValue': 'double',
-  'google.protobuf.FloatValue': 'float',
-  'google.protobuf.Int64Value': 'int64',
-  'google.protobuf.UInt64Value': 'uint64',
-  'google.protobuf.Int32Value': 'int32',
-  'google.protobuf.UInt32Value': 'uint32',
-  'google.protobuf.BoolValue': 'bool',
-  'google.protobuf.StringValue': 'string',
-  'google.protobuf.BytesValue': 'bytes',
-});
-
 // helpers
 
 /** A schema that names a message's or an enum's component, by its full name. */
@@ -207,7 +195,7 @@ export const typeSchemaOf = (type: FieldType): Schema => {
     return type.enum === NULL_VALUE ? { type: 'null' } : refOf(type.enum);
   }
 
-  const wrapped = WRAPPED[type.message];
+  const wrapped = WRAPPERS[type.message];
 
   if (wrapped !== undefined) {
     return scalarSchemaOf(wrapped);

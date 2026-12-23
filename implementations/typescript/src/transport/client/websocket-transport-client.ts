@@ -19,8 +19,9 @@ import { createPromise } from '../shared/create-promise';
 import {
   closedWithOf,
   ConnectError,
-  ProgrammerError,
+  credentialRefusal,
   notOpenOf,
+  ProgrammerError,
   ReadyStateError,
   toError,
   tooBigOf,
@@ -413,9 +414,7 @@ export const createWebSocketTransportClient = (
             }
 
             if (credential !== undefined && !isFieldValue(credential)) {
-              throw new ProgrammerError(
-                'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-              );
+              throw credentialRefusal();
             }
 
             if (!secured && !target.isLoopback) {
@@ -772,11 +771,7 @@ export const createWebSocketTransportClient = (
                     }
 
                     if (typeof provided !== 'string' || !isFieldValue(provided)) {
-                      reject(
-                        new ProgrammerError(
-                          'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-                        )
-                      );
+                      reject(credentialRefusal());
 
                       return;
                     }

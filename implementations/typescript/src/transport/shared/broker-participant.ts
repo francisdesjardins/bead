@@ -1699,11 +1699,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
   // ── what comes ──
 
-  const resetOf = ({ acceptor, id: peerId, opener }: IParcel): void => {
-    if (peerId === undefined) {
-      return;
-    }
-
+  const reset = (
+    peerId: string,
+    { acceptor, opener }: { acceptor: Uint8Array; opener: Uint8Array }
+  ): void => {
     const parcel = {
       acceptor,
       kind: ParcelKind.RESET,
@@ -1713,6 +1712,12 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       sequence: 0,
     };
     void publish(topicOf('i', peerId), writeParcel(parcel), { parcel });
+  };
+
+  const resetOf = ({ acceptor, id: peerId, opener }: IParcel): void => {
+    if (peerId !== undefined) {
+      reset(peerId, { acceptor, opener });
+    }
   };
 
   const refuse = (open: IParcel, status: number): void => {
@@ -1810,22 +1815,30 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     return undefined;
   };
 
+  // what a parcel to a name, or a GONE, read as
+  const traceRead = (
+    read: ReturnType<typeof readParcel>,
+    { payload, topic }: { payload: Uint8Array; topic: BrokerTopic }
+  ): void => {
+    traceParcel('parcel' in read ? read.parcel : 'prefix' in read ? read.prefix : undefined, {
+      flags: 'parcel' in read || 'prefix' in read ? payload[2] : undefined,
+      direction: 'rx',
+      topic,
+      bytes: payload.length,
+      verdict:
+        'parcel' in read
+          ? read.parcel.kind >= FIRST_ADVISORY_KIND
+            ? 'advisory'
+            : 'taken'
+          : read.refused,
+    });
+  };
+
   const takeAtName = (name: string, payload: Uint8Array): void => {
     const read = readParcel(payload);
 
     if (isDebugging()) {
-      traceParcel('parcel' in read ? read.parcel : 'prefix' in read ? read.prefix : undefined, {
-        flags: 'parcel' in read || 'prefix' in read ? payload[2] : undefined,
-        direction: 'rx',
-        topic: topicOf('s', name),
-        bytes: payload.length,
-        verdict:
-          'parcel' in read
-            ? read.parcel.kind >= FIRST_ADVISORY_KIND
-              ? 'advisory'
-              : 'taken'
-            : read.refused,
-      });
+      traceRead(read, { payload, topic: topicOf('s', name) });
     }
     // * no parcel, or an OPEN that does not read, names no connection: dropped and reported
     if (!('parcel' in read)) {
@@ -1857,18 +1870,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   const takeAtDeparture = (payload: Uint8Array, topic: BrokerTopic): void => {
     const read = readParcel(payload);
     if (isDebugging()) {
-      traceParcel('parcel' in read ? read.parcel : 'prefix' in read ? read.prefix : undefined, {
-        flags: 'parcel' in read || 'prefix' in read ? payload[2] : undefined,
-        direction: 'rx',
-        topic,
-        bytes: payload.length,
-        verdict:
-          'parcel' in read
-            ? read.parcel.kind >= FIRST_ADVISORY_KIND
-              ? 'advisory'
-              : 'taken'
-            : read.refused,
-      });
+      traceRead(read, { payload, topic });
     }
 
     if (!('parcel' in read) || read.parcel.kind !== ParcelKind.GONE) {
@@ -1967,15 +1969,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // a RESET to each peer of `pairs`, whose connection it ended unheard
   const resetEach = (pairs: { acceptor: Uint8Array; opener: Uint8Array; peer: string }[]): void => {
     for (const { acceptor, opener, peer } of pairs) {
-      const parcel = {
-        acceptor,
-        kind: ParcelKind.RESET,
-        layout: PARCEL_LAYOUT,
-        flags: 0,
-        opener,
-        sequence: 0,
-      };
-      void publish(topicOf('i', peer), writeParcel(parcel), { parcel });
+      reset(peer, { acceptor, opener });
     }
   };
 

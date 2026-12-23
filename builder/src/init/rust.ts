@@ -13,18 +13,14 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
+import { joined } from '../targets/lines.ts';
 import {
   identifierOf,
   serviceFieldOf,
   snakeIdentifierOf,
   toSnakeCase,
 } from '../targets/rust/names.ts';
-import {
-  type BrokerKind,
-  isBrokerKind,
-  type IWiredTransport,
-  type TransportKind,
-} from '../model/selection.ts';
+import { type BrokerKind, isBrokerKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
 import {
   brokerVariablesOf,
@@ -34,6 +30,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
+import { holds, sidesOf } from './sides.ts';
 import { BEAD_GIT, RUST_VERSIONS } from './versions.ts';
 
 // constants
@@ -62,29 +59,14 @@ const moduleOf = (service: IPlannedService): string => {
 /** The files of a Rust service, by their paths from its folder. */
 export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const files = new Map<string, string>();
-  const served = project.services.filter((service) => {
-    return service.serving;
-  });
-  const calling = project.services.filter((service) => {
-    return service.calling;
-  });
-  const answering = calling.filter((service) => {
-    return service.commands.length > 0;
-  });
-  const server = project.server ?? [];
-  const client = project.client ?? [];
+  const { served, calling, answering, server, client, every } = sidesOf(project);
   const tag = `v${project.version}`;
-  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
-    return side.some((transport) => {
-      return transport.kind === kind;
-    });
-  };
   // * each feature of bead the choices need: a transport's kind, and the gateway's
   const features = [
     ...(project.gateway ? ['gateway'] : []),
-    ...(holds([...server, ...client], 'http') ? ['http'] : []),
-    ...(holds([...server, ...client], 'mqtt') ? ['mqtt'] : []),
-    ...(holds([...server, ...client], 'websocket') ? ['websocket'] : []),
+    ...(holds(every, 'http') ? ['http'] : []),
+    ...(holds(every, 'mqtt') ? ['mqtt'] : []),
+    ...(holds(every, 'websocket') ? ['websocket'] : []),
   ];
   const codecOf = (binding: IBinding): string => {
     return binding.encoding === 'proto' && binding.message !== undefined
@@ -94,7 +76,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const callbackOf = (procedure: IProcedureEntry): string => {
     return `ResolverCallback<${codecOf(procedure.request)}, ${codecOf(procedure.result)}>`;
   };
-  // a resolver's closure at `indent`: init's own echo answered, every other failing its call
+  // a resolver's closure, its first line its own, at `indent` past it: init's own echo answered, every
+  // other failing its call
   const closureOf = (
     procedure: IProcedureEntry,
     details: { readonly service: string; readonly indent: string }
@@ -103,7 +86,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
     if (project.own && procedure.procedureName === 'echo') {
       return [
-        `${indent}Arc::new(|request, response| {`,
+        'Arc::new(|request, response| {',
         `${indent}    // * init's own contract: it answers its request's text`,
         `${indent}    Box::pin(async move { response.result(request.payload).await })`,
         `${indent}})`,
@@ -111,7 +94,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
     }
 
     return [
-      `${indent}Arc::new(|_request, _response| {`,
+      'Arc::new(|_request, _response| {',
       procedure.procedureKind === 'notifies'
         ? `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify().${toSnakeCase(procedure.procedureName)}`
         : `${indent}    // TODO: answer ${procedure.procedureName}`,
@@ -121,7 +104,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   };
   const commandOf = (procedure: IProcedureEntry, indent: string): string[] => {
     return [
-      `${indent}Arc::new(|_request, _response| {`,
+      'Arc::new(|_request, _response| {',
       `${indent}    // TODO: answer ${procedure.procedureName}`,
       `${indent}    Box::pin(async move { Err(ResolverError::other("TODO: answer ${procedure.procedureName}")) })`,
       `${indent}})`,
@@ -236,13 +219,10 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               `pub fn ${field}(_${toSnakeCase(service.name)}: &${service.name}Server) -> ${service.name}Resolvers {`,
               `    ${service.name}Resolvers {`,
               ...service.resolved.flatMap((procedure) => {
-                const lines = closureOf(procedure, { service: field, indent: '        ' });
-
-                return [
-                  `        ${snakeIdentifierOf(procedure.procedureName)}: ${String(lines[0]).trim()}`,
-                  ...lines.slice(1, -1),
-                  `${String(lines.at(-1))},`,
-                ];
+                return joined(`        ${snakeIdentifierOf(procedure.procedureName)}: `, {
+                  lines: closureOf(procedure, { service: field, indent: '        ' }),
+                  tail: ',',
+                });
               }),
               '    }',
               '}',
@@ -318,7 +298,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               '',
               `/// The resolver of \`${procedure.procedureName}\`.`,
               `pub fn of(_${toSnakeCase(service.name)}: &${service.name}Server) -> ${callbackOf(procedure)} {`,
-              ...lines,
+              ...joined('    ', { lines, tail: '' }),
               '}',
               '',
             ].join('\n')
@@ -354,13 +334,10 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               `pub fn ${snakeIdentifierOf(service.name)}(_${toSnakeCase(service.name)}: &${service.name}Client) -> ${service.name}CommandResolvers {`,
               `    ${service.name}CommandResolvers {`,
               ...service.commands.flatMap((procedure) => {
-                const lines = commandOf(procedure, '        ');
-
-                return [
-                  `        ${snakeIdentifierOf(procedure.procedureName)}: ${String(lines[0]).trim()}`,
-                  ...lines.slice(1, -1),
-                  `${String(lines.at(-1))},`,
-                ];
+                return joined(`        ${snakeIdentifierOf(procedure.procedureName)}: `, {
+                  lines: commandOf(procedure, '        '),
+                  tail: ',',
+                });
               }),
               '    }',
               '}',
@@ -425,7 +402,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
               '',
               `/// The resolver of the command \`${procedure.procedureName}\`.`,
               `pub fn of(_${toSnakeCase(service.name)}: &${service.name}Client) -> ${callbackOf(procedure)} {`,
-              ...commandOf(procedure, '    '),
+              ...joined('    ', { lines: commandOf(procedure, '    '), tail: '' }),
               '}',
               '',
             ].join('\n')
@@ -537,7 +514,6 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   });
   const brokers = brokerKindsOf(project);
   const listening = sockets.length > 0 || project.gateway;
-  const every = [...server, ...client];
   const wiringUses = [
     'Wiring',
     'WiringOptions',
