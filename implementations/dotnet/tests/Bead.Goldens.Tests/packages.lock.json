@@ -191,6 +191,9 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "bead.analyzers": {
+        "type": "Project"
+      },
       "bead.goldens": {
         "type": "Project",
         "dependencies": {

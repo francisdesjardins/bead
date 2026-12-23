@@ -146,6 +146,8 @@ titles that hold one write it `’`, and the citation does the same.
   design to revisit, never a third parameter; no tuple on the public surface;
 - `TreatWarningsAsErrors`, the analyzers at `latest-recommended`, the code style enforced in the
   build, a doc comment on every public member;
+- no null-forgiving operator, `value!`, in `src`: a type that says the value is there, or an
+  `UnreachableException` where only a platform's annotation says otherwise (BEAD001);
 - `_camelCase` private fields; PascalCase constants and static readonly fields;
 - interfaces and composition, no base classes to inherit;
 - `dotnet format Bead.slnx --verify-no-changes` and `dotnet test --solution Bead.slnx` pass.
