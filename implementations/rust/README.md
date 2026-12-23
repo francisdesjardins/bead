@@ -26,20 +26,23 @@ or later.
 Without a feature, `francisdesjardins-bead` has the client, the server, their services, the memory transport
 and an in-memory broker. Each feature adds to it:
 
-| Feature       | What it adds                                                                                   | What it needs          |
-| ------------- | ---------------------------------------------------------------------------------------------- | ---------------------- |
-| `websocket`   | `WebSocketClient` and `WebSocketServer`                                                        | a C compiler           |
-| `http`        | `HttpClient` and `HttpServer`, which also serves HTTP/2 under TLS                              | a C compiler           |
-| `mqtt`        | `MqttBrokerAdapter`, for MQTT 5 over TCP, TLS or a WebSocket                                   | a C compiler           |
-| `gateway`     | `HttpGateway` and `HttpCaller`, which the generated HTTP client calls through                  | a C compiler           |
-| `transcoding` | a gateway's routes and problems, and the trait of a message's JSON form; `gateway` turns it on | nothing more           |
-| `testing`     | the test kit of Bead's own tests, which is no API                                              | nothing for you to use |
+| Feature       | What it adds                                                                                   | What it needs |
+| ------------- | ---------------------------------------------------------------------------------------------- | ------------- |
+| `websocket`   | `WebSocketClient` and `WebSocketServer`                                                        | a C compiler  |
+| `http`        | `HttpClient` and `HttpServer`, which also serves HTTP/2 under TLS                              | a C compiler  |
+| `mqtt`        | `MqttBrokerAdapter`, for MQTT 5 over TCP, TLS or a WebSocket                                   | a C compiler  |
+| `gateway`     | `HttpGateway` and `HttpCaller`, which the generated HTTP client calls through                  | a C compiler  |
+| `transcoding` | a gateway's routes and problems, and the trait of a message's JSON form; `gateway` turns it on | nothing more  |
+| `testing`     | the test kit of Bead's own tests, which is no API                                              | nothing more  |
 
 The C compiler builds aws-lc-rs, the cryptography under rustls. The four features that need it also export
 `bead::rustls`, for the TLS configurations you give Bead.
 
 `francisdesjardins-bead-protobuf` has a feature `transcoding` too, for protobuf's JSON. An output of beadc
-with a `gateway` needs it, beside `gateway` on the core.
+with a `gateway` needs it, beside `gateway` on the core. The messages beadc writes also need `buffa` and
+`buffa-descriptor` in your `Cargo.toml`, at the one version
+[`examples/hello`](../../examples/hello/README.md#what-a-project-outside-this-repository-writes-instead)
+gives.
 
 ## A client
 
@@ -95,8 +98,8 @@ still waiting then fail with `CallError::Disconnected`, and the client connects 
 
 Nothing reconnects a client by itself. Give the transport a `ClientListener`, with `listen`, and call
 `client.reconnect(&options)` after its `on_close`, whose first argument says whether the close was clean. It
-connects again with the last connect's options, up to 5 times, a second apart. `delay`, `maximum_attempts`,
-`signal` and `tap` change that.
+connects again with the last connect's options, up to 5 times, a second apart. `delay` and
+`maximum_attempts` change that, `signal` cancels it, and `tap` hears each delay.
 
 A subscription ends with its connection. `client.services().on_dropped` tells each one, and the application
 subscribes again.
@@ -106,7 +109,8 @@ subscribes again.
 A client can present a credential with each call: `RequestCredential::Jwt(token)` for most. Give the default
 in `ClientOptions`, or later with `client.router().set_credential`. When a call that presented it is refused
 `SESSION_REQUIRED`, the router withdraws it and tells `on_credential_withdrawn`. Until you set a credential
-again, every call that would present the default fails before it goes. Set `None` to go on without one.
+again, every call that would present the default fails before it goes. `set_credential(None)` goes on without
+one.
 
 A call's own `credential` wins over the default. `RequestCredential::None` presents none, and `Opaque`
 presents the session the connection's server announced.
@@ -154,9 +158,9 @@ of a server as you do a client.
 
 `server.router().on_error` tells what went wrong in a call, a resolver's own error included, of which the
 client learns only `PROCEDURE_FAILED`. A `ServerListener`, given to `server.transport().listen`, hears what
-went wrong on a connection in `on_error`, and each request the transport refused in `on_refusal`, with its
-status and its reason. A listener that panics is reported, and the next one is still called. Text that comes
-from a client goes through `bead::escaped_of` before you print it.
+went wrong on a connection in `on_error`, and each request the transport refused by a rule of Bead's in
+`on_refusal`, with its status and its reason. A listener that panics is reported, and the next one is still
+called. Pass text that comes from a client through `bead::escaped_of` before you print it.
 
 ### Where it listens
 
@@ -207,8 +211,8 @@ write its own address there, so list the proxies instead if yours is reachable t
 
 Each call runs in one session, which its resolver finds in `request.session`. A call that presents a `JWT` or
 an `ELSEWHERE` runs in that credential's session. Any other call runs in its connection's session, when a
-procedure has opened one with `server.sessions().set`. Its two inactivity timeouts have no end unless you give
-them one.
+procedure has opened one with `server.sessions().set`. That session's two inactivity timeouts have no end
+unless you give them one.
 
 `server.router().end_session` ends a credential's session before its time, and `end_sessions_of` every session
 of an issuer, when one of its keys leaks. `on_access_refused` tells each call refused for its credential or
@@ -236,14 +240,15 @@ builder's README](../../builder/README.md#rust) names what it writes, and
 resolvers and its admission hook.
 
 A generated server has an `on_…` for each procedure, and `offer` binds the service to one server. A resolver
-is an async closure that takes the request and what answers it: `response.result(…)`, or `response.failure(…)`
-for a failure its procedure lists. Resolvers run as tasks of your runtime, so two calls can run at once.
-`request.signal` is cancelled when the client cancels or its connection closes.
-`procedures_without_resolver()` lists what nobody answers yet, which callers get as `PROCEDURE_UNKNOWN`.
+is a closure that takes the request and what answers it, and returns a future. It answers with
+`response.result(…)`, or with `response.failure(…)` for a failure its procedure lists. Resolvers run as tasks
+of your runtime, so two calls can run at once. `request.signal` is cancelled when the client cancels or its
+connection closes. `procedures_without_resolver()` lists what nobody answers yet. A call to one of them gets
+`PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
-On the client, `hello.request().say_hello.call(payload, &options)?.await` makes a call. The `?` takes a call
-refused as you make it, for a timeout that does not hold, say. The options take a `timeout`, 5 seconds by
-default, a `signal`, a `credential` and a `destination_id`. The error is a `CallError`: `Failure`, `TimedOut`,
+On the client, `hello.request().say_hello.call(payload, &options)?.await` makes a call. The `?` is for a call
+refused as you make it, for a timeout of zero, say. The options take a `timeout`, 5 seconds by default, a
+`signal`, a `credential` and a `destination_id`. The error is a `CallError`: `Failure`, `TimedOut`,
 `Cancelled` or `Disconnected` for most. `HelloFailures::is(&error, …)` recognizes a failure of the service's
 own.
 
@@ -258,9 +263,10 @@ A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except 
 bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends must
 be given the same ones.
 
-A server can also pass a call on to what `server.router().register_destination` registers: another server or
-one of its own connections. By default it passes on only a call that presents a `JWT` or an `ELSEWHERE`, and
-`relay`, in `ServerOptions`, changes that ([section 14](../../spec/spec.md#14-relays)).
+A server can also pass a call on to what `server.router().register_destination` registers: another server,
+through a client's router, or one of its own connections. By default it passes on only a call that presents a
+`JWT` or an `ELSEWHERE`, and `relay`, in `ServerOptions`, changes that. A destination registered without an
+`audience` takes neither ([section 14](../../spec/spec.md#14-relays)).
 
 ### Codecs
 
@@ -309,10 +315,10 @@ link takes over its id, it stays down until you start it again.
 
 `MqttBrokerAdapterOptions::new(url, id)` links to an MQTT 5 broker, by an `mqtt`, `mqtts`, `ws` or `wss` URL.
 The id is the MQTT Client Identifier and User Name. Authenticate with `password`, with `password_provider`,
-asked at each link, or with a TLS client certificate. A password over `mqtt` or `ws` to another machine is
-refused, a container's name included, unless you say `secured_elsewhere`. That adds no TLS: it says that
-something the adapter cannot see protects the link. The settings the broker needs are in [the specification,
-15.31](../../spec/spec.md#mqtt-5).
+asked at each link, or with a client certificate in `tls`, over `mqtts` or `wss`. A password over `mqtt` or
+`ws` to another machine is refused, a container's name included, unless you say `secured_elsewhere`. That adds
+no TLS: it says that something the adapter cannot see protects the link. The settings the broker needs are in
+[the specification, 15.31](../../spec/spec.md#mqtt-5).
 
 ## The HTTP/JSON gateway
 
@@ -352,23 +358,26 @@ server, over memory, so each call meets the same admission and the same payload 
 own connection, so a session a procedure opens ends with the request.
 
 Every procedure a client calls answers `POST /api/<Service>/<procedure>`, whatever other routes
-`google.api.http` gives it, and the document is at `/openapi.json`. Guard a procedure with its admission: a
-proxy's rule on one path leaves the others open. A request's `Authorization` is presented as an `ELSEWHERE`,
-or as a `JWT` with `GatewayAuthorization::BearerJwt`. A failure is an `application/problem+json`.
+`google.api.http` gives it, and the document is at `/openapi.json`. `http.prefix` in `beadc.yaml` changes
+`/api`. Guard a procedure with its admission: a proxy's rule on one path leaves the others open. A request's
+`Authorization` is presented as an `ELSEWHERE`, or as a `JWT` with `GatewayAuthorization::BearerJwt`. A
+failure is an `application/problem+json`.
 
 The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. Build them once with
 `HttpPolicy::of` and give the result to both as `policy`. hyper cuts a target at its `#` before the gateway
 reads it, so have the proxy in front refuse a `#`.
 
 The generated `<Service>HttpClient` calls a gateway on the default routes: `say_hello(&request, &options)`,
-and `subscribe_count_down(&request, &options)`, a `Stream` of the result and then the notifications. It never
-reconnects and follows no redirect, and a credential goes only over TLS or to the loopback.
+and `subscribe_count_down(&request, &options)`, a `Stream` of the result, then the notifications, then the
+failure that ends it, if there is one. It never reconnects and follows no redirect, and a credential goes only
+over TLS or to the loopback.
 
 ### On a server of yours
 
 In place of `start`, `answer(request, peer)` answers a request your application routed to it, `peer` being the
-caller's address and port. The request and the response are those of the `http` and `http-body` 1.x crates.
-With hyper, that is one `service_fn` for each socket you accept:
+caller's address and port. Callers with a `peer` of `None` count as one address. The request and the response
+are those of the `http` and `http-body` 1.x crates. With hyper, that is one `service_fn` for each socket you
+accept:
 
 ```rust
 let gateway = gateway.clone();
@@ -401,9 +410,9 @@ or give them its handle as `runtime`. The runtime needs its time driver, and its
 `enable_all` covers both. A part built without them returns a `ProgrammerError`.
 
 A router is one task that owns its state and runs its jobs one at a time. A resolver runs in a task of its
-own, so one that blocks stalls a worker of the runtime and never the router. An admission hook, a listener and
-the call to a notification callback can hold the router's task. Keep them short, and do a callback's work in
-the future it returns.
+own. One that blocks holds a worker of a multi-thread runtime, and stops everything on a current-thread one,
+the router included. An admission hook, a listener and the call to a notification callback can hold the
+router's task. Keep them short, and do a callback's work in the future it returns.
 
 A server's port is let go when the server is stopped, disposed of, or idle with its last handle dropped. While
 it holds a connection, dropping its handles stops nothing.
@@ -456,7 +465,7 @@ for a browser.
 A module's unit tests are beside it, `src/envelope.rs`'s in `src/envelope/tests.rs`. A test the other sides
 hold too is named by the same sentence, in snake case, under a comment that names the section of the spec it
 holds, `// spec 15.13`. The conformance players are in the `tests/` of `crates/bead` and
-`crates/bead-protobuf`, with one trial for each entry of a file, named after it.
+`crates/bead-protobuf`. Most have one trial for each entry of their file, named after it.
 
 `bead::testing` is the kit those tests share: a clock to step, the readers of the conformance files, scripted
 transports, and the spawns and waits a test may use. What the players, the benches and the fuzz targets reach
