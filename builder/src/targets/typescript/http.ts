@@ -14,7 +14,7 @@ import type { DescMessage } from '@bufbuild/protobuf';
 import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
-import { messagesOf, routesOf } from '../../model/routes.ts';
+import { routeTableOf } from '../../model/routes.ts';
 import { deprecationOf, isMessage } from '../../model/service.ts';
 import { upperFirst } from '../names.ts';
 import type { IHttpInput } from '../target.ts';
@@ -44,7 +44,7 @@ export const HTTP_FILE = 'bead_http.ts';
 /** Prints `bead_http.ts`: the route table, the document, the problem types and the contract. */
 export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void => {
   const { blueprint, http, runtime, messageOf } = options;
-  const messages = messagesOf(blueprint);
+  const table = routeTableOf(blueprint, http.prefix);
   const payloadOf = (binding: IBinding): Printable => {
     return isMessage(binding)
       ? f.importSchema(messageOf(binding.message))
@@ -63,20 +63,14 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
   );
   f.print(f.export('const', 'HTTP_ROUTES'), ' = Object.freeze([');
 
-  for (const service of blueprint.services) {
+  for (const { service, entries } of table) {
     const catalogue = service.failures
       .map((failure) => {
         return `${failure.failureName}: ${String(failure.code)}`;
       })
       .join(', ');
 
-    for (const procedure of service.procedures) {
-      const routes = routesOf(service, { procedure, messages, prefix: http.prefix });
-
-      if (routes.length === 0) {
-        continue;
-      }
-
+    for (const { procedure, routes, noSideEffects } of entries) {
       f.print('  ', f.import('routeOf', runtime), '({');
       f.print(
         '    procedure: ',
@@ -90,7 +84,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
         f.print('    notification: ', payloadOf(procedure.notification), ',');
       }
 
-      if (procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS') {
+      if (noSideEffects) {
         f.print('    noSideEffects: true,');
       }
 
@@ -117,14 +111,8 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
 
   f.print('] as const);');
   f.print();
-  let index = 0;
 
-  for (const service of blueprint.services) {
-    const answered = service.procedures.filter((procedure) => {
-      return procedure.procedureKind !== 'command';
-    });
-    const start = index;
-
+  for (const { service, entries } of table) {
     f.print(
       f.jsDoc(
         `The HTTP client of ${service.serviceName}, over fetch, on its default routes.${deprecatedOf(service.deprecation)}`
@@ -132,7 +120,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
     );
     f.print(f.export('class', `${service.serviceName}HttpClient`), ' {');
 
-    for (const procedure of answered) {
+    for (const { procedure, index } of entries) {
       f.print(
         f.jsDoc(
           `Calls ${procedure.procedureName} on its default route.${deprecatedOf(deprecationOf(service, procedure))}`,
@@ -166,8 +154,6 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
           ']>;'
         );
       }
-
-      index += 1;
     }
 
     f.print(
@@ -183,19 +169,19 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
     );
     // * with no procedure answered, the caller is made for its checks of the URL and the options alone
     f.print(
-      answered.length === 0 ? '    ' : '    const caller = ',
+      entries.length === 0 ? '    ' : '    const caller = ',
       f.import('createHTTPCaller', runtime),
       '(HTTP_ROUTES, url, options);'
     );
 
-    for (const [offset, procedure] of answered.entries()) {
+    for (const { procedure, index } of entries) {
       f.print(
         '    this.',
         procedure.procedureName,
         ' = ',
         f.import('httpRequesterOf', runtime),
         '(HTTP_ROUTES[',
-        String(start + offset),
+        String(index),
         '], caller);'
       );
 
@@ -206,7 +192,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
           ' = ',
           f.import('httpSubscriberOf', runtime),
           '(HTTP_ROUTES[',
-          String(start + offset),
+          String(index),
           '], caller);'
         );
       }
