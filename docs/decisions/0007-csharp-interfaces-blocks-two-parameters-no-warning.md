@@ -92,8 +92,8 @@ off, each with its reason, in `.editorconfig`.
 **No null-forgiving operator in `src`.** `value!` turns off the compiler's check of a null where it
 stands, as `unwrap` would on the Rust side, whose clippy table denies it. A value that is there has a
 type that says so: a field set in the constructor, a record for each case, a pattern that binds what
-it checks. Where only a platform's annotation says a value may be null, the code throws an
-`UnreachableException`. `Bead.Analyzers`, an analyzer each project of `src` builds under, reports the
+it checks. Where no type can say it, for a platform's annotation or a state the code around it rules
+out, the code throws an `UnreachableException`. `Bead.Analyzers`, an analyzer each project of `src` builds under, reports the
 operator as BEAD001, which fails the build. The tests may use it.
 
 **One solution, `Bead.slnx`**, laid out as the C# side's

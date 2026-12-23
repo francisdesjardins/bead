@@ -145,7 +145,7 @@ A document that cites a test copies its title to the byte.
 - `TreatWarningsAsErrors`, the analyzers at `latest-recommended`, the code style enforced in the
   build, a doc comment on every public member;
 - no null-forgiving operator, `value!`, in `src`: a type that says the value is there, or an
-  `UnreachableException` where only a platform's annotation says otherwise (BEAD001);
+  `UnreachableException` where no type can say it (BEAD001);
 - `_camelCase` private fields; PascalCase constants and static readonly fields;
 - interfaces and composition, no base classes to inherit;
 - `dotnet format Bead.slnx --verify-no-changes` and `dotnet test --solution Bead.slnx` pass.
