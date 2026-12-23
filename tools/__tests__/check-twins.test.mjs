@@ -29,26 +29,22 @@ const TS_FILE = 'implementations/typescript/src/a/__tests__/a.test.ts';
 const CS_FILE = 'implementations/dotnet/tests/Bead.Core.Tests/ATests.cs';
 const RS_FILE = 'implementations/rust/crates/bead/src/a/tests.rs';
 
-// a file's source from its lines
 const sourceOf = (...lines) => {
   return lines.join('\n');
 };
 
-// the titles a TypeScript source declares
 const scriptTitlesOf = (...lines) => {
   return scriptDeclarationsOf(sourceOf(...lines)).map(({ title }) => {
     return title;
   });
 };
 
-// declarations read from files held in memory
 const declarationsWith = (files) => {
   return declarationsOf(Object.keys(files), (path) => {
     return files[path];
   });
 };
 
-// a twins file from its rows, each its five cells
 const twinsOf = (...rows) => {
   return `${[...HEADER, ...rows.map((cells) => cells.join('\t'))].join('\n')}\n`;
 };

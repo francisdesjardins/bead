@@ -346,7 +346,6 @@ impl fmt::Debug for MqttBrokerAdapter {
     }
 }
 
-// what a misuse is refused with
 fn refused<M: Into<String>>(message: M) -> ProgrammerError {
     ProgrammerError::new(message)
 }
@@ -951,7 +950,6 @@ struct FilterRecord {
     record: u64,
 }
 
-// where its stop is
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StopStep {
     // what it was handed sent and answered first

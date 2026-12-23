@@ -20,13 +20,8 @@ import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
 import { InputError } from '../../diagnostics.ts';
 import type { IServiceEntry } from '../../model/blueprint.ts';
-import {
-  type BrokerKind,
-  type IWiredTransport,
-  type IWiringCut,
-  isBrokerKind,
-  wiringPlanOf,
-} from '../../model/selection.ts';
+import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/selection.ts';
+import type { IWiringModel } from '../../model/wiring.ts';
 import { typescriptServiceKeyOf, upperFirst } from '../names.ts';
 import { CONTRACT_DIRECTIVE } from './templates.ts';
 
@@ -34,14 +29,8 @@ import { CONTRACT_DIRECTIVE } from './templates.ts';
 
 /** What the wiring is printed with. */
 export interface IWiringTemplateOptions {
-  /** The services the output holds, in the blueprint's order. */
-  readonly services: readonly IServiceEntry[];
-  /** The procedures each service's server class holds, by its name; none, no server. */
-  readonly served: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The procedures each service's client class holds, by its name; none, no client. */
-  readonly called: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The transports it makes. */
-  readonly wiring: IWiringCut;
+  /** What it makes. */
+  readonly model: IWiringModel;
   /** The module the output imports the service layer from, as `f.import` takes it. */
   readonly runtime: string;
   /** The module each service's classes are imported from, as `f.import` takes it. */
@@ -50,16 +39,6 @@ export interface IWiringTemplateOptions {
   readonly servedModule: string;
   /** The module of the gateway's routes, its document and its problem types, as `f.import` takes it. */
   readonly httpModule: string;
-}
-
-// a service as the wiring holds it: its key, and what each side of it holds
-interface IWired {
-  readonly service: IServiceEntry;
-  readonly key: string;
-  readonly served: boolean;
-  readonly resolved: readonly string[];
-  readonly called: boolean;
-  readonly commands: readonly string[];
 }
 
 // what a kind of transport that listens, or of a client over a socket, is made by
@@ -85,7 +64,7 @@ export const WIRING_FILE = 'bead_wiring.ts';
 // the service layer's subpath, which a package's runtime ends in
 const SERVICE_SUBPATH = '/service';
 
-const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.freeze({
+const SOCKETS: Readonly<Record<SocketKind, ISocketKind>> = Object.freeze({
   websocket: {
     name: 'WebSocket',
     server: {
@@ -126,13 +105,12 @@ const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.free
   },
 });
 
-// each broker kind: its name in prose, its records' and its adapter's names
-const BROKERS: Readonly<
-  Record<BrokerKind, { readonly name: string; readonly type: string; readonly module: string }>
-> = Object.freeze({
-  mqtt: { name: 'MQTT 5', type: 'Mqtt', module: 'mqtt-broker-adapter' },
-  amqp: { name: 'AMQP 1.0', type: 'Amqp', module: 'amqp-broker-adapter' },
-});
+// each broker kind: its records' and its adapter's names
+const BROKERS: Readonly<Record<BrokerKind, { readonly type: string; readonly module: string }>> =
+  Object.freeze({
+    mqtt: { type: 'Mqtt', module: 'mqtt-broker-adapter' },
+    amqp: { type: 'Amqp', module: 'amqp-broker-adapter' },
+  });
 
 // helpers
 
@@ -147,52 +125,21 @@ const packageModuleOf = (runtime: string, name: string): string => {
   return `${runtime.slice(0, -SERVICE_SUBPATH.length)}/${name}`;
 };
 
-// the services the output holds, each with what its sides hold
-const wiredOf = (options: IWiringTemplateOptions): readonly IWired[] => {
-  return options.services.map((service) => {
-    const served = options.served?.get(service.serviceName);
-    const called = options.called?.get(service.serviceName);
-    const of = (names: ReadonlySet<string> | undefined, command: boolean): string[] => {
-      return service.procedures
-        .filter((procedure) => {
-          return (
-            names?.has(procedure.procedureName) === true &&
-            (procedure.procedureKind === 'command') === command
-          );
-        })
-        .map((procedure) => {
-          return procedure.procedureName;
-        });
-    };
-
-    return {
-      service,
-      key: typescriptServiceKeyOf(service.serviceName),
-      served: served !== undefined && served.size > 0,
-      resolved: of(served, false),
-      called: called !== undefined && called.size > 0,
-      commands: of(called, true),
-    };
-  });
-};
-
-// a socket kind's own: websocket's or http's
-const socketOf = (transport: IWiredTransport): ISocketKind => {
-  return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
-};
-
 // definition
 
 /** Prints `bead_wiring.ts`: its options, what it gives, `createWiring` and the contract. */
 export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): void => {
-  const { runtime, wiring } = options;
-  const wired = wiredOf(options);
-  const plan = wiringPlanOf(wiring);
-  const servers = wiring.server ?? [];
-  const clients = wiring.client ?? [];
-  const serving = wiring.server !== undefined;
-  const calling = wiring.client !== undefined;
-  const listening = plan.sockets.length > 0 || plan.gateway;
+  const { runtime, model } = options;
+  const {
+    serving,
+    calling,
+    listening,
+    serverTransports: servers,
+    clientTransports: clients,
+  } = model;
+  const wired = model.services.map((each) => {
+    return { ...each, key: typescriptServiceKeyOf(each.service.serviceName) };
+  });
   // a symbol of the package's module `name`, or of `service`'s module; a type where `typeOnly`
   const fromPackage = (
     symbol: string,
@@ -213,19 +160,9 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       return service.serviceName;
     })
     .join(', ');
-  const brokerServerOf = (kind: BrokerKind): boolean => {
-    return plan.brokerServers.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
-  const brokerClientOf = (kind: BrokerKind): boolean => {
-    return plan.brokerClients.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
 
   // * the records a key of a broker kind, a broker kind's links and the gateway take
-  if (plan.brokerServers.length > 0) {
+  if (model.brokerServers.length > 0) {
     f.print(f.jsDoc('A key of a broker kind on the server: the name its broker serves it as.'));
     f.print(f.export('interface', 'IWiringBrokerName'), ' {');
     f.print(f.jsDoc('The name, a token (spec 15.16).', '  '));
@@ -234,7 +171,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print();
   }
 
-  if (plan.brokerClients.length > 0) {
+  if (model.brokerClients.length > 0) {
     f.print(
       f.jsDoc(
         "A client over a broker kind's link: its client's options, its transport's, and the name it connects to."
@@ -265,8 +202,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print();
   }
 
-  for (const kind of plan.brokers) {
-    const { name, type, module } = BROKERS[kind];
+  for (const { kind, name, server, client } of model.brokers) {
+    const { type, module } = BROKERS[kind];
     const link = (side: 'Server' | 'Client'): void => {
       f.print(
         f.jsDoc(
@@ -311,16 +248,16 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print();
     };
 
-    if (brokerServerOf(kind)) {
+    if (server) {
       link('Server');
     }
 
-    if (brokerClientOf(kind)) {
+    if (client) {
       link('Client');
     }
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print(
       f.jsDoc('The gateway: its options, but what the wiring gives it, and where it listens.')
     );
@@ -371,11 +308,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       "envelope's bound and the window to twice the chunk, as the HTTP facade does, and sets every",
       "client of the wiring's other transports alike (spec 12.2).",
     ];
-    const overHTTP = servers.some((transport) => {
-      return transport.kind === 'http';
-    });
 
-    f.print(f.jsDoc([...reach, ...(overHTTP ? ['', ...http] : [])].join('\n'), '  '));
+    f.print(
+      f.jsDoc(
+        [...reach, ...(model.serverSocketKinds.includes('http') ? ['', ...http] : [])].join('\n'),
+        '  '
+      )
+    );
     f.print(
       '  readonly server?: Omit<',
       fromPackage('IServerOptions', 'server', { typeOnly: true }),
@@ -385,13 +324,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print(f.jsDoc('Each service, by its name.', '  '));
   f.print('  readonly services: {');
 
-  for (const { service, key, served, resolved, called, commands } of wired) {
+  for (const { service, key, server, client } of wired) {
     const name = service.serviceName;
 
     f.print(f.jsDoc(`The service ${name}.`, '    '));
     f.print(`    readonly ${key}: {`);
 
-    if (served && serving) {
+    if (server !== undefined) {
       f.print(f.jsDoc("Its server class's options, its hooks among them.", '      '));
       f.print(
         '      readonly server: ',
@@ -399,7 +338,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         ';'
       );
 
-      if (resolved.length > 0) {
+      if (server.answered.length > 0) {
         f.print(f.jsDoc('Its resolvers, made over its server class.', '      '));
         f.print(
           `      readonly resolvers: (${key}: `,
@@ -411,8 +350,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       }
     }
 
-    if (called && calling) {
-      if (commands.length > 0) {
+    if (client !== undefined) {
+      if (client.commands.length > 0) {
         f.print(f.jsDoc("Its commands' resolvers, made over each client class.", '      '));
         f.print(
           `      readonly commands: (${key}: `,
@@ -455,7 +394,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         continue;
       }
 
-      const socket = socketOf(transport);
+      const socket = SOCKETS[transport.kind];
 
       f.print(f.jsDoc(`The ${transport.kind} transport ${transport.key}.`, '      '));
       f.print(`      readonly ${transport.key}: {`);
@@ -489,7 +428,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         continue;
       }
 
-      const socket = socketOf(transport);
+      const socket = SOCKETS[transport.kind];
 
       f.print(f.jsDoc(`The ${transport.kind} client ${transport.key}.`, '      '));
       f.print(`      readonly ${transport.key}: {`);
@@ -511,21 +450,21 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('    };');
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     f.print(f.jsDoc("Each broker kind's links, one a side: what its keys share.", '    '));
     f.print('    readonly brokers: {');
 
-    for (const kind of plan.brokers) {
+    for (const { kind, name, server, client } of model.brokers) {
       const { type } = BROKERS[kind];
 
-      f.print(f.jsDoc(`${BROKERS[kind].name}'s links.`, '      '));
+      f.print(f.jsDoc(`${name}'s links.`, '      '));
       f.print(`      readonly ${kind}: {`);
 
-      if (brokerServerOf(kind)) {
+      if (server) {
         f.print(`        readonly server: IWiring${type}Server;`);
       }
 
-      if (brokerClientOf(kind)) {
+      if (client) {
         f.print(`        readonly client: IWiring${type}Client;`);
       }
 
@@ -535,7 +474,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('    };');
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print(
       f.jsDoc(
         'The gateway, on the in-memory transport the server takes beside the others (spec 15.14).',
@@ -553,18 +492,18 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print();
     f.print(
       f.jsDoc(
-        plan.gateway
+        model.gateway
           ? 'The address each listener listens at: each server transport by its key, and the gateway.'
           : 'The address each listener listens at: each server transport by its key.'
       )
     );
     f.print(f.export('interface', 'IWiringAddresses'), ' {');
 
-    if (plan.sockets.length > 0) {
+    if (model.sockets.length > 0) {
       f.print(f.jsDoc("The server's transports', by their keys.", '  '));
       f.print('  readonly server: {');
 
-      for (const transport of plan.sockets) {
+      for (const transport of model.sockets) {
         f.print(
           `    readonly ${transport.key}: `,
           fromPackage('ITransportServerAddress', 'transport-server', { typeOnly: true }),
@@ -575,7 +514,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print('  };');
     }
 
-    if (plan.gateway) {
+    if (model.gateway) {
       f.print(f.jsDoc("The gateway's.", '  '));
       f.print(
         '  readonly gateway: ',
@@ -609,8 +548,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print(f.jsDoc('Each service offered on it, by its name.', '  '));
     f.print('  readonly services: {');
 
-    for (const { service, key, served } of wired) {
-      if (served) {
+    for (const { service, key, server } of wired) {
+      if (server !== undefined) {
         f.print(
           `    readonly ${key}: `,
           fromService(`${service.serviceName}Server`, service),
@@ -622,7 +561,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('  };');
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print(f.jsDoc('The gateway, over the in-memory transport.', '  '));
     f.print(
       '  readonly gateway: ',
@@ -631,21 +570,21 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     );
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     f.print(
       f.jsDoc("Each broker kind's participants, a side each: their reports, their gauges.", '  ')
     );
     f.print('  readonly participants: {');
 
-    for (const kind of plan.brokers) {
+    for (const { kind, server, client } of model.brokers) {
       const participant = fromPackage('IBrokerParticipant', 'broker-participant', {
         typeOnly: true,
       });
 
       f.print(
         `    readonly ${kind}: { `,
-        ...(brokerServerOf(kind) ? ['readonly server: ', participant, '; '] : []),
-        ...(brokerClientOf(kind) ? ['readonly client: ', participant, '; '] : []),
+        ...(server ? ['readonly server: ', participant, '; '] : []),
+        ...(client ? ['readonly client: ', participant, '; '] : []),
         '};'
       );
     }
@@ -674,7 +613,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
           '>;'
         );
       } else {
-        const socket = socketOf(transport);
+        const socket = SOCKETS[transport.kind];
 
         f.print(
           '      readonly client: ',
@@ -683,8 +622,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         );
       }
 
-      for (const { service, key, called } of wired) {
-        if (called) {
+      for (const { service, key, client } of wired) {
+        if (client !== undefined) {
           f.print(
             `      readonly ${key}: `,
             fromService(`${service.serviceName}Client`, service),
@@ -732,8 +671,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   );
   f.print('  const { services, transports } = options;');
 
-  for (const transport of plan.sockets) {
-    const socket = socketOf(transport);
+  for (const transport of model.sockets) {
+    const socket = SOCKETS[transport.kind];
 
     f.print(
       `  const ${transport.key}Transport = `,
@@ -765,14 +704,14 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('  });');
   };
 
-  if (plan.brokerServers.length > 0) {
+  if (model.brokerServers.length > 0) {
     f.print();
     f.print(
       '  // * one participant and one transport a broker kind, each of its keys one of its names'
     );
   }
 
-  for (const { kind, keys } of plan.brokerServers) {
+  for (const { kind, keys } of model.brokerServers) {
     participantOf(kind, 'server');
     f.print(`  const ${kind}BrokerTransport = ${kind}ServerParticipant.transportServer({`);
     f.print(`    ...transports.brokers.${kind}.server.transport,`);
@@ -797,7 +736,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('  });');
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print(
       '  const memory = ',
       fromPackage('createMemoryTransportServer', 'memory-transport-server'),
@@ -807,13 +746,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   if (serving) {
     const joined = [
-      ...plan.sockets.map((transport) => {
+      ...model.sockets.map((transport) => {
         return `${transport.key}Transport`;
       }),
-      ...plan.brokerServers.map(({ kind }) => {
+      ...model.brokerServers.map(({ kind }) => {
         return `${kind}BrokerTransport`;
       }),
-      ...(plan.gateway ? ['memory'] : []),
+      ...(model.gateway ? ['memory'] : []),
     ];
 
     f.print(
@@ -830,8 +769,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     );
     f.print('  }, options.server);');
 
-    for (const { service, key, served, resolved } of wired) {
-      if (!served) {
+    for (const { service, key, server } of wired) {
+      if (server === undefined) {
         continue;
       }
 
@@ -842,13 +781,13 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         `<Data>(services.${key}.server);`
       );
 
-      if (resolved.length > 0) {
+      if (server.answered.length > 0) {
         f.print(`  const ${key}Resolvers = services.${key}.resolvers(${key}Service);`);
         f.print();
         f.print('  // * one line a procedure: the compiler holds the record whole');
 
-        for (const procedure of resolved) {
-          f.print(`  ${key}Service.on('${procedure}', ${key}Resolvers.${procedure});`);
+        for (const { procedureName } of server.answered) {
+          f.print(`  ${key}Service.on('${procedureName}', ${key}Resolvers.${procedureName});`);
         }
       }
 
@@ -856,7 +795,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     }
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print();
     f.print('  const gateway = ', fromPackage('createHTTPGateway', 'http-gateway'), '({');
     f.print('    ...transports.gateway.gateway,');
@@ -867,11 +806,11 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('  });');
   }
 
-  if (plan.brokerClients.length > 0) {
+  if (model.brokerClients.length > 0) {
     f.print();
   }
 
-  for (const { kind } of plan.brokerClients) {
+  for (const { kind } of model.brokerClients) {
     participantOf(kind, 'client');
   }
 
@@ -885,7 +824,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         `({ transport: ${transport.kind}ClientParticipant.transportClient(transports.client.${transport.key}.transport) }, transports.client.${transport.key}.client);`
       );
     } else {
-      const socket = socketOf(transport);
+      const socket = SOCKETS[transport.kind];
 
       f.print(
         `  const ${transport.key}Client = `,
@@ -894,8 +833,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       );
     }
 
-    for (const { service, key, called, commands } of wired) {
-      if (!called) {
+    for (const { service, key, client } of wired) {
+      if (client === undefined) {
         continue;
       }
 
@@ -907,12 +846,12 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         `(${transport.key}Client, services.${key}.client);`
       );
 
-      if (commands.length > 0) {
+      if (client.commands.length > 0) {
         f.print(`  const ${held}Commands = services.${key}.commands(${held});`);
         f.print();
 
-        for (const procedure of commands) {
-          f.print(`  ${held}.on('${procedure}', ${held}Commands.${procedure});`);
+        for (const { procedureName } of client.commands) {
+          f.print(`  ${held}.on('${procedureName}', ${held}Commands.${procedureName});`);
         }
       }
     }
@@ -923,17 +862,17 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print();
   f.print(`  const start = async (): Promise<${started}> => {`);
 
-  for (const transport of plan.sockets) {
+  for (const transport of model.sockets) {
     f.print(
       `    const ${transport.key}Address = await ${transport.key}Transport.start(transports.server.${transport.key}.start);`
     );
   }
 
-  for (const { kind } of plan.brokerServers) {
+  for (const { kind } of model.brokerServers) {
     f.print(`    await ${kind}BrokerTransport.start();`);
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print('    await memory.start();');
     f.print('    const gatewayAt = await gateway.start(transports.gateway.start);');
   }
@@ -946,16 +885,16 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   if (listening) {
     const given = [
-      ...(plan.sockets.length > 0
+      ...(model.sockets.length > 0
         ? [
-            `server: { ${plan.sockets
+            `server: { ${model.sockets
               .map((transport) => {
                 return `${transport.key}: ${transport.key}Address`;
               })
               .join(', ')} }`,
           ]
         : []),
-      ...(plan.gateway ? ['gateway: gatewayAt'] : []),
+      ...(model.gateway ? ['gateway: gatewayAt'] : []),
     ];
 
     f.print();
@@ -970,12 +909,12 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     ...[...clients].reverse().map((transport) => {
       return `${transport.key}Client`;
     }),
-    ...[...plan.brokerClients].reverse().map(({ kind }) => {
+    ...[...model.brokerClients].reverse().map(({ kind }) => {
       return `${kind}ClientParticipant`;
     }),
-    ...(plan.gateway ? ['gateway'] : []),
+    ...(model.gateway ? ['gateway'] : []),
     ...(serving ? ['server'] : []),
-    ...[...plan.brokerServers].reverse().map(({ kind }) => {
+    ...[...model.brokerServers].reverse().map(({ kind }) => {
       return `${kind}ServerParticipant`;
     }),
   ];
@@ -1012,8 +951,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print('    server,');
     f.print(
       `    services: { ${wired
-        .filter(({ served }) => {
-          return served;
+        .filter(({ server }) => {
+          return server !== undefined;
         })
         .map(({ key }) => {
           return `${key}: ${key}Service`;
@@ -1022,17 +961,17 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     );
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     f.print('    gateway,');
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     f.print('    participants: {');
 
-    for (const kind of plan.brokers) {
+    for (const { kind, server, client } of model.brokers) {
       const sides = [
-        ...(brokerServerOf(kind) ? [`server: ${kind}ServerParticipant`] : []),
-        ...(brokerClientOf(kind) ? [`client: ${kind}ClientParticipant`] : []),
+        ...(server ? [`server: ${kind}ServerParticipant`] : []),
+        ...(client ? [`client: ${kind}ClientParticipant`] : []),
       ];
 
       f.print(`      ${kind}: { ${sides.join(', ')} },`);
@@ -1049,8 +988,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         ...(isBrokerKind(transport.kind) ? [`transport: ${transport.key}Client.transport`] : []),
         `client: ${transport.key}Client`,
         ...wired
-          .filter(({ called }) => {
-            return called;
+          .filter(({ client }) => {
+            return client !== undefined;
           })
           .map(({ key }) => {
             return `${key}: ${transport.key}${upperFirst(key)}`;

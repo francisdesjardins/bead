@@ -5068,7 +5068,6 @@ async fn refused_503(broker: &MemoryBroker, (id, opener): (&str, u64)) {
     );
 }
 
-// how many times `calling` was asked `call`
 fn asked_of(calling: &Calling, call: &str) -> usize {
     calling
         .calls()
@@ -6179,7 +6178,6 @@ fn transitions_of(participant: &BrokerParticipant) -> Arc<Mutex<Vec<Transition>>
     told
 }
 
-// the states of `transitions`, in order
 fn states_of(transitions: &Mutex<Vec<Transition>>) -> Vec<&'static str> {
     locked(transitions)
         .iter()
@@ -6281,12 +6279,10 @@ async fn relinking_server(
     (participant, server, told)
 }
 
-// whether `told` holds `line`
 fn has_told(told: &Mutex<Vec<String>>, line: &str) -> bool {
     locked(told).iter().any(|told| told == line)
 }
 
-// how many lines of `told` are `line`
 fn count_told(told: &Mutex<Vec<String>>, line: &str) -> usize {
     locked(told).iter().filter(|told| *told == line).count()
 }
@@ -7824,7 +7820,6 @@ impl ServerListener for Labelled {
     }
 }
 
-// what `log` holds from `from` on
 fn since(log: &Mutex<Vec<String>>, from: usize) -> Vec<String> {
     locked(log).get(from..).unwrap_or_default().to_vec()
 }

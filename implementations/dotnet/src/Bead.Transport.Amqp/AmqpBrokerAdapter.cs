@@ -1936,7 +1936,6 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         return reason is AmqpChannelException ? $", {reason.Message}" : "";
     }
 
-    // whether its stop was called
     private bool IsStopping(Incarnation link)
     {
         lock (_gate)

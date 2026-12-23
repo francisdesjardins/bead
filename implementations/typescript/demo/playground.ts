@@ -113,7 +113,6 @@ await cp(FONTS, new URL('fonts/', OUT), { recursive: true });
 
 const page = await readFile(pathOf('index.html'), 'utf8');
 
-// a sheet as the page links it
 const linkOf = (sheet: string): string => {
   return `<link rel="stylesheet" href="${sheet}" />`;
 };

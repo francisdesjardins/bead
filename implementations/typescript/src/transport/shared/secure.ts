@@ -5,7 +5,6 @@
 // an IPv4 address as a URL's host is written once parsed: four decimal numbers
 const IPV4 = /^(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u;
 
-// the schemes under TLS
 const SECURE_SCHEMES: ReadonlySet<string> = new Set(['https:', 'wss:']);
 
 // what the URL parser reads around a host, where the host parser refuses it: a tab or a newline,
@@ -45,7 +44,6 @@ const PUNYCODE = Object.freeze({
 // the bound RFC 3492 §6.2 checks its integers' overflow against
 const MAXIMUM_INTEGER = 0x7f_ff_ff_ff;
 
-// the highest Unicode code point
 const HIGHEST_CODE_POINT = 0x10_ff_ff;
 
 // helpers

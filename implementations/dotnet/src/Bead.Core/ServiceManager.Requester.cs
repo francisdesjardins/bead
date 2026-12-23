@@ -120,7 +120,6 @@ public sealed partial class ServiceManager
             };
         }
 
-        // a call's timeout, or the manager's, held as a call's
         private TimeSpan TimeoutOf(TimeSpan? given)
         {
             return Clocks.AssertHeld(("a call's timeout", nameof(RequestOptions.Timeout)), given ?? _defaults.Timeout!.Value);

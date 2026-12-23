@@ -880,7 +880,6 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    // the bytes from `start` to the reader
     fn span(&self, start: usize) -> &'a [u8] {
         self.bytes.get(start..self.at).unwrap_or_default()
     }

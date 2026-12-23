@@ -2453,7 +2453,6 @@ fn message_of_bytes(bytes: &[u8]) -> TransportMessage {
 
 // ── The procedures its connections take (spec 9.11, 9.12) ────────────────────────────────────
 
-// a procedure's address
 const fn address_of(service_id: u16, procedure_id: u16) -> ProcedureAddress {
     ProcedureAddress {
         service_id,

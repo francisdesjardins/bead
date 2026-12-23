@@ -12,11 +12,13 @@ import {
   PREFIX,
   queryCarries,
   routesOf,
+  routeTableOf,
   shapeOf,
   sharedPathsOf,
   templateOf,
 } from '../routes.ts';
 
+const SUBSETS = new URL('../../../test/golden/subsets.blueprint.json', import.meta.url);
 const TRANSCODING = new URL('../../../../spec/transcoding.json', import.meta.url);
 
 // a templates entry of spec/transcoding.json
@@ -287,4 +289,52 @@ test('a blueprint written by hand has its default routes with nothing written', 
   ).toEqual([
     { method: 'POST', template: '/api/Interop/echo', body: '*', origin: { kind: 'post' } },
   ]);
+});
+
+test("a gateway's table holds each service, its procedures but its commands numbered across the services, each with its routes", () => {
+  const blueprint = JSON.parse(readFileSync(SUBSETS, 'utf8')) as IBlueprint;
+  const [shop, auth] = blueprint.services;
+
+  if (shop === undefined || auth === undefined) {
+    throw new Error('the subsets fixture holds Shop and Auth');
+  }
+
+  const commands = {
+    ...shop,
+    serviceName: 'Commands',
+    procedures: shop.procedures.filter((procedure) => {
+      return procedure.procedureKind === 'command';
+    }),
+  };
+  const table = routeTableOf({ ...blueprint, services: [shop, commands, auth] }, '/v1');
+
+  expect(
+    table.map(({ service, entries: held }) => {
+      return [
+        service.serviceName,
+        ...held.map(({ procedure, index }) => {
+          return `${String(index)} ${procedure.procedureName}`;
+        }),
+      ];
+    })
+  ).toEqual([
+    ['Shop', '0 placeOrder', '1 cancelOrder', '2 listOrders', '3 watchOrders', '4 audit'],
+    ['Commands'],
+    ['Auth', '5 signUp'],
+  ]);
+  expect(table[0]?.entries[0]?.routes[0]?.template).toBe('/v1/Shop/placeOrder');
+  expect(table[0]?.entries[0]?.noSideEffects).toBe(false);
+
+  const [first] = shop.procedures;
+
+  if (first === undefined) {
+    throw new Error('Shop holds a procedure');
+  }
+
+  const read = { ...first, http: { idempotencyLevel: 'NO_SIDE_EFFECTS' as const, rules: [] } };
+
+  expect(
+    routeTableOf({ ...blueprint, services: [{ ...shop, procedures: [read] }] }, '/v1')[0]
+      ?.entries[0]?.noSideEffects
+  ).toBe(true);
 });

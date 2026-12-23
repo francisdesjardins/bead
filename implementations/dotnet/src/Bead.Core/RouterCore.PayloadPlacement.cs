@@ -27,7 +27,6 @@ internal sealed partial class RouterCore
         // the bytes of a payload a chunk carries
         internal int PayloadBytesPerChunk { get; }
 
-        // a chunk's envelope, on its call id
         internal static Envelope ChunkEnvelopeOf(uint callId, Chunk chunk)
         {
             return new Envelope
@@ -37,7 +36,6 @@ internal sealed partial class RouterCore
             };
         }
 
-        // the failure of a payload of `length` bytes, past `limit`
         internal static Failure TooLargeOf(long length, int limit)
         {
             return ProtocolFailureOf(ProtocolCode.PayloadTooLarge, string.Create(CultureInfo.InvariantCulture, $"a payload is {FailureException.ByteCountOf(limit)} at most, not {length}"));

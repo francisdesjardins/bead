@@ -12,21 +12,23 @@
 import type { DescEnum, DescField, DescMessage } from '@bufbuild/protobuf';
 import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
-import { enumOfField, fieldOf } from '../../descriptors.ts';
+import { definedNumbersOf, enumOfField, fieldOf, localNameOf, oneofOf } from '../../descriptors.ts';
 import type { FieldType, IFieldRulesEntry, ScalarName } from '../../model/blueprint.ts';
 import {
   type BoundsValue,
+  hasWork,
   type IFieldPlan,
   type IJudgment,
   type IMessagePlan,
   type INumber,
   type IRuleSite,
   type IValuePlan,
-  hasWork,
+  judgesValues,
   LENGTH_CEILING,
   scalarOf,
+  settableOf,
 } from '../../model/rules.ts';
-import { compilePattern, type IPatternTable } from '../../patterns/pattern.ts';
+import { tableOfPattern } from '../../patterns/pattern.ts';
 import { literalOf } from './templates.ts';
 
 // types
@@ -153,9 +155,7 @@ export const printValidators = (
 
   for (const plan of plans) {
     const message = messageOf(plan.fullName);
-    const local = message.typeName.slice(
-      message.file.proto.package === '' ? 0 : message.file.proto.package.length + 1
-    );
+    const local = localNameOf(message);
     let base = partOf(local);
 
     for (let suffix = 2; taken.has(base); suffix += 1) {
@@ -199,13 +199,7 @@ export const printValidators = (
     ]);
   };
   const tableConstantOf = (pattern: string, name: string): string => {
-    const compiled = compilePattern(pattern);
-
-    if (compiled.kind !== 'table') {
-      throw new Error(`the pattern ${JSON.stringify(pattern)}, which beadc check refuses first`);
-    }
-
-    const table: IPatternTable = compiled.table;
+    const table = tableOfPattern(pattern);
 
     return constantOf(name, [
       'Object.freeze<',
@@ -223,17 +217,7 @@ export const printValidators = (
 
     const name = constantOf(
       `${partOf(desc.typeName.split('.').at(-1) ?? desc.name)}$defined`,
-      `Object.freeze(new Set([${[
-        ...new Set(
-          desc.values.map((value) => {
-            return value.number;
-          })
-        ),
-      ]
-        .sort((one, other) => {
-          return one - other;
-        })
-        .join(', ')}]))`
+      `Object.freeze(new Set([${definedNumbersOf(desc).join(', ')}]))`
     );
 
     enumSets.set(desc.typeName, name);
@@ -270,15 +254,9 @@ export const printValidators = (
       }
       case 'in':
       case 'notIn': {
-        // ! NaN equals nothing, so no set holds it: a Set's own equality takes NaN as itself
         const set = constantOf(
           `${details.site}$values`,
-          `Object.freeze(new Set([${test.values
-            .filter((each) => {
-              return each.text !== 'NaN';
-            })
-            .map(numberLiteralOf)
-            .join(', ')}]))`
+          `Object.freeze(new Set([${settableOf(test.values).map(numberLiteralOf).join(', ')}]))`
         );
 
         return test.test === 'in' ? `!${set}.has(${value})` : `${set}.has(${value})`;
@@ -484,14 +462,8 @@ export const printValidators = (
         const access = `message.${field.localName}`;
         const empty =
           entry.label === 'map' ? `Object.keys(${access}).length === 0` : `${access}.length === 0`;
-        const member = entry.label === 'map' ? plan.values : plan.items;
-        const work =
-          plan.value.judgments.length > 0 ||
-          required !== undefined ||
-          hasWork(member) ||
-          hasWork(plan.keys);
 
-        if (!work) {
+        if (required === undefined && !judgesValues(plan)) {
           return;
         }
 
@@ -611,7 +583,7 @@ export const printValidators = (
 
       // * a singular field: its value read once, judged where it is set
       const oneof = field.oneof;
-      const work = plan.value.judgments.length > 0 || plan.value.message !== undefined;
+      const work = hasWork(plan.value);
 
       if (!work && required === undefined) {
         return;
@@ -742,14 +714,7 @@ export const printValidators = (
     });
 
     for (const oneof of plan.oneofs) {
-      const desc = message.oneofs.find((each) => {
-        return each.name === oneof.name;
-      });
-
-      if (desc === undefined) {
-        throw new Error(`${plan.fullName} holds no oneof ${oneof.name}`);
-      }
-
+      const desc = oneofOf(message, oneof.name);
       const site = siteConstantOf(oneof.site, `${base}$${partOf(oneof.name)}$required`);
 
       print('  ', `// ${oneof.name}, its required`);

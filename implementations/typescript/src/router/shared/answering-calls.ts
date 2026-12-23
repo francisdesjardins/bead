@@ -292,7 +292,6 @@ export const createAnsweringCalls = <
     return entry;
   };
 
-  // the resolvers that outlive their call on `connectionHandle`
   const outlivingOn = (connectionHandle: Handle): number => {
     return outliving.get(connectionHandle)?.size ?? 0;
   };

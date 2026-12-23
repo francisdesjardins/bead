@@ -60,6 +60,7 @@ import {
   type IWiredTransport,
   type TransportKind,
 } from '../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../model/service.ts';
 import { BEADC_FILES, HTTP_FOLDER, VALIDATE_FILE } from '../roots.ts';
 import { pascalOfSnake } from '../targets/names.ts';
 import { WRAPPERS, wrapperText } from '../wrappers.ts';
@@ -665,16 +666,7 @@ const plannedOf = (details: {
   const { cut } = details;
 
   return cut.blueprint.services.map((service) => {
-    const served = cut.served?.get(service.serviceName);
-    const called = cut.called?.get(service.serviceName);
-    const of = (names: ReadonlySet<string> | undefined): IProcedureEntry[] => {
-      return service.procedures.filter((procedure) => {
-        return names?.has(procedure.procedureName) === true;
-      });
-    };
-    const resolved = of(served).filter((procedure) => {
-      return procedure.procedureKind !== 'command';
-    });
+    const { server, client } = serviceModelOf(service, cut);
     const packageName = details.packageOf(service.proto?.file);
 
     return {
@@ -685,22 +677,14 @@ const plannedOf = (details: {
           : service.proto.file.replace(/\.proto$/u, '_bead.ts'),
       namespace: details.namespaceOf(service.proto?.file),
       module: packageName === '' ? [] : packageName.split('.'),
-      resolved,
-      hooks: [
-        ...new Set(
-          of(served).flatMap((procedure) => {
-            return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
-          })
-        ),
-      ].sort(),
-      serving: served !== undefined && served.size > 0,
-      calls: of(called).filter((procedure) => {
-        return procedure.procedureKind !== 'command';
+      resolved: server?.answered ?? [],
+      hooks: (server?.hooks ?? []).map((hook) => {
+        return hook.name;
       }),
-      commands: of(called).filter((procedure) => {
-        return procedure.procedureKind === 'command';
-      }),
-      calling: called !== undefined && called.size > 0,
+      serving: server !== undefined,
+      calls: client?.answered ?? [],
+      commands: client?.commands ?? [],
+      calling: client !== undefined,
     };
   });
 };
@@ -999,13 +983,7 @@ export const initProject = async (
         ...(chosen.client === undefined ? {} : { client: chosen.client }),
         gateway: chosen.gateway && chosen.server !== undefined,
         own,
-        proto: blueprint.services.some((service) => {
-          return service.procedures.some((procedure) => {
-            return [procedure.request, procedure.result, procedure.notification].some((binding) => {
-              return binding?.encoding === 'proto';
-            });
-          });
-        }),
+        proto: blueprint.services.some(bindsMessages),
         csharpTypeOf: (fullName) => {
           return csharpTypes.get(fullName) ?? fullName;
         },

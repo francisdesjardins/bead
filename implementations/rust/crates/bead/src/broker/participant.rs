@@ -282,7 +282,6 @@ impl Connection {
 pub(crate) struct Setup {
     /// What its end is told of it.
     pub(crate) owner: Arc<dyn ConnectionOwner>,
-    /// Its pair.
     pub(crate) pair: Pair,
     /// Its peer, as its OPEN or its ACCEPT named it.
     pub(crate) peer: Peer,
@@ -1096,14 +1095,12 @@ impl ParticipantState {
         self.connects.remove(&opener);
     }
 
-    /// Whether the connection of `pair` stands open.
     pub(crate) fn is_open(&self, pair: Pair) -> bool {
         self.connections
             .get(&pair)
             .is_some_and(|connection| connection.state == State::Open)
     }
 
-    /// Whether the connection of `pair` stands half-open.
     pub(crate) fn is_half_open(&self, pair: Pair) -> bool {
         self.connections
             .get(&pair)

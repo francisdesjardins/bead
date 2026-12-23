@@ -6379,7 +6379,6 @@ test.describe('createRouterServer, the accesses it refuses', () => {
   const FROM = { address: '192.0.2.1', port: 4_321 } as const;
   const guarded: IProcedure = { ...echo, procedureId: 9, procedureName: 'guarded' };
   const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
-  // a relay's admission that admits every call
   const admitsAll = () => {
     return true;
   };

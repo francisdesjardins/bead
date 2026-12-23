@@ -2943,7 +2943,6 @@ impl Drop for Gate {
     }
 }
 
-/// The errors a client tells.
 #[derive(Default)]
 struct ClientErrors(Mutex<Vec<String>>);
 
@@ -2953,7 +2952,6 @@ impl ClientListener for ClientErrors {
     }
 }
 
-/// A parcel `payload` reads as.
 fn parcel_of(payload: &[u8]) -> Parcel {
     let ParcelRead::Parcel(parcel) = read_parcel(&Bytes::copy_from_slice(payload)) else {
         panic!("a parcel that reads");
@@ -6051,7 +6049,6 @@ const IN_THE_CLEAR: &str = "a password crosses off the machine under TLS or over
 const HOLDS_USER_INFORMATION: &str =
     "a broker's URL holds no user information: its id is its user, and its password its own";
 
-// what building an adapter of these said, or none where it built
 fn refusal_of(options: &MqttBrokerAdapterOptions) -> Option<String> {
     MqttBrokerAdapter::new(options)
         .err()
@@ -6618,7 +6615,6 @@ impl Peer {
         self.socket.shutdown().await.unwrap();
     }
 
-    /// Its connection reset.
     fn reset(self) {
         self.resetter.ready();
     }
@@ -7272,7 +7268,6 @@ impl BrokerListener for SettledAfter {
     }
 }
 
-/// `adapter` holding its inbox over `link`.
 async fn inbox_held(adapter: &MqttBrokerAdapter, link: &ScriptedLink) {
     let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
 

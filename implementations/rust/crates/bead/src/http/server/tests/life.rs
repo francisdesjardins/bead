@@ -85,7 +85,6 @@ impl<F: Fn(&HttpTransportServer, &ConnectionHandle) + Send + Sync> ServerListene
     }
 }
 
-// a listener of closes that throws
 struct ThrowingOnClose;
 
 impl ServerListener for ThrowingOnClose {

@@ -144,7 +144,6 @@ export const KIND_NAMES: Readonly<Record<number, string>> = Object.freeze({
   [ParcelKind.GONE]: 'GONE',
 });
 
-// the flags each kind takes
 const FLAGS_TAKEN: Readonly<Record<number, number>> = Object.freeze({
   [ParcelKind.OPEN]: ParcelFlag.SECURE,
   [ParcelKind.ACCEPT]: ParcelFlag.SECURE,
@@ -546,7 +545,6 @@ const u64Of = (value: number): Uint8Array => {
   return bytes;
 };
 
-// the body a parcel's fields write, by kind
 const bodyBytesOf = (fields: ParcelFields): Uint8Array[] => {
   const { kind } = fields;
   const u16 = (value: number): Uint8Array => {

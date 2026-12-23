@@ -84,6 +84,14 @@ export interface IWiredTransport {
   readonly kind: TransportKind;
 }
 
+/** The kind of a transport over a socket: a server's listens. */
+export type SocketKind = Extract<TransportKind, 'websocket' | 'http'>;
+
+/** A transport over a socket, which the wiring makes. */
+export interface ISocketTransport extends IWiredTransport {
+  readonly kind: SocketKind;
+}
+
 /** What an output's wiring makes: its server's transports and its client's, in their order. */
 export interface IWiringCut {
   /** Its server's transports; none where it writes no server. */
@@ -453,7 +461,7 @@ export interface IWiredBroker {
 /** What a wiring makes, in the order a start takes them (decision 0058). */
 export interface IWiringPlan {
   /** The server's transports that listen, `websocket` and `http`, in key order. */
-  readonly sockets: readonly IWiredTransport[];
+  readonly sockets: readonly ISocketTransport[];
   /** Each broker kind of the server, in kind order, `mqtt` then `amqp`. */
   readonly brokerServers: readonly IWiredBroker[];
   /** Each broker kind of the client, in kind order. */
@@ -466,6 +474,9 @@ export interface IWiringPlan {
 
 /** The broker kinds, in the order a start takes them. */
 export const BROKER_KINDS: readonly BrokerKind[] = Object.freeze(['mqtt', 'amqp']);
+
+/** The kinds over a socket, in the order a target writes them. */
+export const SOCKET_KINDS: readonly SocketKind[] = Object.freeze(['websocket', 'http']);
 
 /** Whether `kind` is a broker's. */
 export const isBrokerKind = (kind: TransportKind): kind is BrokerKind => {
@@ -491,7 +502,7 @@ export const wiringPlanOf = (wiring: IWiringCut): IWiringPlan => {
   const brokerClients = brokersOf(wiring.client);
 
   return {
-    sockets: (wiring.server ?? []).filter((transport) => {
+    sockets: (wiring.server ?? []).filter((transport): transport is ISocketTransport => {
       return !isBrokerKind(transport.kind);
     }),
     brokerServers,

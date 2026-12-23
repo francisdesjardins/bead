@@ -560,7 +560,6 @@ public sealed partial class DurationsTests
         }
     }
 
-    // a payload as it is: bytes, either way
     private sealed class Bytes : IRequestSerializerClient<byte[], byte[]>
     {
         public ReadOnlyMemory<byte> Encode(byte[] request)

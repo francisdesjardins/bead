@@ -23,13 +23,9 @@
 // dependencies
 
 import type { IServiceEntry } from '../../model/blueprint.ts';
-import {
-  type BrokerKind,
-  type IWiredTransport,
-  type IWiringCut,
-  isBrokerKind,
-  wiringPlanOf,
-} from '../../model/selection.ts';
+import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/selection.ts';
+import type { IServiceModel } from '../../model/service.ts';
+import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
 import { HTTP_MODULE } from './http.ts';
@@ -41,32 +37,21 @@ import { ERROR } from './templates.ts';
 
 /** What the wiring is printed with. */
 export interface IRustWiringOptions {
-  /** The services the output holds, in the blueprint's order. */
-  readonly services: readonly IServiceEntry[];
-  /** The procedures each service's server holds, by its name; none, no server. */
-  readonly served: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The procedures each service's client holds, by its name; none, no client. */
-  readonly called: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The transports it makes. */
-  readonly wiring: IWiringCut;
+  /** What it makes. */
+  readonly model: IWiringModel;
   /** The path of a service's module from the wiring's, ending in `::`. */
   readonly moduleOf: (service: IServiceEntry) => string;
 }
 
 // a service as the wiring holds it: its name, its field, and what each side of it holds
-interface IWired {
+interface IWired extends IServiceModel {
   readonly name: string;
   readonly field: string;
   readonly local: string;
   readonly clientField: string;
   readonly path: (suffix: string) => string;
-  readonly served: boolean;
-  readonly resolved: readonly string[];
-  readonly called: boolean;
-  readonly commands: readonly string[];
 }
 
-// a field of a record: its summary, and its declaration
 interface IField {
   readonly summary: string;
   readonly declaration: string;
@@ -92,7 +77,7 @@ const ROUTER_ERROR = '::bead::RouterError';
 const TRANSPORT_ERROR = '::bead::TransportError';
 const DEBUG = '#[derive(Debug, Clone)]';
 
-const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.freeze({
+const SOCKETS: Readonly<Record<SocketKind, ISocketKind>> = Object.freeze({
   websocket: {
     name: 'WebSocket',
     server: '::bead::WebSocketTransportServer',
@@ -101,36 +86,23 @@ const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.free
   http: { name: 'Http', server: '::bead::HttpTransportServer', client: '::bead::HttpClient' },
 });
 
-// each broker kind: its name in prose, its records' name and its adapter
-const BROKERS: Readonly<
-  Record<BrokerKind, { readonly name: string; readonly type: string; readonly adapter: string }>
-> = Object.freeze({
-  mqtt: { name: 'MQTT 5', type: 'Mqtt', adapter: '::bead::MqttBrokerAdapter' },
-  amqp: { name: 'AMQP 1.0', type: 'Amqp', adapter: '::bead::AmqpBrokerAdapter' },
-});
+// each broker kind: its records' name and its adapter
+const BROKERS: Readonly<Record<BrokerKind, { readonly type: string; readonly adapter: string }>> =
+  Object.freeze({
+    mqtt: { type: 'Mqtt', adapter: '::bead::MqttBrokerAdapter' },
+    amqp: { type: 'Amqp', adapter: '::bead::AmqpBrokerAdapter' },
+  });
 
 // helpers
 
 // the services the output holds, each with what its sides hold
 const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
-  return options.services.map((service) => {
-    const served = options.served?.get(service.serviceName);
-    const called = options.called?.get(service.serviceName);
+  return options.model.services.map((each) => {
+    const { service } = each;
     const module = options.moduleOf(service);
-    const of = (names: ReadonlySet<string> | undefined, command: boolean): string[] => {
-      return service.procedures
-        .filter((procedure) => {
-          return (
-            names?.has(procedure.procedureName) === true &&
-            (procedure.procedureKind === 'command') === command
-          );
-        })
-        .map((procedure) => {
-          return procedure.procedureName;
-        });
-    };
 
     return {
+      ...each,
       name: service.serviceName,
       field: snakeIdentifierOf(service.serviceName),
       local: `${toSnakeCase(service.serviceName)}_service`,
@@ -138,10 +110,6 @@ const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
       path: (suffix) => {
         return `${module}${service.serviceName}${suffix}`;
       },
-      served: served !== undefined && served.size > 0,
-      resolved: of(served, false),
-      called: called !== undefined && called.size > 0,
-      commands: of(called, true),
     };
   });
 };
@@ -181,11 +149,6 @@ const debugOf = (name: string, shown: readonly string[]): string[] => {
   ];
 };
 
-// a socket kind's own: websocket's or http's
-const socketOf = (transport: IWiredTransport): ISocketKind => {
-  return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
-};
-
 // a key's field, and the name its record of services takes
 const fieldOf = (key: string): string => {
   return snakeIdentifierOf(key);
@@ -199,33 +162,21 @@ const servicesOf = (key: string): string => {
 
 /** Prints `bead_wiring.rs` as lines of Rust, after its header: its records, the wiring and the contract. */
 export const printRustWiring = (options: IRustWiringOptions): string[] => {
-  const { wiring } = options;
+  const { model } = options;
+  const {
+    serving,
+    calling,
+    listening,
+    serverTransports: servers,
+    clientTransports: clients,
+  } = model;
   const wired = wiredOf(options);
-  const plan = wiringPlanOf(wiring);
-  const servers = wiring.server ?? [];
-  const clients = wiring.client ?? [];
-  const serving = wiring.server !== undefined;
-  const calling = wiring.client !== undefined;
-  const listening = plan.sockets.length > 0 || plan.gateway;
-  const servesHttp = plan.sockets.some((transport) => {
-    return transport.kind === 'http';
-  });
-  const shaping = plan.brokerServers.length > 0 || plan.gateway;
+  const shaping = model.brokerServers.length > 0 || model.gateway;
   const names = wired
     .map(({ name }) => {
       return `\`${name}\``;
     })
     .join(', ');
-  const brokerServerOf = (kind: BrokerKind): boolean => {
-    return plan.brokerServers.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
-  const brokerClientOf = (kind: BrokerKind): boolean => {
-    return plan.brokerClients.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
   const lines: string[] = [];
 
   // * the options: required services and transports, and the server's optional native options
@@ -241,7 +192,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           `${INDENT}/// Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,`,
           `${INDENT}/// the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent`,
           `${INDENT}/// bound are that part's own options, which main sets beside them.`,
-          ...(servesHttp
+          ...(model.serverSocketKinds.includes('http')
             ? [
                 `${INDENT}///`,
                 `${INDENT}/// HTTP carries no transfer, so over HTTP the router takes a request and sends an answer whole up`,
@@ -283,15 +234,15 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     )
   );
 
-  for (const { name, path, served, resolved, called, commands } of wired) {
+  for (const { name, path, server, client } of wired) {
     const fields: IField[] = [
-      ...(served && serving
+      ...(server !== undefined
         ? [
             {
               summary: "Its server's options, its hooks among them.",
               declaration: `pub server: ${path('ServerOptions')},`,
             },
-            ...(resolved.length === 0
+            ...(server.answered.length === 0
               ? []
               : [
                   {
@@ -301,9 +252,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                 ]),
           ]
         : []),
-      ...(called && calling
+      ...(client !== undefined
         ? [
-            ...(commands.length === 0
+            ...(client.commands.length === 0
               ? []
               : [
                   {
@@ -374,7 +325,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               },
             ]
           : []),
-        ...(plan.brokers.length > 0
+        ...(model.brokers.length > 0
           ? [
               {
                 summary: "Each broker kind's links, one a side: what its keys share.",
@@ -382,7 +333,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               },
             ]
           : []),
-        ...(plan.gateway
+        ...(model.gateway
           ? [
               {
                 summary:
@@ -411,21 +362,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               }
             : {
                 summary: `The ${transport.kind} transport \`${transport.key}\`.`,
-                declaration: `pub ${fieldOf(transport.key)}: Wiring${socketOf(transport).name}Server,`,
+                declaration: `pub ${fieldOf(transport.key)}: Wiring${SOCKETS[transport.kind].name}Server,`,
               };
         })
       )
     );
 
-    for (const kind of ['websocket', 'http'] as const) {
-      if (
-        !plan.sockets.some((transport) => {
-          return transport.kind === kind;
-        })
-      ) {
-        continue;
-      }
-
+    for (const kind of model.serverSocketKinds) {
       const socket = SOCKETS[kind];
 
       lines.push(
@@ -449,7 +392,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       );
     }
 
-    if (plan.brokerServers.length > 0) {
+    if (model.brokerServers.length > 0) {
       lines.push(
         ...structOf(
           {
@@ -479,21 +422,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The ${transport.kind} client \`${transport.key}\`.`,
-            declaration: `pub ${fieldOf(transport.key)}: ${isBrokerKind(transport.kind) ? 'WiringBrokerClient' : `Wiring${socketOf(transport).name}Client`},`,
+            declaration: `pub ${fieldOf(transport.key)}: ${isBrokerKind(transport.kind) ? 'WiringBrokerClient' : `Wiring${SOCKETS[transport.kind].name}Client`},`,
           };
         })
       )
     );
 
-    for (const kind of ['websocket', 'http'] as const) {
-      if (
-        !clients.some((transport) => {
-          return transport.kind === kind;
-        })
-      ) {
-        continue;
-      }
-
+    for (const kind of model.clientSocketKinds) {
       const socket = SOCKETS[kind];
 
       lines.push(
@@ -517,7 +452,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       );
     }
 
-    if (plan.brokerClients.length > 0) {
+    if (model.brokerClients.length > 0) {
       lines.push(
         ...structOf(
           {
@@ -554,21 +489,21 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     );
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     lines.push(
       ...structOf(
         { name: 'WiringBrokers', summary: "Each broker kind's links.", derives: DEBUG },
-        plan.brokers.map((kind) => {
+        model.brokers.map(({ kind, name }) => {
           return {
-            summary: `${BROKERS[kind].name}'s links.`,
+            summary: `${name}'s links.`,
             declaration: `pub ${kind}: Wiring${BROKERS[kind].type},`,
           };
         })
       )
     );
 
-    for (const kind of plan.brokers) {
-      const { name, type, adapter } = BROKERS[kind];
+    for (const { kind, name, server, client } of model.brokers) {
+      const { type, adapter } = BROKERS[kind];
 
       lines.push(
         ...structOf(
@@ -578,7 +513,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             derives: DEBUG,
           },
           [
-            ...(brokerServerOf(kind)
+            ...(server
               ? [
                   {
                     summary: `The server's link: one transport, each ${kind} key one of its names.`,
@@ -586,7 +521,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                   },
                 ]
               : []),
-            ...(brokerClientOf(kind)
+            ...(client
               ? [
                   {
                     summary: `The client's link: a client over it for each ${kind} key.`,
@@ -609,7 +544,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         },
       ];
 
-      if (brokerServerOf(kind)) {
+      if (server) {
         lines.push(
           ...structOf(
             {
@@ -631,7 +566,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         );
       }
 
-      if (brokerClientOf(kind)) {
+      if (client) {
         lines.push(
           ...structOf(
             {
@@ -646,7 +581,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     }
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     lines.push(
       ...structOf(
         {
@@ -677,13 +612,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...structOf(
         {
           name: 'WiringAddresses',
-          summary: plan.gateway
+          summary: model.gateway
             ? 'The address each listener listens at: each server transport by its key, and the gateway.'
             : 'The address each listener listens at: each server transport by its key.',
           derives: DEBUG,
         },
         [
-          ...(plan.sockets.length > 0
+          ...(model.sockets.length > 0
             ? [
                 {
                   summary: "The server's transports', by their keys.",
@@ -691,7 +626,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                 },
               ]
             : []),
-          ...(plan.gateway
+          ...(model.gateway
             ? [
                 {
                   summary: "The gateway's.",
@@ -703,7 +638,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       )
     );
 
-    if (plan.sockets.length > 0) {
+    if (model.sockets.length > 0) {
       lines.push(
         ...structOf(
           {
@@ -711,7 +646,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             summary: 'The address each server transport listens at, by its key.',
             derives: DEBUG,
           },
-          plan.sockets.map((transport) => {
+          model.sockets.map((transport) => {
             return {
               summary: `Where \`${transport.key}\` listens.`,
               declaration: `pub ${fieldOf(transport.key)}: ::bead::TransportServerAddress,`,
@@ -731,8 +666,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           derives: DEBUG,
         },
         wired
-          .filter(({ served }) => {
-            return served;
+          .filter(({ server }) => {
+            return server !== undefined;
           })
           .map(({ name, field, path }) => {
             return {
@@ -744,7 +679,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     );
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     lines.push(
       ...structOf(
         {
@@ -752,22 +687,22 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           summary: "Each broker kind's participants, a side each: their reports.",
           derives: DEBUG,
         },
-        plan.brokers.map((kind) => {
+        model.brokers.map(({ kind, name }) => {
           return {
-            summary: `${BROKERS[kind].name}'s.`,
+            summary: `${name}'s.`,
             declaration: `pub ${kind}: Wiring${BROKERS[kind].type}Participants,`,
           };
         })
       ),
-      ...plan.brokers.flatMap((kind) => {
+      ...model.brokers.flatMap(({ kind, name, server, client }) => {
         return structOf(
           {
             name: `Wiring${BROKERS[kind].type}Participants`,
-            summary: `${BROKERS[kind].name}'s participants, one a side it holds.`,
+            summary: `${name}'s participants, one a side it holds.`,
             derives: DEBUG,
           },
           [
-            ...(brokerServerOf(kind)
+            ...(server
               ? [
                   {
                     summary: "The server's.",
@@ -775,7 +710,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                   },
                 ]
               : []),
-            ...(brokerClientOf(kind)
+            ...(client
               ? [
                   {
                     summary: "The client's.",
@@ -820,12 +755,12 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               : [
                   {
                     summary: 'The client.',
-                    declaration: `pub client: ${socketOf(transport).client},`,
+                    declaration: `pub client: ${SOCKETS[transport.kind].client},`,
                   },
                 ]),
             ...wired
-              .filter(({ called }) => {
-                return called;
+              .filter(({ client }) => {
+                return client !== undefined;
               })
               .map(({ name, clientField, path }) => {
                 return {
@@ -877,7 +812,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
   };
   const made: string[] = ['let transports = &options.transports;'];
 
-  for (const transport of plan.sockets) {
+  for (const transport of model.sockets) {
     const key = fieldOf(transport.key);
 
     made.push(
@@ -885,7 +820,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       '',
       `${key}_options.procedures = Some(super::${SERVED_MODULE}::SERVED_PROCEDURES.${key}.to_vec());`,
       '',
-      `let ${key}_transport = ${socketOf(transport).server}::new(&${key}_options)?;`
+      `let ${key}_transport = ${SOCKETS[transport.kind].server}::new(&${key}_options)?;`
     );
   }
 
@@ -896,10 +831,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     return `let ${kind}_${side}_participant = ::bead::BrokerParticipant::new(${ARC}::new(${BROKERS[kind].adapter}::new(&${links}.adapter)?), &${links}.participant)?;`;
   };
 
-  for (const { kind, keys } of plan.brokerServers) {
+  for (const { kind, keys } of model.brokerServers) {
     made.push(
       '',
-      ...(kind === plan.brokerServers[0]?.kind
+      ...(kind === model.brokerServers[0]?.kind
         ? [
             '// * one participant and one transport a broker kind, each of its keys one of its names',
           ]
@@ -928,7 +863,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     );
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     made.push(
       'let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;'
     );
@@ -936,13 +871,13 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
   if (serving) {
     const joined = [
-      ...plan.sockets.map((transport) => {
+      ...model.sockets.map((transport) => {
         return `${fieldOf(transport.key)}_transport`;
       }),
-      ...plan.brokerServers.map(({ kind }) => {
+      ...model.brokerServers.map(({ kind }) => {
         return `${kind}_broker_transport`;
       }),
-      ...(plan.gateway ? ['memory'] : []),
+      ...(model.gateway ? ['memory'] : []),
     ];
 
     made.push(
@@ -955,26 +890,26 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;`
     );
 
-    for (const { field, local, path, served, resolved } of wired) {
-      if (!served) {
+    for (const { field, local, path, server } of wired) {
+      if (server === undefined) {
         continue;
       }
 
       made.push(`let ${local} = ${path('Server')}::new(&options.services.${field}.server)?;`);
 
-      if (resolved.length > 0) {
+      if (server.answered.length > 0) {
         made.push(
           `let ${local}_resolvers = (options.services.${field}.resolvers)(&${local});`,
           '',
           '// * one line a procedure: the compiler holds the record whole',
-          ...resolved.map((procedure) => {
-            return `let ${local}_${toSnakeCase(procedure)} = ${local}_resolvers.${snakeIdentifierOf(procedure)};`;
+          ...server.answered.map(({ procedureName }) => {
+            return `let ${local}_${toSnakeCase(procedureName)} = ${local}_resolvers.${snakeIdentifierOf(procedureName)};`;
           }),
           '',
-          ...resolved.map((procedure) => {
-            const resolver = `${local}_${toSnakeCase(procedure)}`;
+          ...server.answered.map(({ procedureName }) => {
+            const resolver = `${local}_${toSnakeCase(procedureName)}`;
 
-            return `${local}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${local}.on_${toSnakeCase(procedureName)}(move |request, response| ${resolver}(request, response))?;`;
           })
         );
       }
@@ -983,7 +918,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     }
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     made.push(
       '',
       `let routes = super::${HTTP_MODULE}::HttpRoutes::get()?;`,
@@ -1004,10 +939,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     );
   }
 
-  if (plan.brokerClients.length > 0) {
+  if (model.brokerClients.length > 0) {
     made.push(
       '',
-      ...plan.brokerClients.map(({ kind }) => {
+      ...model.brokerClients.map(({ kind }) => {
         return participantOf(kind, 'client');
       })
     );
@@ -1024,33 +959,33 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
             `let ${key}_client = ::bead::Client::new(${ARC}::new(${key}_transport_client.clone()), &transports.client.${key}.client)?;`,
           ]
         : [
-            `let ${key}_client = ${socketOf(transport).client}::new(&transports.client.${key}.client)?;`,
+            `let ${key}_client = ${SOCKETS[transport.kind].client}::new(&transports.client.${key}.client)?;`,
           ])
     );
 
-    for (const { field, local, path, called, commands } of wired) {
-      if (!called) {
+    for (const { field, local, path, client } of wired) {
+      if (client === undefined) {
         continue;
       }
 
       const held = `${key}_${local}`;
-      const client = isBrokerKind(transport.kind) ? `&${key}_client` : `${key}_client.client()`;
+      const over = isBrokerKind(transport.kind) ? `&${key}_client` : `${key}_client.client()`;
 
       made.push(
-        `let ${held} = ${path('Client')}::new(${client}, &options.services.${field}.client)?;`
+        `let ${held} = ${path('Client')}::new(${over}, &options.services.${field}.client)?;`
       );
 
-      if (commands.length > 0) {
+      if (client.commands.length > 0) {
         made.push(
           `let ${held}_commands = (options.services.${field}.commands)(&${held});`,
-          ...commands.map((procedure) => {
-            return `let ${held}_${toSnakeCase(procedure)} = ${held}_commands.${snakeIdentifierOf(procedure)};`;
+          ...client.commands.map(({ procedureName }) => {
+            return `let ${held}_${toSnakeCase(procedureName)} = ${held}_commands.${snakeIdentifierOf(procedureName)};`;
           }),
           '',
-          ...commands.map((procedure) => {
-            const resolver = `${held}_${toSnakeCase(procedure)}`;
+          ...client.commands.map(({ procedureName }) => {
+            const resolver = `${held}_${toSnakeCase(procedureName)}`;
 
-            return `${held}.on_${toSnakeCase(procedure)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${held}.on_${toSnakeCase(procedureName)}(move |request, response| ${resolver}(request, response))?;`;
           })
         );
       }
@@ -1063,8 +998,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           'server,',
           'services: WiringServers {',
           ...wired
-            .filter(({ served }) => {
-              return served;
+            .filter(({ server }) => {
+              return server !== undefined;
             })
             .map(({ field, local }) => {
               return `${INDENT}${field}: ${local},`;
@@ -1072,14 +1007,14 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           '},',
         ]
       : []),
-    ...(plan.gateway ? ['gateway,'] : []),
-    ...(plan.brokers.length > 0
+    ...(model.gateway ? ['gateway,'] : []),
+    ...(model.brokers.length > 0
       ? [
           'participants: WiringParticipants {',
-          ...plan.brokers.map((kind) => {
+          ...model.brokers.map(({ kind, server, client }) => {
             const sides = [
-              ...(brokerServerOf(kind) ? [`server: ${kind}_server_participant`] : []),
-              ...(brokerClientOf(kind) ? [`client: ${kind}_client_participant`] : []),
+              ...(server ? [`server: ${kind}_server_participant`] : []),
+              ...(client ? [`client: ${kind}_client_participant`] : []),
             ];
 
             return `${INDENT}${kind}: Wiring${BROKERS[kind].type}Participants { ${sides.join(', ')} },`;
@@ -1100,8 +1035,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
                 : []),
               `${INDENT}${INDENT}client: ${key}_client,`,
               ...wired
-                .filter(({ called }) => {
-                  return called;
+                .filter(({ client }) => {
+                  return client !== undefined;
                 })
                 .map(({ local, clientField }) => {
                   return `${INDENT}${INDENT}${clientField}: ${key}_${local},`;
@@ -1112,20 +1047,20 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           '},',
         ]
       : []),
-    ...plan.sockets.map((transport) => {
+    ...model.sockets.map((transport) => {
       return `${fieldOf(transport.key)}_transport,`;
     }),
-    ...plan.brokerServers.map(({ kind }) => {
+    ...model.brokerServers.map(({ kind }) => {
       return `${kind}_broker_transport,`;
     }),
-    ...(plan.gateway ? ['memory,'] : []),
+    ...(model.gateway ? ['memory,'] : []),
     'options: transports.clone(),',
   ];
 
   // * the start, in its order: each transport that listens in key order, each broker kind's one
   // transport, the in-memory one and the gateway over it, then each client in key order
   const starting = [
-    ...plan.sockets.map((transport) => {
+    ...model.sockets.map((transport) => {
       const key = fieldOf(transport.key);
 
       return [
@@ -1136,10 +1071,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         `${INDENT}.map_err(WiringStartError::Start)?;`,
       ];
     }),
-    ...plan.brokerServers.map(({ kind }) => {
+    ...model.brokerServers.map(({ kind }) => {
       return [`self.${kind}_broker_transport.start().await.map_err(WiringStartError::Start)?;`];
     }),
-    ...(plan.gateway
+    ...(model.gateway
       ? [
           ['self.memory.start().await.map_err(WiringStartError::Start)?;'],
           [
@@ -1165,16 +1100,16 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     }),
   ];
   const given = [
-    ...(plan.sockets.length > 0
+    ...(model.sockets.length > 0
       ? [
-          `server: WiringServerAddresses { ${plan.sockets
+          `server: WiringServerAddresses { ${model.sockets
             .map((transport) => {
               return fieldOf(transport.key);
             })
             .join(', ')} }`,
         ]
       : []),
-    ...(plan.gateway ? ['gateway: gateway_at'] : []),
+    ...(model.gateway ? ['gateway: gateway_at'] : []),
   ];
 
   // * the stop, in its order: each client in reverse key order, each client participant in reverse
@@ -1186,16 +1121,16 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
     return { name: `${key}_disposed`, call: `self.clients.${key}.client.dispose().await` };
   });
-  const participants = [...plan.brokerClients].reverse().map(({ kind }) => {
+  const participants = [...model.brokerClients].reverse().map(({ kind }) => {
     return `self.participants.${kind}.client.dispose().await;`;
   });
   const served = serving
     ? [
-        ...(plan.gateway ? [{ name: 'gateway', call: 'self.gateway.dispose().await' }] : []),
+        ...(model.gateway ? [{ name: 'gateway', call: 'self.gateway.dispose().await' }] : []),
         { name: 'server', call: 'self.server.dispose().await' },
       ]
     : [];
-  const finals = [...[...plan.brokerServers].reverse()].map(({ kind }) => {
+  const finals = [...[...model.brokerServers].reverse()].map(({ kind }) => {
     return `self.participants.${kind}.server.dispose().await;`;
   });
   const parts = [...disposed, ...served];
@@ -1218,8 +1153,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           .join('');
   const failures = [
     ...(disposed.length > 0 ? ["a client's dispose"] : []),
-    ...(plan.gateway ? ["the gateway's stop"] : []),
-    ...(serving ? [plan.gateway ? "the server's" : "the server's stop"] : []),
+    ...(model.gateway ? ["the gateway's stop"] : []),
+    ...(serving ? [model.gateway ? "the server's" : "the server's stop"] : []),
   ];
   const failing =
     failures.length < 2
@@ -1248,16 +1183,16 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     DEBUG,
     'pub struct Wiring {',
     ...(serving ? [`${INDENT}server: ::bead::Server,`, `${INDENT}services: WiringServers,`] : []),
-    ...(plan.gateway ? [`${INDENT}gateway: ::bead::HttpGateway,`] : []),
-    ...(plan.brokers.length > 0 ? [`${INDENT}participants: WiringParticipants,`] : []),
+    ...(model.gateway ? [`${INDENT}gateway: ::bead::HttpGateway,`] : []),
+    ...(model.brokers.length > 0 ? [`${INDENT}participants: WiringParticipants,`] : []),
     ...(calling ? [`${INDENT}clients: WiringClients,`] : []),
-    ...plan.sockets.map((transport) => {
-      return `${INDENT}${fieldOf(transport.key)}_transport: ${socketOf(transport).server},`;
+    ...model.sockets.map((transport) => {
+      return `${INDENT}${fieldOf(transport.key)}_transport: ${SOCKETS[transport.kind].server},`;
     }),
-    ...plan.brokerServers.map(({ kind }) => {
+    ...model.brokerServers.map(({ kind }) => {
       return `${INDENT}${kind}_broker_transport: ::bead::BrokerTransportServer,`;
     }),
-    ...(plan.gateway ? [`${INDENT}memory: ::bead::MemoryTransportServer,`] : []),
+    ...(model.gateway ? [`${INDENT}memory: ::bead::MemoryTransportServer,`] : []),
     `${INDENT}options: WiringTransports,`,
     '}',
     '',
@@ -1295,7 +1230,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           `${INDENT}}`,
         ]
       : []),
-    ...(plan.gateway
+    ...(model.gateway
       ? [
           '',
           `${INDENT}/// The gateway, over the in-memory transport.`,
@@ -1305,7 +1240,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
           `${INDENT}}`,
         ]
       : []),
-    ...(plan.brokers.length > 0
+    ...(model.brokers.length > 0
       ? [
           '',
           `${INDENT}/// Each broker kind's participants.`,

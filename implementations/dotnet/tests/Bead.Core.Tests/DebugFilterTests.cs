@@ -35,7 +35,6 @@ public sealed class DebugFilterTests
 
     // helpers
 
-    // a debug event of a procedure's, going a direction, of a type
     private static DebugEvent EventOf(string procedureName, (DebugDirection Direction, DebugType Type)? step = null)
     {
         return new DebugEvent

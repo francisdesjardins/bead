@@ -388,7 +388,6 @@ public sealed class ClientTests
             }
         }
 
-        // what its dispose fails with, when anything
         public Exception? DisposeFailure { get; init; }
 
         // whether a router hears it

@@ -306,7 +306,6 @@ struct Peer {
     credential: Option<String>,
 }
 
-// what a head came as
 enum HeadCame {
     Whole(Head, Vec<u8>),
     Refused(u16),

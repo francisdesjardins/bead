@@ -473,7 +473,6 @@ fn keys_serving(inner: &Inner) -> Vec<JwtKey> {
     keys
 }
 
-// the keys of an issuer that serve
 fn issuer_keys_of(inner: &Inner, entry: &IssuerKeys) -> Vec<JwtKey> {
     let mut keys: Vec<JwtKey> = inner
         .keys

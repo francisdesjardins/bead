@@ -773,6 +773,17 @@ export const compilePattern = (
   return { kind: 'table', pattern, table };
 };
 
+/** The table of `pattern`, which `beadc check` has taken; an error where it refuses it. */
+export const tableOfPattern = (pattern: string): IPatternTable => {
+  const compiled = compilePattern(pattern);
+
+  if (compiled.kind !== 'table') {
+    throw new Error(`the pattern ${JSON.stringify(pattern)}, which beadc check refuses first`);
+  }
+
+  return compiled.table;
+};
+
 /** The class of `point` in `table`: the last range of `bounds` that starts at or below it. */
 export const classOfPoint = (table: IPatternTable, point: number): number => {
   let low = 0;

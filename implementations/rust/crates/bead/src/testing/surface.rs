@@ -221,7 +221,6 @@ fn suffix_of(path: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-// whether `haystack` holds `needle`
 fn holds(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty()
         && haystack

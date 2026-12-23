@@ -71,6 +71,23 @@ export interface IServedRoute extends IRoute {
   readonly procedure: IProcedureEntry;
 }
 
+/** A procedure of a gateway's table: its routes, and where the table holds it. */
+export interface IRouteEntry {
+  readonly service: IServiceEntry;
+  readonly procedure: IProcedureEntry;
+  /** Its index among the table's entries, every service's together, which a client names it by. */
+  readonly index: number;
+  /** One at least, its default first. */
+  readonly routes: readonly IRoute[];
+  readonly noSideEffects: boolean;
+}
+
+/** A service of a gateway's table: its entries, none where it holds commands alone. */
+export interface IRoutedService {
+  readonly service: IServiceEntry;
+  readonly entries: readonly IRouteEntry[];
+}
+
 // constants
 
 /** A default route's prefix, unless `beadc.yaml`'s `http.prefix` gives another (transcoding 3.3). */
@@ -575,6 +592,40 @@ export const routesOf = (
       };
     }),
   ];
+};
+
+/**
+ * The table of a gateway of `blueprint`, at `prefix`, as every target writes it: each service, each
+ * procedure of it that has a route, in the blueprint's order.
+ */
+export const routeTableOf = (blueprint: IBlueprint, prefix: string): IRoutedService[] => {
+  const messages = messagesOf(blueprint);
+  let index = 0;
+
+  return blueprint.services.map((service) => {
+    return {
+      service,
+      entries: service.procedures.flatMap((procedure) => {
+        const routes = routesOf(service, { procedure, messages, prefix });
+
+        if (routes.length === 0) {
+          return [];
+        }
+
+        const entry = {
+          service,
+          procedure,
+          index,
+          routes,
+          noSideEffects: procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS',
+        };
+
+        index += 1;
+
+        return [entry];
+      }),
+    };
+  });
 };
 
 /** Every route of `blueprint`, service by service, procedure by procedure, each in its order. */

@@ -678,7 +678,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         })];
     }
 
-    // the transfers of the adapter's to an address
     private static List<ScriptedTransfer> TransfersTo((ScriptedConnection Connection, string Address) sent)
     {
         return [.. sent.Connection.Transfers.Where((transfer) =>
@@ -3392,7 +3391,6 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             }
         }
 
-        // the sessions it began
         public int Begins
         {
             get

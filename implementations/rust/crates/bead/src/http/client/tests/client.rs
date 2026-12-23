@@ -9,7 +9,6 @@ use crate::router::types::ConnectionHandle;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{ServerTransport, TransportClientReconnectDelay};
 
-// whether this machine has the IPv6 loopback
 async fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok()
 }

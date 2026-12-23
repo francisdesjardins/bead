@@ -70,7 +70,6 @@ const isDropping = (): boolean => {
   return true;
 };
 
-/** The bytes `chunks` hand on, joined. */
 const joinedOf = (chunks: (Uint8Array | null)[]): number[] => {
   return chunks.flatMap((chunk) => {
     return chunk === null ? [] : [...chunk];
@@ -101,7 +100,6 @@ const packetOf = (first: number, remaining: number): Uint8Array => {
   return packet;
 };
 
-/** Each chunk as an array of its bytes, `null` as itself. */
 const bytesOf = (chunks: (Uint8Array | null)[]): (number[] | null)[] => {
   return chunks.map((chunk) => {
     return chunk === null ? null : [...chunk];

@@ -104,7 +104,6 @@ fn holder_of<T: Default>(holder: usize, features: fn(Features) -> T) -> Option<T
     }
 }
 
-// features of an enum's type
 fn features_of(enum_type: EnumType) -> Features {
     MessageField::some(FeatureSet {
         enum_type: Some(enum_type),

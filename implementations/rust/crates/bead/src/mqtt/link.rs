@@ -30,12 +30,10 @@ pub(crate) enum Scheme {
 }
 
 impl Scheme {
-    /// Whether its connection is under TLS.
     pub(crate) const fn is_tls(self) -> bool {
         matches!(self, Self::Mqtts | Self::Wss)
     }
 
-    /// Whether it carries its packets over a WebSocket.
     pub(crate) const fn is_websocket(self) -> bool {
         matches!(self, Self::Ws | Self::Wss)
     }

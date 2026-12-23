@@ -190,7 +190,6 @@ export const createReceivingTransfers = <Handle extends string>({
   let reserved = 0;
   let buffered = 0;
 
-  // stops a transfer's timer
   const stop = (state: IHeld): void => {
     clock.clearTimeout(state.timer);
     state.timer = undefined;

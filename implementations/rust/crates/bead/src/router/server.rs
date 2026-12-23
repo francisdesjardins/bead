@@ -738,7 +738,6 @@ fn time(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
     }
 }
 
-// forgets a session kept, and stops its timer
 fn forget_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) -> Option<Kept> {
     let sessions = state.kept.get_mut(handle)?;
     let mut session = sessions.remove(&key.to_owned())?;

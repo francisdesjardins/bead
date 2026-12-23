@@ -165,7 +165,6 @@ public sealed class ServerTests : IAsyncLifetime
         };
     }
 
-    // a token of 16 bytes of `value`
     private static SessionToken TokenOf(byte value)
     {
         var bytes = new byte[SessionToken.Bytes];
@@ -1466,7 +1465,6 @@ public sealed class ServerTests : IAsyncLifetime
         // what a close resolves to: false for a connection the transport no longer holds
         public bool CloseResult { get; set; } = true;
 
-        // what a close throws, when set
         public Exception? CloseFailure { get; set; }
 
         // what a close waits on before it settles, when set

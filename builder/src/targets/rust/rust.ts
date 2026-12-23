@@ -28,6 +28,7 @@ import {
   FileDescriptorSetSchema,
 } from '@bufbuild/protobuf/wkt';
 
+import { foundOf, localNameOf } from '../../descriptors.ts';
 import { InputError } from '../../diagnostics.ts';
 import {
   type IServiceEntry,
@@ -37,10 +38,11 @@ import {
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import {
-  bindsMessages,
   headerOf,
   type IGeneratedFile,
   type ITarget,
@@ -293,13 +295,13 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
       })
     );
     const descOf = (fullName: string): DescMessage => {
-      const message = registry?.getMessage(fullName);
+      return foundOf(registry?.getMessage(fullName), fullName);
+    };
+    // a service's module, from a file at the output's root
+    const moduleOf = (service: IServiceEntry): string => {
+      const packageName = packageOf(service, packages);
 
-      if (message === undefined) {
-        throw new Error(`${fullName}: no message of buf's set`);
-      }
-
-      return message;
+      return `super::${[SERVICES_FOLDER, ...(packageName === '' ? [] : packageName.split('.').map(identifierOf))].join('::')}::`;
     };
     // * each package's services, in the blueprint's order, a file a package
     const byPackage = new Map<string, IServiceEntry[]>();
@@ -335,13 +337,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
     const written = [...byPackage.entries()].map(([packageName, services]): IGeneratedFile => {
       const depth = 1 + (packageName === '' ? 0 : packageName.split('.').length);
       const messageOf = (fullName: string): string => {
-        const path = paths.get(fullName);
-
-        if (path === undefined) {
-          throw new Error(`${fullName}: no message of buf's set`);
-        }
-
-        return fromDepth(path, depth);
+        return fromDepth(foundOf(paths.get(fullName), fullName), depth);
       };
       const sources = [
         ...new Set(
@@ -361,7 +357,6 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
       const oneofOf = (fullName: string, oneof: string): string => {
         const desc = descOf(fullName);
         const owner = desc.file.proto.package;
-        const within = owner === '' ? desc.typeName : desc.typeName.slice(owner.length + 1);
 
         return fromDepth(
           [
@@ -369,9 +364,11 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             ...(owner === '' ? [] : owner.split('.').map(identifierOf)),
             SENTINEL_MOD,
             'oneof',
-            ...within.split('.').map((segment) => {
-              return identifierOf(toSnakeCase(segment));
-            }),
+            ...localNameOf(desc)
+              .split('.')
+              .map((segment) => {
+                return identifierOf(toSnakeCase(segment));
+              }),
             pascalOfSnake(oneof),
           ].join('::'),
           depth
@@ -386,11 +383,9 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         ...services.flatMap((service, at) => {
           return [
             ...(at === 0 ? [] : ['']),
-            ...printService(service, {
+            ...printService(serviceModelOf(service, cut), {
               messageOf,
               validators: validators.functions,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             }),
           ];
         }),
@@ -432,19 +427,9 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
                 blueprint: gateway,
                 http: options.http,
                 messageOf: (fullName) => {
-                  const path = paths.get(fullName);
-
-                  if (path === undefined) {
-                    throw new Error(`${fullName}: no message of buf's set`);
-                  }
-
-                  return fromDepth(path, 1);
+                  return fromDepth(foundOf(paths.get(fullName), fullName), 1);
                 },
-                moduleOf: (service) => {
-                  const packageName = packageOf(service, packages);
-
-                  return `super::${[SERVICES_FOLDER, ...(packageName === '' ? [] : packageName.split('.').map(identifierOf))].join('::')}::`;
-                },
+                moduleOf,
               }).join('\n')}`,
             },
           ];
@@ -466,15 +451,8 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             {
               name: WIRING_FILE,
               content: `${headerOf(blueprint, { source })}${printRustWiring({
-                services: blueprint.services,
-                served: cut.served,
-                called: cut.called,
-                wiring: cut.wiring,
-                moduleOf: (service) => {
-                  const packageName = packageOf(service, packages);
-
-                  return `super::${[SERVICES_FOLDER, ...(packageName === '' ? [] : packageName.split('.').map(identifierOf))].join('::')}::`;
-                },
+                model: wiringModelOf(cut, cut.wiring),
+                moduleOf,
               }).join('\n')}`,
             },
           ];

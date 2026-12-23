@@ -23,7 +23,6 @@ use crate::generated::services::hello::v1::{
 };
 use crate::run::{WORKER_STACK_BYTES, line_of};
 
-// the address its server listens on
 const HOST: &str = "127.0.0.1";
 
 // the name it answers askName with, the first time it is asked; an empty one after

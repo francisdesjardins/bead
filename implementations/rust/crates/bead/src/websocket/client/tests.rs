@@ -145,7 +145,6 @@ fn is_state(client: &WebSocketTransportClient, ready: ReadyState) -> bool {
     client.ready_state() == ready
 }
 
-// whether this machine has the IPv6 loopback
 async fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok()
 }
@@ -2194,7 +2193,6 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
     let server = hearing(None).await;
     let client = client();
 
-    // none before its first connect
     assert!(!client.carries(BEARER), "none before");
 
     settled(client.connect(&WebSocketTransportClientConnectOptions {
@@ -2241,7 +2239,6 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
 
     client.inner.drop_all();
 
-    // none once its connection is gone
     assert!(!client.carries(BEARER), "none once gone");
 
     // none on an upgrade given none, an empty one among them
@@ -4451,7 +4448,6 @@ async fn pings_once_silent_for_heartbeat_when_told_nothing() {
     // its connect within 30 seconds, on the platform's clock when it is given none
     assert_eq!(platform.dues(), [Duration::from_secs(30)], "its connect's");
     settled(connecting).await.unwrap();
-    // then its heartbeat
     assert_eq!(platform.dues(), [HEARTBEAT], "its heartbeat's");
     // it asks for the root
     assert_eq!(
@@ -4532,7 +4528,6 @@ async fn stops_beating_once_disconnected_dropped_or_closed_by_its_server_and_pin
 
     socket.write_all(&close_frame(1001)).await.unwrap();
 
-    // its answer to the server's close
     assert_eq!(close_code_from(&mut socket).await, Some(1001), "its answer");
 
     platform.advance(Duration::from_millis(20)).await;

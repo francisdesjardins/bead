@@ -1639,7 +1639,6 @@ const NEVER_COMES: Duration = Duration::from_secs(3);
 
 const ECHO_REFUSED: &str = "its broker refused the subscription to bead/s/echo: 0x87";
 
-// how many times `calling` was asked `call`
 fn asked_of(calling: &Calling, call: &str) -> usize {
     calling
         .calls()
@@ -2012,7 +2011,6 @@ async fn wants_no_name_from_the_turn_its_failed_start_lets_them_go_in_though_its
 
 // ── The procedures its connections take (spec 9.11, 9.12, 15.18) ──────────────────────────────
 
-// a procedure's address
 const fn address_of(service_id: u16, procedure_id: u16) -> ProcedureAddress {
     ProcedureAddress {
         service_id,

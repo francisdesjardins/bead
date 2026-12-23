@@ -13,7 +13,8 @@
 // dependencies
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
-import { messagesOf, routesOf } from '../../model/routes.ts';
+import { routeTableOf } from '../../model/routes.ts';
+import { deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
 import { DEPRECATION_ID, type IHttpInput } from '../target.ts';
@@ -45,9 +46,9 @@ const TRANSCODING = 'global::Bead.Transcoding';
 /** The lines of `BeadHttp.cs` below its header: the namespace, `HttpRoutes`, the contract. */
 export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
   const { blueprint, http, messageOf } = options;
-  const messages = messagesOf(blueprint);
+  const table = routeTableOf(blueprint, http.prefix);
   const payloadOf = (binding: IBinding): string => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? `${TRANSCODING}.HttpPayload.Of(${messageOf(binding.message)}.Descriptor)`
       : `${TRANSCODING}.HttpPayload.${upperFirst(binding.encoding)}`;
   };
@@ -56,17 +57,11 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
       return service.serviceName;
     })
     .join(', ');
-  const entries = blueprint.services.flatMap((service) => {
+  const rows = table.flatMap(({ service, entries }) => {
     const qualified = options.namespaceOf(service);
     const holder = `global::${qualified === '' ? '' : `${qualified}.`}${service.serviceName}Procedures`;
 
-    return service.procedures.flatMap((procedure) => {
-      const routes = routesOf(service, { procedure, messages, prefix: http.prefix });
-
-      if (routes.length === 0) {
-        return [];
-      }
-
+    return entries.flatMap(({ procedure, routes, noSideEffects }) => {
       const at = INDENT.repeat(3);
 
       return [
@@ -78,9 +73,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
         ...(procedure.notification === undefined
           ? []
           : [`${at}Notification = ${payloadOf(procedure.notification)},`]),
-        ...(procedure.http?.idempotencyLevel === 'NO_SIDE_EFFECTS'
-          ? [`${at}NoSideEffects = true,`]
-          : []),
+        ...(noSideEffects ? [`${at}NoSideEffects = true,`] : []),
         `${at}Failures = new global::System.Collections.Generic.Dictionary<string, int>`,
         `${at}{`,
         ...service.failures.map((failure) => {
@@ -108,25 +101,18 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
   });
 
   const typeOf = bindingTypeOf(messageOf);
-  let index = 0;
-  const clients = blueprint.services.flatMap((service) => {
+  const clients = table.flatMap(({ service, entries }) => {
     const name = `${service.serviceName}HttpClient`;
-    const methods = service.procedures.flatMap((procedure) => {
-      if (procedure.procedureKind === 'command') {
-        return [];
-      }
-
+    const methods = entries.flatMap(({ procedure, index }) => {
       const route = `HttpRoutes.All[${String(index)}]`;
       const request = typeOf(procedure.request);
       const result = typeOf(procedure.result);
       const rpc = upperFirst(procedure.procedureName);
 
-      index += 1;
-
       return [
         '',
         `    /// <summary>Calls ${procedure.procedureName} on its default HTTP route.</summary>`,
-        ...obsoleteOf(procedure.deprecation ?? service.deprecation, INDENT),
+        ...obsoleteOf(deprecationOf(service, procedure), INDENT),
         `    public global::System.Threading.Tasks.Task<${result}> ${rpc}(${request} request, ${TRANSCODING}.HttpCallOptions? options = null)`,
         '    {',
         `        return _caller.Call<${result}>(${route}, request, options);`,
@@ -136,7 +122,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
           : [
               '',
               `    /// <summary>Reads the result and notifications of ${procedure.procedureName}; it never reconnects.</summary>`,
-              ...obsoleteOf(procedure.deprecation ?? service.deprecation, INDENT),
+              ...obsoleteOf(deprecationOf(service, procedure), INDENT),
               `    public global::System.Collections.Generic.IAsyncEnumerable<${TRANSCODING}.HttpEvent<${result}, ${typeOf(procedure.notification)}>> Subscribe${rpc}(${request} request, ${TRANSCODING}.HttpCallOptions? options = null)`,
               '    {',
               `        return _caller.Subscribe<${result}, ${typeOf(procedure.notification)}>(${route}, request, options);`,
@@ -181,7 +167,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
     `${INDENT}/// <summary>Each procedure a client calls, by its descriptor, its messages, which a gateway reads and writes their JSON by, whether it is marked NO_SIDE_EFFECTS, its service's catalogue, and its routes, its default ones first, then its google.api.http rules in their order.</summary>`,
     `${INDENT}public static global::System.Collections.Generic.IReadOnlyList<${TRANSCODING}.HttpRoute> All { get; } =`,
     `${INDENT}[`,
-    ...entries,
+    ...rows,
     `${INDENT}];`,
     '',
     `${INDENT}/// <summary>The OpenAPI document beadc wrote of the blueprint, byte for byte, which a gateway serves at /openapi.json (transcoding 11.1).</summary>`,

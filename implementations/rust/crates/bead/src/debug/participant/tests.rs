@@ -669,7 +669,6 @@ fn verdicts(events: &Events) -> Vec<Option<ParcelVerdict>> {
     incoming(events).iter().map(|event| event.verdict).collect()
 }
 
-// the events a participant told from a mark on
 fn told_from(events: &Events, from: usize) -> Vec<ParticipantDebugEvent> {
     locked(events).get(from..).unwrap_or_default().to_vec()
 }
@@ -2219,7 +2218,6 @@ impl Script {
         locked(&self.unsubscriptions).len()
     }
 
-    // how many times it was asked `call`
     fn asked(&self, call: &str) -> usize {
         locked(&self.calls)
             .iter()
@@ -2420,12 +2418,10 @@ impl Reports {
         }
     }
 
-    // what the participant reported
     fn of_participant(&self) -> Vec<String> {
         locked(&self.participant).clone()
     }
 
-    // what the server's transport reported
     fn of_server(&self) -> Vec<String> {
         locked(&self.server.0).clone()
     }

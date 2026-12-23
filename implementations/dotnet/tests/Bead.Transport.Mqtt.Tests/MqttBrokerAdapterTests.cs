@@ -7889,7 +7889,6 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    // the parcel a PUBLISH carries
     private static BrokerParcel ParcelOf(MqttPublishPacket publish)
     {
         return BrokerParcels.Read(publish.Payload.ToArray()).Parcel!;

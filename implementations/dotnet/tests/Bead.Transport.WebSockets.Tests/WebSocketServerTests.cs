@@ -29,7 +29,6 @@ public sealed class WebSocketServerTests
 
     private static readonly TransportServerStartOptions Loopback = new() { Address = Host, FindOpenPort = true };
 
-    // envelopes of 1 024 bytes, a window of 8 KiB
     private static readonly RouterLimits Small = new() { ChunkBytes = 1_024, MaximumEnvelopeBytes = 1_024, WindowBytes = 8_192 };
 
     // what a registration keeps on purpose, whether its connection stands or not
@@ -470,7 +469,6 @@ public sealed class WebSocketServerTests
         Assert.Equal(ReadyState.Uninitialized, server.Transport.ReadyState);
         Assert.Same(server.Transport, server.Router.Transport);
         Assert.Empty(server.Sessions.GetAll());
-        // the router is built with the server's limits
         Assert.Equal(limits, server.Router.Limits);
     }
 
@@ -958,7 +956,6 @@ public sealed class WebSocketServerTests
         var sessionToken = await ends.Client.Services.GetRequest(OpenSession, TextAsked)("me")().WaitAsync(Patience, Cancelled);
         var connectionHandle = await opened.Task.WaitAsync(Patience, Cancelled);
 
-        // the same token at both ends
         Assert.Equal(sessionToken, server.Sessions.SessionTokenOf(connectionHandle)?.ToString());
         Assert.Equal(sessionToken, ends.Client.Router.SessionToken?.ToString());
         Assert.Equal("HI", await echoing("hi")().WaitAsync(Patience, Cancelled));

@@ -527,7 +527,6 @@ const readChanged = mergedOf(async () => {
   }
 });
 
-// the calls that read the server, which the logs leave out
 const isQuiet = createQuietCalls(READS);
 
 // each exposition's last text, written in its <details> while it is open

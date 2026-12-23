@@ -103,7 +103,6 @@ impl Placement {
             .min(self.limits.maximum_payload_bytes)
     }
 
-    /// The failure of a payload of `length` bytes, past `limit`.
     pub(crate) fn too_large_of(&self, length: u64, limit: u64) -> Failure {
         Failure::protocol(ProtocolCode::PAYLOAD_TOO_LARGE, self.side).saying(format!(
             "a payload is {} at most, not {length}",
@@ -205,7 +204,6 @@ impl Placement {
         )))
     }
 
-    /// A chunk's envelope, on `call_id`.
     pub(crate) fn chunk_envelope_of(call_id: u32, chunk: &Chunk) -> Envelope {
         Envelope::Chunk {
             header: ChunkHeader {

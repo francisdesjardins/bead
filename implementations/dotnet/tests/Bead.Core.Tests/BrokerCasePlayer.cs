@@ -371,7 +371,6 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
         return Convert.ToHexString(bytes);
     }
 
-    // a case's option, or none
     private static JsonElement? OptionOf((JsonElement Entry, string Name) option)
     {
         return option.Entry.TryGetProperty("options", out var options) && options.TryGetProperty(option.Name, out var value) ? value : null;

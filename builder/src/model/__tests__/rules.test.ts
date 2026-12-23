@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test';
 
-import type { IMessageRules } from '../blueprint.ts';
-import { canonicalOf, compareNumbers, type IMessagePlan, messagePlanOf } from '../rules.ts';
+import type { IFieldRulesEntry, IMessageRules } from '../blueprint.ts';
+import {
+  canonicalOf,
+  compareNumbers,
+  type IFieldPlan,
+  type IMessagePlan,
+  judgesValues,
+  messagePlanOf,
+  settableOf,
+} from '../rules.ts';
 
 const planOf = (rules: IMessageRules): IMessagePlan => {
   return messagePlanOf('x.v1.Request', { rules, judged: new Set(['x.v1.Request']) });
@@ -122,4 +130,54 @@ test("writes a bound's JSON in section 17.7's form, and compares numbers as thei
   expect(compareNumbers({ kind: 'double', text: '-Infinity' }, { kind: 'double', text: '0' })).toBe(
     -1
   );
+});
+
+test('a field judges a value by a rule or a judged message of its own, of an item, of a key or of an entry, its required apart', () => {
+  const judges = (field: Pick<IFieldRulesEntry, 'label' | 'rules' | 'type'>): boolean => {
+    const plan = planOf({
+      fields: [{ ...field, fieldName: 'field', fieldNumber: 1, presence: 'explicit' }],
+      message: {},
+      oneofs: [],
+    });
+
+    return judgesValues(plan.fields[0] as IFieldPlan);
+  };
+  const type = { scalar: 'string' } as const;
+  const rules = { string: { min_len: '1' } };
+
+  expect(judges({ type, rules })).toBe(true);
+  expect(judges({ type, rules: { required: true } })).toBe(false);
+  expect(judges({ type: { message: 'x.v1.Request' } })).toBe(true);
+  expect(judges({ type: { message: 'x.v1.Other' } })).toBe(false);
+  expect(judges({ type, label: 'repeated', rules: { repeated: { items: rules } } })).toBe(true);
+  expect(judges({ type, label: 'repeated', rules: { required: true } })).toBe(false);
+  expect(judges({ type, label: 'map', rules: { map: { keys: rules } } })).toBe(true);
+  expect(judges({ type, label: 'map', rules: { map: { values: rules } } })).toBe(true);
+});
+
+test('a set holds every number of a list but NaN', () => {
+  const plan = planOf({
+    fields: [
+      {
+        fieldName: 'ratio',
+        fieldNumber: 1,
+        presence: 'explicit',
+        rules: { double: { in: ['NaN', 1.5, 'Infinity'] } },
+        type: { scalar: 'double' },
+      },
+    ],
+    message: {},
+    oneofs: [],
+  });
+  const test = plan.fields[0]?.value.judgments[0]?.test;
+
+  if (test?.test !== 'in') {
+    throw new Error('the field holds an in');
+  }
+
+  expect(
+    settableOf(test.values).map((value) => {
+      return value.text;
+    })
+  ).toEqual(['1.5', 'Infinity']);
 });

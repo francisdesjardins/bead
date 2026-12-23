@@ -893,7 +893,6 @@ export const rowsOf = (text) => {
   };
 };
 
-// the sides a row names
 const sidesOf = (row) => {
   return SIDES.filter((side) => {
     return row.cells[side].length > 0;
@@ -938,7 +937,6 @@ const unkinded = (row) => {
   return `its kinds do not render each other (${Object.values(kindsOf(row)).join(', ')}): no row of the kind table admits them`;
 };
 
-// the problems of one row's class
 const classProblemsOf = (row) => {
   const sides = sidesOf(row);
   const written = row.class;

@@ -161,7 +161,6 @@ const startOf = (starting: Promise<unknown>) => {
   return outcome;
 };
 
-/** The kinds of `parcels`, in their order. */
 const kindsOf = (parcels: readonly IParcel[]): number[] => {
   return parcels.map(({ kind }) => {
     return kind;
