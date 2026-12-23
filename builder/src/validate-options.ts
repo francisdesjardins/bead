@@ -14,14 +14,13 @@
 import { type DescMessage, fromBinary, type MessageShape, toBinary } from '@bufbuild/protobuf';
 import {
   type DescriptorProto,
-  type FieldDescriptorProto,
   FieldOptionsSchema,
-  type FileDescriptorProto,
   FileDescriptorSetSchema,
   MessageOptionsSchema,
   OneofOptionsSchema,
 } from '@bufbuild/protobuf/wkt';
 
+import { dropImport, fieldsOf, namesType } from './file-descriptors.ts';
 import { VALIDATE_FILE } from './roots.ts';
 
 // constants
@@ -30,7 +29,7 @@ import { VALIDATE_FILE } from './roots.ts';
 // `field`, `message` and `oneof` at 1159, `predefined` at 1160 (validate.proto)
 const VALIDATE_EXTENSIONS = new Set([1159, 1160]);
 
-// a type of protovalidate's, as a field or an rpc names one
+// a type of protovalidate's, as a field or an rpc names one, which keeps its file's import
 const VALIDATE_TYPE = /^\.buf\.validate\./u;
 
 // helpers
@@ -52,16 +51,6 @@ const strippedOf = <Desc extends DescMessage>(
   return toBinary(schema, options).length === 0 ? undefined : options;
 };
 
-const fieldsOf = (message: DescriptorProto): FieldDescriptorProto[] => {
-  return [
-    ...message.field,
-    ...message.extension,
-    ...message.nestedType.flatMap((nested) => {
-      return fieldsOf(nested);
-    }),
-  ];
-};
-
 const messagesOf = (message: DescriptorProto): DescriptorProto[] => {
   return [
     message,
@@ -69,28 +58,6 @@ const messagesOf = (message: DescriptorProto): DescriptorProto[] => {
       return messagesOf(nested);
     }),
   ];
-};
-
-// whether a file names a type of protovalidate's itself, which keeps its import
-const namesValidateType = (file: FileDescriptorProto): boolean => {
-  const fields = [
-    ...file.extension,
-    ...file.messageType.flatMap((message) => {
-      return fieldsOf(message);
-    }),
-  ];
-  const methods = file.service.flatMap((service) => {
-    return service.method;
-  });
-
-  return (
-    fields.some((field) => {
-      return VALIDATE_TYPE.test(field.typeName) || VALIDATE_TYPE.test(field.extendee);
-    }) ||
-    methods.some((method) => {
-      return VALIDATE_TYPE.test(method.inputType) || VALIDATE_TYPE.test(method.outputType);
-    })
-  );
 };
 
 // definition
@@ -105,7 +72,7 @@ export const withoutValidateOptions = (set: Uint8Array): Uint8Array => {
   for (const file of descriptors.file) {
     const imported = file.dependency.indexOf(VALIDATE_FILE);
 
-    if (file.name === VALIDATE_FILE || imported === -1 || namesValidateType(file)) {
+    if (file.name === VALIDATE_FILE || imported === -1 || namesType(file, VALIDATE_TYPE)) {
       continue;
     }
 
@@ -121,31 +88,11 @@ export const withoutValidateOptions = (set: Uint8Array): Uint8Array => {
       }
     }
 
-    for (const field of [
-      ...file.extension,
-      ...file.messageType.flatMap((message) => {
-        return fieldsOf(message);
-      }),
-    ]) {
+    for (const field of fieldsOf(file)) {
       field.options = strippedOf(FieldOptionsSchema, field.options);
     }
 
-    // ! the import's index shifts every public and weak import after it
-    file.dependency.splice(imported, 1);
-    file.publicDependency = file.publicDependency
-      .filter((index) => {
-        return index !== imported;
-      })
-      .map((index) => {
-        return index > imported ? index - 1 : index;
-      });
-    file.weakDependency = file.weakDependency
-      .filter((index) => {
-        return index !== imported;
-      })
-      .map((index) => {
-        return index > imported ? index - 1 : index;
-      });
+    dropImport(file, imported);
   }
 
   return toBinary(FileDescriptorSetSchema, descriptors);

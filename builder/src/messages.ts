@@ -16,15 +16,11 @@ import { create, fromBinary } from '@bufbuild/protobuf';
 import { CodeGeneratorRequestSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import type { ImportExtension, Plugin } from '@bufbuild/protoplugin';
 
+import { messageFilesOf } from './file-descriptors.ts';
 import type { IBlueprint } from './model/blueprint.ts';
 import type { IGeneratedFile } from './targets/target.ts';
 import { withoutHttpOptions } from './http-options.ts';
 import { withoutValidateOptions } from './validate-options.ts';
-
-// constants
-
-// the files protoc-gen-es imports from @bufbuild/protobuf/wkt rather than generating them
-const WELL_KNOWN = 'google/protobuf/';
 
 // helpers
 
@@ -66,27 +62,7 @@ export const generateMessages = (
   }
 ): readonly IGeneratedFile[] => {
   const descriptors = fromBinary(FileDescriptorSetSchema, stripped(set, options));
-  const dependencies = new Map(
-    descriptors.file.map((file) => {
-      return [file.name, file.dependency];
-    })
-  );
-  const wanted = new Set<string>();
-  const want = (file: string): void => {
-    if (file.startsWith(WELL_KNOWN) || wanted.has(file)) {
-      return;
-    }
-
-    wanted.add(file);
-
-    for (const dependency of dependencies.get(file) ?? []) {
-      want(dependency);
-    }
-  };
-
-  for (const message of options.blueprint.proto?.messages ?? []) {
-    want(message.file);
-  }
+  const wanted = messageFilesOf(descriptors, options.blueprint);
 
   if (wanted.size === 0) {
     return [];

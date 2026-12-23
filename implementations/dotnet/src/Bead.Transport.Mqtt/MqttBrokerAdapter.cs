@@ -601,7 +601,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
             catch (TimeoutException reason)
             {
-                Observed(answered);
+                LateFailures.Observe(answered);
 
                 // * let go at once, as a filter asked before its SUBACK is: its broker reads that
                 // UNSUBSCRIBE after the SUBSCRIBE ([MQTT-3.10.4-2])
@@ -661,20 +661,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
         }
 
-        Observed(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
-    }
-
-    // a task whose failure nobody awaits any more, observed
-    private static void Observed(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        LateFailures.Observe(LeftOf((link, (key, held)), Asked((link, CancellationToken.None), link.Client.UnsubscribeAsync(new MqttClientUnsubscribeOptionsBuilder().WithTopicFilter(held.Filter).Build(), link.Life.Token))));
     }
 
     /// <summary>
@@ -713,7 +700,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
         catch (TimeoutException reason)
         {
-            Observed(leaving);
+            LateFailures.Observe(leaving);
 
             throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"the subscription of {Id} to {filter} had no UNSUBACK within {_options.ConnectTimeout.TotalMilliseconds} ms, its connectTimeout"), reason);
         }
@@ -1254,11 +1241,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
     // ! a write that failed is one over a socket's, a stream's or a WebSocket's fault alone: MQTTnet
     // wraps any fault of its send in that type, an encoding's among them, which ends no link. Its
-    // types of a link it knows down derive from it, and that link's end is told already or about to be
+    // types of a link it knows down derive from it, and that link's end is told already or about to be.
+    // A cancel its caller did not ask for is one too: ClientWebSocket fails a send so once its read
+    // found the connection ended, and MQTTnet a write whose socket was let go of
     private static bool IsFailedWrite(Exception reason)
     {
-        return reason is MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
-            and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException);
+        return reason is OperationCanceledException
+            or (MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
+                and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException));
     }
 
     // the failure a CONNACK gives its start, in its order: its Reason Code, its Session Present, its Maximum QoS

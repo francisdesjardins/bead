@@ -147,8 +147,8 @@ export interface IFitFinding {
 const WIDE = new Set<ScalarName>(['int64', 'uint64', 'sint64', 'fixed64', 'sfixed64']);
 const REAL = new Set<ScalarName>(['float', 'double']);
 
-/** The type members a field's rules may hold, by the scalar each judges: a number's, a bool's... */
-const SCALAR_MEMBERS = new Set<string>([
+/** The type members of a field's rules that judge a number, by its scalar. */
+export const NUMBER_TYPE_MEMBERS: readonly string[] = Object.freeze([
   'float',
   'double',
   'int32',
@@ -161,10 +161,10 @@ const SCALAR_MEMBERS = new Set<string>([
   'fixed64',
   'sfixed32',
   'sfixed64',
-  'bool',
-  'string',
-  'bytes',
 ]);
+
+/** The type members a field's rules may hold, by the scalar each judges: a number's, a bool's... */
+const SCALAR_MEMBERS = new Set<string>([...NUMBER_TYPE_MEMBERS, 'bool', 'string', 'bytes']);
 const TYPE_MEMBERS = new Set<string>([...SCALAR_MEMBERS, 'enum', 'repeated', 'map']);
 
 // the words of a native rule, protovalidate's own (spec 18.8.6)

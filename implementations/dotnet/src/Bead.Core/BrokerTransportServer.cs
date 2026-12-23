@@ -1008,14 +1008,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         // left to settle on their own, their failure observed
         foreach (var each in joining)
         {
-            _ = each.ContinueWith(
-                (failed) =>
-                {
-                    _ = failed.Exception;
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            LateFailures.Observe(each);
         }
 
         while (joining.Count > 0)

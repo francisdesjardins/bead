@@ -336,19 +336,14 @@ const byNumber = (one: DescField, other: DescField): number => {
   return one.number - other.number;
 };
 
-/**
- * Searches the closure of `root` for what reaches a required field, and sets each shape's walk
- * facts: one least fixed point over the whole closure, cycles included, so no message is judged
- * from a search still under way. A message searched before is taken as it was judged. An `Any`
- * holds its message as bytes and an extension is no field of the descriptor, so neither is reached.
- */
-const searchRequired = (root: DescMessage): void => {
+/** The messages `root` reaches, itself among them, but one whose `fact` was searched before. */
+const closureOf = (root: DescMessage, fact: 'nesting' | 'required'): DescMessage[] => {
   const closure: DescMessage[] = [];
   const seen = new Set<DescMessage>();
   const pending = [root];
 
   for (let message = pending.pop(); message !== undefined; message = pending.pop()) {
-    if (seen.has(message) || shapeOf(message).required !== undefined) {
+    if (seen.has(message) || shapeOf(message)[fact] !== undefined) {
       continue;
     }
 
@@ -364,6 +359,17 @@ const searchRequired = (root: DescMessage): void => {
     }
   }
 
+  return closure;
+};
+
+/**
+ * Searches the closure of `root` for what reaches a required field, and sets each shape's walk
+ * facts: one least fixed point over the whole closure, cycles included, so no message is judged
+ * from a search still under way. A message searched before is taken as it was judged. An `Any`
+ * holds its message as bytes and an extension is no field of the descriptor, so neither is reached.
+ */
+const searchRequired = (root: DescMessage): void => {
+  const closure = closureOf(root, 'required');
   const reaching = new Set<DescMessage>();
   const reaches = (message: DescMessage): boolean => {
     const known = shapeOf(message).required;
@@ -420,27 +426,7 @@ const nestingOf = (field: DescField, below: (held: DescMessage) => number): numb
  * before is taken as it was judged.
  */
 const searchNesting = (root: DescMessage): void => {
-  const closure: DescMessage[] = [];
-  const seen = new Set<DescMessage>();
-  const pending = [root];
-
-  for (let message = pending.pop(); message !== undefined; message = pending.pop()) {
-    if (seen.has(message) || shapeOf(message).nesting !== undefined) {
-      continue;
-    }
-
-    seen.add(message);
-    closure.push(message);
-
-    for (const field of message.fields) {
-      const held = heldOf(field);
-
-      if (held !== undefined) {
-        pending.push(held);
-      }
-    }
-  }
-
+  const closure = closureOf(root, 'nesting');
   const deepest = new Map<DescMessage, number>(
     closure.map((message) => {
       return [message, 0];

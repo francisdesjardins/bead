@@ -12,9 +12,10 @@
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
+import { indented, joined } from '../targets/lines.ts';
 import { typescriptIdentifierOf, typescriptServiceKeyOf } from '../targets/names.ts';
 import { DEFAULT_RUNTIME } from '../targets/typescript/options.ts';
-import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import { isBrokerKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
 import {
   brokerVariablesOf,
@@ -24,6 +25,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
+import { holds, sidesOf } from './sides.ts';
 import { TYPESCRIPT_VERSIONS } from './versions.ts';
 
 // constants
@@ -61,15 +63,6 @@ const LINE_OF = [
 ];
 
 // helpers
-
-// lines indented one level, each line of a joined piece among them, an empty line kept empty
-const indented = (lines: readonly string[]): string[] => {
-  return lines.flatMap((line) => {
-    return line.split('\n').map((each) => {
-      return each === '' ? '' : `  ${each}`;
-    });
-  });
-};
 
 // a name with its first character lowered: `Demo` gives `demo`
 const lowerFirst = (name: string): string => {
@@ -140,18 +133,6 @@ const resolverOf = (
   ];
 };
 
-// `lines`, an expression's, after `head` on its first line, then `tail` on its last
-const joined = (
-  head: string,
-  details: { readonly lines: readonly string[]; readonly tail: string }
-): string[] => {
-  const [first = '', ...rest] = details.lines;
-
-  return rest.length === 0
-    ? [`${head}${first}${details.tail}`]
-    : [`${head}${first}`, ...rest.slice(0, -1), `${String(rest.at(-1))}${details.tail}`];
-};
-
 // a service's server options: each hook refusing every call until it is written
 const serverOptionsOf = (service: IPlannedService): string[] => {
   return service.hooks.length === 0
@@ -180,30 +161,15 @@ const serverOptionsOf = (service: IPlannedService): string[] => {
 /** The files of a TypeScript service, by their paths from its folder. */
 export const typescriptProject = (project: IProject): ReadonlyMap<string, string> => {
   const files = new Map<string, string>();
-  const served = project.services.filter((service) => {
-    return service.serving;
-  });
-  const calling = project.services.filter((service) => {
-    return service.calling;
-  });
-  const answering = calling.filter((service) => {
-    return service.commands.length > 0;
-  });
-  const server = project.server ?? [];
-  const client = project.client ?? [];
-  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
-    return side.some((transport) => {
-      return transport.kind === kind;
-    });
-  };
+  const { served, calling, answering, server, client, every } = sidesOf(project);
   const webSocket = holds(server, 'websocket') || holds(client, 'websocket');
   const dependencies: Record<string, string> = {
     ...(project.proto || project.gateway
       ? { '@bufbuild/protobuf': TYPESCRIPT_VERSIONS.protobuf }
       : {}),
     '@francisdesjardins/bead': `file:bead-release/francisdesjardins-bead-${project.version}.tgz`,
-    ...(holds([...server, ...client], 'mqtt') ? { mqtt: TYPESCRIPT_VERSIONS.mqtt } : {}),
-    ...(holds([...server, ...client], 'amqp') ? { rhea: TYPESCRIPT_VERSIONS.rhea } : {}),
+    ...(holds(every, 'mqtt') ? { mqtt: TYPESCRIPT_VERSIONS.mqtt } : {}),
+    ...(holds(every, 'amqp') ? { rhea: TYPESCRIPT_VERSIONS.rhea } : {}),
     ...(holds(client, 'http') ? { undici: TYPESCRIPT_VERSIONS.undici } : {}),
     ...(webSocket ? { ws: TYPESCRIPT_VERSIONS.ws } : {}),
   };
@@ -591,7 +557,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       '',
       "// * the run: its last error a line, under the project's name, then exit 1 once it is out",
       'try {',
-      ...indented([
+      ...indented('  ', [
         `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
         '  services: {',
         ...serviceEntries,
