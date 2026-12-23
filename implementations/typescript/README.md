@@ -56,8 +56,8 @@ the messages it reads, take `tls`, or present a credential on the upgrade.
 Nothing reconnects a client by itself. Call `client.reconnect()` from the transport's `close` event, whose
 first argument says whether the close was clean. It connects again with the last connect's options, up to 5
 times, a second apart. `delay`, `maximumAttempts`, `signal` and `tap` change that. The transport
-emits `reconnect` each time. On a connection still open, that is the only sign it was replaced: no `close`
-comes.
+emits `reconnect` once per call, before the first attempt. On a connection still open, that is the only sign
+it was replaced: no `close` comes.
 
 A subscription ends with its connection. The services tell each one through `dropped`, and the application
 subscribes again. The
@@ -137,7 +137,8 @@ carries an `Origin`.
 A client takes `tls: { authorities, certificate, key }` among its transport's options, each PEM text. The
 authorities replace the platform's roots, and the certificate and its key authenticate the client. Over
 WebSocket it needs `ws`'s `WebSocket`. Over HTTP it needs `undici@^8.12.4`, and no `fetch` of your own. A
-page takes none. Where `tls` cannot be used, building the client throws a `ProgrammerError`.
+page takes none. Where `tls` cannot be used, building the client throws a `ProgrammerError`. A connect
+without `secured: true` stays in the clear and leaves `tls` unused, with no error.
 
 `localhost` and the names under `.localhost` go to the machine itself, `127.0.0.1` then `::1`, without
 asking a resolver or a proxy. That holds in Node with `ws`'s `WebSocket`, and with undici installed when you
@@ -233,9 +234,10 @@ Those strings come from the client, so quote them in a log. A page's WebSocket s
 ### Credentials and sessions
 
 `credentials` says what the server verifies. A `JWT` needs an `audience`, and `keys`, a `keySet` that
-fetches the keys of the issuers it names, or both. An `ELSEWHERE` needs `verify(carried, signal)`, which
-gives `{ id, data, end }`, or nothing when the credential does not hold. A scheme you gave nothing for is
-refused `CREDENTIAL_UNSUPPORTED`.
+fetches the keys of the issuers it names, or both. It must be an access token as RFC 9068 defines it, signed
+with `ES256` or `HS256`. An `ELSEWHERE` needs `verify(carried, signal)`, which gives `{ id, data, end }`,
+or nothing when the credential does not hold. A scheme you gave nothing for is refused
+`CREDENTIAL_UNSUPPORTED`.
 
 Each call runs in one session. A call that presents a `JWT` or an `ELSEWHERE` runs in that credential's
 session, and `session.data` holds a `JWT`'s claims. Any other call runs in its connection's session, when a
@@ -455,8 +457,8 @@ const server = createWebSocketServer({ relay: { beforeRoute: isAdmitted } });
 Such a call runs at the destination in the session the relay holds there. `server.shareLegBSession`, given
 as `beforeRoute`, lends that session to every requester with a session at the relay, at every destination.
 
-A destination dies with its connection and keeps its id until you unregister it. When the same device comes
-back, register its new connection with `replaces`. A failure reads `DESTINATION_UNREACHABLE` when nothing
+A destination registered on a connection dies with it, and keeps its id until you unregister it. When the
+same device comes back, register its new connection with `replaces`. A failure reads `DESTINATION_UNREACHABLE` when nothing
 was tried, and `DESTINATION_LOST` when the procedure may have run. A relay carries no subscription.
 [The specification, section 14](../../spec/spec.md#14-relays) has the rest.
 
@@ -588,10 +590,12 @@ await transport.start();
 
 In Node the URL is `mqtt`, `mqtts`, `ws` or `wss`. A page opens only `ws` and `wss`, and takes no `tls`. The
 id is the MQTT Client Identifier and user name, 1 to 64 letters, digits, `-` or `_`. Authenticate with
-`password`, with `passwordProvider`, asked at each link, or with a TLS client certificate.
+`password`, with `passwordProvider`, asked at each link, or with a TLS client certificate, which sends no
+user name.
 
 A password over `mqtt` or `ws` to another machine is refused, a container's name included, unless you say
 `securedElsewhere: true`. That adds no TLS: it says that something the adapter cannot see protects the link.
+The link still counts as in the clear for a call's `JWT` or `ELSEWHERE`.
 
 By default a message is delivered at least once, and the participant drops the repeats. The access rules,
 queue bounds and other settings the broker needs are in
