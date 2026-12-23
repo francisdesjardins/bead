@@ -1111,7 +1111,6 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('fails its start over a WebSocket whose upgrade answers no subprotocol mqtt', async () => {
-    test.skip(true, 'divergence: the startup failure omits the upgrade refusal diagnostic');
     await using broker = await rawUpgradeOf((head) => {
       return head.replace('Sec-WebSocket-Protocol: mqtt\r\n', '');
     });
