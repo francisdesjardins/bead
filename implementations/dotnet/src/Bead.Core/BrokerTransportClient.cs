@@ -542,26 +542,30 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     {
         try
         {
-            if (_readyState == ReadyState.Open)
+            CancellationTokenSource? connecting;
+            bool isOpen;
+
+            // ! its state and its connect read in one hold of the gate: a connect that opened between
+            // the two would leave its connection open behind a closed client
+            lock (_gate)
+            {
+                isOpen = _readyState == ReadyState.Open;
+                connecting = _connecting;
+                _connecting = null;
+            }
+
+            if (isOpen)
             {
                 try
                 {
                     await CloseConnection();
-
-                    return;
                 }
                 catch (ReadyStateException)
                 {
-                    // closed or replaced meanwhile: what is left is let go of below
+                    // closed meanwhile: a client disposed opens nothing more
                 }
-            }
 
-            CancellationTokenSource? connecting;
-
-            lock (_gate)
-            {
-                connecting = _connecting;
-                _connecting = null;
+                return;
             }
 
             try
