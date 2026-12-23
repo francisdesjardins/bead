@@ -318,7 +318,7 @@ describe('refusals', () => {
     assert.deepEqual(calls, []);
   });
 
-  test('a worktree with changes, or a local branch ahead of origin’s, is refused', async () => {
+  test("a worktree with changes, or a local branch ahead of origin's, is refused", async () => {
     const fixture = flowing();
     const { gh } = standIn({ list: featureRuns(fixture, passed(11, fixture.feature)) });
     write(fixture.worktree, { 'c.txt': 'work\n' });
@@ -376,7 +376,7 @@ describe('refusals', () => {
 // ── Finish ────────────────────────────────────────────────────────────────────
 
 describe('finish', () => {
-  test('a branch that passed is merged, develop pushed, and origin’s, the worktree and the local branch deleted', async () => {
+  test("a branch that passed is merged, develop pushed, and origin's, the worktree and the local branch deleted", async () => {
     const fixture = flowing();
     // a tag and push.followTags, which the push of develop must leave behind
     git(fixture.clone, 'tag', '-a', 'v9.9.9', '-m', 'v9.9.9');

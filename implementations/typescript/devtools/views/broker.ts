@@ -364,7 +364,7 @@ export const brokerViewOf = (options: {
     }),
     make('p', {
       className: 'note',
-      text: `Last 1,000 participant records · ${String(letGo)} let go. A publication is an attempt. Payloads, credentials and the acceptor’s half are omitted.`,
+      text: `Last 1,000 participant records · ${String(letGo)} let go. A publication is an attempt. Payloads, credentials and the acceptor's half are omitted.`,
     }),
     ...(records.length === 0
       ? [

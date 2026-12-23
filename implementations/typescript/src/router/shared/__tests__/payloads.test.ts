@@ -83,7 +83,7 @@ test('refuses a number past the largest double that an element parsed leniently 
   ).toEqual(['SyntaxError', 'a number past a double']);
 });
 
-test('gives spec 17’s codecs by their encoding’s name', () => {
+test("gives spec 17's codecs by their encoding's name", () => {
   const raw = PAYLOAD_CODECS.raw.decode(new Uint8Array([1, 2]));
 
   expect(PAYLOAD_CODECS.raw.encode(raw)).toEqual(new Uint8Array([1, 2]));
@@ -99,7 +99,7 @@ test('gives spec 17’s codecs by their encoding’s name', () => {
   }).toThrow('a name twice');
 });
 
-test('hands on the document it read when canonical, and the canonical form’s otherwise', () => {
+test("hands on the document it read when canonical, and the canonical form's otherwise", () => {
   for (const [text, canonical] of [
     ['{"a":1,"b":[-1.5,"x"]}', '{"a":1,"b":[-1.5,"x"]}'],
     ['1.0', '1'],
@@ -325,7 +325,7 @@ test.describe('the text codec', () => {
     expect([...PAYLOAD_CODECS.text.encode('ok')]).toEqual([0x6f, 0x6b]);
   });
 
-  test('refuses a string holding a surrogate alone with a TypeError, and takes what is not a string for its caller’s error', () => {
+  test("refuses a string holding a surrogate alone with a TypeError, and takes what is not a string for its caller's error", () => {
     expect(
       refusalOf(() => {
         return PAYLOAD_CODECS.text.encode(String.fromCharCode(0xd800));

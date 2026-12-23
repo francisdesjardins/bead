@@ -129,7 +129,7 @@ describe('measure', () => {
     );
   });
 
-  test('leaves out what a build writes under obj/, a source generator’s code among it', () => {
+  test("leaves out what a build writes under obj/, a source generator's code among it", () => {
     const { rows } = measure(
       [
         coberturaOf('src/Lib/Routes.cs', '<line number="1" hits="1"/>'),
@@ -149,7 +149,7 @@ describe('measure', () => {
     );
   });
 
-  test('reads an LLVM export’s lines and regions by its type, a file of the paths kept alone', () => {
+  test("reads an LLVM export's lines and regions by its type, a file of the paths kept alone", () => {
     const { rows, totals } = measure(
       [
         llvmOf([

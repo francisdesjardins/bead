@@ -1012,7 +1012,7 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     expect(server.clients).toEqual([]);
   });
 
-  test('raises an error with the handle, then that connection’s close, on a protocol error', async () => {
+  test("raises an error with the handle, then that connection's close, on a protocol error", async () => {
     const events: unknown[][] = [];
     const closed = nextServerEvent(server, 'close');
     const connection = nextServerEvent(server, 'connection');
@@ -1188,7 +1188,7 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     next.close();
   });
 
-  test('closes with 1009 a message past an envelope’s limit, 16778240 bytes, when told no bound', async () => {
+  test("closes with 1009 a message past an envelope's limit, 16778240 bytes, when told no bound", async () => {
     const connection = nextServerEvent(server, 'connection');
     const delivered: number[] = [];
 
@@ -1437,7 +1437,7 @@ test.describe('WebSocketTransportServer, the credential its upgrade carries', ()
   };
 
   // spec 15.1 and 15.2
-  test('hands every envelope of a connection its upgrade’s Authorization, as it came and trimmed, and carries none toward its client', async () => {
+  test("hands every envelope of a connection its upgrade's Authorization, as it came and trimmed, and carries none toward its client", async () => {
     await using started = await startDated({});
     const { port, server } = started;
     const messages: unknown[] = [];
@@ -1570,7 +1570,7 @@ test.describe('WebSocketTransportServer, the credential its upgrade carries', ()
   });
 
   // spec 15.1: no event carries the credential
-  test('shows a connection’s upgrade to its listeners headers aside', async () => {
+  test("shows a connection's upgrade to its listeners headers aside", async () => {
     await using started = await startDated({});
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
@@ -1637,7 +1637,7 @@ test.describe('WebSocketTransportServer, its hosts and origins', () => {
   });
 
   // spec 15.2; RFC 9110 §10.1.1
-  test('ignores Expect at a WebSocket’s address and judges the request before its answer, with no 100 and no 417', async () => {
+  test("ignores Expect at a WebSocket's address and judges the request before its answer, with no 100 and no 417", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const told: string[] = [];
@@ -1715,7 +1715,7 @@ test.describe('WebSocketTransportServer, its hosts and origins', () => {
     }
   });
 
-  test('reads the Host of an upgrade as it came: an IDN page’s own in punycode, and one of invalid punycode taken, or refused host-refused, never a 500', async () => {
+  test("reads the Host of an upgrade as it came: an IDN page's own in punycode, and one of invalid punycode taken, or refused host-refused, never a 500", async () => {
     // the status line and the mark of an upgrade from each `[Host, Origin]`, on a server given `hosts`
     const answersOf = async (
       hosts: readonly string[] | undefined,
@@ -2099,7 +2099,7 @@ test.describe('WebSocketTransportServer, its handshake', () => {
 });
 
 test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () => {
-  test('hands `maxPayload` and its close timeout to the WebSocketServer, an envelope’s limit and CLOSE_TIMEOUT when not given', async () => {
+  test("hands `maxPayload` and its close timeout to the WebSocketServer, an envelope's limit and CLOSE_TIMEOUT when not given", async () => {
     for (const [maximumMessageBytes, expected] of [
       [256, 256],
       [undefined, 16_778_240],
@@ -2334,7 +2334,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     expect(server.isClosed()).toBe(true);
   });
 
-  test('names each connection by its peer’s port and the rank it came at, two sockets from one address and port among them, and gives no handle twice', async () => {
+  test("names each connection by its peer's port and the rank it came at, two sockets from one address and port among them, and gives no handle twice", async () => {
     for (const wasClean of [true, false]) {
       const fake = createFakeWebSocketServer();
       const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
@@ -2500,7 +2500,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('terminates a connection whose upgraded socket is read by more than ws’s own listener, reporting it with an empty handle', async () => {
+  test("terminates a connection whose upgraded socket is read by more than ws's own listener, reporting it with an empty handle", async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
       heartbeat: Infinity,
@@ -2542,7 +2542,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('counts each read of an upgraded socket given without ws’s own listener as heard, its heartbeat’s silence restarted', async () => {
+  test("counts each read of an upgraded socket given without ws's own listener as heard, its heartbeat's silence restarted", async () => {
     const platform = createTestClock();
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
@@ -2575,7 +2575,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('tells ws’s own error of a message past maxPayload as one past maximumMessageBytes, naming its bound, then an unclean close', async () => {
+  test("tells ws's own error of a message past maxPayload as one past maximumMessageBytes, naming its bound, then an unclean close", async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
       heartbeat: Infinity,
@@ -2900,7 +2900,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test('ends a connection whose close and drop both throw, telling what its close threw, not its drop’s, and its close', async () => {
+  test("ends a connection whose close and drop both throw, telling what its close threw, not its drop's, and its close", async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
     const starting = server.start(SCRIPTED);
@@ -3214,7 +3214,7 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
   });
 
   // spec 15.3
-  test('pings with 8 bytes of a count from 1, new at each ping, and drops a peer that answers with an empty pong or an earlier ping’s echo', async () => {
+  test("pings with 8 bytes of a count from 1, new at each ping, and drops a peer that answers with an empty pong or an earlier ping's echo", async () => {
     await using started = await startDated({ heartbeat: 200 });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
@@ -3245,7 +3245,7 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
 
   // spec 15.3: the ping goes behind what its socket holds alone, so the 400 messages of 64 KiB the
   // transport holds pass what any loopback's buffers hold
-  test('pings ahead of what it holds unsent, so a silent reader behind a backlog reads the ping before the backlog’s end and is kept', async () => {
+  test("pings ahead of what it holds unsent, so a silent reader behind a backlog reads the ping before the backlog's end and is kept", async () => {
     // * its heartbeat runs on its platform's clock, here a test's, stepped a heartbeat at a time: no
     // ping nor drop comes due as it reads, however long that takes
     const platform = createTestClock();
@@ -3422,7 +3422,7 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     }
   });
 
-  test('ends a connection whose heartbeat’s drop throws, telling what it threw once and its close', async () => {
+  test("ends a connection whose heartbeat's drop throws, telling what it threw once and its close", async () => {
     const platform = createTestClock();
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
@@ -3517,7 +3517,7 @@ const refusalsOf = (server: WebSocketTransportServer) => {
 };
 
 test.describe('WebSocketTransportServer, the refusals it tells', () => {
-  test('tells each refusal it judges of its own, its status, its reason, the request’s authority and origin and the client’s address and port, and nothing of HTTP’s own, at its address', async () => {
+  test("tells each refusal it judges of its own, its status, its reason, the request's authority and origin and the client's address and port, and nothing of HTTP's own, at its address", async () => {
     await using started = await startDated({ hosts: ['bead.test', host] });
     const { port, server } = started;
     const refusals = refusalsOf(server);
@@ -3708,7 +3708,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
   });
 
   // spec 15.12
-  test('takes a client’s address from X-Forwarded-For only from a proxy it names, and names its connection by it', async () => {
+  test("takes a client's address from X-Forwarded-For only from a proxy it names, and names its connection by it", async () => {
     await using behind = await startDated({ hosts: ['bead.test'], trustedProxies: ['127.0.0.1'] });
     // a peer no trustedProxies entry holds, the loopback here
     await using before = await startDated({
@@ -3813,7 +3813,7 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
     }
   });
 
-  test('answers 400 unmarked, with none of the path’s fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing', async () => {
+  test("answers 400 unmarked, with none of the path's fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const refusals = refusalsOf(server);
@@ -3977,7 +3977,7 @@ test.describe('WebSocketTransportServer, the address it listens on', () => {
     expect(await isFreeOn('::1', server.port)).toBe(true);
   });
 
-  test('refuses to start on localhost when another socket holds the other loopback’s port, ending closed', async () => {
+  test("refuses to start on localhost when another socket holds the other loopback's port, ending closed", async () => {
     await using held = await holdIPv6Loopback();
     const server = createWebSocketTransportServer({ WebSocketServer });
 
@@ -4849,7 +4849,7 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
   });
 
   // spec 15.12
-  test('closes a socket silent from its open at a WebSocket’s address past headers timeout', async () => {
+  test("closes a socket silent from its open at a WebSocket's address past headers timeout", async () => {
     await using started = await startDated({ headersTimeout: 1_000 });
     const socket = await openTcp(started.port);
 
@@ -4892,7 +4892,7 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
     socket.close();
   });
 
-  test('refuses 431 a head past 16 KiB, its request line among it, as Node’s maxHeaderSize bounds it, and takes 101 fields', async () => {
+  test("refuses 431 a head past 16 KiB, its request line among it, as Node's maxHeaderSize bounds it, and takes 101 fields", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port } = started;
     const length = requestOf('GET / HTTP/1.1').length;
@@ -4915,7 +4915,7 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
   });
 
   // RFC 9112 §3.2; spec 15.12
-  test('upgrades no request whose target is in none of HTTP’s four forms', async () => {
+  test("upgrades no request whose target is in none of HTTP's four forms", async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
     const answers: unknown[] = [];
@@ -5051,7 +5051,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
     return server.gauges().counts['messageBytes'];
   };
 
-  test('fails a peer’s close of a status no end sends as a protocol error answered 1002', async () => {
+  test("fails a peer's close of a status no end sends as a protocol error answered 1002", async () => {
     await using started = await startDated({ heartbeat: Infinity, closeTimeout: 100 });
     const errors: Error[] = [];
     started.server.on('error', (error) => {
@@ -5096,7 +5096,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
     });
   });
 
-  test('fails a text message or a close’s reason that is no UTF-8, answered 1007', async () => {
+  test("fails a text message or a close's reason that is no UTF-8, answered 1007", async () => {
     await using started = await startDated({ heartbeat: Infinity, closeTimeout: 100 });
     const heard = heardOf(started.server);
     const errors: Error[] = [];
@@ -5243,7 +5243,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   });
 
   // spec 15.12, decision 0046
-  test('counts a message’s time only while its connection is not paused', async () => {
+  test("counts a message's time only while its connection is not paused", async () => {
     const clock = createTestClock(DATED);
     await using started = await startDated({ clock, heartbeat: Infinity, bodyGracePeriod: 3_000 });
     const { server } = started;
@@ -5429,7 +5429,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   });
 
   // spec 15.12; img-M5's paused-whole
-  test('charges what a paused connection’s read brought, as an unpaused one’s', async () => {
+  test("charges what a paused connection's read brought, as an unpaused one's", async () => {
     await using started = await startDated({ heartbeat: Infinity, messageBytesBudget: 1_050 });
     const { server } = started;
     const heard = heardOf(server);
@@ -5526,7 +5526,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   });
 
   // spec 15.12
-  test('releases a charge at its connection’s verdict and charges nothing that comes after it', async () => {
+  test("releases a charge at its connection's verdict and charges nothing that comes after it", async () => {
     await using started = await startDated({ heartbeat: Infinity });
     const { server } = started;
     const { exchange } = await connectOn(started);

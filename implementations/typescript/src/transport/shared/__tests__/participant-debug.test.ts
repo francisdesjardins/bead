@@ -592,7 +592,7 @@ test('traces each incoming verdict once after judgment and names a loss by its a
 });
 
 // debugging 13.3, 13.7
-test('traces parcel attempts and third-leg handles without carried bytes, credentials or an acceptor’s half', async () => {
+test("traces parcel attempts and third-leg handles without carried bytes, credentials or an acceptor's half", async () => {
   const pair = await pairOf();
   try {
     await pair.client.send({
@@ -737,7 +737,7 @@ test('tells a takeover once after clearing names and connections and tells no la
 });
 
 // debugging 13.5
-test('tells a stop once, then its next link’s up as another incarnation, and nothing after a dispose', async () => {
+test("tells a stop once, then its next link's up as another incarnation, and nothing after a dispose", async () => {
   const pair = await pairOf();
   const participant = pair.clientParticipant;
 
@@ -854,7 +854,7 @@ test('tells each name its stop lets go, once its adapter let it go at once, afte
 });
 
 // debugging 13.5
-test('tells each name its server’s transport lets go as it stops, once its adapter let it go at once, after its CLOSEs and tells no link event', async () => {
+test("tells each name its server's transport lets go as it stops, once its adapter let it go at once, after its CLOSEs and tells no link event", async () => {
   const pair = await pairOf({ isLettingGoAtOnce: true });
 
   try {
@@ -895,7 +895,7 @@ test('tells each name its server’s transport lets go as it stops, once its ada
 });
 
 // debugging 13.5
-test('tells each name its server’s transport lets go as it stops, once its broker let it go, after its CLOSEs and tells no link event', async () => {
+test("tells each name its server's transport lets go as it stops, once its broker let it go, after its CLOSEs and tells no link event", async () => {
   const pair = await pairOf();
 
   try {
@@ -937,7 +937,7 @@ test('tells each name its server’s transport lets go as it stops, once its bro
 });
 
 // debugging 13.5
-test('tells a name its server’s transport lets go at maximumConnections while its participant stays linked, then tells it held again below it', async () => {
+test("tells a name its server's transport lets go at maximumConnections while its participant stays linked, then tells it held again below it", async () => {
   const pair = await pairOf({ maximumConnections: 1 });
   const namesOf = () => {
     return pair.serverEvents.filter(({ event }) => {
@@ -1030,7 +1030,7 @@ const openedOf = (pair: Awaited<ReturnType<typeof pairOf>>) => {
 };
 
 // debugging 13.5
-test('tells nothing of a name its server’s transport lets go as it stops once its link was lost', async () => {
+test("tells nothing of a name its server's transport lets go as it stops once its link was lost", async () => {
   for (const leg of ['by its broker', 'at once', 'told before its loss'] as const) {
     const control = createNameControl();
     const pair = await pairOf({ isRelinkingAtOnce: true, wrapAdapter: control.wrap });
@@ -1079,7 +1079,7 @@ test('tells nothing of a name its server’s transport lets go as it stops once 
 });
 
 // debugging 13.5
-test('tells nothing of a name its server’s transport leaves at maximumConnections once its link was lost', async () => {
+test("tells nothing of a name its server's transport leaves at maximumConnections once its link was lost", async () => {
   for (const leg of ['by its broker', 'at once', 'with no loss'] as const) {
     const control = createNameControl();
     const pair = await pairOf({
@@ -1145,7 +1145,7 @@ test('tells nothing of a name its server’s transport leaves at maximumConnecti
 });
 
 // debugging 13.5
-test('tells once a name its server’s transport and its participant both let go as they stop, after its CLOSEs and before its stopped, its broker asked once', async () => {
+test("tells once a name its server's transport and its participant both let go as they stop, after its CLOSEs and before its stopped, its broker asked once", async () => {
   for (const isServerFirst of [true, false]) {
     for (const leg of ['by its broker', 'at once', 'refused'] as const) {
       const control = createNameControl();
@@ -1334,7 +1334,7 @@ test('tells and reports nothing of a name its server stop lets go while its rejo
 });
 
 // debugging 13.5
-test('hands a pending rejoin’s unsubscription before its server stop’s CLOSEs (spec 15.21)', async () => {
+test("hands a pending rejoin's unsubscription before its server stop's CLOSEs (spec 15.21)", async () => {
   for (const isSubscriptionFirst of [true, false]) {
     const what = `its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
     const control = createNameControl();
@@ -1425,7 +1425,7 @@ test('hands a pending rejoin’s unsubscription before its server stop’s CLOSE
 });
 
 // debugging 13.5
-test('holds a name once at its next link, its lost link’s let-go answered after it (spec 15.21)', async () => {
+test("holds a name once at its next link, its lost link's let-go answered after it (spec 15.21)", async () => {
   const control = createNameControl();
   const pair = await pairOf({
     isRelinkingAtOnce: true,
@@ -1534,7 +1534,7 @@ test('tells held once and reports a name its server stop cannot let go while its
 });
 
 // debugging 13.5
-test('tells nothing of a name its server’s transport leaves at maximumConnections while its rejoin awaits its broker', async () => {
+test("tells nothing of a name its server's transport leaves at maximumConnections while its rejoin awaits its broker", async () => {
   for (const isSubscriptionFirst of [true, false]) {
     const what = `its subscription answered ${isSubscriptionFirst ? 'first' : 'last'}`;
     const control = createNameControl();
@@ -1645,7 +1645,7 @@ test('cancels a rejoin waiting behind its let-go once its group fills again at m
 });
 
 // debugging 13.5
-test('meets again at its group’s next fill a rejoin’s subscription a failed let-go met, and holds nothing once its broker lets it go (spec 15.18)', async () => {
+test("meets again at its group's next fill a rejoin's subscription a failed let-go met, and holds nothing once its broker lets it go (spec 15.18)", async () => {
   for (const isLetGoFirst of [true, false]) {
     const what = `its let-go answered ${isLetGoFirst ? 'first' : 'last'}`;
     const control = createNameControl();
@@ -1779,7 +1779,7 @@ test('tells every name held as its link connects to a listener that came before 
       await untilHolds(() => {
         return heard.includes('up');
       });
-      expect(heard, 'in its broker’s order, then up').toEqual([
+      expect(heard, "in its broker's order, then up").toEqual([
         'names b held',
         'names a held',
         'up',
@@ -1817,7 +1817,7 @@ test('tells every name held as its link connects to a listener that came before 
   }
 });
 
-test('reports a debug listener’s throw and calls later listeners while the participant carries on', async () => {
+test("reports a debug listener's throw and calls later listeners while the participant carries on", async () => {
   const broker = createMemoryBroker();
   const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });
   const errors: string[] = [];
@@ -2018,7 +2018,7 @@ test('traces held names and departures by their verdict without inventing a conn
   }
 });
 
-test('keeps only each parcel kind’s body fields and the prefix when no body reads', () => {
+test("keeps only each parcel kind's body fields and the prefix when no body reads", () => {
   const sample: IParcel = {
     layout: 0xb1,
     kind: ParcelKind.OPEN,

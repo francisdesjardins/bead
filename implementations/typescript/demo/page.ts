@@ -1091,7 +1091,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-a
           ? `connected, ${transport === 'http' ? 'HTTP' : 'WebSocket'} on ${location.host}${pathname}`
           : isShared
             ? 'connected, in a Web Worker the tabs share'
-            : 'connected, in this page’s Web Worker'
+            : "connected, in this page's Web Worker"
     );
   },
   (reason: unknown) => {

@@ -257,7 +257,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
     }
   });
 
-  test('reads any target without throwing, a Content-Type given twice as no type, and HTTP/2’s authority as the host', async () => {
+  test("reads any target without throwing, a Content-Type given twice as no type, and HTTP/2's authority as the host", async () => {
     const { fake, server } = await startScripted({ hosts: ['bead.example'] });
     const statusOf = (
       headers: Record<string, string | string[]>,
@@ -456,7 +456,7 @@ test.describe('createHTTPTransportServer, listening', () => {
   });
 
   // spec 15.6, 15.9
-  test('reads a listen’s counts from bead-after and bead-wait, a field given as several lines joined, and refuses 400 a listen without bead-after, whatever its target holds', async () => {
+  test("reads a listen's counts from bead-after and bead-wait, a field given as several lines joined, and refuses 400 a listen without bead-after, whatever its target holds", async () => {
     const clock = createTestClock();
     const {
       connectScripted,
@@ -840,7 +840,7 @@ test.describe('createHTTPTransportServer, CORS', () => {
   });
 
   // spec 15.6, 15.12
-  test('names no origin to its own, to a request with none, to one it does not take, nor before the origin is judged, and varies every answer by Origin but HTTP’s own 400', async () => {
+  test("names no origin to its own, to a request with none, to one it does not take, nor before the origin is judged, and varies every answer by Origin but HTTP's own 400", async () => {
     await using started = await startTransport({ origins: [PAGE] });
     const { server, url } = started;
     const refusals = refusalsOf(server);
@@ -951,7 +951,7 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
     await tcpSocketsClosed();
   });
 
-  test('answers 400 unmarked, with none of the path’s fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing', async () => {
+  test("answers 400 unmarked, with none of the path's fields, a field holding a control character other than HTAB or an octet past ASCII, and tells nothing", async () => {
     for (const origins of [undefined, ['http://a.example']]) {
       await using started = await startTransport({ origins });
       const refusals = refusalsOf(started.server);
@@ -1264,7 +1264,7 @@ test.describe('the fields a request carries', () => {
   });
 
   // spec 15.12; RFC 9110 §10.1.1
-  test('routeExpectations owes a route’s 100 to its body’s first read, once whichever of the read and a writeContinue of its own comes first, sends a head the route set as it first reads, none once its answer began, and judges Expect for the requests it routes alone', async () => {
+  test("routeExpectations owes a route's 100 to its body's first read, once whichever of the read and a writeContinue of its own comes first, sends a head the route set as it first reads, none once its answer began, and judges Expect for the requests it routes alone", async () => {
     // how long each client withholds its body, the route's reads and writes done by then
     const WITHHELD = 700;
     const judged: boolean[] = [];

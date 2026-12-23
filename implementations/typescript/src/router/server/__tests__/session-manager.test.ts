@@ -273,7 +273,7 @@ test.describe('createSessionManager', () => {
       expect(sessions.get(first)).not.toBe(sessions.get(first));
     });
 
-    test('nothing set or emitted is shared with the store: not the session set, not a listener’s', () => {
+    test("nothing set or emitted is shared with the store: not the session set, not a listener's", () => {
       const clock = createTestClock();
       using sessions = createSessionManager<IUser>({ clock });
       const draft = sessions.create(first);
@@ -603,7 +603,7 @@ test.describe('createSessionManager', () => {
       expect(changed).toEqual([]);
     });
 
-    test('runs on the clock its options give, the platform’s when none', () => {
+    test("runs on the clock its options give, the platform's when none", () => {
       const clock = createTestClock(Date.UTC(2026, 0, 1));
       using given = createSessionManager<IUser>({ clock });
       using none = createSessionManager<IUser>();
@@ -613,7 +613,7 @@ test.describe('createSessionManager', () => {
       expect(given.create(first).lastActivity).toBe(Date.UTC(2026, 0, 1));
     });
 
-    test('a timeout left out takes the default, the manager’s own or its options’', () => {
+    test("a timeout left out takes the default, the manager's own or its options'", () => {
       using sessions = createSessionManager<IUser>();
       using tuned = createSessionManager<IUser>({
         connectionInactivityTimeout: 1_000,
@@ -925,7 +925,7 @@ test.describe('createSessionManager', () => {
 
     // one thread never runs a timer it cleared, so this twin holds the order alone, not a race: the
     // touch's timer is the one that counts
-    test('a session’s timer that fired behind the touch that restarted it reaches nothing', () => {
+    test("a session's timer that fired behind the touch that restarted it reaches nothing", () => {
       const clock = createTestClock(Date.UTC(2026, 0, 1));
       using sessions = createSessionManager<IUser>({ clock });
       const sessionReached = record(sessions, 'sessionInactivityTimeoutReached');

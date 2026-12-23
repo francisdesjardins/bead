@@ -160,7 +160,7 @@ test.describe('broker parcel', () => {
     expect('parcel' in readParcel(writeParcel(open))).toBe(true);
   });
 
-  test('takes a token of 1 to 64 characters of base64url’s alphabet, and nothing else', () => {
+  test("takes a token of 1 to 64 characters of base64url's alphabet, and nothing else", () => {
     for (const id of ['a', 'peer', '-_09AZaz', 'x'.repeat(64)]) {
       expect(isToken(id), id).toBe(true);
     }
@@ -253,7 +253,7 @@ test.describe('broker parcel', () => {
     }
   });
 
-  test('encodes for a test’s own peer a field it leaves out as zeros, and refuses a half that is not 8 bytes', () => {
+  test("encodes for a test's own peer a field it leaves out as zeros, and refuses a half that is not 8 bytes", () => {
     const half = fromHexadecimal('11 12 13 14 15 16 17 18');
     const prefix = { acceptor: half, opener: half, sequence: 3 };
 

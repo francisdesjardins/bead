@@ -99,7 +99,7 @@ test.describe('mountSides', () => {
     });
   });
 
-  test('colours the file by its language’s tokens, written as text, never as HTML', async ({
+  test("colours the file by its language's tokens, written as text, never as HTML", async ({
     page,
   }) => {
     await page.goto(`${served?.url ?? ''}#code`);
@@ -235,7 +235,7 @@ test.describe('mountSides', () => {
     await expect(page.locator('#sides-panel')).toBeFocused();
   });
 
-  test('sets the language on the roles’ row on a desktop, on the file’s line on a phone, its own row at 320 px, the file in the page’s scroll on a phone', async ({
+  test("sets the language on the roles' row on a desktop, on the file's line on a phone, its own row at 320 px, the file in the page's scroll on a phone", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });

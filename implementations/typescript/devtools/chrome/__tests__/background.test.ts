@@ -10,7 +10,7 @@ test.beforeAll(async () => {
 });
 
 test.describe('the background', () => {
-  test('reads runtime.lastError as a page’s port or a panel’s closes', async ({ page }) => {
+  test("reads runtime.lastError as a page's port or a panel's closes", async ({ page }) => {
     await installRuntime(page);
     // * init scripts run on a navigation, which setContent is not
     await page.goto('data:text/html,<main></main>');

@@ -389,7 +389,7 @@ test.describe('an HTTP server and client', () => {
     expect([server.sessions.getAll(), server.transport.clients]).toEqual([[], [expect.anything()]]);
   });
 
-  test('bring a client that listens what the server sends of its own: a subscription’s notifications, a command, a call relayed to it', async () => {
+  test("bring a client that listens what the server sends of its own: a subscription's notifications, a command, a call relayed to it", async () => {
     await using connected = await connectHTTP();
     const { client, server } = connected;
     const heard: string[] = [];
@@ -475,7 +475,7 @@ test.describe('an HTTP server and client', () => {
     }
   });
 
-  test('pass nothing on to a connection drawn over HTTP whose client does not listen, which takes no request of the server’s', async () => {
+  test("pass nothing on to a connection drawn over HTTP whose client does not listen, which takes no request of the server's", async () => {
     await using connected = await connectHTTP({ isListening: false });
     const { client, server } = connected;
     const connectionHandle = server.transport.clients[0]?.connectionHandle;
@@ -569,7 +569,7 @@ test.describe('an HTTP server and client', () => {
     });
   });
 
-  test('give its transport maximumWaitingExchanges from its router’s maximumAnsweringCalls, unless given', async () => {
+  test("give its transport maximumWaitingExchanges from its router's maximumAnsweringCalls, unless given", async () => {
     // its transport's default, given, is given
     for (const [transport, taken] of [
       [{}, 1],
@@ -683,7 +683,7 @@ test.describe('an HTTP server and client', () => {
   });
 });
 
-test('tells over HTTP the address and port of the exchange refused, not its connect’s', async () => {
+test("tells over HTTP the address and port of the exchange refused, not its connect's", async () => {
   const server = createHTTPServer({
     transport: {
       createServer: (listener) => {

@@ -133,7 +133,7 @@ test.describe('isSecureUrl', () => {
 });
 
 test.describe('isLoopbackHost', () => {
-  test('judges the host a server listens on as a URL’s, an IPv6 one bare or bracketed', () => {
+  test("judges the host a server listens on as a URL's, an IPv6 one bare or bracketed", () => {
     expect(
       ['127.0.0.1', 'localhost', 'a.LOCALHOST', '::1', '[::1]', '0:0:0:0:0:0:0:1'].map(
         isLoopbackHost
@@ -146,7 +146,7 @@ test.describe('isLoopbackHost', () => {
 });
 
 test.describe('the loopback host', () => {
-  test('judges a host as the URL Standard’s host parser reads it: 127.0.0.1., 127.1, the IPv6 loopback and localhost on the loopback, a host followed by a space and localhost. not, alike for a server and its client', () => {
+  test("judges a host as the URL Standard's host parser reads it: 127.0.0.1., 127.1, the IPv6 loopback and localhost on the loopback, a host followed by a space and localhost. not, alike for a server and its client", () => {
     const hosts: [host: string, isLoopback: boolean][] = [
       ['127.0.0.1.', true],
       ['127.1', true],
@@ -172,8 +172,8 @@ test.describe('the loopback host', () => {
   });
 });
 
-test.describe('the URL Standard’s host parser', () => {
-  test('reads a host as the URL Standard’s host parser does and serializes it alike', () => {
+test.describe("the URL Standard's host parser", () => {
+  test("reads a host as the URL Standard's host parser does and serializes it alike", () => {
     expect(
       PARSED_HOSTS.map(([host]) => {
         // ! a path after it, so that the URL parser trims nothing off the host's end

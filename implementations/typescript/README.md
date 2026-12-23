@@ -2445,7 +2445,7 @@ procedures, `__tests__/traffic.ts`; the extension loaded in Chromium against the
 build, the page's calls followed to the panel and the watch stopped as the panel closes —
 `hook.test.ts`, which holds the hook, the bridge and the background, since they run only together;
 in it, the demo's client followed over MQTT 5,
-`follows the page’s calls, each service debug step and its envelopes to the panel over MQTT 5`:
+`follows the page's calls, each service debug step and its envelopes to the panel over MQTT 5`:
 `demo/serve.ts` beside a broker of the run's own, its page at `?transport=mqtt`, its one WebSocket
 the broker's — `node ../../tools/mqtt-broker.mjs run -- yarn test:devtools` plays it, CI's job
 `mqtt` runs it, `--grep "over MQTT 5"`, and where `BEAD_MQTT_URL` and `BEAD_MQTT_WS_URL` name no

@@ -8,7 +8,7 @@ import { LARGEST_PAGE_MESSAGE, withSlicedSends } from '../sliced-sends';
 // definition
 
 test.describe('withSlicedSends', () => {
-  test('sends what a page’s WebSocket is given in order, in messages of 16 KiB at most, none empty', () => {
+  test("sends what a page's WebSocket is given in order, in messages of 16 KiB at most, none empty", () => {
     const sent: (string | Uint8Array)[] = [];
     const socket = withSlicedSends({
       send: (data: string | ArrayBufferLike | Blob | ArrayBufferView) => {

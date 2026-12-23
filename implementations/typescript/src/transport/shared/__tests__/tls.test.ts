@@ -123,7 +123,7 @@ eOg1Q62YKE2ryVG1aE6CEx/i7ts=
     }
   });
 
-  test('gives Node’s TLS each member given alone, and takes a tls of no member as none', () => {
+  test("gives Node's TLS each member given alone, and takes a tls of no member as none", () => {
     expect(isNode()).toBe(true);
     expect(tlsOf(undefined)).toBeUndefined();
     expect(tlsOf({})).toBeUndefined();

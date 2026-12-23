@@ -196,7 +196,7 @@ test.describe('createServiceManager', () => {
       ]);
     });
 
-    test('raises deprecated before the call’s tx step', async () => {
+    test("raises deprecated before the call's tx step", async () => {
       const manager = createServiceManager(createFakeRouter('client').router);
       const heard: string[] = [];
 

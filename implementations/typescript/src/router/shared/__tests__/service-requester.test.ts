@@ -111,7 +111,7 @@ test.describe('createServiceManager', () => {
       ]);
     });
 
-    test('takes the manager’s defaults where the call says nothing, and its signal as given', async () => {
+    test("takes the manager's defaults where the call says nothing, and its signal as given", async () => {
       const { calls, router } = createFakeRouter('client');
       const manager = createServiceManager(router, { defaults: { timeout: 50 } });
       const request = manager.getRequest(echo, { serializer });
@@ -187,7 +187,7 @@ test.describe('createServiceManager', () => {
     });
 
     // debugging 4.1.9
-    test('rethrows what the router rejects with, and tells debug its failure, and only a failure’s', async () => {
+    test("rethrows what the router rejects with, and tells debug its failure, and only a failure's", async () => {
       const { control, router } = createFakeRouter('client');
       const manager = createServiceManager(router);
       const seen = recordDebug(manager);
@@ -390,7 +390,7 @@ test.describe('createServiceManager', () => {
       expect(closed).toHaveLength(2);
     });
 
-    test('getCommand asks one connection, as a server’s request does, and tells debug it is a command', async () => {
+    test("getCommand asks one connection, as a server's request does, and tells debug it is a command", async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>);
       const seen = recordDebug(manager);
@@ -417,7 +417,7 @@ test.describe('createServiceManager', () => {
       ]);
     });
 
-    test('tells debug the close on timeout that applies, the call’s or else the manager’s', async () => {
+    test("tells debug the close on timeout that applies, the call's or else the manager's", async () => {
       const { router } = createFakeRouter();
       const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>, {
         closeConnection: () => {
@@ -442,7 +442,7 @@ test.describe('createServiceManager', () => {
       ).toEqual([true, false]);
     });
 
-    test('a client’s calls, and a notification’s, take no close on timeout: they name no connection', async () => {
+    test("a client's calls, and a notification's, take no close on timeout: they name no connection", async () => {
       const { router } = createFakeRouter('client');
       const manager = createServiceManager(router as IRouterLike<'server'>);
 
@@ -539,7 +539,7 @@ test.describe('createServiceManager', () => {
     });
 
     // decision 0047: a command's options are a request's and its own, its connection and its close
-    test('a command’s options carry every option of a request’s', () => {
+    test("a command's options carry every option of a request's", () => {
       const { signal } = new AbortController();
       const credential = { scheme: CredentialScheme.OPAQUE } as const;
       // * every member of a request's options, named: one a request's options gain fails this build
@@ -575,7 +575,7 @@ test.describe('createServiceManager', () => {
     });
 
     // spec 16.10, 16.11
-    test('makes requests and notifications on a client’s router alone and commands on a server’s alone, refusing the other as it is made', () => {
+    test("makes requests and notifications on a client's router alone and commands on a server's alone, refusing the other as it is made", () => {
       const COMMANDS = "a server's router makes commands: getCommand";
       const REQUESTS = "a client's router makes requests: getRequest";
       const NOTIFIES = 'only a client hears notifications; a server notifies them';

@@ -26,7 +26,7 @@ const OTHER_TOKEN = toSessionToken(new Uint8Array(16).fill(2));
 
 // definition
 
-test('runs a request in its connection’s session when it presents none or that token', () => {
+test("runs a request in its connection's session when it presents none or that token", () => {
   const token = toSessionToken(new Uint8Array(16).fill(3));
   const other = toSessionToken(new Uint8Array(16).fill(4));
   const held = { token };
@@ -335,7 +335,7 @@ test.describe('uncarriedOf', () => {
 });
 
 test.describe('sessionKeyOf', () => {
-  test('keys a session by its scheme, its claim and its values: one sub under two issuers, sid and sub, and the connection’s session apart', () => {
+  test("keys a session by its scheme, its claim and its values: one sub under two issuers, sid and sub, and the connection's session apart", () => {
     const keys = [
       sessionKeyOf(undefined),
       sessionKeyOf({ issuer: 'https://a.example', scheme: CredentialScheme.JWT, sub: 'grace' }),

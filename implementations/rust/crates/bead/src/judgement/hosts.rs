@@ -676,7 +676,7 @@ pub fn assert_origins(origins: &[String]) -> Result<(), ProgrammerError> {
     for entry in origins {
         if entry == "*" {
             return Err(ProgrammerError::new(
-                "origins has no wildcard, not *: it names each origin a page comes from besides the server\u{2019}s own",
+                "origins has no wildcard, not *: it names each origin a page comes from besides the server's own",
             ));
         }
 

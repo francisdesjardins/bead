@@ -565,7 +565,7 @@ test.describe('createServiceClient', () => {
     );
   });
 
-  test('sends a command’s unlisted code as written, and reports it', async () => {
+  test("sends a command's unlisted code as written, and reports it", async () => {
     await using connected = await connectWorker();
     const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
       admissions: { loud },

@@ -311,7 +311,7 @@ describe('the comparison', () => {
     );
   });
 
-  test('reads a closed enum’s number by its low 32 bits, as an int32, declared or not, at every depth', () => {
+  test("reads a closed enum's number by its low 32 bits, as an int32, declared or not, at every depth", () => {
     // * 2³² + 1 reads 1, as protobuf's ValidDataScalar.ENUM tests read kInt64Min + 1
     assert.equal(
       canonicalProbe(bytesOf([0x70, 0x81, 0x80, 0x80, 0x80, 0x10])),
@@ -381,7 +381,7 @@ describe('the comparison', () => {
     }
   });
 
-  test('reads a Needs by its fields, its unknown fields in any order, and needs_items’ items in theirs', () => {
+  test("reads a Needs by its fields, its unknown fields in any order, and needs_items' items in theirs", () => {
     const item = (must) => {
       return lengthDelimited(8, [0x08, must, 0x10, 0x01]);
     };
@@ -434,7 +434,7 @@ describe('the comparison', () => {
     );
   });
 
-  test('forgives a map’s entries in any order, and nothing else of a map', () => {
+  test("forgives a map's entries in any order, and nothing else of a map", () => {
     // an entry of `children`, a message its value, and one of `tallies`, a uint32 its value
     const child = (key, value) => {
       return lengthDelimited(12, [...lengthDelimited(1, [key]), ...lengthDelimited(2, value)]);
@@ -619,7 +619,7 @@ describe('the corpus', () => {
     );
   });
 
-  test('seeds itself from codecs.json’s proto payloads, but those a differs excuses', () => {
+  test("seeds itself from codecs.json's proto payloads, but those a differs excuses", () => {
     const codecs = JSON.parse(
       readFileSync(new URL('../../spec/codecs.json', import.meta.url), 'utf8')
     );
@@ -683,7 +683,7 @@ describe('the corpus', () => {
     assert.deepEqual(corpusOf({ size: 50, seeds }), corpus);
   });
 
-  test('writes a Needs that leaves a required field unset, and a closed enum’s number of each kind, at the top and in a Needs', () => {
+  test("writes a Needs that leaves a required field unset, and a closed enum's number of each kind, at the top and in a Needs", () => {
     // every record of a field of `fields` a payload holds, through a child, a group and a Needs
     const recordsAt = (bytes, fields) => {
       return (recordsOf(bytes) ?? []).flatMap((record) => {

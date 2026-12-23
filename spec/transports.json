@@ -16549,7 +16549,7 @@
       ]
     },
     {
-      "name": "a frame whose head would take its message past the side’s own limit fails its connection with 1009 at its head, without waiting for its payload, a continuation’s among them, and a message whole ahead of it in the same read is handed on",
+      "name": "a frame whose head would take its message past the side's own limit fails its connection with 1009 at its head, without waiting for its payload, a continuation's among them, and a message whole ahead of it in the same read is handed on",
       "clauses": [
         "15.3",
         "12.2.1"
@@ -18161,7 +18161,7 @@
       ]
     },
     {
-      "name": "a message’s grace grows with its payload: 1,440 bytes hold it 6 seconds",
+      "name": "a message's grace grows with its payload: 1,440 bytes hold it 6 seconds",
       "clauses": [
         "15.12",
         "15.12.15",
@@ -18221,7 +18221,7 @@
       ]
     },
     {
-      "name": "a charge that would pass messageBytesBudget casts off with 1013 the connection whose message holds the most, its own only when it comes first, and a head’s announced length charges nothing",
+      "name": "a charge that would pass messageBytesBudget casts off with 1013 the connection whose message holds the most, its own only when it comes first, and a head's announced length charges nothing",
       "clauses": [
         "15.3",
         "15.12",
@@ -18426,7 +18426,7 @@
       ]
     },
     {
-      "name": "a message’s frames written together charge messageBytesBudget byte by byte: the unit that passes it casts off the connection that then holds the most",
+      "name": "a message's frames written together charge messageBytesBudget byte by byte: the unit that passes it casts off the connection that then holds the most",
       "clauses": [
         "15.12",
         "15.12.19"
@@ -18800,7 +18800,7 @@
       ]
     },
     {
-      "name": "pongs between a message’s frames are charged to messageBytesBudget, and its charge is released once it is whole",
+      "name": "pongs between a message's frames are charged to messageBytesBudget, and its charge is released once it is whole",
       "clauses": [
         "15.12",
         "15.12.19"

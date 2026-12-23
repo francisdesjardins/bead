@@ -124,7 +124,7 @@ test.describe('createReceivingTransfers', () => {
     expect(receiving.gauges().counts).toMatchObject({ waitingTransfers: 0 });
   });
 
-  test('reserves a transfer’s whole total as it admits it, and nothing more as it credits it', () => {
+  test("reserves a transfer's whole total as it admits it, and nothing more as it credits it", () => {
     const { credits, receiving } = createReceiving({ bufferedBytesBudget: 100 });
     const opened = openedOf(
       receiving.open(new Uint8Array(4), { call: { callId: 1, connectionHandle: 'a' }, total: 40 })
@@ -146,7 +146,7 @@ test.describe('createReceivingTransfers', () => {
     expect(receiving.available).toBe(60);
   });
 
-  test('gives a transfer’s bytes back as its payload goes on whole, and all it holds once closed', () => {
+  test("gives a transfer's bytes back as its payload goes on whole, and all it holds once closed", () => {
     const { credits, receiving } = createReceiving({ bufferedBytesBudget: 100 });
     const opened = openedOf(
       receiving.open(Uint8Array.of(1, 2), { call: { callId: 1, connectionHandle: 'a' }, total: 4 })
@@ -323,7 +323,7 @@ test.describe('createReceivingTransfers', () => {
     expect(once.gauges().counts).toMatchObject({ receivingTransfers: 1, waitingTransfers: 0 });
   });
 
-  test('sets a transfer’s timer going as it admits it, never while it waits', () => {
+  test("sets a transfer's timer going as it admits it, never while it waits", () => {
     const { clock, credits, receiving } = createReceiving({
       bufferedBytesBudget: 16,
       transferInactivityTimeout: 250,
@@ -424,7 +424,7 @@ test.describe('createReceivingTransfers', () => {
     }
   });
 
-  test('stops a transfer’s timer once its payload is whole, and once it is closed', () => {
+  test("stops a transfer's timer once its payload is whole, and once it is closed", () => {
     const { clock, receiving } = createReceiving({ transferInactivityTimeout: 250 });
     let stalled = 0;
     const onStall = () => {
@@ -469,7 +469,7 @@ test.describe('createReceivingTransfers', () => {
     expect(stalled).toBe(0);
   });
 
-  test('keeps no process alive for a transfer’s timer', () => {
+  test("keeps no process alive for a transfer's timer", () => {
     const { clock, receiving } = createReceiving();
     const opened = openedOf(
       receiving.open(new Uint8Array(1), {
@@ -532,7 +532,7 @@ test.describe('createReceivingTransfers', () => {
     });
   });
 
-  test('holds a received transfer’s place while its call’s resolver outlives the call, among twice maximumTransfers, and gives it back as that resolver settles', () => {
+  test("holds a received transfer's place while its call's resolver outlives the call, among twice maximumTransfers, and gives it back as that resolver settles", () => {
     const { receiving } = createReceiving({ bufferedBytesBudget: 64, maximumTransfers: 1 });
     const open = (callId: number, connectionHandle: Handle = 'a') => {
       return receiving.open(new Uint8Array(1), { call: { callId, connectionHandle }, total: 2 });

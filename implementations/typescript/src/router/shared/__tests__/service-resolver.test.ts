@@ -122,7 +122,7 @@ test.describe('createServiceManager', () => {
       expect(calls.report).toEqual([]);
     });
 
-    test('hands the router a procedure’s payload limit, with its requests and its resolver, and nothing else it carries', async () => {
+    test("hands the router a procedure's payload limit, with its requests and its resolver, and nothing else it carries", async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router);
       const limited = { ...echo, extra: 'kept here', maximumPayloadBytes: 64 };
@@ -157,7 +157,7 @@ test.describe('createServiceManager', () => {
     });
 
     // spec 16.10, 16.11; debugging 4.1.2
-    test('makes the resolvers of requests and notifications on a server’s router alone and of commands on a client’s alone, refusing the other as it is made', () => {
+    test("makes the resolvers of requests and notifications on a server's router alone and of commands on a client's alone, refusing the other as it is made", () => {
       const ANSWERS_COMMANDS = "a client's router answers commands: getCommandResolver";
       const ANSWERS_REQUESTS = "a server's router answers requests: getRequestResolver";
       const NOTIFIES = 'only a server notifies; a client hears notifications';
@@ -350,7 +350,7 @@ test.describe('createServiceManager', () => {
       expect(seen).toEqual([false, true]);
     });
 
-    test('an answer with a failure of the procedure’s own sends it as the application’s', async () => {
+    test("an answer with a failure of the procedure's own sends it as the application's", async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router);
 
@@ -465,7 +465,7 @@ test.describe('createServiceManager', () => {
       expect(calls.respond[0]?.response).toEqual({ failure: SERVER_FAILURES.accessDenied });
     });
 
-    test('on a client’s router, a refusal is the client’s', async () => {
+    test("on a client's router, a refusal is the client's", async () => {
       const { calls, router } = createFakeRouter('client');
       const manager = createServiceManager(router);
       const resolver = manager.getCommandResolver(echo, {
@@ -704,7 +704,7 @@ test.describe('createServiceManager', () => {
     });
 
     // debugging 4.1.10, 4.2.3 and 4.2.4
-    test('tells the request it received and the answer it sent with that request’s call id and connection', async () => {
+    test("tells the request it received and the answer it sent with that request's call id and connection", async () => {
       const clock = createTestClock(1_000);
       const manager = createServiceManager(createFakeRouter('server', clock).router);
       const seen = recordDebug(manager);
@@ -1141,7 +1141,7 @@ test.describe('createServiceManager', () => {
   });
 
   test.describe('commands', () => {
-    test('getCommandResolver runs the server’s request, registered in the router, and tells debug it is a command', async () => {
+    test("getCommandResolver runs the server's request, registered in the router, and tells debug it is a command", async () => {
       const { calls, router } = createFakeRouter('client');
       const manager = createServiceManager(router);
       const seen = recordDebug(manager);
@@ -1256,7 +1256,7 @@ test.describe('createServiceManager', () => {
       expect(seen).toEqual([]);
     });
 
-    test('is the resolver’s to answer for its router: nothing admits, a failure refuses, a throw goes on', () => {
+    test("is the resolver's to answer for its router: nothing admits, a failure refuses, a throw goes on", () => {
       const manager = createServiceManager(createFakeRouter().router);
       const thrown = new Error('thrown');
       const callback = () => {
@@ -1303,7 +1303,7 @@ test.describe('createServiceManager', () => {
       }).toThrow(thrown);
     });
 
-    test('reads the call’s session its router resolved, and so does the callback, whoever asks it', async () => {
+    test("reads the call's session its router resolved, and so does the callback, whoever asks it", async () => {
       const { router } = createFakeRouter();
       const session = Object.freeze({ data: 'ada' });
       const read: [string, unknown][] = [];
@@ -1389,7 +1389,7 @@ test.describe('createServiceManager', () => {
       expect(calls.respond[0]?.response).toEqual({ payload: encode({ text: 'hi' }) });
     });
 
-    test('a refusal that is not an admission of the router’s side is a programmer error, as the resolver is made', () => {
+    test("a refusal that is not an admission of the router's side is a programmer error, as the resolver is made", () => {
       const manager = createServiceManager(createFakeRouter().router);
 
       for (const refusal of [
@@ -1424,7 +1424,7 @@ test.describe('createServiceManager', () => {
     });
   });
 
-  test.describe('a resolver’s failures', () => {
+  test.describe("a resolver's failures", () => {
     const answerWith = async (failure: unknown) => {
       const { calls, router } = createFakeRouter();
       const resolver = createServiceManager(router).getRequestResolver(echo, {
@@ -1440,7 +1440,7 @@ test.describe('createServiceManager', () => {
       return calls.respond[0]?.response;
     };
 
-    test('are the procedure’s own from 1 to 65535, and nothing outside', async () => {
+    test("are the procedure's own from 1 to 65535, and nothing outside", async () => {
       for (const code of [1, 0x1000, 0xffff]) {
         expect(await answerWith({ code })).toEqual({
           failure: { code, scope: FailureScope.APPLICATION },
@@ -1469,7 +1469,7 @@ test.describe('createServiceManager', () => {
       }).toThrow(ProgrammerError);
     });
 
-    test('may be a refusal of admission of the router’s side, with a detail', async () => {
+    test("may be a refusal of admission of the router's side, with a detail", async () => {
       expect(await answerWith(SERVER_FAILURES.sessionRequired)).toEqual({
         failure: { code: 32, scope: FailureScope.PROTOCOL },
       });
@@ -1481,7 +1481,7 @@ test.describe('createServiceManager', () => {
       });
     });
 
-    test('are typed: a refusal of admission or the procedure’s own, and no other', () => {
+    test("are typed: a refusal of admission or the procedure's own, and no other", () => {
       const manager = createServiceManager(createFakeRouter().router);
       const widened: IProtocolFailure = SERVER_FAILURES.serviceUnknown;
 
@@ -1518,7 +1518,7 @@ test.describe('createServiceManager', () => {
 });
 
 test.describe('createServiceResolver', () => {
-  test('makes a resolver named after its procedure that answers its callback’s response through its router, and leaves its registration to its manager', async () => {
+  test("makes a resolver named after its procedure that answers its callback's response through its router, and leaves its registration to its manager", async () => {
     const { calls, router } = createFakeRouter();
     const nameAfter: IServiceResolverOptions<string>['nameAfter'] = (resolver, procedure) => {
       return Object.assign(resolver, { ...procedure });

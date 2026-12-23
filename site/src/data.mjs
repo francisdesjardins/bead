@@ -42,7 +42,7 @@ export const EXAMPLES = Object.freeze({
       ['07', ['7 words: 28 bytes', '7 mots : 28 octets'], 'prefix'],
       [
         '00 00 00 03',
-        ['callId 3: the call it answers', 'callId 3 : l’appel auquel il répond'],
+        ['callId 3: the call it answers', "callId 3 : l'appel auquel il répond"],
         'prefix',
       ],
       ['00 01', ['scheme: OPAQUE', 'schéma : OPAQUE'], 'block'],
@@ -63,7 +63,7 @@ export const EXAMPLES = Object.freeze({
       ['03', ['3 words: 12 bytes', '3 mots : 12 octets'], 'prefix'],
       [
         '00 00 00 07',
-        ['callId 7: the subscription’s', 'callId 7 : celui de l’abonnement'],
+        ["callId 7: the subscription's", "callId 7 : celui de l'abonnement"],
         'prefix',
       ],
       ['00 02', ['service 2', 'service 2'], 'kind'],
@@ -83,7 +83,7 @@ export const EXAMPLES = Object.freeze({
       ['02', ['2 words: 8 bytes', '2 mots : 8 octets'], 'prefix'],
       [
         '00 00 00 07',
-        ['callId 7: the subscription’s', 'callId 7 : celui de l’abonnement'],
+        ["callId 7: the subscription's", "callId 7 : celui de l'abonnement"],
         'prefix',
       ],
       ['7B 22 … 7D', ['payload', 'charge'], 'payload'],
@@ -92,7 +92,7 @@ export const EXAMPLES = Object.freeze({
   failure: {
     label: [
       'A FAILURE: A1 12 00 02, 00 00 00 05, then the failure 00 15 00 01 and its detail',
-      'Une FAILURE : A1 12 00 02, 00 00 00 05, puis l’échec 00 15 00 01 et son détail',
+      "Une FAILURE : A1 12 00 02, 00 00 00 05, puis l'échec 00 15 00 01 et son détail",
     ],
     segments: [
       LAYOUT,
@@ -109,7 +109,7 @@ export const EXAMPLES = Object.freeze({
   invalid: {
     label: [
       'A PAYLOAD_INVALID FAILURE: A1 12 00 02, 00 00 00 09, then the failure 00 34 00 00 and its detail, one violation per line',
-      'Une FAILURE PAYLOAD_INVALID : A1 12 00 02, 00 00 00 09, puis l’échec 00 34 00 00 et son détail, une violation par ligne',
+      "Une FAILURE PAYLOAD_INVALID : A1 12 00 02, 00 00 00 09, puis l'échec 00 34 00 00 et son détail, une violation par ligne",
     ],
     segments: [
       LAYOUT,
@@ -138,7 +138,7 @@ export const EXAMPLES = Object.freeze({
       ['16', ['CANCEL', 'CANCEL'], 'prefix'],
       ['00', ['no block', 'aucun bloc'], 'prefix'],
       ['02', ['2 words: 8 bytes', '2 mots : 8 octets'], 'prefix'],
-      ['00 00 00 05', ['callId 5: the call given up', 'callId 5 : l’appel abandonné'], 'prefix'],
+      ['00 00 00 05', ['callId 5: the call given up', "callId 5 : l'appel abandonné"], 'prefix'],
     ],
   },
   paced: {
@@ -153,7 +153,7 @@ export const EXAMPLES = Object.freeze({
       ['03', ['3 words: 12 bytes', '3 mots : 12 octets'], 'prefix'],
       [
         '00 00 00 07',
-        ['callId 7: the subscription’s', 'callId 7 : celui de l’abonnement'],
+        ["callId 7: the subscription's", "callId 7 : celui de l'abonnement"],
         'prefix',
       ],
       ['00 02', ['service 2', 'service 2'], 'kind'],
@@ -173,7 +173,7 @@ export const EXAMPLES = Object.freeze({
       ['04', ['4 words: 16 bytes', '4 mots : 16 octets'], 'prefix'],
       [
         '00 00 00 07',
-        ['callId 7: the subscription’s', 'callId 7 : celui de l’abonnement'],
+        ["callId 7: the subscription's", "callId 7 : celui de l'abonnement"],
         'prefix',
       ],
       ['00 00 00 00 00 00 00 02', ['two sent at most', 'deux envoyées au plus'], 'kind'],
@@ -195,21 +195,21 @@ export const EXAMPLES = Object.freeze({
       ['00 02', ['scheme: JWT', 'schéma : JWT'], 'block'],
       ['01 2A', ['length: 298', 'longueur : 298'], 'block'],
       ['65 79 4A …', ['the token: eyJ…, 298 bytes', 'le jeton : eyJ…, 298 octets'], 'block'],
-      ['00 00', ['padding to the word', 'bourrage jusqu’au mot'], 'block'],
+      ['00 00', ['padding to the word', "bourrage jusqu'au mot"], 'block'],
       ['68 69', ['payload: “hi”', 'charge : « hi »'], 'payload'],
     ],
   },
   ended: {
     label: [
-      'A FAILURE that announces the session’s end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00 and its detail',
-      'Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l’échec 00 20 00 00 et son détail',
+      "A FAILURE that announces the session's end: A1 12 08 03, 00 00 00 05, 00 00 00 00, then the failure 00 20 00 00 and its detail",
+      "Une FAILURE qui annonce la fin de la session : A1 12 08 03, 00 00 00 05, 00 00 00 00, puis l'échec 00 20 00 00 et son détail",
     ],
     segments: [
       LAYOUT,
       ['12', ['FAILURE', 'FAILURE'], 'prefix'],
       ['08', ['CREDENTIAL', 'CREDENTIAL'], 'prefix'],
       ['03', ['3 words: 12 bytes', '3 mots : 12 octets'], 'prefix'],
-      ['00 00 00 05', ['callId 5: the subscription', 'callId 5 : l’abonnement'], 'prefix'],
+      ['00 00 00 05', ['callId 5: the subscription', "callId 5 : l'abonnement"], 'prefix'],
       ['00 00', ['scheme: NONE', 'schéma : NONE'], 'block'],
       ['00 00', ['length: 0', 'longueur : 0'], 'block'],
       ['00 20', ['code 32', 'code 32'], 'record'],
@@ -261,7 +261,7 @@ export const EXAMPLES = Object.freeze({
       ['00', ['no block', 'aucun bloc'], 'prefix'],
       ['04', ['4 words: 16 bytes', '4 mots : 16 octets'], 'prefix'],
       ['00 00 00 07', ['callId 7', 'callId 7'], 'prefix'],
-      ['00 00 00 00 00 4F FF EC', ['send up to 5,242,860', 'envoyer jusqu’à 5 242 860'], 'kind'],
+      ['00 00 00 00 00 4F FF EC', ['send up to 5,242,860', "envoyer jusqu'à 5 242 860"], 'kind'],
     ],
   },
   chunk: {
@@ -272,7 +272,7 @@ export const EXAMPLES = Object.freeze({
     segments: [
       LAYOUT,
       ['14', ['CHUNK', 'CHUNK'], 'prefix'],
-      ['40', ['MORE: others follow', 'MORE : d’autres suivent'], 'prefix'],
+      ['40', ['MORE: others follow', "MORE : d'autres suivent"], 'prefix'],
       ['04', ['4 words: 16 bytes', '4 mots : 16 octets'], 'prefix'],
       ['00 00 00 07', ['callId 7', 'callId 7'], 'prefix'],
       ['00 00 00 00 00 0F FF EC', ['from 1,048,556', 'depuis 1 048 556'], 'kind'],
@@ -301,7 +301,7 @@ export const EXAMPLES = Object.freeze({
 export const HEADER = Object.freeze({
   label: [
     'The 32-bit words of a REQUEST that carries DESTINATION, TRANSFER and CREDENTIAL, here OPAQUE',
-    'Les mots de 32 bits d’une REQUEST qui porte DESTINATION, TRANSFER et CREDENTIAL, ici OPAQUE',
+    "Les mots de 32 bits d'une REQUEST qui porte DESTINATION, TRANSFER et CREDENTIAL, ici OPAQUE",
   ],
   words: [
     [
@@ -364,7 +364,7 @@ export const FAILURES = Object.freeze([
     1,
     'gate',
     [
-      'The bytes do not form an envelope this layout reads, or an envelope that reads comes where none can, such as a REQUEST or a CANCEL of the receiver’s own parity, or a REQUEST on an open callId.',
+      "The bytes do not form an envelope this layout reads, or an envelope that reads comes where none can, such as a REQUEST or a CANCEL of the receiver's own parity, or a REQUEST on an open callId.",
       'Les octets ne forment pas une enveloppe que cette disposition lit, ou une enveloppe lisible arrive là où aucune ne peut, comme une REQUEST ou un CANCEL de la parité du récepteur, ou une REQUEST sur un callId ouvert.',
     ],
   ],
@@ -401,7 +401,7 @@ export const FAILURES = Object.freeze([
     'answered',
     [
       'A destination the relay does not have, or a peer that relays nothing.',
-      'Une destination que le relais n’a pas, ou un pair qui ne relaie rien.',
+      "Une destination que le relais n'a pas, ou un pair qui ne relaie rien.",
     ],
   ],
   [
@@ -410,7 +410,7 @@ export const FAILURES = Object.freeze([
     ['answered', 'rejected'],
     [
       'The request could not leave, so nothing was tried: its destination is gone, its transport cannot carry its credential, or another error stopped it before it went.',
-      'La requête n’a pas pu partir, donc rien n’a été tenté : sa destination est partie, son transport ne peut porter son justificatif, ou une autre erreur l’a arrêtée avant son départ.',
+      "La requête n'a pas pu partir, donc rien n'a été tenté : sa destination est partie, son transport ne peut porter son justificatif, ou une autre erreur l'a arrêtée avant son départ.",
     ],
   ],
   [
@@ -418,8 +418,8 @@ export const FAILURES = Object.freeze([
     18,
     'answered',
     [
-      'No procedure of this service is registered, or this connection’s transport takes none of them.',
-      'Aucune procédure de ce service n’est enregistrée, ou le transport de cette connexion n’en prend aucune.',
+      "No procedure of this service is registered, or this connection's transport takes none of them.",
+      "Aucune procédure de ce service n'est enregistrée, ou le transport de cette connexion n'en prend aucune.",
     ],
   ],
   [
@@ -428,7 +428,7 @@ export const FAILURES = Object.freeze([
     'answered',
     [
       'The service is known on this connection, the procedure is not.',
-      'Le service est connu sur cette connexion, la procédure ne l’est pas.',
+      "Le service est connu sur cette connexion, la procédure ne l'est pas.",
     ],
   ],
   [
@@ -437,7 +437,7 @@ export const FAILURES = Object.freeze([
     'reported',
     [
       'A RESULT, a FAILURE or a CHUNK no call awaits.',
-      'Un RESULT, une FAILURE ou un CHUNK qu’aucun appel n’attend.',
+      "Un RESULT, une FAILURE ou un CHUNK qu'aucun appel n'attend.",
     ],
   ],
   [
@@ -452,7 +452,7 @@ export const FAILURES = Object.freeze([
     'answered',
     [
       'A subscription on a path with no notification: a relay, an HTTP connection that does not listen.',
-      'Un abonnement sur un chemin sans notification : un relais, une connexion HTTP qui n’écoute pas.',
+      "Un abonnement sur un chemin sans notification : un relais, une connexion HTTP qui n'écoute pas.",
     ],
   ],
   [
@@ -461,7 +461,7 @@ export const FAILURES = Object.freeze([
     ['answered', 'rejected'],
     [
       'The credential does not hold, or the procedure wants a session the call lacks; also sent when a session ends.',
-      'Le justificatif ne tient pas, ou la procédure veut une session que l’appel n’a pas ; envoyé aussi quand une session finit.',
+      "Le justificatif ne tient pas, ou la procédure veut une session que l'appel n'a pas ; envoyé aussi quand une session finit.",
     ],
   ],
   [
@@ -470,7 +470,7 @@ export const FAILURES = Object.freeze([
     'answered',
     [
       'The admission refuses the call, on its header and its session.',
-      'L’admission refuse l’appel, sur son en-tête et sa session.',
+      "L'admission refuse l'appel, sur son en-tête et sa session.",
     ],
   ],
   [
@@ -478,8 +478,8 @@ export const FAILURES = Object.freeze([
     34,
     ['answered', 'reported', 'rejected', 'ended'],
     [
-      'The payload, or a transfer’s total, is past its procedure’s or its router’s limit, 16 MiB by default.',
-      'La charge, ou le total d’un transfert, dépasse la limite de sa procédure ou du routeur, 16 Mio par défaut.',
+      "The payload, or a transfer's total, is past its procedure's or its router's limit, 16 MiB by default.",
+      "La charge, ou le total d'un transfert, dépasse la limite de sa procédure ou du routeur, 16 Mio par défaut.",
     ],
   ],
   [
@@ -488,7 +488,7 @@ export const FAILURES = Object.freeze([
     ['answered', 'reported', 'rejected', 'ended'],
     [
       'Too many calls at once, no free callId left, or a full queue or budget; a peer refused too often in a row loses its connection.',
-      'Trop d’appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.',
+      "Trop d'appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.",
     ],
   ],
   [
@@ -519,7 +519,7 @@ export const FAILURES = Object.freeze([
     'PAYLOAD_UNDECODABLE',
     50,
     ['answered', 'reported', 'ended'],
-    ['The procedure’s codec refuses the payload.', 'Le codec de la procédure refuse la charge.'],
+    ["The procedure's codec refuses the payload.", 'Le codec de la procédure refuse la charge.'],
   ],
   [
     'TRANSFER_STALLED',
@@ -527,7 +527,7 @@ export const FAILURES = Object.freeze([
     ['answered', 'reported'],
     [
       'Nothing came for a transfer for 30 s, by default.',
-      'Rien n’est venu pour un transfert pendant 30 s, par défaut.',
+      "Rien n'est venu pour un transfert pendant 30 s, par défaut.",
     ],
   ],
   [
@@ -544,8 +544,8 @@ export const FAILURES = Object.freeze([
     64,
     'answered',
     [
-      'The procedure, its admission or a credential’s verifier failed, a rule could not judge, or the result does not write or is too large to go.',
-      'La procédure, son admission ou le vérificateur d’un justificatif a échoué, une règle n’a pas pu juger, ou le résultat ne s’écrit pas ou est trop gros pour partir.',
+      "The procedure, its admission or a credential's verifier failed, a rule could not judge, or the result does not write or is too large to go.",
+      "La procédure, son admission ou le vérificateur d'un justificatif a échoué, une règle n'a pas pu juger, ou le résultat ne s'écrit pas ou est trop gros pour partir.",
     ],
   ],
   [
@@ -554,7 +554,7 @@ export const FAILURES = Object.freeze([
     'answered',
     [
       'The relay lost its destination after sending: the procedure may have run.',
-      'Le relais a perdu sa destination après l’envoi : la procédure a peut-être tourné.',
+      "Le relais a perdu sa destination après l'envoi : la procédure a peut-être tourné.",
     ],
   ],
 ]);
@@ -573,8 +573,8 @@ export const STATUSES = Object.freeze([
   [
     400,
     [
-      'PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application’s failure',
-      'PAYLOAD_UNDECODABLE d’un corps, d’une chaîne de requête ou d’une variable, ou d’une requête json, text ou raw ; un échec de l’application',
+      "PAYLOAD_UNDECODABLE of a body, a query string or a variable, or of a json, text or raw request; an application's failure",
+      "PAYLOAD_UNDECODABLE d'un corps, d'une chaîne de requête ou d'une variable, ou d'une requête json, text ou raw ; un échec de l'application",
     ],
   ],
   [
@@ -598,31 +598,31 @@ export const STATUSES = Object.freeze([
   [
     500,
     [
-      'PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway’s own configuration; a result its JSON form cannot hold, or what no gate foresaw',
-      'PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l’échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu’aucune porte n’a prévu',
+      "PROCEDURE_FAILED; ENVELOPE_MALFORMED, of what the gateway wrote; a code of the exchange between the gateway and its server, such as CALL_UNKNOWN or CREDIT_EXCEEDED; a protocol code the specification does not name; CREDENTIAL_UNSUPPORTED, and the rest of the gateway's own configuration; a result its JSON form cannot hold, or what no gate foresaw",
+      "PROCEDURE_FAILED ; ENVELOPE_MALFORMED, de ce que la passerelle a écrit ; un code de l'échange entre la passerelle et son serveur, CALL_UNKNOWN ou CREDIT_EXCEEDED par exemple ; un code de protocole que la spécification ne nomme pas ; CREDENTIAL_UNSUPPORTED, et le reste de la configuration de la passerelle elle-même ; un résultat que sa forme JSON ne peut tenir, ou ce qu'aucune porte n'a prévu",
     ],
   ],
   [501, ['SERVICE_UNKNOWN, PROCEDURE_UNKNOWN', 'SERVICE_UNKNOWN, PROCEDURE_UNKNOWN']],
   [
     502,
     [
-      'an answer the gateway could not take; DESTINATION_LOST, or the exchange’s connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request',
-      'une réponse que la passerelle n’a pas pu prendre ; DESTINATION_LOST, ou la connexion de l’échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d’une requête proto',
+      "an answer the gateway could not take; DESTINATION_LOST, or the exchange's connection closed before its answer; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED; PAYLOAD_UNDECODABLE of a proto request",
+      "une réponse que la passerelle n'a pas pu prendre ; DESTINATION_LOST, ou la connexion de l'échange fermée avant sa réponse ; LAYOUT_UNSUPPORTED, KIND_UNSUPPORTED ; PAYLOAD_UNDECODABLE d'une requête proto",
     ],
   ],
   [503, ['DESTINATION_UNREACHABLE, retry-after: 1', 'DESTINATION_UNREACHABLE, retry-after: 1']],
   [
     504,
     [
-      'TRANSFER_STALLED, or the call’s timeout, 5 s by default',
-      'TRANSFER_STALLED, ou le délai de l’appel, 5 s par défaut',
+      "TRANSFER_STALLED, or the call's timeout, 5 s by default",
+      "TRANSFER_STALLED, ou le délai de l'appel, 5 s par défaut",
     ],
   ],
 ]);
 
 export const STATUS_HEADINGS = Object.freeze([
   ['Status', 'Statut'],
-  ['What raised it', 'Ce qui l’a levé'],
+  ['What raised it', "Ce qui l'a levé"],
 ]);
 
 // ── The wire's files, each linked where the repository keeps it ───────────────
@@ -637,13 +637,13 @@ export const WIRE = Object.freeze([
   ],
   [
     'implementations/typescript/src/router/shared/header.ts',
-    ['The header: written and read at fixed offsets', 'L’en-tête : écrit et lu à positions fixes'],
+    ['The header: written and read at fixed offsets', "L'en-tête : écrit et lu à positions fixes"],
   ],
   [
     'implementations/typescript/src/router/shared/envelope.ts',
     [
-      'The whole envelope, and a failure’s record',
-      'L’enveloppe entière, et l’enregistrement d’un échec',
+      "The whole envelope, and a failure's record",
+      "L'enveloppe entière, et l'enregistrement d'un échec",
     ],
   ],
   [
@@ -664,29 +664,29 @@ export const WIRE = Object.freeze([
   [
     'implementations/typescript/src/router/shared/violations.ts',
     [
-      'A PAYLOAD_INVALID’s violations: written as lines of JSON, read back',
-      'Les violations d’un PAYLOAD_INVALID : écrites en lignes de JSON, relues',
+      "A PAYLOAD_INVALID's violations: written as lines of JSON, read back",
+      "Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues",
     ],
   ],
   [
     'implementations/typescript/src/transport/shared/broker-parcel.ts',
     [
-      'A broker’s parcel: written and read at fixed offsets',
-      'La parcelle d’un courtier : écrite et lue à positions fixes',
+      "A broker's parcel: written and read at fixed offsets",
+      "La parcelle d'un courtier : écrite et lue à positions fixes",
     ],
   ],
   [
     'implementations/typescript/src/transport/shared/mqtt-packets.ts',
     [
       'An MQTT 5 PUBLISH counted to the byte, its topics and its group',
-      'Une PUBLISH de MQTT 5 comptée à l’octet, ses sujets et son groupe',
+      "Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe",
     ],
   ],
   [
     'implementations/typescript/src/transport/shared/amqp-messages.ts',
     [
       'An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses',
-      'Un message d’AMQP 1.0 compté à l’octet, son profil, ses sujets et ses adresses',
+      "Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses",
     ],
   ],
 ]);
@@ -713,7 +713,7 @@ export const PARTS = Object.freeze([
       {
         sides: ['TypeScript'],
         ahead: [],
-        says: ['The envelope, the headers, the failures', 'L’enveloppe, les en-têtes, les échecs'],
+        says: ['The envelope, the headers, the failures', "L'enveloppe, les en-têtes, les échecs"],
       },
       {
         sides: ['C#'],
@@ -724,8 +724,8 @@ export const PARTS = Object.freeze([
         sides: ['Rust'],
         ahead: ["Rust's AMQP 1.0 binding"],
         says: [
-          'The same, byte for byte, but AMQP 1.0’s messages, ahead with its binding',
-          'Les mêmes, octet pour octet, sauf les messages d’AMQP 1.0, à venir avec sa liaison',
+          "The same, byte for byte, but AMQP 1.0's messages, ahead with its binding",
+          "Les mêmes, octet pour octet, sauf les messages d'AMQP 1.0, à venir avec sa liaison",
         ],
       },
     ],
@@ -768,16 +768,16 @@ export const PARTS = Object.freeze([
         sides: ['TypeScript', 'C#'],
         ahead: [],
         says: [
-          'The routers, the services, sessions and JWTs, a payload’s rules, subscriptions, transfers, relays, debugging and metrics',
-          'Les routeurs, les services, les sessions et les JWT, les règles d’une charge, les abonnements, les transferts, les relais, le débogage et les métriques',
+          "The routers, the services, sessions and JWTs, a payload's rules, subscriptions, transfers, relays, debugging and metrics",
+          "Les routeurs, les services, les sessions et les JWT, les règles d'une charge, les abonnements, les transferts, les relais, le débogage et les métriques",
         ],
       },
       {
         sides: ['Rust'],
         ahead: ["Rust's service manager over a router of the application's own"],
         says: [
-          'The same, but a service manager over a router of the application’s own, ahead',
-          'Les mêmes, sauf un gestionnaire de services sur un routeur propre à l’application, à venir',
+          "The same, but a service manager over a router of the application's own, ahead",
+          "Les mêmes, sauf un gestionnaire de services sur un routeur propre à l'application, à venir",
         ],
       },
     ],
@@ -893,7 +893,7 @@ export const OFF_THE_PAGE = Object.freeze([
 // which the build holds to the matrix; `detail`, where a section of the page says more, is that
 // section, which the transport's name then leads to
 export const TRANSPORT_HEADINGS = Object.freeze([
-  ['Where the call runs', 'Où passe l’appel'],
+  ['Where the call runs', "Où passe l'appel"],
   ['Transport', 'Transport'],
   ['Sides', 'Côtés'],
 ]);
@@ -913,7 +913,7 @@ export const TRANSPORTS = Object.freeze([
     where: ['Where WebSocket cannot pass', 'Là où WebSocket ne passe pas'],
     name: [
       'HTTP, a long poll for what the server sends',
-      'HTTP, une écoute longue pour ce qu’envoie le serveur',
+      "HTTP, une écoute longue pour ce qu'envoie le serveur",
     ],
     rows: ['HTTP/1.1'],
     sides: ['TypeScript', 'C#', 'Rust'],
@@ -926,7 +926,7 @@ export const TRANSPORTS = Object.freeze([
     sides: ['TypeScript'],
   },
   {
-    where: ['Two routers of one process', 'Deux routeurs d’un même processus'],
+    where: ['Two routers of one process', "Deux routeurs d'un même processus"],
     name: ['In memory', 'En mémoire'],
     rows: ['In memory'],
     sides: ['TypeScript', 'C#', 'Rust'],

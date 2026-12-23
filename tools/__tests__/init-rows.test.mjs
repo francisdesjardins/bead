@@ -55,7 +55,7 @@ describe('the draw', () => {
     );
   });
 
-  test('covers every pair of two factors’ levels a valid row holds', () => {
+  test("covers every pair of two factors' levels a valid row holds", () => {
     assert.deepEqual(uncoveredOf(draw(INPUT), INPUT), []);
     assert.ok(uncoveredOf(INPUT.seeds, INPUT).length > 0);
   });
@@ -144,7 +144,7 @@ describe('the constraints', () => {
     }
   });
 
-  test('a pair names two factors’ levels, a transport kind by whether it is held', () => {
+  test("a pair names two factors' levels, a transport kind by whether it is held", () => {
     const pairs = pairsOf(row({}), INPUT);
 
     assert.equal(pairs.length, (factorsOf(INPUT).length * (factorsOf(INPUT).length - 1)) / 2);

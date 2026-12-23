@@ -51,7 +51,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf('// a detail: error.message, for the report', TS), []);
   });
 
-  test('finds a Rust detail built from an error’s Display, across the lines rustfmt breaks it into', () => {
+  test("finds a Rust detail built from an error's Display, across the lines rustfmt breaks it into", () => {
     const text = [
       'let failure = core',
       '    .failure(ProtocolCode::PAYLOAD_UNDECODABLE)',
@@ -97,7 +97,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [7]);
   });
 
-  test('finds a Rust detail of an error the file binds by any name, a panic’s among them', () => {
+  test("finds a Rust detail of an error the file binds by any name, a panic's among them", () => {
     const text = [
       'if let Err(panicked) = called {',
       '    f.saying(format!("the resolver panicked: {panicked}"));',
@@ -122,7 +122,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [1, 2, 4]);
   });
 
-  test('leaves a Rust detail of fixed words, a failure’s own detail and an error that is no detail alone', () => {
+  test("leaves a Rust detail of fixed words, a failure's own detail and an error that is no detail alone", () => {
     const text = [
       'fn unreachable_of(&self, why: &str) -> Failure {',
       '    F.saying(format!("destination {} is unreachable: {why}", self.destination_id))',
@@ -180,7 +180,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [3]);
   });
 
-  test('reads whole a helper’s call a comparison splits', () => {
+  test("reads whole a helper's call a comparison splits", () => {
     const text = [
       'fn fail<S: Side>(state: &mut S, urgent: bool, reason: &str) { state.send(Failure::application(reason)); }',
       'fn end<S: Side>(state: &mut S, error: &Error) { fail(state, state.count() < state.bound(), &error.to_string()); }',
@@ -189,7 +189,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [2]);
   });
 
-  test('reads whole a helper’s call whose first argument is a comparison', () => {
+  test("reads whole a helper's call whose first argument is a comparison", () => {
     const text = [
       'fn fail(urgent: bool, reason: &str) -> Failure { Failure::application(reason) }',
       'fn end(count: usize, error: &Error) -> Failure { fail(count < 4, &error.to_string()) }',
@@ -198,7 +198,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [2]);
   });
 
-  test('reads whole a helper’s call a shift splits', () => {
+  test("reads whole a helper's call a shift splits", () => {
     const text = [
       'fn fail(code: u32, reason: &str) -> Failure { Failure::application(reason) }',
       'fn end(error: &Error) -> Failure { fail(1 << 4, &error.to_string()) }',
@@ -207,7 +207,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [2]);
   });
 
-  test('reads whole a helper’s call a closure of two parameters splits', () => {
+  test("reads whole a helper's call a closure of two parameters splits", () => {
     const text = [
       'fn fail(pick: impl Fn(u8, u8) -> u8, reason: &str) -> Failure { Failure::application(reason) }',
       'fn end(error: &Error) -> Failure { fail(|a, b| a + b, &error.to_string()) }',
@@ -216,7 +216,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [2]);
   });
 
-  test('reads whole a method’s call in its path form', () => {
+  test("reads whole a method's call in its path form", () => {
     const text = [
       'impl Probe {',
       '    fn fail(&mut self, reason: &str) { self.send(Failure::application(reason)); }',
@@ -227,7 +227,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [3]);
   });
 
-  test('leaves a call of a helper’s name the file shows to be another function’s', () => {
+  test("leaves a call of a helper's name the file shows to be another function's", () => {
     const text = [
       'use crate::gateway::pace::Field;',
       'impl Refusal {',
@@ -287,7 +287,7 @@ describe('sitesOf', () => {
     assert.deepEqual(sitesOf(text, RS), [5, 6]);
   });
 
-  test('finds a detail handed to a gateway’s problem, through a helper of the file too', () => {
+  test("finds a detail handed to a gateway's problem, through a helper of the file too", () => {
     const text = [
       'impl Inner {',
       '    fn own_problem(&self, own: OwnFailure, detail: &str) -> Problem {',
@@ -339,7 +339,7 @@ describe('sitesOf', () => {
 });
 
 describe('sourcesOf', () => {
-  test('reads every side’s sources, their tests aside, what a generator writes among them', () => {
+  test("reads every side's sources, their tests aside, what a generator writes among them", () => {
     const paths = [
       'implementations/typescript/src/transcoding/http-gateway.ts',
       'implementations/typescript/src/transcoding/__tests__/http-gateway.test.ts',
@@ -360,7 +360,7 @@ describe('sourcesOf', () => {
 });
 
 describe('markedOf', () => {
-  test('holds a site its marker ends, or the first code line below the marker’s comment', () => {
+  test("holds a site its marker ends, or the first code line below the marker's comment", () => {
     const text = [`${SITE} ${MARKER}`, '', MARKER, '// the rest of why', SITE].join('\n');
 
     assert.deepEqual(markedOf(text, TS), { held: [1, 5], unheld: [], idle: [] });
@@ -462,7 +462,7 @@ describe('problemsOf', () => {
     );
   });
 
-  test('accepts the Rust side’s allowed sites and reports one gone', () => {
+  test("accepts the Rust side's allowed sites and reports one gone", () => {
     const core = 'implementations/rust/crates/bead/src/router/core.rs';
     const site = [
       'let failure = state',

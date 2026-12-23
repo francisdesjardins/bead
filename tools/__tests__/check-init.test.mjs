@@ -337,7 +337,7 @@ describe('what a run shows', () => {
     assert.ok(!showsAll(answered, answersOf(rowOf(11), rowOf(11))));
   });
 
-  test('a client answers once for each transport it calls over, so a helper’s answer stands in for none', () => {
+  test("a client answers once for each transport it calls over, so a helper's answer stands in for none", () => {
     assert.ok(answeredIn('echo: bead\r\necho: bead\r\n', rowOf(8), rowOf(6)));
     assert.ok(!answeredIn('echo: bead\r\necho: request timed out\r\n', rowOf(8), rowOf(6)));
     assert.ok(
@@ -350,7 +350,7 @@ describe('what a run shows', () => {
     assert.ok(!answeredIn('sayHello: x PROCEDURE_FAILED\n', rowOf(7), rowOf(4)));
   });
 
-  test('a client has answered once its last transport’s countDown and its notifications came, not at its sayHello', () => {
+  test("a client has answered once its last transport's countDown and its notifications came, not at its sayHello", () => {
     const transport = [
       'sayHello: server protocol failure 64 PROCEDURE_FAILED',
       'countDown: server protocol failure 33 ACCESS_DENIED: the hook greeted is not written yet',
@@ -543,7 +543,7 @@ describe('a run', () => {
     );
   });
 
-  test('each process links as its own user where another row runs the broker, by the server’s name', () => {
+  test("each process links as its own user where another row runs the broker, by the server's name", () => {
     const plan = planOf(SELECTED, { client: 7, server: 4 });
 
     assert.deepEqual(linksOf(plan, 4), { BEAD_MQTT_NAME: 'hello', BEAD_AMQP_NAME: 'hello' });
@@ -558,7 +558,7 @@ describe('a run', () => {
     });
   });
 
-  test('a host’s .env grants each guest of every run once, by the password the guest’s .env holds, and the stranger on its MQTT broker', () => {
+  test("a host's .env grants each guest of every run once, by the password the guest's .env holds, and the stranger on its MQTT broker", () => {
     const plans = [
       planOf(SELECTED, { client: 7, server: 4 }),
       planOf(SELECTED, { client: 11, server: 4 }),
@@ -634,11 +634,11 @@ describe('the resolution', () => {
     }
   });
 
-  test('npm takes no version published past the commit’s date less 3 days', () => {
+  test("npm takes no version published past the commit's date less 3 days", () => {
     assert.equal(cooledOf('2026-11-27T10:00:00-05:00'), '2026-11-24T15:00:00.000Z');
   });
 
-  test('holds its window to the npmMinimalAgeGate each side’s .yarnrc.yml sets', () => {
+  test("holds its window to the npmMinimalAgeGate each side's .yarnrc.yml sets", () => {
     // Yarn's duration: minutes alone, or a count and its unit
     const minutes = { m: 1, h: 60, d: 24 * 60, w: 7 * 24 * 60 };
     const sides = ['implementations/typescript', 'builder', 'examples/hello/typescript', 'site'];
@@ -656,14 +656,14 @@ describe('the resolution', () => {
     }
   });
 
-  test('the lock’s Bead crate is read at its commit, in either line ending', () => {
+  test("the lock's Bead crate is read at its commit, in either line ending", () => {
     assert.equal(lockedCommitOf(lockOf('\n')), '55938f99da8aa5d3a04897d70c708457038ae03a');
     assert.equal(lockedCommitOf(lockOf('\r\n')), '55938f99da8aa5d3a04897d70c708457038ae03a');
     assert.equal(lockedCommitOf(lockOf('\n').replace(/^source = .*\n/mu, '')), undefined);
     assert.equal(lockedCommitOf('version = 4\n'), undefined);
   });
 
-  test('every part states beadc’s version, the one init writes', () => {
+  test("every part states beadc's version, the one init writes", () => {
     const versions = versionsOf(ROOT);
 
     assert.match(versions.beadc, /^\d+\.\d+\.\d+$/u);

@@ -79,7 +79,7 @@ const served = async (clock?: IClock) => {
 // definition
 
 test.describe('createHTTPClient', () => {
-  test('runs its router on its transport’s clock, which times a request out', async () => {
+  test("runs its router on its transport's clock, which times a request out", async () => {
     const clock = createTestClock();
     await using active = await served(clock);
     const { client } = active;

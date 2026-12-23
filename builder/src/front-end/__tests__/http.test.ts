@@ -292,7 +292,7 @@ test('refuses a route whose required field no part of its request can set (HTTP_
   ]);
 });
 
-test('warns of a patch whose body’s message holds a required field (HTTP_PATCH_REQUIRED)', () => {
+test("warns of a patch whose body's message holds a required field (HTTP_PATCH_REQUIRED)", () => {
   const root = editionRoot('patch-required', {
     imports: ['google/protobuf/field_mask.proto'],
     messages: [

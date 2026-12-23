@@ -148,7 +148,7 @@ test.describe('createFrameMeter', () => {
     expect(meter.isPartway).toBe(false);
   });
 
-  test('fails with 1009 at its head a frame that takes its message past its bound, a continuation’s among them', () => {
+  test("fails with 1009 at its head a frame that takes its message past its bound, a continuation's among them", () => {
     const meterOf = () => {
       return createFrameMeter({
         maximumMessageBytes: 64,
@@ -392,7 +392,7 @@ test.describe('createFrameMeter', () => {
   });
 
   // RFC 6455 §5.5, §7.1.7; spec 15.3, 15.12
-  test('charges a frame’s head once whole, so a head that draws a verdict charges nothing and a cast-off at an earlier byte wins over it', () => {
+  test("charges a frame's head once whole, so a head that draws a verdict charges nothing and a cast-off at an earlier byte wins over it", () => {
     const meterOf = () => {
       return createFrameMeter({
         maximumMessageBytes: MAXIMUM_MESSAGE_BYTES,

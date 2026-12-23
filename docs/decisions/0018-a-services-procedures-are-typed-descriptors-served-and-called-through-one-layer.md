@@ -1426,7 +1426,7 @@ nothing, since Rust's generated classes name every runtime type by its path, `::
 procedure kinds, played the six ways on every side; the test of `service-manager.test.ts` that holds
 a callable's members; the twin tests of the feature row "The service layer"; the twins that type a
 side's services, in `service-manager.test.ts`
-`types a client’s services and a server’s by their side, each without the other’s makers`, its C#
+`types a client's services and a server's by their side, each without the other's makers`, its C#
 and Rust twins named alike: the TypeScript one's seven
 `@ts-expect-error` lines and its key-set over the facades' own property types, the C# one's
 reflection over the two interfaces, their seal and the facades' property types, and the Rust one's

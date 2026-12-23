@@ -100,7 +100,7 @@ test.describe('threadViewOf', () => {
     );
   });
 
-  test('keeps an exchange’s labels clear of its lanes, its beads and its offsets on a relayed thread, leg A’s words 18 characters at least', async ({
+  test("keeps an exchange's labels clear of its lanes, its beads and its offsets on a relayed thread, leg A's words 18 characters at least", async ({
     page,
   }) => {
     for (const [name, callId] of [

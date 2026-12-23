@@ -13,7 +13,7 @@ const encoder = new TextEncoder();
 // definition
 
 test.describe('codeOfCall', () => {
-  test('writes a call made as a snippet that makes it again by the page’s own service manager, its payload whole', () => {
+  test("writes a call made as a snippet that makes it again by the page's own service manager, its payload whole", () => {
     const code = codeOfCall(trafficCall('relayed')) ?? '';
 
     expect(code).toContain(

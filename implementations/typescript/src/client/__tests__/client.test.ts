@@ -272,7 +272,7 @@ test.describe('createClient', () => {
   });
 
   // spec 9.1
-  test('a call made just before a client’s dispose goes, then its transport closes', async () => {
+  test("a call made just before a client's dispose goes, then its transport closes", async () => {
     await using served = await createServed();
     const { client, heard } = served;
     const calling = outcomeOf(echoOf(client)('made')());
@@ -286,7 +286,7 @@ test.describe('createClient', () => {
 
   // spec 9.0, 9.1: what its router's error listener makes is taken in a later turn, the call
   // before the dispose, whose transport closes once the call went
-  test('a call made just before a client’s dispose within a telling goes, then its transport closes', async () => {
+  test("a call made just before a client's dispose within a telling goes, then its transport closes", async () => {
     await using served = await createServed();
     const { client, connectionHandle, heard, server } = served;
     const made: { calling: Promise<unknown>; disposing: Promise<void> }[] = [];
@@ -316,7 +316,7 @@ test.describe('createClient', () => {
 
   // spec 15.15: the second in the turn of the first, before any await, its memory transport's
   // close waiting on nothing
-  test('a client’s second dispose settles with the first, its transport closing once', async () => {
+  test("a client's second dispose settles with the first, its transport closing once", async () => {
     const clock = createTestClock();
     await using served = await createServed({ clock });
     const { client, heard } = served;
@@ -338,7 +338,7 @@ test.describe('createClient', () => {
     expect([heard, closes]).toEqual([['close'], [[true, false]]]);
   });
 
-  test('a client’s dispose gives what its transport’s dispose failed with, its router disposed all the same', async () => {
+  test("a client's dispose gives what its transport's dispose failed with, its router disposed all the same", async () => {
     const { transport } = createEchoTransport();
     const failed = new Error('its transport failed to close');
     const client = createClient({ transport });

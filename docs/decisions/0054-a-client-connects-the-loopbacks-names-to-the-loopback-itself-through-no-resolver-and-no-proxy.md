@@ -295,21 +295,21 @@ builder of Bead's, and to rhea by its `connect` option. The TypeScript side read
     platform row `A percent-escaped host in a broker adapter's or a caller's URL` of
     [`docs/support.md`](../support.md);
   - each WebSocket client, HTTP client, caller and broker adapter: `reaches a localhost name on the
-    loopback whatever the platform’s resolver answers`, through a seam that stands for the
+    loopback whatever the platform's resolver answers`, through a seam that stands for the
     platform's resolver, a listener on `127.0.0.1` receiving the connect by `bead-probe.localhost`;
   - on the TypeScript and C# sides' WebSocket clients, HTTP clients, callers and MQTT 5 adapters:
-    `sends nothing through the platform’s proxy to a host on the loopback`, a recording proxy set as
+    `sends nothing through the platform's proxy to a host on the loopback`, a recording proxy set as
     the platform's, or as MQTT.js's own, receiving nothing; on the C# side alone,
     `Sends_a_host_off_the_machine_through_the_platforms_proxy`;
   - on each side's HTTP client: `keeps a localhost name in its Host and its TLS server name while it
     connects the loopback`, under `spec/pki`'s `named-server`, and `negotiates the HTTP version with
     a localhost name that it negotiates with 127.0.0.1`;
-  - on the TypeScript side alone: `answers a lookup of one family with that family’s loopback alone`,
+  - on the TypeScript side alone: `answers a lookup of one family with that family's loopback alone`,
     Node's `lookup` callback; `connects to a server on 127.0.0.1 alone with its event loop held past
     the attempt delay`, Node's event loop; in its WebSocket and HTTP clients, `reaches a host on the
-    loopback through undici’s own dialer where undici resolves, and through Node’s global one where
+    loopback through undici's own dialer where undici resolves, and through Node's global one where
     it does not`; and in its WebSocket client, `reaches a localhost name on the loopback whatever
-    the platform’s resolver answers, over ws`, a `ws` given.
+    the platform's resolver answers, over ws`, a `ws` given.
 - **Its gates**: the twins on every side, the race's and a host's read once among them,
   `tools/check-twins.mjs`, and `spec/units.txt`'s 13.4 and 15.12, acknowledged where their text
   moves.

@@ -201,7 +201,7 @@ export const failureWordsOf = (error: IErrorRecord): string => {
 /** Where a failure was raised, in words. */
 export const originWordsOf = (error: IErrorRecord): string | undefined => {
   if (error.origin === 'local') {
-    return 'raised here, by this page’s router';
+    return "raised here, by this page's router";
   }
 
   if (error.origin === 'peer') {

@@ -603,7 +603,7 @@ test('a request its transport tells once its router is disposed reaches no resol
   expect([resolved, sent, errors]).toEqual([0, [], []]);
 });
 
-test('a session provider’s error or panic is reported and refuses only its call', async () => {
+test("a session provider's error or panic is reported and refuses only its call", async () => {
   for (const throws of [false, true]) {
     const { deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
@@ -650,7 +650,7 @@ test('a session provider’s error or panic is reported and refuses only its cal
 });
 
 test.describe('createRouterServer', () => {
-  test('takes this package’s transport server', () => {
+  test("takes this package's transport server", () => {
     const transport = createWebSocketTransportServer({ WebSocketServer });
     using router = createRouterServer(transport);
 
@@ -659,7 +659,7 @@ test.describe('createRouterServer', () => {
     expect(router.notifications.subscriptions()).toEqual([]);
   });
 
-  test('runs on its transport’s clock and refuses another', () => {
+  test("runs on its transport's clock and refuses another", () => {
     const clock = createTestClock();
     using onItsTransport = createRouterServer(
       createWebSocketTransportServer({ clock, WebSocketServer })
@@ -694,7 +694,7 @@ test.describe('createRouterServer', () => {
     }).toThrow(refusal);
   });
 
-  test.describe('a connection’s requests', () => {
+  test.describe("a connection's requests", () => {
     test('go to the resolver registered, which answers on their call id, announcing the session once', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport, {
@@ -799,7 +799,7 @@ test.describe('createRouterServer', () => {
       }
     });
 
-    test('a connection’s requests are each asked their session of its sessionOf, once, their call id held, before their admission, which reads it, as their callback does', async () => {
+    test("a connection's requests are each asked their session of its sessionOf, once, their call id held, before their admission, which reads it, as their callback does", async () => {
       for (const sequential of [false, true]) {
         const { deliver, sent, transport } = createScriptedTransport();
         const order: unknown[] = [];
@@ -1012,7 +1012,7 @@ test.describe('createRouterServer', () => {
       ]);
     });
 
-    test('of the server’s own parity, or on a subscription’s call id, are reported on their connection, and taken on another', async () => {
+    test("of the server's own parity, or on a subscription's call id, are reported on their connection, and taken on another", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport);
       const services = createServiceManager(router);
@@ -1043,7 +1043,7 @@ test.describe('createRouterServer', () => {
       ]);
     });
 
-    test('whose answer’s session cannot be told are answered by nothing, and reported', async () => {
+    test("whose answer's session cannot be told are answered by nothing, and reported", async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       const failure = new Error('no session');
       using router = createRouterServer(transport, {
@@ -1104,7 +1104,7 @@ test.describe('createRouterServer', () => {
       ]);
     });
 
-    test('go to the connection their options name, on even call ids, and resolve with that connection’s result alone', async () => {
+    test("go to the connection their options name, on even call ids, and resolve with that connection's result alone", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport, {
         sessionTokenOf: () => {
@@ -1145,7 +1145,7 @@ test.describe('createRouterServer', () => {
       expect(activity).toEqual(['request first', 'response first']);
     });
 
-    test('present OPAQUE when they ask, their connection’s session as sessionTokenOf gives it, and fail before they go, SESSION_REQUIRED, when it has none', async () => {
+    test("present OPAQUE when they ask, their connection's session as sessionTokenOf gives it, and fail before they go, SESSION_REQUIRED, when it has none", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       // the first's session as its provider gives it as each request goes, the second's none
       const provider: { held?: typeof TOKEN } = {};
@@ -1332,7 +1332,7 @@ test.describe('createRouterServer', () => {
   });
 
   test.describe('notifications', () => {
-    test('a notification’s successful answer subscribes the connection under its call id, once, before the answer goes out; a plain request’s does not', async () => {
+    test("a notification's successful answer subscribes the connection under its call id, once, before the answer goes out; a plain request's does not", async () => {
       const { control, deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport);
       const services = createServiceManager(router);
@@ -1633,7 +1633,7 @@ test.describe('createRouterServer', () => {
       expect(reportedOf(errors)).toEqual([[ProtocolCode.PAYLOAD_TOO_LARGE, first]]);
     });
 
-    test('notify sends a notification in one envelope, of the router’s limits, or refuses it for each connection', async () => {
+    test("notify sends a notification in one envelope, of the router's limits, or refuses it for each connection", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport, {
         limits: { chunkBytes: 64, maximumEnvelopeBytes: 64, windowBytes: 128 },
@@ -1711,7 +1711,7 @@ test.describe('createRouterServer', () => {
       expect(sent).toEqual([]);
     });
 
-    test('a callback that subscribes before it answers gets its request’s call id, and the one held each time after', async () => {
+    test("a callback that subscribes before it answers gets its request's call id, and the one held each time after", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport);
       const services = createServiceManager(router);
@@ -1822,7 +1822,7 @@ test.describe('createRouterServer', () => {
       ]);
     });
 
-    test('a subscription’s result too large for one envelope is refused, answered as failed, and subscribes nothing', async () => {
+    test("a subscription's result too large for one envelope is refused, answered as failed, and subscribes nothing", async () => {
       const { deliver, open, sent, transport } = createScriptedTransport();
       using router = createRouterServer(transport);
       const services = createServiceManager(router);
@@ -2359,7 +2359,7 @@ test.describe('createRouterServer', () => {
       ]);
     });
 
-    test('unsubscribe takes a connection’s own subscription away by its call id, and no other’s', async () => {
+    test("unsubscribe takes a connection's own subscription away by its call id, and no other's", async () => {
       const { deliver, open, transport } = createScriptedTransport();
       using router = createRouterServer(transport);
       const services = createServiceManager(router);
@@ -2483,7 +2483,7 @@ test.describe('createRouterServer', () => {
       expect(router.notifications.subscriptions()).toEqual(held());
     });
 
-    test('dropSubscriptions takes a connection’s handle, a string, and rejects anything else', async () => {
+    test("dropSubscriptions takes a connection's handle, a string, and rejects anything else", async () => {
       const { router, sent } = createHolding('answer');
 
       using _router = router;
@@ -3232,7 +3232,7 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
-  test('answers an admission’s SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED', async () => {
+  test("answers an admission's SESSION_REQUIRED to a call that presented a credential ACCESS_DENIED, and to one that presented none SESSION_REQUIRED", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
     using router = createRouterServer(transport, {
@@ -3551,7 +3551,7 @@ test.describe('createRouterServer, credentials', () => {
   });
 
   // spec 13.4, spec/debugging.md 9.3
-  test('refuses a command presenting a JWT with no token, an ELSEWHERE that gives nothing for its transport to carry, or a scheme to come, as a programmer’s error, nothing sent', async () => {
+  test("refuses a command presenting a JWT with no token, an ELSEWHERE that gives nothing for its transport to carry, or a scheme to come, as a programmer's error, nothing sent", async () => {
     const { open, sent, transport } = createScriptedTransport({
       carriesCredential: true,
       isSecure: true,
@@ -3751,7 +3751,7 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
-  test('holds one subscription a procedure per session of a connection, its connection’s and each credential’s, each notified alone, and ends a credential’s by its identifier', async () => {
+  test("holds one subscription a procedure per session of a connection, its connection's and each credential's, each notified alone, and ends a credential's by its identifier", async () => {
     const { carry, deliver, sent, transport } = createScriptedTransport();
     using router = createRouterServer(transport, {
       credentials: {
@@ -3827,7 +3827,7 @@ test.describe('createRouterServer, credentials', () => {
     ]);
   });
 
-  test('answers a subscribing call whose JWT’s end passes before its answer with its RESULT, then SESSION_REQUIRED, and its client withdraws nothing', async () => {
+  test("answers a subscribing call whose JWT's end passes before its answer with its RESULT, then SESSION_REQUIRED, and its client withdraws nothing", async () => {
     const clock = createTestClock(NOW);
     const pipe = createPipedTransports({ clock, connectionHandle: first });
     // its end, exp plus 60 s, two minutes on
@@ -4114,7 +4114,7 @@ test.describe('createRouterServer, credentials', () => {
     expect(errors).toEqual([]);
   });
 
-  test('answers a JWT call past the calls its key set lets wait for an issuer’s deadline CAPACITY_EXCEEDED, reporting nothing, and its client keeps its default', async () => {
+  test("answers a JWT call past the calls its key set lets wait for an issuer's deadline CAPACITY_EXCEEDED, reporting nothing, and its client keeps its default", async () => {
     const clock = createTestClock(NOW);
     const pipe = createPipedTransports({ clock, connectionHandle: first });
     const { asks, keySet } = createKeySet();
@@ -4199,7 +4199,7 @@ test.describe('createRouterServer, credentials', () => {
     expect(errors).toEqual([]);
   });
 
-  test('ends every credential’s session of an issuer by that issuer on every connection, its sid’s and its sub’s alike, and nothing of another issuer’s nor an ELSEWHERE’s whose id is that issuer; an issuer none names ends nothing', async () => {
+  test("ends every credential's session of an issuer by that issuer on every connection, its sid's and its sub's alike, and nothing of another issuer's nor an ELSEWHERE's whose id is that issuer; an issuer none names ends nothing", async () => {
     const clock = createTestClock(NOW);
     const { carry, deliver, sent, transport } = createScriptedTransport({ clock });
     const otherIssuer = 'https://other.example';
@@ -4448,7 +4448,7 @@ test.describe('createRouterServer, relaying', () => {
     };
   };
 
-  test('relays a request to the destination it names, admitted once, and brings the answer back under its call id — a failure of the target’s one relay more', async () => {
+  test("relays a request to the destination it names, admitted once, and brings the answer back under its call id — a failure of the target's one relay more", async () => {
     let admissions = 0;
     using relayed = createRelayed({
       relay: {
@@ -4495,7 +4495,7 @@ test.describe('createRouterServer, relaying', () => {
     ]);
   });
 
-  test('hands beforeRoute a JWT unresolved, refusing a scheme to come CREDENTIAL_UNSUPPORTED and an ELSEWHERE that carried nothing SESSION_REQUIRED before it; OPAQUE resolves to leg A’s connection’s session, which beforeRoute reads', async () => {
+  test("hands beforeRoute a JWT unresolved, refusing a scheme to come CREDENTIAL_UNSUPPORTED and an ELSEWHERE that carried nothing SESSION_REQUIRED before it; OPAQUE resolves to leg A's connection's session, which beforeRoute reads", async () => {
     const admitted: unknown[] = [];
     using relayed = createRelayed({
       relay: {
@@ -4744,7 +4744,7 @@ test.describe('createRouterServer, relaying', () => {
     expect(behind.pipe.sent.client).toEqual([]);
   });
 
-  test('refuses before leg B — the routing not admitted, the destination unknown, a subscription, a payload past the target’s limit — and sends the target nothing', async () => {
+  test("refuses before leg B — the routing not admitted, the destination unknown, a subscription, a payload past the target's limit — and sends the target nothing", async () => {
     using relayed = createRelayed({
       deviceLimits: { maximumPayloadBytes: 4 },
       relay: {
@@ -4820,7 +4820,7 @@ test.describe('createRouterServer, relaying', () => {
     expect(sent).toEqual([]);
   });
 
-  test('cancels leg B when leg A cancels its call as leg B’s request is handed over', async () => {
+  test("cancels leg B when leg A cancels its call as leg B's request is handed over", async () => {
     using relayed = createRelayed();
     const { aborted, deliver, deviceRouter, sent } = relayed;
     const taken: number[] = [];
@@ -4904,7 +4904,7 @@ test.describe('createRouterServer, relaying', () => {
   });
 
   // spec 14.5: an answer that did not go out goes nowhere again
-  test('hands leg A’s transport the relayed result once, answers nothing after it refuses it, and reports why with leg A’s connection', async () => {
+  test("hands leg A's transport the relayed result once, answers nothing after it refuses it, and reports why with leg A's connection", async () => {
     using relayed = createRelayed();
     const { control, deliver, errors, sent } = relayed;
 
@@ -4918,7 +4918,7 @@ test.describe('createRouterServer, relaying', () => {
 
   // spec 9.0, 12.1, 14.5: a result goes back counted with the 20 bytes of an announcement, so 8 + 36
   // + 20 fill an envelope of 64, and one byte more needs a transfer, which leg A sends none of
-  test('answers a relayed result past leg A’s limit PROCEDURE_FAILED with no detail, and reports PAYLOAD_TOO_LARGE with leg A’s connection', async () => {
+  test("answers a relayed result past leg A's limit PROCEDURE_FAILED with no detail, and reports PAYLOAD_TOO_LARGE with leg A's connection", async () => {
     using relayed = createRelayed({
       limits: { chunkBytes: 64, maximumTransfers: 0, windowBytes: 128 },
     });
@@ -4942,7 +4942,7 @@ test.describe('createRouterServer, relaying', () => {
     expect(reportedOf(errors)).toEqual([[ProtocolCode.PAYLOAD_TOO_LARGE, first]]);
   });
 
-  test('ends leg B past the relay’s timeout, cancelling it at the target, and answers lost; no timer without one', async () => {
+  test("ends leg B past the relay's timeout, cancelling it at the target, and answers lost; no timer without one", async () => {
     const clock = createTestClock();
     using relayed = createRelayed({ clock, relay: { ...admitting, timeout: 250 } });
     const { aborted, deliver, errors, sent } = relayed;
@@ -4978,7 +4978,7 @@ test.describe('createRouterServer, relaying', () => {
     expect(none).toEqual([]);
   });
 
-  test('holds a transfer to the target’s limit at its opening, and relays one to the destination it opened on', async () => {
+  test("holds a transfer to the target's limit at its opening, and relays one to the destination it opened on", async () => {
     const limits = { chunkBytes: 1_024, maximumEnvelopeBytes: 1_024, windowBytes: 4_096 };
     const legA = createPipedTransports({ connectionHandle: first });
     let admissions = 0;
@@ -5122,7 +5122,7 @@ test.describe('createRouterServer, relaying', () => {
 
   // relay.test.ts tests the relay alone; here, through the router, which hands it its own limits
   // and what its transport says each connection carries
-  test('holds a connection of its own to the router’s own limits, and passes nothing on to one that carries no request', async () => {
+  test("holds a connection of its own to the router's own limits, and passes nothing on to one that carries no request", async () => {
     const third: Handle = 'type=WS;ip=127.0.0.1;port=50003;ordinal=1';
     // past the default, so a limit not the router's own shows
     const past = LIMIT_DEFAULTS.maximumPayloadBytes + 1;
@@ -5460,7 +5460,7 @@ test.describe('createRouterServer, its paced subscriptions', () => {
   });
 
   // debugging 4.2
-  test('tells the failure its router answered in the resolver’s place', async () => {
+  test("tells the failure its router answered in the resolver's place", async () => {
     const { deliver, errors, release, resolver, router, sentSince, services } = createPaced({
       pacing: { maximumQueuedNotifications: 1 },
     });
@@ -6130,7 +6130,7 @@ test.describe('createRouterServer, its metrics', () => {
     expect(counted).toEqual(countedProcedureFailed);
   });
 
-  test('one registry given to a client’s router and a server’s counts a call at each of its ends, a command among them', async () => {
+  test("one registry given to a client's router and a server's counts a call at each of its ends, a command among them", async () => {
     const metricsRegistry = createMetricsRegistry();
     const clock = createTestClock();
     const pipe = createPipedTransports({ clock, connectionHandle: first });
@@ -6426,7 +6426,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     return { ...scripted, errors: recordErrors(router), router, send, told };
   };
 
-  test('tells each access it refuses, its stage, its code, its reason and what was called, with the connection and the request’s address and port, never the credential', async () => {
+  test("tells each access it refuses, its stage, its code, its reason and what was called, with the connection and the request's address and port, never the credential", async () => {
     const { errors, send, sent, told } = createRefusing({
       credentials: { audience: AUDIENCE, keys: [KEY] },
     });
@@ -6542,7 +6542,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
     }
   });
 
-  test('tells each credential refused by the reason spec/vectors.json’s credentialRefusals gives it', async () => {
+  test("tells each credential refused by the reason spec/vectors.json's credentialRefusals gives it", async () => {
     for (const { code, name, reason, scheme, situation } of VECTORS.credentialRefusals) {
       // * the scheme the entry names, a name or a number to come, as the C# side reads it
       const credentialScheme = typeof scheme === 'number' ? scheme : CredentialScheme[scheme];
@@ -6614,7 +6614,7 @@ test.describe('createRouterServer, the accesses it refuses', () => {
   });
 
   test('tells the admission a relay or a procedure refused with, by its name, no-before-route for a relay with none, never its detail', async () => {
-    const detail = 'the application’s own reason, which is told nowhere';
+    const detail = "the application's own reason, which is told nowhere";
     const own = Object.assign(
       () => {
         return false;
@@ -6849,7 +6849,7 @@ test.describe('createRouterServer, within a telling', () => {
 
   // spec 9.0, 9.1; decision 0045: the call goes behind the turn's answer, and the dispose's turn
   // lets go of it behind them both
-  test('a call then a dispose its report listener makes go behind that turn’s answer, the call before the dispose', async () => {
+  test("a call then a dispose its report listener makes go behind that turn's answer, the call before the dispose", async () => {
     const { deliver, open, sent, transport } = createScriptedTransport();
     const router = createRouterServer(transport);
     const errors = recordErrors(router);
@@ -6886,7 +6886,7 @@ test.describe('createRouterServer, within a telling', () => {
 
   // spec 9.1; decision 0045: its handle's mark at once, its state's by its own turn; each failure
   // says which side of the dispose its call was
-  test('a call made before its router’s dispose goes, and one made after it fails unsent', async () => {
+  test("a call made before its router's dispose goes, and one made after it fails unsent", async () => {
     const { open, sent, transport } = createScriptedTransport();
     const router = createRouterServer(transport);
 
@@ -6944,7 +6944,7 @@ test.describe('createRouterServer, within a telling', () => {
   });
 });
 
-test('a listener’s panic is reported and the transport goes on', async () => {
+test("a listener's panic is reported and the transport goes on", async () => {
   const memory = createMemoryTransportServer();
   using server = createRouterServer(memory);
   await using transport = createMemoryTransportClient();

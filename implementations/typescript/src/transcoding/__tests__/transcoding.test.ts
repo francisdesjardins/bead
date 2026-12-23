@@ -628,7 +628,7 @@ test('reads consecutive responses from their own bytes', async () => {
 });
 
 test.describe('plays transcoding.json', () => {
-  test('its version is the companion’s', () => {
+  test("its version is the companion's", () => {
     expect(FILE.transcodingVersion).toBe(COMPANION_VERSION);
   });
 

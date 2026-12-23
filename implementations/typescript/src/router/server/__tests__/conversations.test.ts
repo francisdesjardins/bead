@@ -172,7 +172,7 @@ test("answers slow once its server's clock passed its wait, never before", async
   expect(answered).toBe(1_000);
 });
 
-test('the interop service’s ELSEWHERE verifier holds, refuses and fails each value as its words say, at its time on its server’s clock', async () => {
+test("the interop service's ELSEWHERE verifier holds, refuses and fails each value as its words say, at its time on its server's clock", async () => {
   const clock = createTestClock(Date.parse(WALL_CLOCK));
   // through the server's credentials, as its router asks them, its signal aborted before it goes
   const { verify } = interopCredentialsOf(clock);
@@ -306,7 +306,7 @@ test("the interop service's key set answers each issuer it names as its words sa
   expect(failure).toBe('the interop key set names no issuer https://unnamed.interop.bead.example');
 });
 
-test('the interop service’s endSessionsOf takes an issuer alone, a string, and throws for anything else', () => {
+test("the interop service's endSessionsOf takes an issuer alone, a string, and throws for anything else", () => {
   const { refusal, refuses, takes } = VERIFIERS.endSessionsOf;
 
   expect([takes.length, refuses.length]).not.toContain(0);

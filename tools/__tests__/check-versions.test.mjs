@@ -378,7 +378,7 @@ describe('every ref: each version agrees with itself, and a released section sta
     assert.deepEqual(problems(), []);
   });
 
-  test('holds the Rust workspace’s version and its lock’s members to the product’s', () => {
+  test("holds the Rust workspace's version and its lock's members to the product's", () => {
     const { write, problems } = repository(released());
     const manifest = (version) => {
       return `[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "${version}"\nedition = "2024"\n`;
@@ -397,7 +397,7 @@ describe('every ref: each version agrees with itself, and a released section sta
     );
   });
 
-  test('holds an example’s Rust toolchain to the channel the Rust side pins', () => {
+  test("holds an example's Rust toolchain to the channel the Rust side pins", () => {
     const { write, problems } = repository(released());
     const toolchain = (channel) => {
       return `[toolchain]
@@ -415,7 +415,7 @@ components = ["clippy", "rustfmt"]
     ]);
   });
 
-  test('holds beadc’s, the page’s and each example’s Node floor to the TypeScript side’s', () => {
+  test("holds beadc's, the page's and each example's Node floor to the TypeScript side's", () => {
     const { write, problems } = repository(released());
     const example = 'examples/hello/typescript/package.json';
     const floors = (node) => {

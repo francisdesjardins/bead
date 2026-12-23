@@ -175,7 +175,7 @@ for (const each of SERVERS) {
       }
     });
 
-    test('a page links over a WebSocket of subprotocol mqtt, connects through the server’s name and calls it, its credential in its DATA', async ({
+    test("a page links over a WebSocket of subprotocol mqtt, connects through the server's name and calls it, its credential in its DATA", async ({
       page,
     }) => {
       await loaded(page, served?.port ?? 0);

@@ -2094,7 +2094,7 @@ impl ServedByName {
     }
 }
 
-// spec 9.11, 15.18: the twin of "a broker’s server transport takes the procedures it is given on
+// spec 9.11, 15.18: the twin of "a broker's server transport takes the procedures it is given on
 // every name it serves"
 #[tokio::test]
 async fn a_broker_s_server_transport_takes_the_procedures_it_is_given_on_every_name_it_serves() {
@@ -2137,7 +2137,7 @@ async fn a_broker_s_server_transport_takes_the_procedures_it_is_given_on_every_n
     pair.stop().await;
 }
 
-// spec 9.11, 15.18: the twin of "a broker’s server transport takes a name’s own procedures on a
+// spec 9.11, 15.18: the twin of "a broker's server transport takes a name's own procedures on a
 // connection its OPEN reached by that name"
 #[tokio::test]
 async fn a_broker_s_server_transport_takes_a_name_s_own_procedures_on_a_connection_its_open_reached_by_that_name()

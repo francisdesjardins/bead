@@ -107,7 +107,7 @@ async fn tells_the_admission_a_relay_or_a_procedure_refused_with_by_its_name_no_
                 |_| false,
                 Some(
                     Failure::protocol(ProtocolCode::ACCESS_DENIED, crate::RouterSide::Server)
-                        .saying("the application’s own reason, which is told nowhere"),
+                        .saying("the application's own reason, which is told nowhere"),
                 ),
             )
         } else {

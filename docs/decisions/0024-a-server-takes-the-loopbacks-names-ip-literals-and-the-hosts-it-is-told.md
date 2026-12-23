@@ -424,7 +424,7 @@ transport servers' tests over TLS for HTTP/2's `:authority` and its reset, which
 names among what no entry plays. The listening address has no step, every runner starting on
 `127.0.0.1`: twins hold it, each transport server's `listens on localhost when given no address,
 both loopbacks on one port, reached by 127.0.0.1, by [::1] and by localhost, reports localhost, and
-is secure there`, `refuses to start on localhost when another socket holds the other loopback’s
+is secure there`, `refuses to start on localhost when another socket holds the other loopback's
 port, ending closed`, `draws a port on localhost again when the IPv6 loopback holds the one drawn on
 IPv4`, `listens on 127.0.0.1 alone where the IPv6 loopback is absent, and reports 127.0.0.1`,
 `refuses to start on an address that is no bare IP address, ending closed` over the table of forms
@@ -434,7 +434,7 @@ on a wildcard`, the Rust side holding the draw and the fallback in each server's
 `listens_on_127_0_0_1_alone_where_the_ipv6_loopback_is_absent_and_reports_127_0_0_1`, and in the
 binding they share by `draws_another_port_for_an_occupied_loopback_in_the_platform_bind_failure`
 and `falls_back_to_ipv4_only_for_an_absent_loopback_in_the_platform_bind_failure`; the TypeScript
-HTTP transport's `calls the application’s createServer once per address it binds, 127.0.0.1 then ::1
+HTTP transport's `calls the application's createServer once per address it binds, 127.0.0.1 then ::1
 on localhost, each told its address`, held on the C# and Rust sides, which build no server of the
 application's, by `Serves_every_address_it_binds_by_one_configuration` and
 `serves_every_address_it_binds_by_one_configuration`; each side's `isIPAddress`, `IsIpAddress` and

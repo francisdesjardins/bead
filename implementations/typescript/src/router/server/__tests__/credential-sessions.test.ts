@@ -51,7 +51,7 @@ const sessionOf = (end: number | undefined): ICallSession => {
 // definition
 
 test.describe('createCredentialSessions', () => {
-  test('forwards a subscription’s metrics series until it is removed', () => {
+  test("forwards a subscription's metrics series until it is removed", () => {
     const { sessions: created } = createSessions();
     using sessions = created;
     const { notifications } = sessions;
@@ -127,7 +127,7 @@ test.describe('createCredentialSessions', () => {
     expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
   });
 
-  test('keeps a credential’s session from its first subscription on a connection to its last, timing its end meanwhile; its connection’s session it never keeps', () => {
+  test("keeps a credential's session from its first subscription on a connection to its last, timing its end meanwhile; its connection's session it never keeps", () => {
     const { clock, sessions } = createSessions();
     const { notifications } = sessions;
     const end = NOW + 3_660_000;
@@ -155,7 +155,7 @@ test.describe('createCredentialSessions', () => {
     expect(sessions.resolved(sessionOf(NOW + 1_000), first)).toEqual(sessionOf(NOW + 1_000));
   });
 
-  test('times an end past a timer’s ceiling in steps, the wall clock read again at each due, and ends it at once once reached, no timer armed', async () => {
+  test("times an end past a timer's ceiling in steps, the wall clock read again at each due, and ends it at once once reached, no timer armed", async () => {
     const { clock, ended, sessions } = createSessions();
     const end = NOW + 30 * 86_400_000 + 60_000;
 
@@ -246,7 +246,7 @@ test.describe('createCredentialSessions', () => {
     expect(delaysOn(clock)).toEqual([60_000]);
   });
 
-  test('moves a kept session’s end to the later of the two, in whatever order calls resolve, its timer armed anew; a call runs with the end kept', () => {
+  test("moves a kept session's end to the later of the two, in whatever order calls resolve, its timer armed anew; a call runs with the end kept", () => {
     const { clock, sessions } = createSessions();
 
     sessions.notifications.register(news, {
@@ -299,7 +299,7 @@ test.describe('createCredentialSessions', () => {
     expect(sessions.gauges().counts).toEqual({ credentialSessions: 0, timedCredentialSessions: 0 });
   });
 
-  test('ends every session of an issuer by that issuer on every connection, sid and sub alike, and never an ELSEWHERE’s', async () => {
+  test("ends every session of an issuer by that issuer on every connection, sid and sub alike, and never an ELSEWHERE's", async () => {
     const { clock, ended, sessions } = createSessions();
     const { notifications } = sessions;
     const end = NOW + 3_660_000;

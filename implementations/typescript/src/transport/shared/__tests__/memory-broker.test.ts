@@ -130,7 +130,7 @@ test.describe('memory broker', () => {
 
   // spec 15.24; decision 0045: one queue of turns, the job queue, a publish made within the
   // broker's turn at its tail, behind the one its publisher made before that turn
-  test('a publish a listener makes within the broker’s turn comes behind one its publisher made before it', async () => {
+  test("a publish a listener makes within the broker's turn comes behind one its publisher made before it", async () => {
     const broker = createMemoryBroker();
     const [ada, bob, cid] = ['ada', 'bob', 'cid'].map((id) => {
       return broker.adapter({ id });
@@ -284,7 +284,7 @@ test.describe('memory broker', () => {
     await expect(plain.subscribe(NAME, { group: 'interop' })).rejects.toThrow(ProgrammerError);
   });
 
-  test('copies, reorders and drops a message as a test asks, drops past a subscriber’s queue bound, and publishes a will as a link is lost (spec 15.24)', async () => {
+  test("copies, reorders and drops a message as a test asks, drops past a subscriber's queue bound, and publishes a will as a link is lost (spec 15.24)", async () => {
     const broker = createMemoryBroker({ maximumQueuedMessages: 2 });
     const ada = broker.adapter({ id: 'ada' });
     const bob = broker.adapter({ id: 'bob' });
@@ -388,7 +388,7 @@ test.describe('memory broker', () => {
     expect(heard).toEqual([]);
   });
 
-  test('refuses a maximumMessageBytes or a maximumQueuedMessages of 0, in its bound’s words', () => {
+  test("refuses a maximumMessageBytes or a maximumQueuedMessages of 0, in its bound's words", () => {
     for (const name of ['maximumMessageBytes', 'maximumQueuedMessages']) {
       expect(() => {
         return createMemoryBroker({ [name]: 0 });

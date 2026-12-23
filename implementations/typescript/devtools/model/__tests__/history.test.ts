@@ -22,7 +22,7 @@ const row = (started: number): IProcedureMetrics => {
 // definition
 
 test.describe('ratesOf', () => {
-  test('gives a line’s calls a second between each reading and the one before, a counter that went back counted from 0', () => {
+  test("gives a line's calls a second between each reading and the one before, a counter that went back counted from 0", () => {
     const readings = [
       { at: 0, rows: [row(2)] },
       { at: 1_000, rows: [row(5)] },

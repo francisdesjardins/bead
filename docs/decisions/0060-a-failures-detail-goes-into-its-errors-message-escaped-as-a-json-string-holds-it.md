@@ -186,7 +186,7 @@ what they hold.
   its value the same.
 - **Its gates**: the ten `escapedDetails` vectors, which every side plays by name through its
   function and the error its reader raises; the twins under one title,
-  `escapes a failure’s detail in its message, and keeps the detail as it came`, which
+  `escapes a failure's detail in its message, and keeps the detail as it came`, which
   `tools/check-twins.mjs` holds; `tools/check-names.mjs`, which holds the three functions to
   `tools/names.tsv`; and `spec/check.py`, which holds unit 7.7's text to `spec/units.txt` and each
   side to reading the group ([0006](0006-a-rule-has-its-gate.md)).

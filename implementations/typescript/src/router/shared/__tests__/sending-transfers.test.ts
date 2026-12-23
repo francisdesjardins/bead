@@ -98,7 +98,7 @@ test.describe('createSendingTransfers', () => {
     expect(deepest).toBe(1);
   });
 
-  test('sends nothing more of a transfer once ended, even as a credit’s chunks go out', () => {
+  test("sends nothing more of a transfer once ended, even as a credit's chunks go out", () => {
     const sendings = createSendingTransfers<Handle>();
     const call = { callId: 1, connectionHandle: 'a' } as const;
     const other = { callId: 3, connectionHandle: 'a' } as const;

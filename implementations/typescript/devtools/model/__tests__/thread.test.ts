@@ -8,7 +8,7 @@ import { trafficCall } from './book';
 // definition
 
 test.describe('threadOf', () => {
-  test('lays a call’s envelopes out in the order they were heard, each in words with what it carried, its time after the first', () => {
+  test("lays a call's envelopes out in the order they were heard, each in words with what it carried, its time after the first", () => {
     const thread = threadOf(trafficCall('counter'));
 
     expect(
@@ -28,7 +28,7 @@ test.describe('threadOf', () => {
     expect(thread.notes).toEqual([expect.objectContaining({ kind: 'pause', value: 1_735 })]);
   });
 
-  test('gives a relayed call its leg beyond the relay, after its request, and its failure’s code', () => {
+  test("gives a relayed call its leg beyond the relay, after its request, and its failure's code", () => {
     const thread = threadOf(trafficCall('relayed'));
 
     expect(thread.destinationId).toBe(7);

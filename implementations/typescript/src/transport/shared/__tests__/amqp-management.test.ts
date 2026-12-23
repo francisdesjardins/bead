@@ -68,7 +68,7 @@ test.describe('the AMQP management', () => {
     await script[Symbol.asyncDispose]();
   });
 
-  test('waits for its sender’s credit before sending a management request', async () => {
+  test("waits for its sender's credit before sending a management request", async () => {
     script.policy.credit = 0;
 
     const { connection, link } = await connectionTo(script);
@@ -90,7 +90,7 @@ test.describe('the AMQP management', () => {
     connection.close();
   });
 
-  test('ends a rhea request cancelled before its peer’s BEGIN once that BEGIN arrives', async () => {
+  test("ends a rhea request cancelled before its peer's BEGIN once that BEGIN arrives", async () => {
     const { connection, link } = await connectionTo(script);
     const giving = new AbortController();
     const reason = new Error('given up before BEGIN');

@@ -101,7 +101,7 @@ socket opens from or connects to, and one that did would bind to a platform's so
 on Windows cannot open the second socket, macOS has no `127.0.0.2`. The handle is not on the wire;
 the crossing of sessions a handle given twice brings is, and twin tests hold it, by the same sentence
 ([0004](0004-one-behaviour-in-every-language.md)), which `docs/support.md` names among what no entry
-plays: the TypeScript and C# WebSocket transport servers' `names each connection by its peer’s port
+plays: the TypeScript and C# WebSocket transport servers' `names each connection by its peer's port
 and the rank it came at, two sockets from one address and port among them, and gives no handle
 twice` and `closes each of two sockets from one address and port on its own, each its own close
 told`, the Rust one's

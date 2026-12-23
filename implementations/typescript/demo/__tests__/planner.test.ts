@@ -244,7 +244,7 @@ test.describe('planOf', () => {
     );
   });
 
-  test('derives Rust transports’ keys that are each their own field, which parseConfig refuses otherwise', () => {
+  test("derives Rust transports' keys that are each their own field, which parseConfig refuses otherwise", () => {
     const transports = TRANSPORTS_OF.rust.flatMap((type) => {
       return [
         { type, side: ALL },
@@ -270,7 +270,7 @@ test.describe('planOf', () => {
     expect(readBackOf(plan)).toEqual(plannedOf(plan));
   });
 
-  test('refuses a Rust gateway’s procedure named as a method its HTTP client holds, as beadc words it', () => {
+  test("refuses a Rust gateway's procedure named as a method its HTTP client holds, as beadc words it", () => {
     const blueprint = readBlueprint(CLIENT_METHODS_BLUEPRINT);
     const refused = planOf(blueprint, [{ language: 'rust', gateway: ALL }]);
 

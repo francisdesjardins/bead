@@ -296,7 +296,7 @@ test.describe('createHTTPTransportServer', () => {
   });
 
   // spec 15.12
-  test('answers a request an answer comes for between its body’s end and its hand-on, never handing it on', async () => {
+  test("answers a request an answer comes for between its body's end and its hand-on, never handing it on", async () => {
     await using started = await startTransport();
     const { server, url, events } = started;
     const { connectionHandle, connectionToken } = await connect(url, server);
@@ -338,7 +338,7 @@ test.describe('createHTTPTransportServer', () => {
     await platformFramingOf({ ending: '\n' });
   });
 
-  test('refuses 431 a head past 16 KiB, its request line among it, as Node’s maxHeaderSize bounds it, and takes 101 fields, over HTTP', async () => {
+  test("refuses 431 a head past 16 KiB, its request line among it, as Node's maxHeaderSize bounds it, and takes 101 fields, over HTTP", async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
 
@@ -420,7 +420,7 @@ test.describe('createHTTPTransportServer', () => {
   });
 
   // spec 15.12
-  test('answers 408 a head begun late in a kept-alive socket’s idle span that does not come whole within headers timeout', async () => {
+  test("answers 408 a head begun late in a kept-alive socket's idle span that does not come whole within headers timeout", async () => {
     await using started = await startTransport({ headersTimeout: 1_000 });
     const { read, socket } = await rawSocketOn(portOf(started.url));
 
@@ -462,7 +462,7 @@ test.describe('createHTTPTransportServer', () => {
   });
 
   // spec 15.12.4
-  test('keeps its constants in step with the router’s', () => {
+  test("keeps its constants in step with the router's", () => {
     expect(ENVELOPE_KINDS).toEqual({
       CANCEL: EnvelopeKind.CANCEL,
       FAILURE: EnvelopeKind.FAILURE,
@@ -824,7 +824,7 @@ test.describe('createHTTPTransportServer', () => {
     expect(namesOf(events, 'close')).toEqual([]);
   });
 
-  test('reads the Host as it came: an IDN page’s own in punycode, and one of invalid punycode taken, or refused host-refused, never a 500', async () => {
+  test("reads the Host as it came: an IDN page's own in punycode, and one of invalid punycode taken, or refused host-refused, never a 500", async () => {
     // the status and the mark of a connect from each `[Host, Origin]`, on a server given `hosts`
     const answersOf = async (
       hosts: readonly string[] | undefined,
@@ -1145,7 +1145,7 @@ test.describe('createHTTPTransportServer', () => {
     expect(JSON.stringify([events, server.clients])).not.toContain(connectionToken);
   });
 
-  test('sends a connection that does not listen its answers alone: anything else of the server’s own rejects', async () => {
+  test("sends a connection that does not listen its answers alone: anything else of the server's own rejects", async () => {
     await using started = await startTransport();
     const { server, url } = started;
     const { connectionHandle } = await connect(url, server);
@@ -1607,7 +1607,7 @@ test.describe('createHTTPTransportServer', () => {
 });
 
 test.describe('createHTTPTransportServer, over HTTP/2', () => {
-  test('draws a connection, pairs an answer, takes a same-origin browser’s exchange by its authority, and closes on a stream reset', async () => {
+  test("draws a connection, pairs an answer, takes a same-origin browser's exchange by its authority, and closes on a stream reset", async () => {
     const server = createHTTPTransportServer({
       createServer: (listener) => {
         return createHTTP2Server((request, response) => {
@@ -1983,7 +1983,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   // spec 15.12
-  test('ends an HTTP/2 session that reads no request’s head within headers timeout, its preface, its settings or its head never whole', async () => {
+  test("ends an HTTP/2 session that reads no request's head within headers timeout, its preface, its settings or its head never whole", async () => {
     await using started = await startSecure({ headersTimeout: 1_000 });
     const ends = await idleEndsOverHTTP2(started.port, [
       Buffer.alloc(0),
@@ -2371,7 +2371,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   // docs/support.md
-  test('answers over HTTP/2 what its platform’s parser reads its own way as that platform does', async () => {
+  test("answers over HTTP/2 what its platform's parser reads its own way as that platform does", async () => {
     await using started = await startSecure();
     const { port, session } = started;
     const answers: unknown[] = [];
@@ -2848,7 +2848,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(connections).toHaveLength(1);
   });
 
-  test('takes over HTTP/2 a request with a field holding a control character but a tab, or whose value starts or ends with a space or a tab, which Node’s parser drops before the transport reads the request', async () => {
+  test("takes over HTTP/2 a request with a field holding a control character but a tab, or whose value starts or ends with a space or a tab, which Node's parser drops before the transport reads the request", async () => {
     await using started = await startSecure();
     const { server, session } = started;
     const told: unknown[] = [];
@@ -3104,7 +3104,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // spec 15.12; RFC 9112 §6.1
-  test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser’s, in either order, and closes its connection before a request smuggled behind it is read', async () => {
+  test("refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser's, in either order, and closes its connection before a request smuggled behind it is read", async () => {
     await using started = await startTransport({
       createServer: (listener) => {
         return createServer({ insecureHTTPParser: true }, listener);
@@ -3148,7 +3148,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // spec 15.12; RFC 9112 §6.3
-  test('refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser’s, gzip or identity, and closes its connection before a request pipelined behind it is read', async () => {
+  test("refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser's, gzip or identity, and closes its connection before a request pipelined behind it is read", async () => {
     await using started = await startTransport({
       createServer: (listener) => {
         return createServer({ insecureHTTPParser: true }, listener);
@@ -3435,7 +3435,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // docs/support.md
-  test('answers over HTTP/1.1 what its platform’s parser reads its own way as that platform does', async () => {
+  test("answers over HTTP/1.1 what its platform's parser reads its own way as that platform does", async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
     const answers: unknown[] = [];
@@ -3497,7 +3497,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // RFC 9112 §3.2; spec 15.12
-  test('serves no request whose target is in none of HTTP’s four forms', async () => {
+  test("serves no request whose target is in none of HTTP's four forms", async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
     const connectTo = (target: string): string => {
@@ -3757,7 +3757,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // spec 15.12; RFC 9110 §8.6; RFC 9112 §9.3
-  test('writes content-length: 0 on an empty answer but a 204 or a HEAD’s, and keeps an HTTP/1.0 connection kept alive behind each', async () => {
+  test("writes content-length: 0 on an empty answer but a 204 or a HEAD's, and keeps an HTTP/1.0 connection kept alive behind each", async () => {
     await using started = await startTransport();
     const { connectionToken } = await connect(started.url, started.server);
     const bead = `Content-Type: ${BEAD_MEDIA_TYPE}\r\n`;
@@ -4044,7 +4044,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   });
 
   // spec 15.12
-  test('takes a client’s address from X-Forwarded-For only from a proxy it names, and bounds the connections of each address', async () => {
+  test("takes a client's address from X-Forwarded-For only from a proxy it names, and bounds the connections of each address", async () => {
     const { connectScripted, fake, server } = await startScripted({
       maximumConnectionsPerAddress: 1,
       trustedProxies: ['127.0.0.1'],
@@ -4180,7 +4180,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
     }
   });
 
-  test('lets a burial lapse, buries only the client’s call ids and so many of them, and answers a body still coming as its connection closes', async () => {
+  test("lets a burial lapse, buries only the client's call ids and so many of them, and answers a body still coming as its connection closes", async () => {
     const clock = createTestClock();
     // a body's grace apart from a burial's, so the burials are counted alone
     const { connectScripted, events, exchangeOf, fake, server } = await startScripted({
@@ -4406,7 +4406,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
     await server.stop();
   });
 
-  test('buries the client’s call ids alone: a cancel of the server’s takes no place', async () => {
+  test("buries the client's call ids alone: a cancel of the server's takes no place", async () => {
     const { connectScripted, events, exchangeOf, fake, server } = await startScripted({
       maximumWaitingExchanges: 1,
     });
@@ -4920,7 +4920,7 @@ test.describe('createHTTPTransportServer, listening', () => {
     await server.stop();
   });
 
-  test('stamps a connection’s activity as an exchange of an envelope or a listen begins, never at its connect nor at a listen refused', async () => {
+  test("stamps a connection's activity as an exchange of an envelope or a listen begins, never at its connect nor at a listen refused", async () => {
     const clock = createTestClock(1_000_250);
     const { connectScripted, exchangeOf, fake, listenOf, server } = await startScripted({ clock });
     const stampsOf = () => {
@@ -5290,7 +5290,7 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
     await tcpSocketsClosed();
   });
 
-  test('tells each refusal it judges of its own, its status, its reason, the request’s authority and origin and the client’s address and port, and nothing of HTTP’s own', async () => {
+  test("tells each refusal it judges of its own, its status, its reason, the request's authority and origin and the client's address and port, and nothing of HTTP's own", async () => {
     const { connectScripted, exchangeOf, fake, server } = await startScripted({
       hosts: ['bead.test'],
       maximumBodyBytes: 16,
@@ -5697,7 +5697,7 @@ test.describe('createHTTPTransportServer, the address it listens on', () => {
   });
 
   // decision 0024
-  test('calls the application’s createServer once per address it binds, 127.0.0.1 then ::1 on localhost, each told its address', async () => {
+  test("calls the application's createServer once per address it binds, 127.0.0.1 then ::1 on localhost, each told its address", async () => {
     const told: string[] = [];
     const server = createHTTPTransportServer({
       createServer: (listener, { address }) => {
@@ -5720,7 +5720,7 @@ test.describe('createHTTPTransportServer, the address it listens on', () => {
     }
   });
 
-  test('refuses to start on localhost when another socket holds the other loopback’s port, ending closed', async () => {
+  test("refuses to start on localhost when another socket holds the other loopback's port, ending closed", async () => {
     await using held = await holdIPv6Loopback();
     const server = createHTTPTransportServer({
       createServer: (listener) => {
@@ -6002,7 +6002,7 @@ test.describe('createHTTPTransportServer, its bounds', () => {
     await server.stop();
   });
 
-  test('drops a connection whose client reads its listen’s batch slower than minimumSendBytesPerSecond, and reports it', async () => {
+  test("drops a connection whose client reads its listen's batch slower than minimumSendBytesPerSecond, and reports it", async () => {
     const { connectScripted, events, listenOf, server } = await startScripted({
       minimumSendBytesPerSecond: 1_000,
       sendGracePeriod: 200,
@@ -6173,7 +6173,7 @@ test.describe('createHTTPTransportServer, its bounds', () => {
     await server.stop();
   });
 
-  test('answers 408 a head that does not come whole within headersTimeout, at its address and its WebSocket’s, past it and within 2 seconds of it', async () => {
+  test("answers 408 a head that does not come whole within headersTimeout, at its address and its WebSocket's, past it and within 2 seconds of it", async () => {
     await using started = await startTransport({ headersTimeout: 500 });
     const webSocket = createWebSocketTransportServer({ headersTimeout: 500, WebSocketServer });
     const { port: webSocketPort } = await webSocket.start({ address: host, findOpenPort: true });
@@ -6289,7 +6289,7 @@ test.describe('createHTTPTransportServer, its bounds', () => {
   });
 });
 
-test.describe('createHTTPTransportServer, its head’s delay', () => {
+test.describe("createHTTPTransportServer, its head's delay", () => {
   test.afterAll(async () => {
     await tcpSocketsClosed();
   });
@@ -6398,7 +6398,7 @@ test.describe('createHTTPTransportServer, its head’s delay', () => {
     }
   });
 
-  test('counts a request’s exchange timeout from its hand-off, the 40 ms of its head within it (spec 15.7)', async () => {
+  test("counts a request's exchange timeout from its hand-off, the 40 ms of its head within it (spec 15.7)", async () => {
     const clock = createTestClock();
 
     await using started = await startTransport({ clock, exchangeTimeout: 100 });
@@ -6514,7 +6514,7 @@ test.describe('createHTTPTransportServer, its head’s delay', () => {
   });
 });
 
-test.describe('createHTTPTransportServer, on a request’s Expect', () => {
+test.describe("createHTTPTransportServer, on a request's Expect", () => {
   // how long a client waits for what it expects before it fails: past every bound of the server's
   const EXPECT_PATIENCE = 10_000;
 
@@ -6766,7 +6766,7 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
   });
 
   // spec 15.12
-  test('hands a request that expects 100 to the listener the application’s createServer wraps', async () => {
+  test("hands a request that expects 100 to the listener the application's createServer wraps", async () => {
     let seen = 0;
     await using started = await startTransport({
       createServer: (listener) => {
@@ -6860,7 +6860,7 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
   });
 
   // spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
-  test('answers 417 to an Expect other than 100-continue alone after HTTP’s own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept', async () => {
+  test("answers 417 to an Expect other than 100-continue alone after HTTP's own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept", async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
     const refusals = refusalsOf(started.server);
@@ -7129,7 +7129,7 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
   });
 
   // spec 15.12; RFC 9110 §10.1.1
-  test('sends 100 as a route of the application’s own beside the transport first reads its body and none after a final response', async () => {
+  test("sends 100 as a route of the application's own beside the transport first reads its body and none after a final response", async () => {
     // over HTTP/1.1: a 100 as the route reads, then its answer; the answer alone from its head,
     // then the socket's end
     await using started = await startTransport({

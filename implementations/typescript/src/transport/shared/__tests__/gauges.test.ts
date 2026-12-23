@@ -5,7 +5,7 @@ import { entriesOf, gaugesOf, mergeGauges } from '../gauges';
 // definition
 
 test.describe('gaugesOf', () => {
-  test('gives a part’s gauges frozen, what it does not give being none', () => {
+  test("gives a part's gauges frozen, what it does not give being none", () => {
     const gauges = gaugesOf<string>({ counts: { calls: 2 } });
 
     expect(gauges).toEqual({

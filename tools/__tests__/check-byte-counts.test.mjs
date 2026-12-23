@@ -83,7 +83,7 @@ describe('problemsOf', () => {
 });
 
 describe('sourcesOf', () => {
-  test('reads each side’s sources and leaves its tests, the DevTools extension and the demo', () => {
+  test("reads each side's sources and leaves its tests, the DevTools extension and the demo", () => {
     assert.deepEqual(
       sourcesOf([
         TS,

@@ -365,8 +365,8 @@ for (const each of SERVERS) {
   });
 }
 
-test.describe('a page of its server’s own origin', () => {
-  test('names no status of a redirect answered to a page of its server’s own origin', async ({
+test.describe("a page of its server's own origin", () => {
+  test("names no status of a redirect answered to a page of its server's own origin", async ({
     page,
   }) => {
     // where the redirect points: a listener that notes every request

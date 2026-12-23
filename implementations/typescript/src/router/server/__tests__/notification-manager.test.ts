@@ -16,7 +16,7 @@ const second: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50002
 // definition
 
 test.describe('createNotificationManager', () => {
-  test('forgets a removed subscription’s metrics series and keeps another connection’s series', () => {
+  test("forgets a removed subscription's metrics series and keeps another connection's series", () => {
     const registry = createMetricsRegistry();
     const metrics = registry.attach('server');
     const procedure = { procedureId: 1, procedureName: 'news', serviceId: 10, serviceRevision: 1 };
@@ -97,7 +97,7 @@ test.describe('createNotificationManager', () => {
     );
   });
 
-  test('holds one subscription a procedure for each session of a connection: its connection’s, and each credential’s by its identifier, octet for octet', () => {
+  test("holds one subscription a procedure for each session of a connection: its connection's, and each credential's by its identifier, octet for octet", () => {
     const notifications = createNotificationManager();
     const procedure = { procedureId: 1, serviceId: 10 };
     const grace = {

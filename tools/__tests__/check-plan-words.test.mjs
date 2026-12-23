@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import { filesOf, problemsOf } from '../check-plan-words.mjs';
 
 describe('check-plan-words', () => {
-  test('a plan item’s number fails, with its file and line', () => {
+  test("a plan item's number fails, with its file and line", () => {
     assert.deepEqual(problemsOf('One line.\nAccepted, outside m23.', 'docs/a.md'), [
       `docs/a.md:2: "m23", a plan item's number, as m16`,
     ]);

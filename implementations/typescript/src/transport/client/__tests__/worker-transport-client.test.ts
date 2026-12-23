@@ -216,7 +216,7 @@ test.describe('createWorkerTransportClient', () => {
   });
 
   // spec 15.15
-  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     await using started = await startWorker();
     const signal = AbortSignal.abort();
 
@@ -309,7 +309,7 @@ test.describe('createWorkerTransportClient', () => {
       ]);
   });
 
-  test('tells its worker’s error once, as the connection ends and before its close, in the words the error gives, or saying it gives none', async () => {
+  test("tells its worker's error once, as the connection ends and before its close, in the words the error gives, or saying it gives none", async () => {
     await using started = await startWorker();
     const { errorListeners, worker } = started;
     const client = createWorkerTransportClient({ worker });

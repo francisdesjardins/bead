@@ -57,7 +57,7 @@ for (const language of LANGUAGES) {
     const stamp = STAMP.exec(read(svg));
     const hash = createHash('sha256').update(read(source), 'utf8').digest('hex');
     if (stamp === null || stamp[1] !== hash) {
-      problems.push(`${language}/${name}.svg: not its source’s render; node render.mjs`);
+      problems.push(`${language}/${name}.svg: not its source's render; node render.mjs`);
     }
   }
 }
@@ -67,7 +67,7 @@ for (const language of LANGUAGES) {
 {
   const record = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : null;
   if (record === null || record.mark !== hashOf(markBytes())) {
-    problems.push('src/icons.json: not the mark’s record; node icons.mjs');
+    problems.push("src/icons.json: not the mark's record; node icons.mjs");
   } else {
     for (const file of Object.keys(ICONS)) {
       const path = join(HERE, '..', file);
@@ -104,6 +104,6 @@ if (problems.length > 0) {
   process.exitCode = 1;
 } else {
   console.log(
-    'site: every SVG is its source’s render, every icon the mark’s, and the build gives dist/index.html, dist/privacy/index.html and dist/404.html'
+    "site: every SVG is its source's render, every icon the mark's, and the build gives dist/index.html, dist/privacy/index.html and dist/404.html"
   );
 }

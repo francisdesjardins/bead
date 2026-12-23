@@ -106,7 +106,7 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
           ? '[cycle]'
           : node.reason === 'depth'
             ? '… deeper than the preview goes'
-            : '… past the preview’s budget'
+            : "… past the preview's budget"
       );
     case 'other':
       return leaf(node.text);
@@ -146,7 +146,7 @@ const treeViewOf = (node: PreviewNode, key?: string): Node => {
           : ['{', '}'];
 
   if (node.cut === true) {
-    children.push(make('div', { className: 'tagged', text: '… past the preview’s budget' }));
+    children.push(make('div', { className: 'tagged', text: "… past the preview's budget" }));
   }
 
   if (node.more !== undefined) {
@@ -322,7 +322,7 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
     ['Connection', call.connectionHandle],
     [
       'Destination',
-      destination === undefined ? undefined : `${String(destination)}, through the server’s relay`,
+      destination === undefined ? undefined : `${String(destination)}, through the server's relay`,
     ],
     [
       'Credential',
@@ -389,7 +389,7 @@ const overviewOf = (call: ICall, context: IDetailContext): Node[] => {
         error?.code === undefined
           ? [error?.message ?? '']
           : [
-              `${error.scope === FailureScope.APPLICATION ? 'The procedure’s own code' : 'A protocol code'}${originWordsOf(error) === undefined ? '' : `, ${originWordsOf(error) ?? ''}`}${error.destinationId === undefined ? '' : `, for destination ${String(error.destinationId)}`}.`,
+              `${error.scope === FailureScope.APPLICATION ? "The procedure's own code" : 'A protocol code'}${originWordsOf(error) === undefined ? '' : `, ${originWordsOf(error) ?? ''}`}${error.destinationId === undefined ? '' : `, for destination ${String(error.destinationId)}`}.`,
               ...(error.detail === undefined || violations !== undefined ? [] : [error.detail]),
             ],
       text: `Failed: ${outcomeOf(call)}.`,
@@ -528,7 +528,7 @@ const diffOf = (call: ICall, context: IDetailContext): Node[] => {
 
     return [
       noteOf(
-        'Each notification against the one before it on this subscription: a notification’s key never travels, so none is compared by key.'
+        "Each notification against the one before it on this subscription: a notification's key never travels, so none is compared by key."
       ),
       ...(items.length === 0 ? [noteOf('Nothing to compare yet.')] : items.reverse()),
     ];
@@ -575,7 +575,7 @@ const frameOf = (frame: IStackFrame, context: IDetailContext): HTMLElement => {
 
 const traceOf = (call: ICall, context: IDetailContext): Node[] => {
   if (call.isIncoming || call.isNotification) {
-    return [noteOf('The server made this call: no stack of the page’s made it.')];
+    return [noteOf("The server made this call: no stack of the page's made it.")];
   }
 
   const frames = call.opening?.stack;
@@ -613,7 +613,7 @@ const traceOf = (call: ICall, context: IDetailContext): Node[] => {
           make('details', {
             children: [
               make('summary', {
-                text: `${numberOf(libraries)} ${libraries === 1 ? 'frame' : 'frames'} of libraries, the package’s among them`,
+                text: `${numberOf(libraries)} ${libraries === 1 ? 'frame' : 'frames'} of libraries, the package's among them`,
               }),
               make('ul', {
                 children: frames

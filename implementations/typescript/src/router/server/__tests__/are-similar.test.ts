@@ -153,7 +153,7 @@ test.describe('areSimilar', () => {
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 
-  test('pairs a set’s or a map’s objects one to one, so a lost or changed one is seen', () => {
+  test("pairs a set's or a map's objects one to one, so a lost or changed one is seen", () => {
     expect(
       areSimilar(
         new Set([{ r: 'admin' }, { r: 'guest' }]),

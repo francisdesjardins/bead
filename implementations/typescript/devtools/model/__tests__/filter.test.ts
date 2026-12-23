@@ -19,7 +19,7 @@ const namesKept = (spec: string): string[] => {
 // definition
 
 test.describe('keeperOf and keepsCall', () => {
-  test('keep a call when one of its steps passes, by the package’s own filter', () => {
+  test("keep a call when one of its steps passes, by the package's own filter", () => {
     expect(namesKept('t(notification)')).toEqual(['counter']);
     expect(namesKept('t(command)')).toEqual(['clock']);
     expect(
@@ -28,7 +28,7 @@ test.describe('keeperOf and keepsCall', () => {
     expect(namesKept('who*')).toEqual(['whoami']);
   });
 
-  test('keep an envelope on its direction and its kind, and refuse a filter that does not hold, with the package’s reason', () => {
+  test("keep an envelope on its direction and its kind, and refuse a filter that does not hold, with the package's reason", () => {
     const keeper = keeperOf('e(credit)');
     const credits = trafficBook().calls.flatMap(({ envelopes }) => {
       return envelopes.filter((envelope) => {
@@ -44,7 +44,7 @@ test.describe('keeperOf and keepsCall', () => {
 });
 
 test.describe('toggleWord and hasWord', () => {
-  test('add a word at the filter’s end, or take it out where it stood, in ASCII case', () => {
+  test("add a word at the filter's end, or take it out where it stood, in ASCII case", () => {
     expect(toggleWord('', 't(request)')).toBe('t(request)');
     expect(toggleWord('d(rx), -token', 't(request)')).toBe('d(rx), -token, t(request)');
     expect(toggleWord('d(rx) T(REQUEST)', 't(request)')).toBe('d(rx)');

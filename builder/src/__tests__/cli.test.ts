@@ -588,7 +588,7 @@ test('check and generate write in the project what beadc.yaml names alone, the w
   expect(readdirSync(join(temporary, WORK_AREAS))).toEqual([]);
 });
 
-test('each run sweeps the work areas of runs gone first, never a running one’s', () => {
+test("each run sweeps the work areas of runs gone first, never a running one's", () => {
   const temporary = temporaryOfCase();
   const dead = plantArea(temporary, { name: 'run-dead', pid: DEAD_PID, age: 0 });
   const running = plantArea(temporary, { name: 'run-running', pid: process.pid, age: 0 });

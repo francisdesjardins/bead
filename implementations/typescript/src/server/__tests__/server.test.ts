@@ -269,7 +269,7 @@ test.describe('createServer', () => {
     expect(sessions.has(first)).toBe(true);
   });
 
-  test('takes a supplied manager’s token and data in separate expiry-aware reads', async () => {
+  test("takes a supplied manager's token and data in separate expiry-aware reads", async () => {
     const { ask, open, sent, transport } = createScriptedTransport();
     const inner = createSessionManager();
     const reads: [string, number][] = [];
@@ -348,7 +348,7 @@ test.describe('createServer', () => {
     });
   });
 
-  test('builds each layer on the one under it, the router with the sessions’ tokens', async () => {
+  test("builds each layer on the one under it, the router with the sessions' tokens", async () => {
     const { open, transport } = createScriptedTransport();
     const built: unknown[] = [];
     const sessions = createSessionManager();
@@ -580,7 +580,7 @@ test.describe('createServer', () => {
     expect(closed).toEqual([]);
   });
 
-  test('a session that ended leaves its connection the server’s own timeout, counted from its end', async () => {
+  test("a session that ended leaves its connection the server's own timeout, counted from its end", async () => {
     const clock = createTestClock();
     const {
       ask,
@@ -709,7 +709,7 @@ test.describe('createServer', () => {
     ]);
   });
 
-  test('a session that ended takes its connection’s subscriptions: nothing more reaches it', async () => {
+  test("a session that ended takes its connection's subscriptions: nothing more reaches it", async () => {
     const clock = createTestClock();
     const {
       ask,
@@ -803,7 +803,7 @@ test.describe('createServer', () => {
     expect([server.sessions.getAll(), untold.sessions.getAll()]).toEqual([[], []]);
   });
 
-  test('answers slow once its server’s clock passed its wait, never before', async () => {
+  test("answers slow once its server's clock passed its wait, never before", async () => {
     const clock = createTestClock();
     const scripted = createScriptedTransport({ clock });
     const { procedure } = InteropProcedures.slow;
@@ -921,7 +921,7 @@ test.describe('createServer', () => {
     expect(server.gauges().server.counts['listening']).toBe(0);
   });
 
-  test('a listen held is no silence: a connection with no session is not closed while one is, and is closed the server’s own timeout after the last ends', async () => {
+  test("a listen held is no silence: a connection with no session is not closed while one is, and is closed the server's own timeout after the last ends", async () => {
     const clock = createTestClock();
     const { ask, closed, listen, open, transport } = createScriptedTransport({ clock });
 
@@ -961,7 +961,7 @@ test.describe('createServer', () => {
     expect([closed, server.gauges().server.counts['listening']]).toEqual([[first], 0]);
   });
 
-  test('a listen held is no silence for a session’s connection timeout either: a message meanwhile restarts its session timer alone, and the listen’s end counts anew', async () => {
+  test("a listen held is no silence for a session's connection timeout either: a message meanwhile restarts its session timer alone, and the listen's end counts anew", async () => {
     const clock = createTestClock();
     const {
       ask,
@@ -1020,7 +1020,7 @@ test.describe('createServer', () => {
     expect(server.sessions.has(first)).toBe(false);
   });
 
-  test('a session’s session timeout ends its session while a listen is held: its subscription’s failure goes out, and the connection stays held', async () => {
+  test("a session's session timeout ends its session while a listen is held: its subscription's failure goes out, and the connection stays held", async () => {
     const clock = createTestClock();
     const {
       ask,
@@ -1230,7 +1230,7 @@ test.describe('createServer', () => {
       .toEqual([[control.closeError, first]]);
   });
 
-  test('a command unanswered in time closes its connection, as the server’s default or the command says', async () => {
+  test("a command unanswered in time closes its connection, as the server's default or the command says", async () => {
     const { ask, closed, transport } = createScriptedTransport();
     const ping = { ...echo, procedureId: 3, procedureName: 'ping' };
     const command = (server: ReturnType<typeof createServer>, closeOnTimeout?: boolean) => {
@@ -1273,7 +1273,7 @@ test.describe('createServer', () => {
     }
   });
 
-  test('dispose lets go of the sessions’ events too, and a resolver that finishes after it stores nothing', async () => {
+  test("dispose lets go of the sessions' events too, and a resolver that finishes after it stores nothing", async () => {
     const { ask, transport } = createScriptedTransport();
     const inner = createSessionManager();
     const offs: string[] = [];
@@ -1361,7 +1361,7 @@ test.describe('createServer', () => {
     ).toEqual([0, 0, 0, 0]);
   });
 
-  test('builds its sessions with their own options on its transport’s clock', async () => {
+  test("builds its sessions with their own options on its transport's clock", async () => {
     const clock = createTestClock();
     const { open, transport } = createScriptedTransport({ clock });
 

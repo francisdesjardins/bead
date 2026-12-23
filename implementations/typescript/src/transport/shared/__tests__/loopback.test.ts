@@ -466,7 +466,7 @@ test.describe('loopback', () => {
   });
 
   // spec 13.4.2
-  test('says nothing of the loopback once a localhost name’s connect opened a socket', () => {
+  test("says nothing of the loopback once a localhost name's connect opened a socket", () => {
     // * as a fetch fails once its socket opened: reset as it read, closed unanswered, or no cause
     for (const cause of [
       Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET', syscall: 'read' }),
@@ -541,7 +541,7 @@ test.describe('loopback', () => {
   });
 
   // spec 13.4.2
-  test('hands the winner to undici’s own connector under https, and lets the winner go where that connector throws', async () => {
+  test("hands the winner to undici's own connector under https, and lets the winner go where that connector throws", async () => {
     await using listener = await listenOn('127.0.0.1');
     // * undici's connector, which notes what it is handed, and throws once told to
     const handed: IUndiciConnectOptions[] = [];

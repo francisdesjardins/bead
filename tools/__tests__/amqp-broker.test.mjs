@@ -127,7 +127,7 @@ describe('the broker the cases play against', () => {
     }
   });
 
-  test('authenticates the cases’ users, the interop’s and its own check’s, each once', () => {
+  test("authenticates the cases' users, the interop's and its own check's, each once", () => {
     assert.deepEqual(usersOf({ ...BROKER, users: ['peer', 'ts-server'] }), [
       'peer',
       'ts-server',
@@ -167,7 +167,7 @@ describe('the broker the cases play against', () => {
   });
 });
 
-describe('spec 15.38’s permissions', () => {
+describe("spec 15.38's permissions", () => {
   test('match each text given to the letter, anchored', () => {
     assert.equal(exactly(['bead.s.a.b']), '^bead\\.s\\.a\\.b$');
     assert.equal(exactly(['bead', 'bead.i.a']), '^(bead|bead\\.i\\.a)$');
@@ -222,7 +222,7 @@ describe('spec 15.38’s permissions', () => {
     }
   });
 
-  test('let each case’s user serve and call every name of the cases, and read a queue of its own bound by them', () => {
+  test("let each case's user serve and call every name of the cases, and read a queue of its own bound by them", () => {
     const peer = grantOf('peer');
 
     for (const name of ['bead.s.interop', 'bead.s.nobody']) {
@@ -240,7 +240,7 @@ describe('spec 15.38’s permissions', () => {
     }
   });
 
-  test('let the interop’s servers read their names alone and its clients write them, neither a queue of its own', () => {
+  test("let the interop's servers read their names alone and its clients write them, neither a queue of its own", () => {
     const server = grantOf('ts-server');
     const client = grantOf('cs-client');
 
@@ -262,7 +262,7 @@ describe('spec 15.38’s permissions', () => {
     assert.ok(!server.may.configure.test('bead.p.ts-server'));
   });
 
-  test('let the readiness check’s user read every queue, its listing and its purge, and configure and write nothing', () => {
+  test("let the readiness check's user read every queue, its listing and its purge, and configure and write nothing", () => {
     const fixture = grantOf('fixture');
 
     assert.equal(fixture.configure, '');
@@ -274,7 +274,7 @@ describe('spec 15.38’s permissions', () => {
 });
 
 describe('the definitions it imports', () => {
-  test('provision the root’s topic exchange and a queue for each name, bound to it by its own name, and none for a name no deployment provisioned', () => {
+  test("provision the root's topic exchange and a queue for each name, bound to it by its own name, and none for a name no deployment provisioned", () => {
     const definitions = definitionsOf(BROKER, { password: 'p' });
 
     assert.deepEqual(definitions.exchanges, [
@@ -321,7 +321,7 @@ describe('the definitions it imports', () => {
     assert.deepEqual(definitions.vhosts, [{ name: '/' }]);
   });
 
-  test('authenticate each user by the run’s password, as RabbitMQ hashes it: a salt, then the SHA-256 of the salt and the password', () => {
+  test("authenticate each user by the run's password, as RabbitMQ hashes it: a salt, then the SHA-256 of the salt and the password", () => {
     const salt = Buffer.from([1, 2, 3, 4]);
     const hash = Buffer.from(passwordHashOf('pässword', salt), 'base64');
 
@@ -359,7 +359,7 @@ describe('the definitions it imports', () => {
     );
   });
 
-  test('grant each user its permissions on the vhost, and its topic permissions on the root’s exchange', () => {
+  test("grant each user its permissions on the vhost, and its topic permissions on the root's exchange", () => {
     const definitions = definitionsOf(BROKER, { password: 'p' });
     const grants = grantsOf(BROKER);
 
@@ -380,7 +380,7 @@ describe('the definitions it imports', () => {
 });
 
 describe('AMQP 1.0, by hand', () => {
-  test('writes its protocol headers, SASL’s then AMQP’s', () => {
+  test("writes its protocol headers, SASL's then AMQP's", () => {
     assert.deepEqual([...SASL_HEADER], [0x41, 0x4d, 0x51, 0x50, 3, 1, 0, 0]);
     assert.deepEqual([...AMQP_HEADER], [0x41, 0x4d, 0x51, 0x50, 0, 1, 0, 0]);
   });
@@ -443,7 +443,7 @@ describe('AMQP 1.0, by hand', () => {
     assert.match(nextOf(Buffer.from([0, 0, 0, 4, 2, 0, 0, 0])).problem, /4 bytes/);
   });
 
-  test('reads a sasl-outcome’s code, and a CLOSE’s condition or no error', () => {
+  test("reads a sasl-outcome's code, and a CLOSE's condition or no error", () => {
     assert.equal(outcomeCodeOf(Buffer.from([0x00, 0x53, 0x44, 0xc0, 3, 1, 0x50, 1])), 1);
     assert.equal(outcomeCodeOf(Buffer.from([0x00, 0x53, 0x44, 0x45])), null);
     assert.equal(closeConditionOf(Buffer.from([0x00, 0x53, 0x18, 0x45])), null);
@@ -478,7 +478,7 @@ describe('the command line', () => {
     ]);
   });
 
-  test('refuses what is no usage, naming it, a broker of MQTT’s and a native broker among it', () => {
+  test("refuses what is no usage, naming it, a broker of MQTT's and a native broker among it", () => {
     assert.match(parseCommand([]).problem, /no action/);
     assert.match(parseCommand(['run']).problem, /after --/);
     assert.match(parseCommand(['stop', 'bead-mqtt-0a1b2c3d']).problem, /bead-mqtt-0a1b2c3d/);

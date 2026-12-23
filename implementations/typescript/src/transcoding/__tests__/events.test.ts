@@ -104,7 +104,7 @@ test('writes the result, then each notification as a message, then the failure t
   expect(quiet.written.length).toBe(2);
 });
 
-test('refuses a heartbeat of 0, -1 or NaN in the gateway’s words, and holds 1.5 as 2', () => {
+test("refuses a heartbeat of 0, -1 or NaN in the gateway's words, and holds 1.5 as 2", () => {
   const clock = createTestClock();
 
   for (const [heartbeat, written] of [
@@ -158,7 +158,7 @@ test('credits each notification once the event before it was taken', async () =>
   expect(pending.length).toBe(3);
 });
 
-test('refuses a second result, and a result or a notification once its failure ended it, as its caller’s bug', async () => {
+test("refuses a second result, and a result or a notification once its failure ended it, as its caller's bug", async () => {
   const clock = createTestClock();
   const { sink, told, written } = createSink();
   const stream = createEventStream(sink, { clock, heartbeat: Number.POSITIVE_INFINITY });

@@ -679,7 +679,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     }).toThrow("an adapter's tls is carried over amqps");
   });
 
-  test('fails its start over TLS where its broker’s certificate chains to no authority it trusts', async () => {
+  test("fails its start over TLS where its broker's certificate chains to no authority it trusts", async () => {
     await using secured = await createAmqpScript({ tls: TLS_FIXTURE });
 
     for (const authentication of [{ password: PASSWORD }, { tls: CERTIFIED }]) {
@@ -701,7 +701,7 @@ test.describe('createAmqpBrokerAdapter', () => {
   });
 
   // spec 15.39
-  test('links over TLS by a host its broker’s certificate names, and fails its start by one it does not', async () => {
+  test("links over TLS by a host its broker's certificate names, and fails its start by one it does not", async () => {
     // * each leaf names one host alone, which takes it, and the other host of the same script
     // refuses it
     for (const [cert, key, named, other] of [
@@ -760,7 +760,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
-  test('reads its link down from its AMQP 1.0 stop’s call', async () => {
+  test("reads its link down from its AMQP 1.0 stop's call", async () => {
     const adapter = adapterOf(script);
 
     await inboxUp({ adapter, script });
@@ -1021,7 +1021,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('reports no payload room when its sender’s bound cannot hold a message and refuses even an empty publication', async () => {
+  test("reports no payload room when its sender's bound cannot hold a message and refuses even an empty publication", async () => {
     script.policy.maximumMessageSize = 1;
 
     const adapter = adapterOf(script);
@@ -1120,7 +1120,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('declares its inbox exclusive, classic and not durable through management on its own connection, binds it to its root’s exchange, and is up once its receiver attached (spec 15.33)', async () => {
+  test("declares its inbox exclusive, classic and not durable through management on its own connection, binds it to its root's exchange, and is up once its receiver attached (spec 15.33)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script });
     let isHeld = false;
@@ -1224,7 +1224,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([adapter.isLinked, downs]).toEqual([false, []]);
   });
 
-  test('fails its start and closes its connection when its management’s link is detached, its session ended or its connection lost between its inbox’s declaration and its binding, and leaves no queue of its id behind (spec 15.33)', async () => {
+  test("fails its start and closes its connection when its management's link is detached, its session ended or its connection lost between its inbox's declaration and its binding, and leaves no queue of its id behind (spec 15.33)", async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
     const between = (
@@ -1274,7 +1274,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(adapter.isLinked).toBe(false);
   });
 
-  test('tells its link lost once on the end of its connection, or of its inbox’s session or receiver, closes its connection, and lets nothing of a lost link reach the next (spec 15.33)', async () => {
+  test("tells its link lost once on the end of its connection, or of its inbox's session or receiver, closes its connection, and lets nothing of a lost link reach the next (spec 15.33)", async () => {
     const adapter = adapterOf(script);
     const { downs, messages } = heardOf(adapter);
 
@@ -1371,7 +1371,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs.length, later, heard]).toEqual([4, [], []]);
   });
 
-  test('attaches a held name’s receiver again once, on a fresh session, when its broker ends it, telling no loss, and tells its link lost when that is refused or the name is lost again, never attaching a name it lets go (spec 15.33)', async () => {
+  test("attaches a held name's receiver again once, on a fresh session, when its broker ends it, telling no loss, and tells its link lost when that is refused or the name is lost again, never attaching a name it lets go (spec 15.33)", async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -2051,7 +2051,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await quick.stop();
   });
 
-  test('refuses a name whose ATTACH names no source and is detached, whose session its broker ends, or past its broker’s channel-max, naming it, and keeps every other (spec 15.34)', async () => {
+  test("refuses a name whose ATTACH names no source and is detached, whose session its broker ends, or past its broker's channel-max, naming it, and keeps every other (spec 15.34)", async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -2151,7 +2151,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
-  test('tells its link lost before it fails a name’s subscription whose ATTACH is pending, its connection cut or closed by its broker (spec 15.21, 15.24, 15.33)', async () => {
+  test("tells its link lost before it fails a name's subscription whose ATTACH is pending, its connection cut or closed by its broker (spec 15.21, 15.24, 15.33)", async () => {
     // * the cut and a CLOSE naming an error; rhea holds its inbox on channel 0 for the whole link,
     // so no name's session is on a channel below it
     const legs: [string, (link: IAmqpScriptedLink) => void][] = [
@@ -2251,7 +2251,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
-  test('fails a name’s subscription not held within connectTimeout, ends its session and keeps its link, gives no credit to an ATTACH answered after that END, and lets that name go at once (spec 15.34)', async () => {
+  test("fails a name's subscription not held within connectTimeout, ends its session and keeps its link, gives no credit to an ATTACH answered after that END, and lets that name go at once (spec 15.34)", async () => {
     test.setTimeout(60_000);
 
     const pastBound = (queue: string): string => {
@@ -2386,7 +2386,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
-  test('waits for the channel an ended session holds, begins each name’s session as its broker’s END comes, in the order asked, and fails one past its connectTimeout, naming channel-max, its link kept (spec 15.34)', async () => {
+  test("waits for the channel an ended session holds, begins each name's session as its broker's END comes, in the order asked, and fails one past its connectTimeout, naming channel-max, its link kept (spec 15.34)", async () => {
     test.setTimeout(60_000);
 
     const waits = async (): Promise<void> => {
@@ -2555,7 +2555,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await Promise.all([asked(), attachedAgain(), stopped()]);
   });
 
-  test('attaches a lost name again before a sending session and a new name that wait for a channel, none past its broker’s channel-max (spec 15.33, 15.34)', async () => {
+  test("attaches a lost name again before a sending session and a new name that wait for a channel, none past its broker's channel-max (spec 15.33, 15.34)", async () => {
     test.setTimeout(60_000);
 
     const againOf = async (link: IAmqpScriptedLink): Promise<void> => {
@@ -2733,7 +2733,7 @@ test.describe('createAmqpBrokerAdapter', () => {
       const stopping = watchedOf(adapter.stop());
 
       await sleep(5_000);
-      expect([published.said, stopping.said], 'its stop past the session’s bound').toEqual([
+      expect([published.said, stopping.said], "its stop past the session's bound").toEqual([
         undefined,
         undefined,
       ]);
@@ -2912,7 +2912,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
-  test('grants its inbox’s receiver linkCredit as it attaches and one more as each message is settled, never as it arrives (spec 15.34)', async () => {
+  test("grants its inbox's receiver linkCredit as it attaches and one more as each message is settled, never as it arrives (spec 15.34)", async () => {
     const adapter = adapterOf(script, { linkCredit: 3 });
     const { messages } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -2966,7 +2966,7 @@ test.describe('createAmqpBrokerAdapter', () => {
   });
 
   // spec 15.37.2
-  test('grants a name’s receiver a credit of 1, so that of the OPENs its broker holds for a member with room for one it hands on one, the others left in the name’s queue, none refused (spec 15.34)', async () => {
+  test("grants a name's receiver a credit of 1, so that of the OPENs its broker holds for a member with room for one it hands on one, the others left in the name's queue, none refused (spec 15.34)", async () => {
     const adapter = adapterOf(script);
     const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
     const server = createBrokerTransportServer(participant, {
@@ -3492,7 +3492,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs, adapter.isLinked]).toEqual([[{ isTakenOver: false }], false]);
   });
 
-  test('publishes each parcel as one message of format 0 to the anonymous terminus, unsettled, its to the topic’s exchange address, a life its header’s ttl in milliseconds rounded up where one is asked, and nothing else (spec 15.35)', async () => {
+  test("publishes each parcel as one message of format 0 to the anonymous terminus, unsettled, its to the topic's exchange address, a life its header's ttl in milliseconds rounded up where one is asked, and nothing else (spec 15.35)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script });
     const payload = Uint8Array.of(1, 2, 3);
@@ -3550,7 +3550,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await quick.stop();
   });
 
-  test('holds its publications to its sender’s credit, the next going as credit comes, in their order, and delays no receiver for them (spec 15.35)', async () => {
+  test("holds its publications to its sender's credit, the next going as credit comes, in their order, and delays no receiver for them (spec 15.35)", async () => {
     script.policy.credit = 2;
 
     const adapter = adapterOf(script);
@@ -3589,7 +3589,7 @@ test.describe('createAmqpBrokerAdapter', () => {
   });
 
   // spec 15.24, 15.35
-  test('sends what waits on its link credit before its stop’s close, within its connectTimeout, and fails what has not gone by then', async () => {
+  test("sends what waits on its link credit before its stop's close, within its connectTimeout, and fails what has not gone by then", async () => {
     script.policy.credit = 1;
 
     const clock = createTestClock();
@@ -3673,7 +3673,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(downs, 'no loss told').toEqual([]);
   });
 
-  test('deletes its inbox through its broker’s management at its stop, once what it was handed has its outcome and before it detaches its receivers and closes its connection (spec 15.33)', async () => {
+  test("deletes its inbox through its broker's management at its stop, once what it was handed has its outcome and before it detaches its receivers and closes its connection (spec 15.33)", async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -3758,7 +3758,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('refuses a publication past its sender’s max-message-size before it goes (spec 15.35)', async () => {
+  test("refuses a publication past its sender's max-message-size before it goes (spec 15.35)", async () => {
     script.policy.maximumMessageSize = 1_024;
 
     const adapter = adapterOf(script);
@@ -3790,7 +3790,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(adapter.maximumPayloadBytes(INBOX)).toBe(room);
   });
 
-  test('checks a replacement sender’s smaller bound before queued publications go and keeps its other sender and link', async () => {
+  test("checks a replacement sender's smaller bound before queued publications go and keeps its other sender and link", async () => {
     for (const topic of [INBOX, NAME]) {
       script.policy.maximumMessageSize = 4_096;
 
@@ -4071,7 +4071,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     ]).toEqual([largestPayload('/exchanges/bead/bead.i.ada', LARGEST_UINT), 16_777_159]);
   });
 
-  test('gives up a start, a subscription or a publication its signal aborts: a start’s connection closed, a name’s session ended, a publication that waits on credit left unsent', async () => {
+  test("gives up a start, a subscription or a publication its signal aborts: a start's connection closed, a name's session ended, a publication that waits on credit left unsent", async () => {
     const adapter = adapterOf(script);
     const { downs } = heardOf(adapter);
 
@@ -4451,7 +4451,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     await expect(script.link({ within: 200 })).rejects.toThrow('no link came');
   });
 
-  test('aborts its password provider’s signal once its start ends, linked or not', async () => {
+  test("aborts its password provider's signal once its start ends, linked or not", async () => {
     const signals: AbortSignal[] = [];
     // whether its signal was live as it answered
     const live: boolean[] = [];
@@ -4610,7 +4610,7 @@ test.describe('createAmqpBrokerAdapter', () => {
   });
 
   // spec 15.33
-  test('refuses a password or its provider over amqp off the loopback, after its password’s other refusals and its host’s', () => {
+  test("refuses a password or its provider over amqp off the loopback, after its password's other refusals and its host's", () => {
     let asked = 0;
     const provider = (): string => {
       asked += 1;
@@ -4883,7 +4883,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     }
   });
 
-  test('fails its start and closes its connection when its management’s link is detached, its session ended or its connection lost between its inbox’s declaration and its binding, and leaves no queue of its id behind (spec 15.33)', async () => {
+  test("fails its start and closes its connection when its management's link is detached, its session ended or its connection lost between its inbox's declaration and its binding, and leaves no queue of its id behind (spec 15.33)", async () => {
     const url = brokerUrl();
     const id = 'coming';
     const relay = await relayTo(url);
@@ -4950,7 +4950,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     }
   });
 
-  test('refuses a name whose ATTACH names no source and is detached, whose session its broker ends, or past its broker’s channel-max, naming it, and keeps every other (spec 15.34)', async () => {
+  test("refuses a name whose ATTACH names no source and is detached, whose session its broker ends, or past its broker's channel-max, naming it, and keeps every other (spec 15.34)", async () => {
     const url = brokerUrl();
     const adapter = createAmqpBrokerAdapter({ id: 'quiet', password: AMQP_PASSWORD, url });
     const { downs } = heardOf(adapter);
@@ -5060,7 +5060,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     }
   });
 
-  test('carries a link through RabbitMQ’s topic exchange, a name’s queue consumed by two in turn (spec 15.32)', async () => {
+  test("carries a link through RabbitMQ's topic exchange, a name's queue consumed by two in turn (spec 15.32)", async () => {
     const url = brokerUrl();
     const ids = ['ada', 'bob'];
     const adapters = ids.map((id) => {
@@ -5146,7 +5146,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     }
   });
 
-  test('an OPEN that comes during a participant’s stop waits in its name’s queue and is answered at its next link (spec 15.21, 15.38)', async () => {
+  test("an OPEN that comes during a participant's stop waits in its name's queue and is answered at its next link (spec 15.21, 15.38)", async () => {
     const url = brokerUrl();
     // * the stopping participant a round trip of 300 ms away, so that its broker hands it the OPEN
     // before it read its DETACH
@@ -5210,7 +5210,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
 
       await stopping;
       await sleep(500);
-      expect([outcome.value, opened], 'waiting in its name’s queue').toEqual(['waiting', 1]);
+      expect([outcome.value, opened], "waiting in its name's queue").toEqual(['waiting', 1]);
       expect(closes, 'the connection it held closed with 1001').toEqual([false]);
 
       // * its next link serves the name, and takes it, its third leg a round trip later
@@ -5238,7 +5238,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
 
 // spec 13.4.2: a connection to a localhost name, connected by Bead to the loopback itself
 test.describe('createAmqpBrokerAdapter, on the loopback', () => {
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers", async () => {
     const headers: Buffer[] = [];
     const listener = createServer((socket) => {
       socket.once('data', (data) => {
@@ -5427,7 +5427,7 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
-  test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
+  test("says nothing of the loopback once a localhost name's connect opened a socket", async () => {
     // * a port nothing listens on, its connect refused at both addresses, then a socket that opened
     // and closed unanswered
     await using closed = await closedPort();
