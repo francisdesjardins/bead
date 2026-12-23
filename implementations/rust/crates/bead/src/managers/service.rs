@@ -1475,7 +1475,7 @@ where
                     .map(|value| (result.header.call_id, value)),
             };
 
-            if let Some(step) = traced {
+            if let Some(step) = &traced {
                 let (error, rx): (Option<TracedError>, Option<Traced>) = match &outcome {
                     Ok((_, value)) => (None, Some(Arc::new(value.clone()))),
                     Err(reason) => (Some(Arc::new(reason.clone())), traced_failure_of(reason)),
@@ -1489,7 +1489,7 @@ where
                         error,
                         is_answered: true,
                         rx,
-                        ..step
+                        ..step.clone()
                     },
                 );
             }
