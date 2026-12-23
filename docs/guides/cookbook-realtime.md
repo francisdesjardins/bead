@@ -105,7 +105,7 @@ A call a hook refuses is answered `ACCESS_DENIED`, with the hook's `Detail`.
 **The client presents.** A TypeScript client gives its default credential as it is built, and
 renews it when a call is refused `SESSION_REQUIRED`: the router withdraws it, and every call that
 would present it fails before it goes until the application gives it another. From the
-[TypeScript side's README](../../implementations/typescript/README.md#the-bead-envelope):
+[TypeScript side's README](../../implementations/typescript/README.md#credentials):
 
 ```ts
 const client = createWebSocketClient({ credential: { scheme: CredentialScheme.JWT, token } });
@@ -131,7 +131,7 @@ What to know before shipping it:
   terminates TLS. A server on the loopback counts as secure; one behind a proxy on the same machine
   that serves the network in the clear says `Secure = false`. Behind a proxy, `TrustedProxies` and
   `UnnamedProxies` say whose `X-Forwarded-For` the server believes
-  ([the C# side's README](../../implementations/dotnet/README.md)).
+  ([the C# side's README](../../implementations/dotnet/README.md#hosts-origins-and-proxies)).
 - A token renewed that resolves to the same identifier, its issuer with its `sid` or its `sub`,
   keeps the subscriptions its session bounds.
 

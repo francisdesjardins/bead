@@ -137,4 +137,8 @@ Turn on the features you need on that line, such as `websocket`, `http`, `mqtt`,
 `gateway`. `francisdesjardins-bead-protobuf` and `francisdesjardins-bead-protobuf-build` take the same
 Git URL and tag.
 
+The messages beadc generates also need `buffa` and `buffa-descriptor`, at the exact version that beadc's
+release generates for. [`examples/hello/rust/Cargo.toml`](../../examples/hello/rust/Cargo.toml) has both
+lines, with their features.
+
 Commit your `Cargo.lock`. It pins the commit the tag resolved to.

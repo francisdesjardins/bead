@@ -42,17 +42,19 @@ dotnet test --solution Bead.slnx
 Every warning is an error, and every public member has a doc comment. Each project under `src` keeps its
 public surface in two files: `PublicAPI.Shipped.txt` is what the last release shipped, and
 `PublicAPI.Unshipped.txt` is what changed since. The build fails on a public symbol neither lists, and on
-a listed one that is gone.
+a listed one that is gone. A symbol you remove gets a line in `PublicAPI.Unshipped.txt`, `*REMOVED*`
+before it, and a release brings `PublicAPI.Shipped.txt` up to date with those lines.
 
 With `CI=true`, a restore that would change a `packages.lock.json` fails. The core's tests generate
 `Probe` from `spec/codecs.proto` at each build, so nothing generated is committed for them. The
-[C# README](../implementations/dotnet/README.md) describes the layout and the modules.
+[C# README](../implementations/dotnet/README.md) describes the projects and how the core is split.
 
 ## Rust
 
 In `implementations/rust`. `rust-toolchain.toml` pins Rust 1.99.1, and rustup installs it with the
-components and the browser target the checks use. On Windows you also need the MSVC build tools. The core
-is pure Rust, but the sockets' TLS is aws-lc-rs, which a C compiler builds.
+components and the browser target the checks use. On Windows you also need the MSVC build tools, or the GNU
+host with MinGW-w64's `dlltool` on the `PATH`. The core is pure Rust, but the sockets' TLS is aws-lc-rs, which
+a C compiler builds.
 
 ```sh
 cd implementations/rust
@@ -78,13 +80,15 @@ cargo deny --manifest-path ../../examples/hello/rust/Cargo.toml --locked check
 ```
 
 The list is long because clippy runs on each feature alone. The last clippy run checks that the core
-compiles for a browser's target. It is compiled there and never run.
+compiles for a browser's target. It is compiled there and never run. `cargo deny` allows one version of each
+dependency, and `node ../../tools/cargo-lock-align.mjs` rewrites a lock that holds two where one serves. CI
+runs it with `--check`.
 
-Warnings are errors and `unsafe` is forbidden
+Warnings are errors, which `CARGO_BUILD_WARNINGS=warn` lifts for one run, and `unsafe` is forbidden
 ([0044](decisions/0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The
 tests of `bead-house` hold the house rules no lint covers, such as the parameter rule and each crate's
 public surface, listed under `crates/bead-house/surfaces/`. `BEAD_HOUSE_WRITE=1` writes those lists again.
-The [Rust README](../implementations/rust/README.md) describes the crates and the modules.
+The [Rust README](../implementations/rust/README.md) describes the crates and how to use them.
 
 ## The builder
 
@@ -105,6 +109,14 @@ node src/cli.ts blueprint --check ../spec/interop-blueprint.json
 
 The last two lines hold the interop service's blueprint to beadc's rules and to its written form.
 
+A test that needs protoc or protoc-gen-buffa skips when beadc does not find it. It fails instead under
+`BEADC_PROTOC_REQUIRED=1` or `BEADC_PROTOC_GEN_BUFFA_REQUIRED=1`, as in CI.
+
+The goldens, `builder/test/golden/`, are what the targets write. After a change to a target,
+`BEADC_WRITE_GOLDEN=1 yarn test` writes them again. `yarn type-check` compiles the TypeScript ones, the C#
+solution its own, and the Rust workspace's `bead-goldens` the Rust ones. `yarn options:generate` writes the
+code that reads the options, and `yarn unicode:generate` the Unicode tables of a `pattern`.
+
 Each side's interop code is generated from that blueprint, as the root's [`beadc.yaml`](../beadc.yaml)
 says. From the root, this checks that the committed code is what beadc writes. Without `--check`, it
 writes it. It needs neither protoc nor protoc-gen-buffa.
@@ -113,7 +125,8 @@ writes it. It needs neither protoc nor protoc-gen-buffa.
 node builder/src/cli.ts generate --check
 ```
 
-The [builder's README](../builder/README.md) has the commands, the rules, the three targets and the image.
+The [builder's README](../builder/README.md) has the commands, the rules, the three targets, the image and
+how to build it.
 
 ## The example
 
@@ -157,6 +170,8 @@ run, with a password drawn for it, and stop it when the command ends:
 ```sh
 cd implementations/typescript && node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt
 cd implementations/typescript && node ../../tools/amqp-broker.mjs run -- yarn test:amqp
+cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Transport.Mqtt.Tests
+cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Transport.Amqp.Tests
 cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"
 cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=AMQP"
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports
