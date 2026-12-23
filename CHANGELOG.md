@@ -391,6 +391,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On Windows, the Rust side's MQTT 5 link keeps no second handle on its socket. A process started as
   the link connected could inherit that handle, and the connection then stayed open until the
   process exited.
+- A one-file Node bundle that holds MQTT.js links over `ws` and `wss` with no package beside it: the
+  TypeScript side holds its close on the socket MQTT.js makes, and loads no `ws` of its own.
 - A client leaves a host's final dot out of its TLS server name over every dialer it owns, and
   checks its server's certificate against that name (spec 13.4, 15.39; RFC 6066 §3). `localhost.`
   is named `localhost` there, while its dial, its judgement and its request's `Host` keep the dot.

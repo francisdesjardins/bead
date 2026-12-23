@@ -6,14 +6,21 @@
 
 // dependencies
 
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { MqttClient } from 'mqtt';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
+import { build } from 'esbuild';
 import {
   parser,
   generate,
@@ -7396,6 +7403,50 @@ test.describe('createMqttBrokerAdapter', () => {
       await adapter.stop();
     }
   });
+
+  test('links over a WebSocket in Node from a one-file bundle that holds MQTT.js, no package beside it', async () => {
+    await using broker = await wsBrokerOf();
+    const folder = await mkdtemp(join(tmpdir(), 'bead-bundle-'));
+
+    try {
+      const outfile = join(folder, 'link.mjs');
+
+      await build({
+        // * MQTT.js is CommonJS, which asks Node's own modules by `require`
+        banner: {
+          js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+        },
+        bundle: true,
+        external: ['bufferutil', 'utf-8-validate'],
+        format: 'esm',
+        logLevel: 'silent',
+        outfile,
+        platform: 'node',
+        stdin: {
+          contents: `
+            import { createMqttBrokerAdapter } from '../mqtt-broker-adapter';
+
+            const adapter = createMqttBrokerAdapter({ id: 'ada', password: 'secret', url: process.argv[2] });
+
+            await adapter.start();
+            console.log(String(adapter.isLinked));
+            await adapter.stop();
+          `,
+          loader: 'ts',
+          resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+        },
+      });
+
+      const { stdout } = await promisify(execFile)(process.execPath, [outfile, broker.url], {
+        cwd: folder,
+        timeout: PATIENCE,
+      });
+
+      expect(stdout.trim()).toBe('true');
+    } finally {
+      await rm(folder, { force: true, recursive: true });
+    }
+  });
 });
 
 test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
@@ -7715,10 +7766,12 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
         })
       ).toEqual([
         {
+          finishRequest: expect.any(Function),
           maxPayload: 104_857_600,
           perMessageDeflate: false,
         },
         {
+          finishRequest: expect.any(Function),
           maxPayload: 268_435_460,
           perMessageDeflate: false,
         },

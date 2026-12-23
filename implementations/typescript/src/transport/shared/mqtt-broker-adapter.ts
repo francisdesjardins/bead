@@ -265,14 +265,6 @@ interface IClosingHold {
   readonly end: () => void;
 }
 
-/** The `WebSocket` of the `ws` MQTT.js itself loads in Node. */
-type MqttWebSocketClass = new (
-  url: string,
-  protocols: string[],
-  // oxlint-disable-next-line bead/options-last -- `ws`'s own constructor, which MQTT.js calls so
-  options: IClientOptions['wsOptions']
-) => IClosingSocket;
-
 // constants
 
 /** How long a start waits for its password, where it asks its provider, and its CONNACK, a subscription for its SUBACK, a subscription let go for its UNSUBACK, and a stop for what it was handed, its UNSUBACKs and the settle of what it handed on, then for its DISCONNECT and its close, by default: 30 seconds (spec 15.30). */
@@ -418,23 +410,6 @@ const mqttWebSocketOptions = (
   maximumPacketSize: number
 ): NonNullable<IClientOptions['wsOptions']> => {
   return { maxPayload: Math.max(WS_MESSAGE_BYTES, maximumPacketSize), perMessageDeflate: false };
-};
-
-let mqttWebSocket: MqttWebSocketClass | undefined;
-
-// ! the `ws` MQTT.js itself loads, whose `createWebSocketStream` wraps the socket built here: a
-// bump of MQTT.js re-reads its lib/connect/ws.js
-const mqttWebSocketOf = (): MqttWebSocketClass => {
-  if (mqttWebSocket === undefined) {
-    const nodeModule = builtinOf('node:module') as {
-      createRequire(from: string): { (id: string): unknown; resolve(id: string): string };
-    };
-    const entry = nodeModule.createRequire(import.meta.url).resolve('mqtt');
-
-    mqttWebSocket = nodeModule.createRequire(entry)('ws') as MqttWebSocketClass;
-  }
-
-  return mqttWebSocket;
 };
 
 /**
@@ -1484,15 +1459,15 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       // message whole, bounded by its Maximum Packet Size at least, no permessage-deflate offered
       ...(isNode()
         ? {
-            // * its socket of MQTT.js's own `ws`, given the options MQTT.js wrote a `wss` link's
-            // TLS into, and its close held
-            createWebsocket: (webSocketUrl: string, protocols: string[], built: IClientOptions) => {
-              const MqttWebSocket = mqttWebSocketOf();
-
-              return heldClose(new MqttWebSocket(webSocketUrl, protocols, built.wsOptions));
-            },
             wsOptions: {
               ...mqttWebSocketOptions(maximumPacketSize),
+              // ! its close held on the socket MQTT.js builds of its own `ws`, handed over before a
+              // stream wraps it: a one-file bundle holds no `ws` to look for on disk; a bump of
+              // `ws` re-reads its initAsClient
+              finishRequest: (request: { end(): unknown }, socket: IClosingSocket) => {
+                heldClose(socket);
+                request.end();
+              },
               ...(protocol === 'wss:' ? named : {}),
               ...(isLocalhostName(hostname)
                 ? {
