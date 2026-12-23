@@ -237,7 +237,7 @@
     "esbuild": "0.28.2",
     "mqtt": "5.17.0",
     "mqtt-packet": "9.0.2",
-    "oxfmt": "0.82.0",
+    "oxfmt": "0.83.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "rhea": "3.0.5",
