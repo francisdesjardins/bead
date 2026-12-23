@@ -11,7 +11,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_PROTOCOL};
@@ -30,6 +30,7 @@ use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportErr
 use crate::failure::byte_count_of;
 use crate::judgement::connect_target::ConnectTarget;
 use crate::life::ClientLife;
+use crate::lock::locked;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
@@ -73,10 +74,6 @@ const REFUSAL_HEADER: &str = "bead-refusal";
 // what a credential that no field can carry is refused with
 const NO_FIELD_VALUE: &str =
     "a credential holds visible ASCII, spaces and tabs alone, none first or last";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How a WebSocket transport client holds its connection.
 #[derive(Debug, Clone, Default)]

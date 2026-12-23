@@ -12,7 +12,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use ::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
@@ -41,6 +41,7 @@ use crate::http::server::{EXCHANGE_TIMEOUT, INACTIVITY_TIMEOUT, MAXIMUM_BODY_BYT
 use crate::http::wire::Spawner;
 use crate::judgement::items::{BareItem, parse_item};
 use crate::life::ClientLife;
+use crate::lock::locked;
 use crate::net::bounds::hold_count;
 use crate::net::racing::{RacingOptions, Resolve, connect_racing};
 use crate::net::target::target_of;
@@ -94,10 +95,6 @@ const CANCELLED: &str = "the connect was cancelled";
 
 const NO_FIELD_VALUE: &str =
     "a credential holds visible ASCII, spaces and tabs alone, none first or last";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How an HTTP transport client holds its connection.
 #[derive(Debug, Clone, Default)]

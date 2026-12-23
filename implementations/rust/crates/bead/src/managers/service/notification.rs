@@ -5,7 +5,7 @@
 use core::any::Any;
 use core::fmt;
 use std::error::Error;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::sync::{Notify, oneshot};
@@ -19,14 +19,11 @@ use crate::debug::{DebugDirection, DebugType};
 use crate::errors::{CallError, ProgrammerError};
 use crate::failure::Failure;
 use crate::identity::Procedure;
+use crate::lock::locked;
 use crate::payloads::PayloadCodec;
 use crate::router::client::{NotificationLike, UnregisterNotificationOptions};
 use crate::router::core::DISPOSED;
 use crate::router::types::{BoxFuture, RouterError};
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What hears a notification's payload: what it settles with is reported when it fails.
 pub type NotificationCallback<T> =

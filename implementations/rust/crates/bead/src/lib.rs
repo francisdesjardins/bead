@@ -30,6 +30,7 @@ pub mod json;
 mod judgement;
 mod jwt_verifier;
 mod life;
+mod lock;
 mod managers;
 mod memory;
 mod metrics;

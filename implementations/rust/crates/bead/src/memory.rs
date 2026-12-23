@@ -8,7 +8,7 @@
 use core::fmt;
 use core::time::Duration;
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use bytes::Bytes;
@@ -22,6 +22,7 @@ use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportErr
 use crate::failure::ProcedureAddress;
 use crate::identity::procedures_taken_of;
 use crate::life::{ClientLife, Life};
+use crate::lock::locked;
 use crate::ordered::Ordered;
 use crate::owner::{Owner, WeakOwner};
 use crate::platform::runtime_of;
@@ -60,10 +61,6 @@ impl crate::owner::Owned for Pipe {}
 // before it (spec 15.13; decision 0045)
 fn later_on<J: FnOnce() + Send + 'static>(pipe: &WeakOwner<Pipe>, job: J) {
     pipe.offer(Box::new(move |_: &mut Pipe| job()));
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 // ── The server ───────────────────────────────────────────────────────────────────────────────
