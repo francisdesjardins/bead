@@ -847,7 +847,8 @@ where it is known for late, and reported elsewhere:
 they reserved of the budget admits the openings that wait for it, on any connection, as section
 12.4 says.
 
-12.11. A transfer of 20 MiB, with the limits by default:
+12.11. A transfer of 20 MiB, `maximumPayloadBytes` at 20 MiB on both sides and the other limits by
+default:
 
 ```text
 A1 10 04 05  00 00 00 07  00 02 00 05  00 00 00 00 01 40 00 00 | <1,048,556 bytes>
