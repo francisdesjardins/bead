@@ -475,11 +475,9 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 `HttpPolicy.Of` and give the result to both as `Policy`.
 
 To answer on your own ASP.NET Core application, map it with `endpoints.MapBeadGateway(gateway)` in place of
-`Start`. It is the application's fallback, and answers 404 to a path that is not its own. It never sees a path
-whose last segment has a dot, `/openapi.json` among them. To answer those too, map it with
-`endpoints.MapFallback("{*path}", gateway.Answer)` instead. A middleware that reads the body before the
-gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting the WebSocket or HTTP
-server in an application of yours is ahead.
+`Start`. It is the application's fallback, and answers 404 to a path that is not its own. A middleware that
+reads the body before the gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting
+the WebSocket or HTTP server in an application of yours is ahead.
 
 The generated `<Service>HttpClient` calls a gateway through `HttpClient`, on the default routes. Each procedure
 is a method, and one that notifies has a `Subscribe…` method that you read with `await foreach`. It throws the
