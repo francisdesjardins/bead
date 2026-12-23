@@ -215,8 +215,8 @@ Do not count a proxy you list. A client that can reach the server without going 
 write its own address there, so list the proxies instead if yours is reachable that way
 ([0030](../../docs/decisions/0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)).
 
-`Refusal` tells each request the transport refuses by a rule of Bead's, with what to add to `Hosts` or
-`Origins`, and never a credential. A malformed request that HTTP itself refuses, with a bare 400, is not told:
+`Refusal` leaves out what HTTP itself refuses, such as a malformed request's bare 400. It tells each request
+the transport refuses by a rule of Bead's, with what to add to `Hosts` or `Origins`, and never a credential:
 
 ```csharp
 server.Transport.Refusal += (refusal) =>
