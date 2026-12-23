@@ -1,31 +1,24 @@
 # Maintaining Bead
 
-This guide is for a maintainer who keeps the repository by hand: the gates and the order to run
-them in, what each workflow of [`.claude/workflows/`](../.claude/workflows/README.md) does and the
-procedure that does the same without it, the everyday chores, and the release. The
-[README](../README.md) says how each part builds and tests; this guide links it rather than
-repeating it. Commands run from the repository's root unless a step names a folder.
+This guide is for whoever keeps the repository running. It covers the checks and when to run them, CI,
+coverage, the benches, fuzzing, the everyday chores, the workflows done by hand, and the release.
+[Building Bead](building.md) says how to build and test each part. Commands run from the repository's
+root unless a step names a folder.
 
-## What a maintainer needs
+## What you need
 
-- git, with git-flow's commands (`git flow release start`, `git flow release finish`), and the
-  GitHub CLI, `gh`, which `tools/flow.mjs` and the steps below call;
-- each part's toolchain, as the README's [TypeScript](../README.md#typescript), [C#](../README.md#c),
-  [Rust](../README.md#rust) and [builder](../README.md#the-builder) sections name it;
-- a Python virtual environment with `spec/requirements.txt` installed, for `spec/check.py`, the
-  generators and the versions' floor
-  ([the specification](../README.md#the-specification-and-its-conformance-files));
-- Docker, for the brokers' fixtures and the supply chain's scanners;
-- the hooks, once per clone: `git config core.hooksPath .githooks`. `pre-commit` holds the staged
-  root files to their format, and `commit-msg` holds the subject to Conventional Commits.
+- Git 2.56 or newer. `git flow` is handy for releases, and the GitHub CLI, `gh`, is needed by
+  `tools/flow.mjs` and the steps below.
+- The toolchain of each part you touch, as [Building Bead](building.md) names it.
+- A Python virtual environment with `spec/requirements.txt` installed, for `spec/check.py`, the
+  generators and part of the versions check ([how to make one](../spec/README.md#changing-a-file)).
+- Docker, for the test brokers and the supply chain's scanners.
+- The hooks, turned on once per clone with `git config core.hooksPath .githooks`. Before each commit they
+  check the format of the staged root files and the commit's subject.
 
-## The gates
+## The checks
 
-Each gate is a command that fails. CI runs the jobs a change reaches: on a feature branch and a pull
-request into `develop`, those `tools/ci-scope.mjs` maps its changed paths to; on `develop`, `main`,
-a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of them
-([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)). A failed `scope` or `commits` job
-cancels the run.
+Each check is a command that fails.
 
 | Gate                     | Command                                                                                                            | What it refuses                                                                                                                                                                                                                                                                      | CI job                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
@@ -33,6 +26,8 @@ cancels the run.
 | Links                    | `node tools/check-links.mjs`                                                                                       | a relative Markdown link to no file or folder git keeps, or to an anchor no heading gives                                                                                                                                                                                            | `commits`                      |
 | Cited tests              | `node tools/check-citations.mjs`                                                                                   | a test `docs/support.md` cites that no side declares; a cell of its differences with no citation and no word of its legend; a test skipped on every run that no cell of its side cites as "skipped, shown failing", or that the page cites as a proof; those words with no such test | `commits`                      |
 | Details                  | `node tools/check-details.mjs`                                                                                     | an exception's message put into a failure's detail at a site not marked and counted as the side's own words                                                                                                                                                                          | `commits`                      |
+| Byte counts              | `node tools/check-byte-counts.mjs`                                                                                 | a count of bytes in a report, an error or a refusal written without the side's helper, which says "1 byte" at 1                                                                                                                                                                      | `commits`                      |
+| The wire's names         | `node tools/check-wire-names.mjs`                                                                                  | a number a wire format's standard defines with no row of `tools/wire-names.tsv`, or a name that table gives defined elsewhere, twice or with another value                                                                                                                           | `commits`                      |
 | Plan words               | `node tools/check-plan-words.mjs`                                                                                  | a Markdown file under `docs/` or `spec/` that names a clone's plan, its items or lines, its scratch folders, a round's proofs or an agent's queue                                                                                                                                    | `commits`                      |
 | The page                 | `node site/check.mjs`, then `node --test "site/__tests__/*.test.mjs"`                                              | a diagram or an icon that is not its source's render, a page the build no longer gives byte for byte; the deploy's own tests                                                                                                                                                         | `commits`, `site`              |
 | Names                    | `node tools/check-names.mjs`                                                                                       | a public name that differs between sides with no row of `tools/names.tsv`; more names `alone` than the file's pin                                                                                                                                                                    | `commits`                      |
@@ -48,28 +43,259 @@ cancels the run.
 | Examples                 | `node tools/check-examples.mjs`                                                                                    | an example's copy of the house that differs from its source                                                                                                                                                                                                                          | `examples`                     |
 | Protobuf conformance     | `node tools/protobuf-conformance.mjs typescript\|csharp\|rust\|differential`                                       | a codec off its failure list or under the runner's floor; two sides that read one corpus apart (Linux or macOS)                                                                                                                                                                      | `protobuf-conformance`         |
 | Validators' differential | `node tools/protovalidate-differential.mjs oracle\|typescript\|csharp\|rust`                                       | a side's violations that differ from protovalidate-es's                                                                                                                                                                                                                              | `protovalidate-differential`   |
-| Coverage                 | `node tools/coverage-report.mjs <report> --under <src> --floor <side>`                                             | a side under its floor in `tools/coverage-floors.json` ([Coverage](../README.md#coverage))                                                                                                                                                                                           | `typescript`, `dotnet`, `rust` |
-| Accessibility            | `node site/deploy.mjs --assemble`, then `node tools/check-a11y.mjs --serve site/out …`                             | a WCAG 2.2 AA violation on the page, the privacy policy, the not-found page or the demo ([The page](../README.md#the-page))                                                                                                                                                          | `typescript`                   |
+| Coverage                 | `node tools/coverage-report.mjs <report> --under <src> --floor <side>`                                             | a side under its floor in `tools/coverage-floors.json` ([Coverage](#coverage))                                                                                                                                                                                                       | `typescript`, `dotnet`, `rust` |
+| Accessibility            | `node site/deploy.mjs --assemble`, then `node tools/check-a11y.mjs --serve site/out …`                             | a WCAG 2.2 AA violation on the page, the privacy policy, the not-found page or the demo ([The page](building.md#layout-and-accessibility))                                                                                                                                           | `typescript`                   |
 | The page's layout        | `node layout.mjs`, from `site/`                                                                                    | the top bar, the widths, the targets, the menu or the contents' parts off their layout                                                                                                                                                                                               | `site`                         |
 
-Each side's own gates and suites are its section of the README: [TypeScript](../README.md#typescript),
-[C#](../README.md#c), [Rust](../README.md#rust), [the builder](../README.md#the-builder),
-[an example](../README.md#an-example), [interop](../README.md#interop-every-way). CI's jobs
-`typescript`, `dotnet`, `rust`, `interop-rust`, `mqtt`, `amqp`, `builder` and `examples` run them.
+Each tool of `tools/` opens with a comment that says exactly what it holds, its options and what it does
+not reach. Read it there when one refuses something you did not expect.
 
-### The order before a push
+A few things to know:
 
-1. `node tools/ci-scope.mjs --local`, which prints the commands of the jobs the branch's changes
-   reach, against its merge base with `origin/develop`, the working tree included: the `commits`
-   job's checks first, then each job's, each from its folder, a variable to set or to unset for them
-   under the job's heading. `check-citations.mjs` and
-   `check-details.mjs` read the files git lists, so a new file counts once it is tracked
-   (`git add -N <file>`).
-2. Run them in their order; `--gates` leaves out the whole suites, for a branch that leaves them to
-   CI.
-3. Push, then follow the run (below).
+- `check-format.mjs`, `check-a11y.mjs` and the tools that run beadc need `yarn install` done in
+  `implementations/typescript` or `builder`.
+- `check-validations.mjs`, `check-transcoding.mjs` and `check-twins.mjs` take `--write` to bring their
+  files up to date.
+- `check-versions.mjs` without `--python` skips the floor of the last release's schemas and says so. CI
+  holds it.
+- The tools' own tests skip those that need Chromium or a Python with jsonschema when there is none.
+  `BEAD_A11Y_REQUIRED=1` and `BEAD_PYTHON_REQUIRED=1` make them fail instead, as CI does.
+- `node tools/caches.mjs --min 500M` lists the large ignored folders of the clone and its worktrees, when
+  the disk fills up. It deletes nothing.
 
-A merge into `develop` and a release run everything: `node tools/ci-scope.mjs --local --all`.
+### Before a push
+
+1. Run `node tools/ci-scope.mjs --local`. It prints the commands CI would run for what your branch
+   changes, compared with `origin/develop`, each with the folder to run it from. A new file counts for
+   some checks only once git tracks it, so `git add -N <file>` first.
+2. Run them in that order, or let the tool do it with `--run`, which stops at the first failure. `--quiet`
+   prints a line per command, and the end of the output of one that fails. `--gates` leaves out the whole
+   test suites, for a branch that leaves them to CI.
+3. Push, then [follow the run](#a-ci-run-followed-by-its-id).
+
+A merge into `develop` and a release run everything: `node tools/ci-scope.mjs --local --all`. To see why a
+file reaches a job, ask `node tools/ci-scope.mjs --explain <path>`.
+
+## CI
+
+[`ci.yml`](../.github/workflows/ci.yml) runs only what a change reaches, on a feature branch and on a
+pull request into `develop`. The table of paths is in `tools/ci-scope.mjs`, and a path no rule names
+reaches everything. On `develop`, `main`, a release or a hotfix branch, and by hand, every job runs.
+
+| Job                                                                | What it does                                                                                                       |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `scope`                                                            | Decides which jobs run                                                                                             |
+| `commits`                                                          | The checks of the table above that are quick, and the supply chain's scanners                                      |
+| `playwright`                                                       | Reads the Playwright version the browser jobs' image takes                                                         |
+| `spec`                                                             | Runs the generators, expects no difference, then `spec/check.py`                                                   |
+| `typescript`, `typescript-apps`, `typescript-coverage`             | The TypeScript side on Node 26 and 24.9, then the demo, the extension and accessibility, then the coverage floor   |
+| `dotnet`, `dotnet-format`                                          | The C# side with coverage, the interop with TypeScript both ways, and a page of another origin in Chromium         |
+| `rust`, `rust-windows`, `rust-lints`, `rust-coverage`, `rust-fuzz` | The Rust side: its build, its tests on Windows, clippy and the documentation, coverage, and the fuzz targets built |
+| `interop-rust`                                                     | The Rust client against each server, and each client against the Rust server                                       |
+| `mqtt`, `mqtt-rust`, `amqp`                                        | The cases, the adapters and the interop against a real broker, started for the run                                 |
+| `builder`, `builder-image`                                         | beadc's tests on Linux and Windows, `beadc breaking` against the last release, and the image on amd64 and arm64    |
+| `examples`                                                         | `examples/hello`: its copies, its two builds of each half, and every client against every server                   |
+| `init`                                                             | The projects `beadc init` writes, built and run in each language                                                   |
+| `protobuf-conformance`, `protovalidate-differential`               | Each side's codecs and validators against the reference tools                                                      |
+| `site`                                                             | The page's layout, its check and its deploy's tests                                                                |
+| `ci-ok`                                                            | Passes when every job in scope passed. It is the one check to wait for                                             |
+
+If `scope` or `commits` fails, the run is cancelled, since the rest would have to run again anyway.
+
+## Coverage
+
+CI runs each side's tests under coverage and holds the result to the side's floor in
+[`tools/coverage-floors.json`](../tools/coverage-floors.json). TypeScript and C# count lines and branches.
+Rust counts lines and regions, because its stable compiler counts no branch.
+
+`tools/coverage-report.mjs` reads each side's reports and prints what each file ran and the lines nothing
+ran. With `--floor` it fails under the floor. A floor sits half a point under what was measured. It rises
+with `--raise <side>`, and only a decision lowers it ([0006](decisions/0006-a-rule-has-its-gate.md)).
+
+The same measures as CI's, on your machine:
+
+```sh
+cd implementations/typescript
+yarn test:coverage --grep-invert "the (C#|Rust) server of the interop service"
+node ../../tools/coverage-report.mjs coverage/coverage-final.json --under implementations/typescript/src --floor typescript
+```
+
+```sh
+cd implementations/dotnet
+rm -rf TestResults/coverage  # every report in the folder is merged: a stale one counts too
+dotnet test --solution Bead.slnx --coverage --coverage-output-format cobertura --results-directory TestResults/coverage
+node ../../tools/coverage-report.mjs TestResults/coverage/*.cobertura.xml --under implementations/dotnet/src --floor csharp
+```
+
+```sh
+cd implementations/rust
+cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-goldens[/\\].*)$' --output-path coverage/rust.json
+node ../../tools/coverage-report.mjs coverage/rust.json --under implementations/rust/crates/bead/src --under implementations/rust/crates/bead-protobuf/src --floor rust
+```
+
+When a CI run fails, its coverage reports stay among its artifacts for 14 days.
+
+## The benches
+
+Each side has a bench, and a release compares its own numbers with the last release's. No bench ever
+blocks a merge.
+
+### Comparing two versions
+
+[`bench.yml`](../.github/workflows/bench.yml) does it on every push to a release or a hotfix branch that
+changes what a bench measures. You can also start it by hand, with another `baseline`, the `sides` you
+want, or a `filter` for one measure. Each side gets a runner of its own, which measures the newest `v*`
+tag and the candidate in turn.
+
+To do the same on your machine, run it alone on the machine, one side at a time:
+
+```sh
+git worktree add --detach ../bench-baseline v0.9.0
+# Install the TypeScript dependencies in each tree's implementations/typescript.
+node tools/bench-release.mjs typescript --tree ../bench-baseline --baseline-output baseline.json --output candidate.json
+node tools/bench-compare.mjs baseline.json candidate.json --threshold 25%
+```
+
+A full comparison takes about two and a half hours for TypeScript or C#, and twenty minutes for Rust.
+`--filter <id-or-name>` measures one thing, and `--transcoding` the JSON mapping alone (not on Rust).
+
+`bench-release.mjs` starts five fresh processes a tree (`--processes`, five at least). Each does one
+warm-up pass that is thrown away, then two recorded runs (`--runs`) of 3 seconds a phase (`--seconds`).
+With `--tree`, it alternates the two checkouts in the order baseline, candidate, candidate, baseline, so
+that neither always goes second.
+
+### Reading a comparison
+
+```sh
+node tools/bench-compare.mjs baseline.json candidate.json --threshold 25%
+node tools/bench-compare.mjs baseline.json candidate.json --threshold 25% --threshold call.p99=15% --threshold local.http.1024.call.p99=10%
+```
+
+A measure gets one of four verdicts:
+
+- `ok`: the change is within the threshold.
+- `regression`: the change is past the threshold in the wrong direction, and the processes' medians are
+  unlikely to differ that way by chance (one-sided Mann-Whitney, p at most .05).
+- `inconclusive`: past the threshold, but the samples do not settle it.
+- `new`: the baseline has no such measure.
+
+The change is the Hodges-Lehmann estimate: the median of every candidate over baseline ratio, minus one. A
+threshold given for an ID wins over one for a name, then the default applies.
+
+Read a `regression` or an `inconclusive` once, judge it, then fix it or explain it in the release's notes.
+Never rerun until it goes away. With 112 measures a side, about one false alarm per side is expected, and
+more in the slowest percentiles. On C#, the in-memory throughput settles in one of a few modes per process,
+so it may flag with nothing changed. Eight processes or more settle it.
+
+The exit code is 1 when there is a regression, which is advisory. It is 2 when the reports cannot be
+compared: a report that is not valid, a measure of the baseline that is gone, or fewer than five processes
+on a side when a threshold is asked for. On CI a regression is a warning on a green run, and only a
+comparison refused or a measure that failed turns the job red.
+
+### What is measured
+
+| Layer         | Measure                                                    | Unit and scope                                                                                                                                         |
+| ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Envelope      | `codec.roundTrip`                                          | ns per request written and read back, at 0 B, 1 KiB and 64 KiB                                                                                         |
+| Payload       | `json.roundTrip`                                           | ns per JSON string encoded and decoded, at the same sizes                                                                                              |
+| Transcoding   | `transcoding.read.bead`, `transcoding.read.stock`          | ns per body of `spec/transcoding.json`'s message of every kind of field read to its message's bytes, by Bead's mapping and by the stock library's JSON |
+| Transcoding   | `transcoding.write.bead`, `transcoding.write.stock`        | ns per message's bytes written to its body, by Bead's mapping and by the stock library's JSON                                                          |
+| Calls         | `call.p50`, `call.p95`, `call.p99`                         | us per sequential JSON echo, at the same sizes, over HTTP, WebSocket and in memory                                                                     |
+| Calls         | `call.throughput`                                          | calls/s in batches of 32, over each transport and payload size                                                                                         |
+| Calls         | `call.memory`                                              | B/call over 2,000 sequential calls; the runtime's method below defines these bytes                                                                     |
+| Exchanges     | `exchange.p50`, `exchange.p95`, `exchange.p99`             | us per exchange in memory: a client and its connection drawn, one JSON echo, closed                                                                    |
+| Exchanges     | `exchange.throughput`, `exchange.memory`                   | exchanges/s in batches of 32, and B/exchange over 2,000 sequential exchanges                                                                           |
+| Notifications | `notification.p50`, `notification.p95`, `notification.p99` | us from the server's notify to its client's handler                                                                                                    |
+| Notifications | `notification.throughput`                                  | notifications/s received, including the final drain                                                                                                    |
+| Large echo    | `transfer.echo`, `transfer.throughput`                     | ms per 20 MiB echo and MiB/s, counting both directions                                                                                                 |
+
+The sizes are 0 B, 1 KiB and 64 KiB. TypeScript and C# measure all of it. Rust measures the envelope, the
+transcoding, and the calls and exchanges in memory. Its loopback layers and its memory are ahead.
+
+Calls run twice: `local`, with client and server in one process, and `interop`, against the other
+language's server in a child process. TypeScript calls C# there, and C# calls TypeScript. A few points
+matter when you read the numbers:
+
+- An exchange opens a connection, calls once and closes, as a gateway does for each HTTP request.
+- The notification bench aims at one value a millisecond, with a window of 32. When a timer wakes late, it
+  sends every value that is due. Its latency runs from just before the notify to the client's handler.
+- Over a WebSocket the 20 MiB echo goes in transfer chunks. Over HTTP it goes in one envelope, since HTTP
+  has no chunks, with both ends' limits raised to 32 MiB.
+- Memory is what the managed heap allocates over the calls, in the whole process. Native memory is not
+  counted, nor is the other process in `interop`. C# reads `GC.GetTotalAllocatedBytes(true)`. Node uses
+  `v8.GCProfiler`:
+  `allocated = usedEnd - usedStart + sum(beforeGC.heapStatistics.usedHeapSize - afterGC.heapStatistics.usedHeapSize)`.
+- Each codec warms up for 5,000 round trips, each payload size for 500 calls, and each large echo for one.
+
+### The report's format
+
+A bench run alone writes `bead-bench/1` with `--json`, and `bench-release.mjs` writes `bead-bench/2`. Both
+name the `side`, the `environment` (machine, runtime versions, commit) and the `method`, then list the
+`measures`. A measure's ID is `<scenario>.<transport>.<sizeBytes>.<name>`, with `none` as a codec's
+transport. Its `direction` is `lower` for times and memory and `higher` for throughput. Version 2 adds the
+runs of each process, the warm-ups thrown away and each process's median. Processes that differ in side,
+environment, commit, method or measures are refused.
+
+The Rust bench alone, from `implementations/rust`:
+
+```sh
+cargo run --release --locked --manifest-path benches/Cargo.toml -- --runs 3 --seconds 3 --json
+```
+
+With `-- --scale`, it measures what a message costs with 1, 1,000 and 10,000 connections held, and fails
+when the cost at 10,000 is more than four times the cost at one.
+
+## Fuzzing
+
+Every side fuzzes the same ten parsers, guided by coverage: the envelope, the payload codecs, the HTTP
+fields, the debug filter, the `JWT`, the WebSocket handshake and its frames, a broker's parcels, the
+`proto` codecs and protobuf's JSON. The builder adds its blueprint reader. The Rust side adds two readers
+of its MQTT 5 client, which the other sides leave to their libraries.
+
+A parser may refuse its input the way it documents. Any other exception or panic is a finding, and so is
+an input that takes more than a second or more memory than its bound. The comment at the top of
+[`tools/fuzz.mjs`](../tools/fuzz.mjs) describes each target and each bound.
+
+[`fuzz.yml`](../.github/workflows/fuzz.yml) runs every target ten minutes a week and uploads what it
+finds. A pull request's CI only builds the targets.
+
+TypeScript runs on Jazzer.js. C# runs on SharpFuzz with libFuzzer for Windows. Rust runs on cargo-fuzz, on
+Linux or WSL, with the nightly `tools/fuzz.mjs` pins. Prepare them once, then again after a change to what
+a target reads:
+
+```sh
+(cd implementations/typescript/tools/fuzz && yarn install)
+(cd builder/tools/fuzz && yarn install)
+node tools/fuzz.mjs fetch
+node tools/fuzz.mjs seed
+node tools/fuzz.mjs build typescript
+node tools/fuzz.mjs build csharp
+node tools/fuzz.mjs build rust        # on Linux or WSL
+```
+
+`build typescript` also needs `yarn install` done in `implementations/typescript` and `builder`. Then, ten
+minutes of one target:
+
+```sh
+node tools/fuzz.mjs run typescript envelope -- -max_total_time=600
+node tools/fuzz.mjs run csharp envelope -- -max_total_time=600
+node tools/fuzz.mjs run rust envelope -- -max_total_time=600
+```
+
+`node tools/fuzz.mjs campaign <side> -- -max_total_time=600` runs all of a side's targets, one after the
+other.
+
+A finding is written in the target's `findings/` folder. Give it back to `run` to replay it, on any side
+that has the target:
+
+```sh
+node tools/fuzz.mjs run csharp http-fields implementations/dotnet/tools/Bead.Fuzz/findings/http-fields/crash-<sha1>
+node tools/fuzz.mjs run typescript http-fields implementations/dotnet/tools/Bead.Fuzz/findings/http-fields/crash-<sha1>
+node tools/fuzz.mjs run csharp http-fields <finding> -- -minimize_crash=1 -runs=10000
+```
+
+Once it is fixed, the input becomes a test: a case of the side's envelope fuzz test, or of its parser's own
+tests, written in hexadecimal.
 
 ## The workflows, by hand
 
@@ -134,7 +360,7 @@ By hand, on the design's feature branch:
 1. The spec: its text, the generators (a generated file is never edited by hand), the ledgers by
    `python spec/check.py --write-units <unit…>` for each unit whose text the design moves, a new
    unit given its status, the record with its round, the rows of `docs/support.md`, the
-   CHANGELOG's `[Unreleased]` and the README's counts. Then `python spec/check.py`, the format,
+   CHANGELOG's `[Unreleased]` and the counts of `spec/README.md`'s table. Then `python spec/check.py`, the format,
    the links and the versions.
 2. Each side, in its own folder, with its tests. A test on one side has its twin on the others,
    named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. Run
@@ -221,8 +447,8 @@ By hand:
    `examples/hello`, the goldens, the implementations' READMEs and `docs/support.md`.
 2. From those facts alone, build the guides' scenario as a team would, in a folder outside the
    repository, and run it: a valid and an invalid request, the command's round trip, the paced
-   subscription. The runtimes come from the release's files as the root README's Install takes
-   them, packed from the release branch while the release is not yet published, and beadc's image
+   subscription. The runtimes come from the release's files as [Installing Bead](guides/installing.md)
+   takes them, packed from the release branch while the release is not yet published, and beadc's image
    is built from the branch under the release's tag. Correct each fact the run disproves.
 3. Write the guides from that project, its snippets copied from its files. They name the release
    the branch makes and no earlier one, and they say plainly what is not published.
@@ -242,13 +468,27 @@ A redesign of the builder by hand is a full Tenth Man round, with three drafts i
 
 ### A feature branch
 
-A change starts on a `feature/*` branch from `develop`, its commits Conventional Commits, its
-CHANGELOG line under `[Unreleased]` in the commit that makes it:
+A change starts on a `feature/*` branch from `develop`. Its CHANGELOG line goes under `[Unreleased]`, in
+the commit that makes it.
 
 ```sh
 git flow feature start <name>          # feature/<name>, from develop
 git push -u origin feature/<name>
 ```
+
+### Comments
+
+A comment gives a reason, a trap or an invariant, and stays plain. One that a reader must not miss opens
+with a tag after its marker, as the
+[Better Comments](https://marketplace.visualstudio.com/items?itemName=aaron-bond.better-comments) extension
+shows them:
+
+- `!` for a trap, or an invariant that breaks something when it changes;
+- `?` for an open question;
+- `TODO` for work to do beside the code;
+- `*` for the key point of a block.
+
+Doc comments carry no tag.
 
 ### A CI run, followed by its id
 
@@ -258,16 +498,12 @@ gh run watch <id> --exit-status
 gh run view <id> --log-failed
 ```
 
-Read each run to its end. A failure that may be a flake is run again against the same tree with
-`gh workflow run ci.yml --ref <branch>`, and a failure that comes back is investigated. After a
-cancelled run, check whether `scope` or `commits` failed. Fix a reproducible gate failure and run CI
-on the corrected commit. To repeat a cancelled run on the same commit, use `gh run rerun <id>`.
-A new Semgrep rule that fails an unchanged commit is a finding.
+Read each run to its end. If a run was cancelled, look first at `scope` and `commits`. If a failure looks
+like a flake, run the same tree again with `gh workflow run ci.yml --ref <branch>`, and investigate when it
+comes back. `gh run rerun <id>` repeats a cancelled run on the same commit. A new Semgrep rule can fail a
+commit that did not change. That is a finding too.
 
 ### A feature branch, finished
-
-`tools/flow.mjs` finishes a feature branch once CI has passed on its head
-([Finishing a feature](../README.md#finishing-a-feature)):
 
 ```sh
 node tools/flow.mjs finish feature/<name> --dry-run
@@ -275,27 +511,22 @@ node tools/flow.mjs finish feature/<name>
 node tools/flow.mjs finish feature/<name> --local
 ```
 
-It runs from a clone on `develop`, or the clone `--repo` names, never from inside the worktree it
-would remove. It checks that the branch is on `origin` and not yet merged, that `develop` is clean
-and at `origin/develop`, that the local branch holds nothing `origin`'s lacks, that a worktree with
-the branch checked out is clean, unlocked and not the main one, and that a run of `ci.yml` passed
-for the branch's head on `origin`, waiting for one still going. It then merges that head into `develop` with `--no-ff`,
-pushes `develop`, and waits for CI's run of the merge. On that run's success it deletes the branch
-on `origin`, its worktree (the `node_modules` folders first) and the local branch; on a failure it
-names the failed jobs and deletes nothing. It never pushes `main` or a tag, and refuses a
-`release/*` or `hotfix/*` branch. `--dry-run` fetches, makes every check and says what it would do.
+Once CI has passed on the branch, `tools/flow.mjs` merges it into `develop` with `--no-ff`, pushes
+`develop` and waits for CI's run of the merge. If that run passes, it deletes the branch on `origin`, its
+worktree and the local branch. If it fails, it names the failed jobs and deletes nothing.
 
-`--local` asks nothing of GitHub and pushes nothing. The branch, checked out in a worktree, gets
-`develop` merged into it there, and `tools/ci-scope.mjs --run` checks what it changes. A conflict
-aborts that merge, and a failed check merges nothing. The branch is then merged into `develop` with
-`--no-ff`, and its worktree and local branch are deleted. Push `develop` afterwards, follow its
-run, and delete the branch on `origin` once it passes.
+Run it from a clone on `develop`, or name the clone with `--repo`, and never from inside the worktree it
+would remove. It checks everything first: that both branches are clean and in step with `origin`, that CI
+passed on the branch's head, and that the merge has no conflict. `--dry-run` stops after those checks and
+says what it would do. It never pushes `main` or a tag, and refuses a release or a hotfix.
 
-When the merge conflicts, the tool stops and leaves the merge as git leaves it. Abort it with
-`git merge --abort`, merge `develop` into the feature branch, resolve the conflict there, push, and
-run the finish again once CI passes. A merge resolved and committed on `develop` instead is
-finished by hand: push `develop`, follow its run, then delete the branch on `origin`, its worktree
-and the local branch.
+If there is a conflict, merge `develop` into the feature branch, resolve it there, push, and finish again
+once CI passes.
+
+`--local` finishes without GitHub. It merges `develop` into the branch in its worktree, runs
+`tools/ci-scope.mjs --run` there, merges the branch into `develop`, then deletes the worktree and the local
+branch. A conflict or a failed check stops it before the merge. Push `develop` afterwards, follow its run,
+and delete the branch on `origin` once it passes.
 
 ### A twin owed
 
@@ -336,14 +567,15 @@ row's form.
 
 ### A dependency update
 
-Dependabot ([`dependabot.yml`](../.github/dependabot.yml)) opens grouped pull requests against
-`develop` every week, and CI judges each one. Each release waits out its first days, three for a
-patch, a week for a minor and two weeks for a major; security updates are not held, and each Yarn
-project's `npmMinimalAgeGate` refuses at install a version younger than three days. A few pins move
-by hand, each named in `dependabot.yml` with its reason: beadc's image digests, the `typescript`
-alias of an example's TypeScript half, Google.Protobuf and protobuf's Python library with the
-conformance runner and protoc's pin, the Rust toolchain and a .NET major. An update lands as any change does: on a `feature/deps-…` branch, a `build(deps): …` commit
-each, judged by CI on the pushed branch, then finished by `tools/flow.mjs`.
+Dependabot ([`dependabot.yml`](../.github/dependabot.yml)) opens grouped pull requests against `develop`
+every week, and CI judges each one. A release waits before it is proposed: three days for a patch, a week
+for a minor, two weeks for a major. Security updates do not wait. Each Yarn project also refuses at install
+a version younger than three days, by its `npmMinimalAgeGate`.
+
+A few pins move by hand, and `dependabot.yml` names each with its reason: beadc's image digests, the
+`typescript` alias of the example, Google.Protobuf with protobuf's Python library, the conformance runner
+and protoc, the Rust toolchain, and a .NET major. Such an update lands like any change, on a
+`feature/deps-…` branch with one `build(deps): …` commit each.
 
 ### Platform drift
 
@@ -388,7 +620,7 @@ cargo clippy --workspace --all-targets --all-features --locked
 
 These commands keep the dependency locks fixed. Rust's denied warnings and lints make a lint
 introduced by stable fail the clippy step. Broker cases skip without a broker; the
-[README's interop instructions](../README.md#interop-every-way) give the fuller run.
+[interop's instructions](building.md#the-interop) give the fuller run.
 
 Bead's Kestrel limits live in
 [`HttpTransportServer.cs`](../implementations/dotnet/src/Bead.Transport.Http/HttpTransportServer.cs)
@@ -415,7 +647,7 @@ setting, and any use follows the platform's documented scope and security conseq
 ### The page, rebuilt and deployed
 
 After a change to the wire or to what the page states, change both languages alike, then, from
-`site/` ([The page](../README.md#the-page)):
+`site/` ([The page](building.md#the-page)):
 
 ```sh
 yarn install --immutable
@@ -439,21 +671,43 @@ node ../tools/check-a11y.mjs https://beadproto.dev/ "https://beadproto.dev/?lng=
 
 ## The release
 
-A release moves every version in one commit, on a `release/*` branch (or a `hotfix/*` branch from
-`main`), and CI judges that commit before any tag exists ([Releasing](../README.md#releasing)).
-While the product's major is 0, a release that breaks what a consumer calls, reads or builds moves
-its minor, and a release of fixes alone its patch. A document whose files changed moves `minor`
-when an implementation must change to keep passing, `patch` otherwise, and `minor` at least when a
-conformance file, a top-level key of one or a property of its schemas was added, or when a
-conformance file holds what its last release's schemas refuse
-([0008](decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)).
+A release moves every version in one commit, on a `release/*` branch, or a `hotfix/*` branch from `main`. CI
+runs every job on that commit before any tag exists.
 
-1. **Review.** Before a freeze, an adversarial review of the release, by hand or by its workflow
-   ([bead-adversarial-review](#bead-adversarial-review)): a blocker stops the version.
-2. **Start.** From `develop`: `git flow release start X.Y.Z`.
-3. **The digests.** Move by hand, each to its tag's current digest, the Dockerfile frontend's and
-   the distroless base's (`BASE_DIGEST` and `DEBUG_DIGEST`) in `builder/Dockerfile`, with
-   `NODE_VERSION` to the Node the base's digest then holds, and shellcheck's image in `ci.yml`.
+While the product's major is 0, a release that breaks what someone calls, reads or builds moves the minor,
+and a release of fixes alone moves the patch. A document whose files changed moves too, the spec or a
+companion. It moves its minor when an implementation has to change to keep passing, when a conformance
+file, a top-level key or a schema property was added, or when a file holds what the last release's schemas
+refuse. It moves its patch otherwise ([0008](decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)).
+
+These are the commands, for a release that moves the spec's minor. The steps below explain them.
+
+```sh
+git flow release start 0.2.0
+node tools/release.mjs prepare --spec minor --python .venv/bin/python
+git add -A && git commit -m "chore(release): 0.2.0"
+git flow release publish 0.2.0                 # CI judges the release commit, every job, as a release
+# fixes, if any, each with its line under [0.2.0]; then, right before the finish:
+node tools/release.mjs prepare --python .venv/bin/python   # re-dates, regenerates, checks
+git commit -am "chore(release): 0.2.0, dated"   # only if it changed something
+# wait for ci-ok on release/0.2.0
+git flow release finish --keepremote 0.2.0     # without -p: origin's branch goes with the push
+node tools/release.mjs tag                     # spec-v…, debugging-v… and transcoding-v… at v0.2.0, then the gate on develop
+git commit -m "ci: take out the waivers v0.2.0 makes moot" -- .github/workflows/ci.yml   # only if tag took one out
+git push --atomic origin main develop v0.2.0 spec-v0.2.0 debugging-v0.1.0 :release/0.2.0
+gh run list --workflow image.yml --limit 1     # beadc's image, published from v0.2.0
+gh workflow run image.yml --ref v0.2.0         # on the tag, only if no run started
+gh run list --workflow packages.yml --branch v0.2.0 --limit 1
+gh workflow run packages.yml --ref v0.2.0 -f tag=v0.2.0   # only if no run started
+```
+
+1. **Review.** Before a freeze, have the release [reviewed](#bead-adversarial-review). A blocker stops the
+   version.
+2. **Start** from `develop`: `git flow release start X.Y.Z`.
+3. **Move the image's pins by hand**, each to its tag's current digest. In `builder/Dockerfile`: the
+   Dockerfile frontend, `BASE_DIGEST` and `DEBUG_DIGEST`, with `NODE_VERSION` set to the Node that base
+   holds. In `ci.yml`: shellcheck's image. In `image.yml`: buildx's version, and BuildKit's image by its
+   version and digest, to those GitHub's runners hold.
 4. **Prepare.**
 
    ```sh
@@ -461,83 +715,64 @@ conformance file holds what its last release's schemas refuse
    node tools/release.mjs prepare [--spec <move>] [--debugging <move>] [--transcoding <move>] --python .venv/bin/python
    ```
 
-   It moves every version, the product's and each changed document's, a document's move given as
-   `patch`, `minor`, `major`, `same` or `x.y.z`, from its last release, as the rule above asks; moves each C# project's
-   `PublicAPI.Unshipped.txt` into its `PublicAPI.Shipped.txt`; runs the generators and the page's
-   build; dates and links the CHANGELOG's section; runs `spec/check.py` and the format check; and
-   prints each line it owes by hand.
+   A move is `patch`, `minor`, `major`, `same` or `x.y.z`. The tool moves every version, the C# public
+   surface files, and the CHANGELOG's date and link. It runs the generators and the page's build, checks
+   the result, and lists what you still owe by hand.
 
-5. **Publish.** `git add -A && git commit -m "chore(release): X.Y.Z"`, then
-   `git flow release publish X.Y.Z`. CI and the benches run on the branch.
-6. **What prepare owes by hand**, each on the release branch:
-   - the CHANGELOG's line under the release on each document's new version and tag;
-   - each gate of [0006](decisions/0006-a-rule-has-its-gate.md)'s "Gates owed" that names the
-     release, its rule moved to that record's table;
-   - the documents brought to the release ([bead-release-documents](#bead-release-documents)), then
-     the page ([bead-page-audit](#bead-page-audit)) and the guides
+5. **Publish the branch.** `git add -A && git commit -m "chore(release): X.Y.Z"`, then
+   `git flow release publish X.Y.Z`. CI and the benches run on it.
+6. **Do what prepare listed**, on the release branch:
+   - the CHANGELOG's line for each document's new version and its tag;
+   - each gate of [0006](decisions/0006-a-rule-has-its-gate.md)'s "Gates owed" that names the release,
+     moved to that record's table;
+   - the documents brought to the release ([bead-release-documents](#bead-release-documents)), then the
+     page ([bead-page-audit](#bead-page-audit)) and the guides
      ([bead-onboarding-docs](#bead-onboarding-docs));
-   - the run of `bench.yml` on the branch, read ([the benches](#the-benches-compared));
+   - the run of `bench.yml` on the branch, [read](#reading-a-comparison). Each side's comparison is in the
+     run's summary and its reports in the artifact `bench-<side>`:
+     `gh run list --workflow bench.yml --branch release/X.Y.Z --limit 1`;
    - the last run of `fuzz.yml`, its findings read, each a case of its side's tests:
      `gh run list --workflow fuzz.yml --limit 1`.
 
-   A coverage floor may rise at a release, by `tools/coverage-report.mjs --raise <side>`. A fix on
-   the branch tells its line under `[X.Y.Z]`.
+   This is also the time to raise a coverage floor. A fix made on the branch gets its line under `[X.Y.Z]`.
 
-7. **Before the finish.** Run `prepare` again, without a document's move: it re-dates, regenerates
-   and checks. Commit `chore(release): X.Y.Z, dated` if it changed something, and wait for `ci-ok`
-   on the branch.
-8. **The finish, on the maintainer's word.** `git flow release finish --keepremote X.Y.Z`, without
-   `-p`: it merges into `main`, tags `vX.Y.Z` and merges back into `develop`; `origin`'s branch
-   goes with the push.
-9. **The tags.** `node tools/release.mjs tag` tags each document whose version no tag names yet,
-   runs the gate as `main`'s run will, the floor of the last release's schemas aside, which
-   `prepare` and CI judged on the release branch, takes out of `ci.yml` each `beadc breaking` waiver the
-   release makes moot and prints the commit that keeps that. If it reports an entry the back-merge
-   filed under the released version, move it back under `[Unreleased]` in a commit on `develop`.
-10. **The push, on the maintainer's word.** The one line `tag` prints:
-    `git push --atomic origin main develop vX.Y.Z <document tags> :release/X.Y.Z`. Then follow the
-    runs of `main` and `develop`.
-11. **The image.** The tag starts `image.yml`, which builds beadc's image from the tag's commit,
-    publishes it under the release's version, attested and signed, verifies it by the builder's
-    README's block and prints its digest
-    ([0055](decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)):
-    `gh run list --workflow image.yml --limit 1`. GitHub starts no run when more than three tags are
-    pushed at once; then dispatch it on the tag, `gh workflow run image.yml --ref vX.Y.Z`. A run
-    that failed once its index was pushed, at the attestation, the signature or the verification,
-    takes `gh run rerun <run> --failed`: a new dispatch refuses the version the registry holds.
-12. **The libraries.** The tag also starts [`packages.yml`](../.github/workflows/packages.yml),
-    separately from the image
+7. **Prepare again, right before the finish**, without naming a document's move. It dates the release
+   again, regenerates and checks. Commit `chore(release): X.Y.Z, dated` if something changed, and wait for
+   `ci-ok` on the branch.
+8. **Finish, on the maintainer's word.** `git flow release finish --keepremote X.Y.Z`, without `-p`. It
+   merges into `main`, tags `vX.Y.Z` and merges back into `develop`.
+9. **Tag the documents.** `node tools/release.mjs tag` tags each document whose version has no tag yet, and
+   checks `main` as its run will. It may do two things more. It takes out of `ci.yml` the `beadc breaking`
+   waivers this release makes moot, and prints the commit that keeps that. It also reports an entry the
+   merge back filed under the released version, which you move back under `[Unreleased]` in a commit on
+   `develop`.
+10. **Push, on the maintainer's word.** The one line `tag` prints:
+    `git push --atomic origin main develop vX.Y.Z <document tags> :release/X.Y.Z`. Follow the runs of
+    `main` and `develop`.
+11. **Check the image.** The tag starts [`image.yml`](../.github/workflows/image.yml), which builds beadc's
+    image, publishes it under the version, attests and signs it, verifies it with the block of the
+    builder's README, and prints its digest
+    ([0055](decisions/0055-beadcs-image-is-published-at-each-release-under-its-version-attested-and-signed.md)).
+    If it failed after it pushed the index, use `gh run rerun <run> --failed`, since a new dispatch refuses
+    a version the registry already holds.
+12. **Check the libraries.** The tag also starts [`packages.yml`](../.github/workflows/packages.yml), which
+    packs the TypeScript tarball and the eight C# packages, checks their versions, writes `SHA256SUMS`,
+    attests everything and attaches it to the tag's GitHub release
     ([0061](decisions/0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
-    It packs the TypeScript tarball and all eight packable C# projects at the tag's version, checks
-    the archives' versions, writes `SHA256SUMS`, attests each archive and the manifest, and attaches
-    them to the tag's GitHub Release, creating it with generated notes when needed. Rust uses a Cargo
-    Git dependency at the tag and uploads nothing. Follow
-    `gh run list --workflow packages.yml --branch vX.Y.Z --limit 1`. If no run starts, dispatch
-    `gh workflow run packages.yml --ref vX.Y.Z -f tag=vX.Y.Z`: both the run's ref and its input must
-    name that tag. A rerun replaces the attachments and their sums. Check the release's nine
-    archives, the manifest and their proofs by the root's [Install](../README.md#install) before
-    handing it to a team. `prepare` and `tag` both print this obligation. A local packing trial
-    uses `yarn pack --out <path>.tgz` in `implementations/typescript` and
-    `dotnet pack Bead.slnx -c Release --output <folder> -p:RestoreLockedMode=true` in
-    `implementations/dotnet`, with the checkout's version and no upload.
+    Rust uploads nothing, since Cargo takes the tag. Check the nine archives, the manifest and their
+    attestations yourself, [as a team would](guides/installing.md#check-the-releases-archives). A rerun
+    replaces the attachments and their sums, so check again after one.
+13. **Write the release's note.** GitHub's generated notes are a list of pull requests, which tells a reader
+    little. Replace them with a short text for someone who uses Bead: what changes for them, what they must
+    adapt, how to install, and a link to the CHANGELOG for the rest. Read it over before it goes up:
+    `gh release edit vX.Y.Z --notes-file <file>`.
 
-A hotfix starts from `main` with `git flow hotfix start X.Y.Z` and follows the same steps;
-`prepare` also takes every `beadc breaking` waiver out of `ci.yml`, each moot since the release
-`main` holds.
+GitHub starts no run when more than three tags are pushed at once. In that case, dispatch the image and the
+packages on the tag, as the commands above show. For the packages, the run's ref and its `tag` input must
+name the same tag.
 
-### The benches, compared
+To try the packing without publishing, run `yarn pack --out <path>.tgz` in `implementations/typescript` and
+`dotnet pack Bead.slnx -c Release --output <folder> -p:RestoreLockedMode=true` in `implementations/dotnet`.
 
-`bench.yml` measures each side on every push to a release or hotfix branch that changes what a
-bench measures, against the newest
-`v*` tag, and compares the two at 25% ([Measurement](../README.md#measurement)):
-
-```sh
-gh run list --workflow bench.yml --branch release/X.Y.Z --limit 1
-```
-
-Each side's comparison is in the run's summary, and its two reports and the comparison in the
-artifact `bench-<side>`. A regression shows as a warning on a green run; a refused comparison or a
-failed measure fails the job. A `regression` or `inconclusive` is read once and judged, then
-explained in the release's notes or fixed, never chased by a rerun. Run by hand, from the GitHub
-Actions page, `bench.yml` also takes a `baseline`, the `sides` and a `filter`; the README gives the
-same comparison on one machine with `tools/bench-release.mjs` and `tools/bench-compare.mjs`.
+A hotfix starts from `main` with `git flow hotfix start X.Y.Z` and follows the same steps. There, `prepare`
+takes every `beadc breaking` waiver out of `ci.yml`, since the release on `main` already made them moot.

@@ -11,7 +11,7 @@ using Google.Protobuf;
 
 namespace Bead.Benchmarks;
 
-/// <summary>Loopback measurements in bead-bench/1, as the TypeScript bench and the root README define them.</summary>
+/// <summary>Loopback measurements in bead-bench/1, as the TypeScript bench and docs/maintaining.md define them.</summary>
 internal static class Program
 {
     private const int Concurrency = 32;

@@ -201,8 +201,8 @@ const CONFORMANCE = /^spec\/[^/]+\.json$/;
 // a conformance file's schema, by the file's name
 const SCHEMA = /^spec\/schemas\/([^/]+)\.schema\.json$/;
 
-// what under spec/ is tooling, of no document: its output CI holds byte for byte
-const TOOLING = /^spec\/(?:generators\/|check\.py$|requirements\.(?:in|txt)$)/;
+// what under spec/ is of no document: its tooling, whose output CI holds byte for byte, and its README
+const TOOLING = /^spec\/(?:generators\/|check\.py$|requirements\.(?:in|txt)$|README\.md$)/;
 
 // the keys a conformance file may gain without a minor: its schema's link, a comment, its version
 const UNCOUNTED_KEYS = new Set([

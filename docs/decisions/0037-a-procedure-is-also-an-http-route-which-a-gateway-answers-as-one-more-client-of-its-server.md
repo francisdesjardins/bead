@@ -276,7 +276,7 @@ tells it from one that kept it.
 
 **A connection costs a router client and a handle per HTTP exchange**, which each side's bench
 measures as `exchange.*`, a connection drawn, called once and closed
-([Measurement](../../README.md#measurement)), so a regression shows; a connection opened and closed
+([the benches](../maintaining.md#the-benches)), so a regression shows; a connection opened and closed
 in the trace and the connections' gauge for each exchange, which is what HTTP is.
 
 **Some of the wire's reach does not cross a gateway**, each a row of the support matrix's "Leveled

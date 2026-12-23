@@ -22,6 +22,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server fail where they skipped when `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust
   client's trials run. `BEAD_INTEROP_RUST`, which asked for those trials, is gone.
   `tools/ci-scope.mjs --run` sets the variable where CI's job does.
+- The README is a short introduction to Bead. [Installing Bead](docs/guides/installing.md) has each
+  language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
+  part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
+  one. The guides are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
 
 ## [0.19.0] - 2026-12-23
 

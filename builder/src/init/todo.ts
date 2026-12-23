@@ -3,7 +3,7 @@
 // `BEADC-TODO.md`, which a service init writes, git-ignores and prints (decision 0058): what the
 // service needs before it runs, in the order a reader does it. Bead's libraries the release's way:
 // the TypeScript tarball or the `.nupkg`s downloaded into `bead-release/` and checked by one
-// `sha256sum -c SHA256SUMS`, which shows them whole, the root README's check naming who made them;
+// `sha256sum -c SHA256SUMS`, which shows them whole, Installing Bead's check naming who made them;
 // the Rust crates by their git tag; each choice's dependency by its ecosystem's own command; the
 // lines that load `.env` under sh and under PowerShell; the brokers, their compose lines, a key
 // added by hand and two processes on one broker; the contract's submodule, where it is a folder
@@ -104,8 +104,8 @@ const libraryOf = (todo: ITodo): string[] => {
       'cd ..',
     ]),
     '',
-    'A sum shows a download whole, not who made it. The root README\'s "Check the release\'s archives"',
-    "also checks who made it, by the release's attestations.",
+    'A sum shows a download whole, not who made it. "Check the release\'s archives", in Bead\'s',
+    "docs/guides/installing.md, also checks who made it, by the release's attestations.",
     '',
     todo.language === 'typescript'
       ? 'Then install, which writes `package-lock.json`:'

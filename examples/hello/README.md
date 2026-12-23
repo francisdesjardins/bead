@@ -231,7 +231,7 @@ The example uses the runtimes from this checkout. The TypeScript half uses Yarn'
 protocol. The C# half uses a `ProjectReference` for each assembly it needs, including
 `Bead.Transcoding.Http` for its gateway and `Bead.Protobuf` for the check its generated `proto`
 codecs call. The Rust half uses a `path` for each crate it needs. A project outside the repository
-takes the release's files, as [the root README](../../README.md#install) says: the checked tarball, a
+takes the release's files, as [Installing Bead](../../docs/guides/installing.md) says: the checked tarball, a
 folder of `.nupkg` files that its `nuget.config` names, and the Git tag. TypeScript uses
 `"@francisdesjardins/bead": "file:<path>/francisdesjardins-bead-<version>.tgz"`. C# uses
 `<PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="<version>" />`,

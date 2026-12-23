@@ -98,7 +98,7 @@ You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You impl
 - A gate whose Linux run checks what Windows cannot (a process stopped by SIGTERM, a signal, a permission) is run on Linux before it is called done, through the replay \`.claude/local/tools/\` keeps (Docker) or a probe in a Linux image, never left as a finding for CI: Windows ends the process and sees no race between the signal and its handler.
 ${args.notes ? `${args.notes}\n` : ''}`;
 
-const GENERATE = `regenerate every conformance file with \`${VENV}\` and each script of \`spec/generators/\` the README lists (never edit a generated file by hand)`;
+const GENERATE = `regenerate every conformance file with \`${VENV}\` and each script of \`spec/generators/\` that \`spec/README.md\` lists (never edit a generated file by hand)`;
 const FORMAT = "the root's format step (`node tools/check-format.mjs`)";
 // ! a side's interop drives the other side, which another stage is editing at the same time: it
 // runs once, in the integration, over the settled tree
@@ -107,7 +107,7 @@ const INTEROP =
 
 const DEFAULT_TASKS = {
   spec: `# Your task: the spec, the conformance, the records (effort ${args.specEffort || 'high'})
-Implement the design's text and conformance: \`spec/spec.md\` and \`spec/debugging.md\` as the design touches them, the generators and the conformance files (${GENERATE}), \`spec/units.txt\` and \`spec/debugging-units.txt\` (\`--write-units\` naming each unit whose text the design moves, and no other; a new unit given its status), the decision records (the round of the Tenth Man kept in its record), \`docs/support.md\`, \`CHANGELOG.md\` under \`[Unreleased]\`, the README's counts. These files are yours alone. Then: \`${VENV} spec/check.py\`, ${FORMAT} (fixing your files only), \`node tools/check-links.mjs\`, \`node tools/check-versions.mjs\`, the names check. Report the files, the cases and each gate's result.`,
+Implement the design's text and conformance: \`spec/spec.md\` and \`spec/debugging.md\` as the design touches them, the generators and the conformance files (${GENERATE}), \`spec/units.txt\` and \`spec/debugging-units.txt\` (\`--write-units\` naming each unit whose text the design moves, and no other; a new unit given its status), the decision records (the round of the Tenth Man kept in its record), \`docs/support.md\`, \`CHANGELOG.md\` under \`[Unreleased]\`, the counts of \`spec/README.md\`'s table. These files are yours alone. Then: \`${VENV} spec/check.py\`, ${FORMAT} (fixing your files only), \`node tools/check-links.mjs\`, \`node tools/check-versions.mjs\`, the names check. Report the files, the cases and each gate's result.`,
   typescript: `# Your task: the TypeScript side (effort high)
 Implement the design under \`implementations/typescript/\` only, with its tests, one test file per module in the \`__tests__/\` folder beside it. While you work, run the test files of what you change (\`yarn test <files>\`); at the end, \`yarn check\` and the whole suite once, from that folder, without the interop that drives the C# side, as CI's TypeScript job runs it: \`yarn test --grep-invert "the C# server of the interop service"\`. ${INTEROP} Report the files, the tests by name and the results.`,
   csharp: `# Your task: the C# side (effort high)
