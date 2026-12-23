@@ -22,7 +22,7 @@
 // otherwise than its rows, or a transport's sides other than those that carry it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1199,19 +1199,6 @@ export const buildPrivacy = () => {
         return [language, fill(read(join(SRC, `privacy.${language}.html`)), {})];
       })
     ),
-  });
-};
-
-// the diagrams the content names, each of both languages
-export const diagramsNamed = () => {
-  return LANGUAGES.flatMap((language) => {
-    return readdirSync(join(DIAGRAMS, language))
-      .filter((file) => {
-        return file.endsWith('.mmd');
-      })
-      .map((file) => {
-        return `${language}/${file.slice(0, -'.mmd'.length)}`;
-      });
   });
 };
 
