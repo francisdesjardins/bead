@@ -6,8 +6,8 @@ behavioural parity, and a Rust one in `implementations/rust`, its core, its tran
 WebSocket and HTTP, its broker binding over MQTT 5 and its HTTP/JSON gateway, each part it lacks a
 row of `docs/support.md` ahead (decisions 0044, 0049, 0050, 0052), the builder, `beadc`, in
 `builder/`, an example in `examples/hello`, the demo, the DevTools extension, and the page
-beadproto.dev serves, the demo at its `/playground/`, in `site/`. `README.md` says how each part
-builds and tests.
+beadproto.dev serves, the demo at its `/playground/`, in `site/`. `docs/building.md` says how each
+part builds and tests, and `docs/maintaining.md` how the repository is kept.
 
 What a session needs beyond this file lives in `.claude/`:
 
@@ -207,7 +207,7 @@ languages, its diagrams' Mermaid sources, rendered into SVGs by `site/render.mjs
 writes `site/dist/index.html`; `site/check.mjs` holds all three in CI, and `site/deploy.mjs` ships
 the page and the demo to the Worker `site/wrangler.jsonc` names. After any change to the wire or to what the page states, change both languages alike,
 render the diagrams that moved, rebuild it, and look at it in both themes, on a desktop and a phone:
-see the README's "The page".
+see "The page" in `docs/building.md`.
 
 ## The agents' effort
 

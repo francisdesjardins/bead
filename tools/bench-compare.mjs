@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Compare bead-bench/1 and /2 reports. Exit 0 for a comparison, 1 for an advisory regression,
-// and 2 for invalid input. The README defines the format and the threshold selectors.
+// and 2 for invalid input. docs/maintaining.md defines the format and the threshold selectors.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

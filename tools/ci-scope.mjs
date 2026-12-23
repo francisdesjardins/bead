@@ -7,7 +7,7 @@
 // matches reaches every area.
 //
 // The rules follow what each job reads, not the folders' names: `spec` reads every side's tests,
-// the builder's, `docs/support.md` and the README; `typescript` reads the builder's sources, which
+// the builder's, `docs/support.md` and `spec/README.md`; `typescript` reads the builder's sources, which
 // the demo imports, and `site/`, which its accessibility sweep serves; `dotnet` and `rust` compile
 // the builder's goldens; `builder` checks the code it generates into each side; `examples`, `init`
 // and both conformance jobs build every side's runtime, `init` from beadc's init and the wiring it
@@ -191,10 +191,12 @@ export const RULES = Object.freeze([
       'osv-scanner.toml',
       '.claude/**',
       '.githooks/**',
+      'README.md',
       '.github/dependabot.yml',
       '.github/workflows/{bench,drift,fuzz,guides,image,packages}.yml',
       'docs/decisions/**',
       'docs/guides/**',
+      'docs/building.md',
       'docs/maintaining.md',
       'builder/README.md',
       'implementations/dotnet/README.md',
@@ -205,7 +207,7 @@ export const RULES = Object.freeze([
   },
   {
     why: 'the counts spec/check.py holds to the files they count',
-    patterns: ['README.md', 'docs/support.md'],
+    patterns: ['docs/support.md', 'spec/README.md'],
     areas: ['commits', 'spec'],
   },
   {

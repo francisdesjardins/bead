@@ -2,8 +2,8 @@
 
 - **Status**: accepted
 - **Scope**: [`.github/workflows/packages.yml`](../../.github/workflows/packages.yml); what a team
-  reads of the libraries and runs to check them: the root README's
-  [Install](../../README.md#install) and [the getting-started guide](../guides/getting-started.md)'s
+  reads of the libraries and runs to check them:
+  [Installing Bead](../guides/installing.md) and [the getting-started guide](../guides/getting-started.md)'s
   sections 5 and 6; what `beadc init` writes into `BEADC-TODO.md` to check them,
   [`builder/src/init/todo.ts`](../../builder/src/init/todo.ts); the maintainer's step 12 in
   [`docs/maintaining.md`](../maintaining.md) and `PACKAGES` in
@@ -98,7 +98,7 @@ in one SLSA v1.0 provenance.
 Release up by its tag and, when there is none, creates it published, with generated notes. It then
 uploads every file with `--clobber`.
 
-**A team checks the sums and the attestation before it installs.** The root README's block
+**A team checks the sums and the attestation before it installs.** Installing Bead's block
 downloads the archives and `SHA256SUMS`, checks every sum, and checks each file by
 `gh attestation verify` with the repository, the signer workflow, the tag and
 `--deny-self-hosted-runners`. `--source-digest <commit>` binds a commit the team trusts as well.
@@ -106,7 +106,7 @@ downloads the archives and `SHA256SUMS`, checks every sum, and checks each file 
 **TypeScript installs the checked tarball by path.**
 
 **The C# feed maps `FrancisDesjardins.Bead.*` to the release's folder alone**, and every other
-package to nuget.org, by the `nuget.config` the README gives and `beadc init` writes
+package to nuget.org, by the `nuget.config` that guide gives and `beadc init` writes
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
 No `FrancisDesjardins.Bead.*` package is taken from nuget.org: an id the folder lacks fails restore
 with NU1101, and a version above the folder's with NU1102. A version below it resolves to the
@@ -116,7 +116,7 @@ folder's with the warning NU1603, an error under `TreatWarningsAsErrors`.
 `Cargo.lock`, which records the tag's commit.
 
 **beadc init's projects check a download's integrity, not its origin.** `BEADC-TODO.md` checks the
-archives against the release's `SHA256SUMS`, which shows the download whole. The root README's
+archives against the release's `SHA256SUMS`, which shows the download whole. Installing Bead's
 check shows who made them.
 
 **The packages carry names qualified by their owner.** Each C# package's ID is
@@ -138,7 +138,7 @@ named `Bead.Core`. The tarball carries the TypeScript package's name, `@francisd
   does.
 - **The proofs hold as far as write access to the repository is kept.** `main` takes any writer's
   push, so a commit's ancestry says where it is, not that anyone reviewed it. The run refuses a tag
-  off `main` against a mistake. The README's block checks no ancestry, and no commit unless the
+  off `main` against a mistake. Installing Bead's block checks no ancestry, and no commit unless the
   team gives `--source-digest`.
 - **Verifying takes GitHub's CLI and API.** The attestation's bundle is not attached, so no check
   runs without them.
@@ -150,7 +150,7 @@ named `Bead.Core`. The tarball carries the TypeScript package's name, `@francisd
   and builds each init project from them, restoring under the mapped `nuget.config`
   ([0006](0006-a-rule-has-its-gate.md)). `packages.yml` refuses a run off its tag, a tag whose
   commit is not the run's, a commit off `main`, a version off the tag, and a run with no C#
-  package. Nothing runs the README's or the guide's library block.
+  package. Nothing runs the library block of Installing Bead or of Getting started.
 
 ### Ahead
 
@@ -164,15 +164,15 @@ named `Bead.Core`. The tarball carries the TypeScript package's name, `@francisd
 - immutable releases turned on with that flow, and checked by the run after it publishes;
 - the dispatch on the tag alone, `gh workflow run packages.yml --ref v<version>`, with no input;
 - the attestation's one bundle attached, `packages-<version>.sigstore.json`;
-- the README's check in POSIX shell and PowerShell 7: the tag's commit resolved from a bare clone
+- Installing Bead's check in POSIX shell and PowerShell 7: the tag's commit resolved from a bare clone
   and held on `main`, every sum, and each file `SHA256SUMS` lists checked by `gh attestation
   verify` and by `cosign verify-blob-attestation` against the bundle, at that commit;
-- the README's C# part judged by what restore took, and a Rust block that checks the commit
+- its C# part judged by what restore took, and a Rust block that checks the commit
   `Cargo.lock` holds against the tag's and the release's attestation;
-- the README's blocks run before publishing by `tools/verify-packages.mjs`, through a runner it
+- its blocks run before publishing by `tools/verify-packages.mjs`, through a runner it
   shares with the image's, `tools/verify-block.mjs`, and by `guides.yml` on every push that changes
-  them, beside the guide's library block;
-- `BEADC-TODO.md` giving the README's check whole;
+  them, beside Getting started's library block;
+- `BEADC-TODO.md` giving that check whole;
 - beadc's image's cosign signature weighed against its attestation, in a round of 0055's own.
 
 ## The Tenth Man

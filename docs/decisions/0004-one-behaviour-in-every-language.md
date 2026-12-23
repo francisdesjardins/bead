@@ -313,7 +313,7 @@ number folded out of unit `0`.
 - The companion's files cite its own units, which `spec/debugging-units.txt` keeps alike.
 
 **Every file of entries keeps one frame.** Each file of `spec/` whose entries a side plays, which
-[the README](../../README.md)'s table names:
+[the specification's README](../../spec/README.md)'s table names:
 
 - is written by its generator in `spec/generators/`, and regenerating it gives the same bytes:
   nothing drawn at random is in it;

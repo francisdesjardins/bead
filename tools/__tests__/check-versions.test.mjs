@@ -300,6 +300,7 @@ describe('versions, texts and modes', () => {
       'spec/generators/make_vectors.py': [],
       'spec/check.py': [],
       'spec/requirements.txt': [],
+      'spec/README.md': [],
       'README.md': [],
     };
     for (const [path, documents] of Object.entries(cases)) {

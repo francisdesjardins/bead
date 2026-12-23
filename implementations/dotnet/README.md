@@ -14,7 +14,7 @@ warning an error, one serial scheduler a router, and how the surface maps in .NE
 Download the release's eight `.nupkg` files into one folder. The application's `nuget.config` maps
 every `FrancisDesjardins.Bead.*` package to that folder alone, and every other package to nuget.org,
 by a package source mapping. Choose the `FrancisDesjardins.Bead.*` packages the application calls,
-pinned to the release's version. The root's [Install](../../README.md#install) gives the
+pinned to the release's version. [Installing Bead](../../docs/guides/installing.md#c) gives the
 `nuget.config`, the commands, and the sums and attestation checks. The packages target .NET 10.
 
 ## Build and test

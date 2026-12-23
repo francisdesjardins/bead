@@ -316,11 +316,11 @@ the side's own tests run, held by the same tool:
 
 **A consumer gets Bead the release's way**: the release's TypeScript tarball, or its `.nupkg`s,
 downloaded into `bead-release/` and checked by the release's `SHA256SUMS`, which shows a download
-whole, not who made it. The root README's "Check the release's archives" checks who made them
+whole, not who made it. Installing Bead's "Check the release's archives" checks who made them
 ([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
 Rust comes by its git tag. `BEADC-TODO.md` gives the lines: the sums' check, the line that loads
 `.env` under PowerShell and under sh, and "commit `package-lock.json` / `Cargo.lock`". It names
-the README's check for who made the archives.
+that check for who made the archives.
 
 **A resolver that is not written yet fails its call.** TypeScript throws
 `new Error('TODO: answer <procedure>')`, C# throws `new NotImplementedException("TODO: answer

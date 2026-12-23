@@ -46,8 +46,8 @@ none and what it notifies where it notifies, and each code it names a failure of
 catalogue that its procedure lists; a conversation's listener calls a command of that blueprint's;
 the conversation of the name that holds an escape holds onTheSill, as text or as bytes, and no other
 entry of a conformance file does;
-and every count the tables of files of docs/support.md and the
-README state is what the files it counts hold, protobuf's conformance suite's tests the floor of its
+and every count the tables of files of docs/support.md and of
+spec/README.md state is what the files it counts hold, protobuf's conformance suite's tests the floor of its
 runner, and no other number stands in a row of either, a unit cited and a code span aside; and the spec
 and its companions name no language, no member in two sides' forms side by side, one name under
 tools/check-names.mjs's case rules spelled apart, and no side's own type of tools/names.tsv.
@@ -2490,11 +2490,11 @@ if os.path.isfile(rust_harness):
 
 # ── The counts the tables of files state ────────────────────────────────────────────────────────
 
-# a count written by hand is held to the files it counts: docs/support.md's table of files and the
-# README's, where a change that adds entries moves its totals (0004), each row by what it states
-README = os.path.join(ROOT, 'README.md')
+# a count written by hand is held to the files it counts: docs/support.md's table of files and
+# spec/README.md's, where a change that adds entries moves its totals (0004), each row by what it states
+README = os.path.join(SPEC, 'README.md')
 TABLES = (('docs/support.md', SUPPORT, '### The conformance files'),
-          ('README.md', README, '## The specification and its conformance files'))
+          ('spec/README.md', README, '## The conformance files'))
 COLUMNS = ('File', 'What it holds', *SIDES)
 
 # protobuf's conformance suite counts its own tests: its row is held to the floor of its runner, which
@@ -2540,6 +2540,7 @@ def table_of_files(path, heading):
         problems.append(f'{os.path.relpath(path, ROOT)} has no heading {heading!r}, above its table of files')
         return {}
 
+    folder = os.path.relpath(os.path.dirname(path), ROOT).replace(os.sep, '/')
     table = {}
 
     for line in lines[lines.index(heading) + 1:]:
@@ -2550,8 +2551,8 @@ def table_of_files(path, heading):
             continue
 
         cells = [cell.strip() for cell in line.split('|')[1:-1]]
-        target = re.search(r'\]\((spec/[^)]+)\)', cells[0])
-        table[target.group(1) if target else cells[0].strip('`')] = cells
+        target = re.search(r'\]\(([^)]+)\)', cells[0])
+        table[f'{folder}/{target.group(1)}' if target else cells[0].strip('`')] = cells
 
     table.pop('File', None)
     return table
@@ -2756,7 +2757,7 @@ COUNTS = {
             *played_by_each(sum(len(named[group]) for group in TRANSCODING_GROUPS), 'spec/transcoding.json'),
         ],
     },
-    'README.md': {
+    'spec/README.md': {
         'spec/vectors.json': [
             (1, r'^{n} named vectors', vectors_total, 'vectors'),
             (1, r'\bin {n} groups', len(groups), 'groups of vectors'),
@@ -2860,7 +2861,7 @@ print(f'spec: {version}, its companion {companion_version}, its transcoding {tra
       f'{len(citing["transcoding"])} cited and {reasons_of("transcoding")}, in transcoding-units.txt; '
       f'{", ".join(f"{len(named[group])} {group.split(chr(47))[1]}" for group in TRANSCODING_GROUPS)} of the '
       f'transcoding; {counted} counts of the tables of files of '
-      f'docs/support.md and the README, each as its files hold it; {len(TEST_KEYS)} published test keys and '
+      f'docs/support.md and spec/README.md, each as its files hold it; {len(TEST_KEYS)} published test keys and '
       f'{len(TEST_PKI_KEYS)} of the test PKI, which none of '
       f'the {len(tracked)} files git lists names outside spec/, the tests and the interop service.')
 

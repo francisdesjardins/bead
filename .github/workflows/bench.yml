@@ -1,10 +1,10 @@
 name: Bench
 
 # Each side's bench against the last release, on every push to a release or hotfix branch that
-# changes what a bench measures, and by hand, never a gate (README.md, "Measurement"): one runner a
+# changes what a bench measures, and by hand, never a gate (docs/maintaining.md, "The benches"): one runner a
 # side measures the candidate and the baseline tag's checkout in turn, process by process in ABBA
 # order, by tools/bench-release.mjs --tree, so that both meet the same machine; then
-# tools/bench-compare.mjs judges each measure at the README's 25%. A regression is advisory: a
+# tools/bench-compare.mjs judges each measure at 25%. A regression is advisory: a
 # warning on the run, its report in the summary and the artifact, read once and judged, never chased
 # by a rerun. Only a refused comparison or a failed measure fails a job. `tools/release.mjs prepare`
 # owes its reading to every release.
@@ -53,7 +53,7 @@ permissions:
 env:
   # CI's Node, by its line
   NODE_VERSION: '26'
-  # The release's method, as the README states it: five fresh processes a tree, each a warm-up and
+  # The release's method, as docs/maintaining.md states it: five fresh processes a tree, each a warm-up and
   # two recorded runs, 3 s a timed phase; a measure flagged past 25% at p <= .05. At five processes,
   # the C# side's in-memory call throughput, which settles each process in one of a few modes, may
   # flag where nothing changed: it is read as such, never rerun.

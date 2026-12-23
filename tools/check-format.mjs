@@ -31,6 +31,7 @@ const ROOT = [
   'examples/hello/pairs.mjs',
   '.claude/workflows',
   'docs',
+  'spec/README.md',
   'spec/spec.md',
   'spec/debugging.md',
   'spec/transcoding.md',
