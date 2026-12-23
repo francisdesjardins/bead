@@ -338,8 +338,8 @@ flag is refused beside `--against`. Write it with a space or an `=`. On Node, be
 pipe to write instead.
 
 A wrapper exits with beadc's own code, 0, 1 or 2. It gives 2 itself when it refuses its own arguments, such
-as an `--against-ref` whose ref names no commit or does not hold the project, or `--against -` with nothing
-piped in. It adds these codes:
+as an `--against-ref` outside a git work tree, a ref that names no commit or does not hold the project, or
+`--against -` with nothing piped in. It adds these codes:
 
 | Exit     | Meaning                                                                                                                                                                               |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -510,8 +510,8 @@ Where the output generates messages, a third line names protoc-gen-es's version 
 `@bufbuild/protobuf` its code runs on.
 
 `runtime` and `protoRuntime` name the modules the code imports: a package, or a path relative to `out`
-without its extension. `importExtension` is what each relative import ends with. An output with a `wiring`
-takes no relative `runtime`.
+without its extension. `importExtension` is what each relative import ends with. With a `wiring`, `runtime` is
+a package's path that ends in `/service`, as the default does.
 
 A deprecation is a `@deprecated` tag. The compiler says nothing of it: typescript-eslint's and oxlint's
 `no-deprecated` report each use. A file that marks something closes its header with
@@ -823,7 +823,7 @@ A waiver that waives nothing gives the warning `WAIVER_UNUSED`, which cannot be 
 | `--against`                  | Bead's rules read                                                                                    | buf's rules read                                                                     |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | A folder with a `beadc.yaml` | the blueprint it names, or else its `.proto` files                                                   | its `.proto` files                                                                   |
-| A folder without one         | what the current `beadc.yaml` names, `.proto` files or a blueprint, at the same paths in that folder | the same                                                                             |
+| A folder without one         | what the current `beadc.yaml` names, `.proto` files or a blueprint, at the same paths in that folder | the `.proto` files, if it names them                                                 |
 | `-`                          | a tar on standard input, as `git archive --format=tar` writes it, read as a folder                   | as a folder                                                                          |
 | A blueprint's file           | that blueprint                                                                                       | nothing: `PROTO_SKIPPED`, where a side has `.proto` files or binds a `proto` message |
 
