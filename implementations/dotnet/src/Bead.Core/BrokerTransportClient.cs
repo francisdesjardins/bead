@@ -430,20 +430,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         lock (_gate)
         {
-            if (_readyState == ReadyState.Reconnecting)
-            {
-                throw new InvalidOperationException("the transport client is already reconnecting");
-            }
-
-            if (_lastConnectOptions is null)
-            {
-                throw new InvalidOperationException("the transport client was never connected");
-            }
-
-            if (_readyState is ReadyState.Connecting or ReadyState.Closing)
-            {
-                throw new InvalidOperationException($"the transport client cannot reconnect while {NameOf(_readyState)}");
-            }
+            TransportClientLife.AssertReconnects(_readyState, _lastConnectOptions);
 
             // ! its participant disposed: its application's misuse, nothing moved (spec 15.21)
             if (_participant.IsDisposed)
@@ -451,14 +438,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 throw _participant.DisposedRefusal();
             }
 
-            // * a fixed delay held as it is called, after the state's guards and before its token,
-            // so a refused one moves nothing (spec 1.4)
-            TransportReconnection.Held(reconnect);
-
-            if (token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
+            TransportReconnection.AssertStarts(reconnect);
 
             target = _lastConnectOptions;
             replaced = _connection;
@@ -692,12 +672,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         return left < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : left;
     }
 
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
-    }
-
     // a connect, or a reconnection's attempt, given the stop's record its reconnection captured, which
     // its guard alone tells apart
     private async Task Connecting(BrokerTransportClientConnectOptions given, (CancellationToken Token, BrokerStopRecord? Reconnection) call)
@@ -739,25 +713,15 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         lock (_gate)
         {
-            // ! a dispose since its first guard: what it would open, nothing would let go of
-            if (!isAttempt && _life.IsDisposed)
+            try
             {
-                connecting.Dispose();
-
-                throw TransportClientLife.Disposed();
+                _life.AssertConnects(_readyState, (token, isAttempt));
             }
-
-            if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
+            catch
             {
                 connecting.Dispose();
 
-                throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
-            }
-
-            if (token.IsCancellationRequested)
-            {
-                connecting.Dispose();
-                token.ThrowIfCancellationRequested();
+                throw;
             }
 
             _lastConnectOptions = options;

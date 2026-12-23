@@ -353,30 +353,8 @@ public sealed class MemoryTransportClient : IClientTransport
 
         lock (_gate)
         {
-            if (_readyState == ReadyState.Reconnecting)
-            {
-                throw new InvalidOperationException("the transport client is already reconnecting");
-            }
-
-            if (_lastConnectOptions is null)
-            {
-                throw new InvalidOperationException("the transport client was never connected");
-            }
-
-            if (_readyState is ReadyState.Connecting or ReadyState.Closing)
-            {
-                throw new InvalidOperationException($"the transport client cannot reconnect while {NameOf(_readyState)}");
-            }
-
-            // * a fixed delay held as it is called, after the state's guards and before its token,
-            // so a refused one moves nothing (spec 1.4)
-            TransportReconnection.Held(reconnect);
-
-            // before the release below, so a token cancelled already leaves an open connection alone
-            if (token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
+            TransportClientLife.AssertReconnects(_readyState, _lastConnectOptions);
+            TransportReconnection.AssertStarts(reconnect);
 
             // taken out as the state turns to reconnecting, so its end, however soon, tells nothing
             target = _lastConnectOptions;
@@ -466,12 +444,6 @@ public sealed class MemoryTransportClient : IClientTransport
         }
     }
 
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
-    }
-
     // who a connect says its client is, refused before anything moves: an address a handle can
     // name, and a port of the range
     private static void AssertClient(MemoryTransportClientConnectOptions options)
@@ -535,27 +507,15 @@ public sealed class MemoryTransportClient : IClientTransport
 
         lock (_gate)
         {
-            // ! a dispose since its first guard: what it would open, nothing would let go of
-            if (!isAttempt && _life.IsDisposed)
+            try
             {
-                connecting.Dispose();
-
-                throw TransportClientLife.Disposed();
+                _life.AssertConnects(_readyState, (token, isAttempt));
             }
-
-            if (isAttempt ? _readyState != ReadyState.Reconnecting : _readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
+            catch
             {
                 connecting.Dispose();
 
-                throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
-            }
-
-            // honoured before anything moves, so one cancelled already leaves the state and the
-            // target as they were
-            if (token.IsCancellationRequested)
-            {
-                connecting.Dispose();
-                token.ThrowIfCancellationRequested();
+                throw;
             }
 
             _lastConnectOptions = options;

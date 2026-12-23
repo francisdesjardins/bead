@@ -1,13 +1,16 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Bead;
 
 /// <summary>
-/// The shared half of a transport client's end, whatever the transport, as the TypeScript side's
-/// <c>createTransportClient</c> keeps it for each: its dispose is final (spec 15.15, decision 0003).
-/// It marks the client, cancels a reconnection under way as that reconnection's token does, then
+/// The shared half of a transport client's life, whatever the transport, as the TypeScript side's
+/// <c>createTransportClient</c> keeps it for each: what its state refuses a connect and a reconnect,
+/// and its dispose, which is final (spec 15.15, decision 0003).
+/// Its dispose marks the client, cancels a reconnection under way as that reconnection's token does, then
 /// runs what the transport's own dispose does; a connect or a reconnect after it is refused, and a
 /// later dispose settles with the first. What closing and letting go do is the transport's own.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage(
+[SuppressMessage(
     "Design",
     "CA1001:Types that own disposable fields should be disposable",
     Justification = "its dispose's source holds no timer and no wait handle: cancelled once at most, it needs no dispose")]
@@ -47,6 +50,51 @@ internal sealed class TransportClientLife
         if (IsDisposed)
         {
             throw Disposed();
+        }
+    }
+
+    /// <summary>
+    /// Refuses a connect once its client is disposed, then by its client's state, then by its token
+    /// cancelled already (spec 15.15). A reconnection's attempt is refused by the last two alone: its
+    /// client's dispose cancels its token. Called under the transport's own lock, before it keeps or
+    /// moves anything.
+    /// </summary>
+    public void AssertConnects(ReadyState readyState, (CancellationToken Token, bool IsAttempt) call)
+    {
+        // ! a dispose since the connect's first guard: what it would open, nothing would let go of
+        if (!call.IsAttempt)
+        {
+            ThrowIfDisposed();
+        }
+
+        if (call.IsAttempt ? readyState != ReadyState.Reconnecting : readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
+        {
+            throw new InvalidOperationException($"the transport client is already {NotOpen.NameOf(readyState)}");
+        }
+
+        call.Token.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Refuses a reconnection by its client's state, or because it was never connected, when
+    /// <paramref name="last"/>, the options of its last connect, is null. Called under the
+    /// transport's own lock, before anything moves.
+    /// </summary>
+    public static void AssertReconnects(ReadyState readyState, [NotNull] object? last)
+    {
+        if (readyState == ReadyState.Reconnecting)
+        {
+            throw new InvalidOperationException("the transport client is already reconnecting");
+        }
+
+        if (last is null)
+        {
+            throw new InvalidOperationException("the transport client was never connected");
+        }
+
+        if (readyState is ReadyState.Connecting or ReadyState.Closing)
+        {
+            throw new InvalidOperationException($"the transport client cannot reconnect while {NotOpen.NameOf(readyState)}");
         }
     }
 
@@ -100,7 +148,7 @@ internal sealed class TransportClientLife
 
     // its dispose's body, outside its gate: the reconnection cancelled, then the transport's own
     // dispose, its end settled whatever that does
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+    [SuppressMessage(
         "Usage",
         "VSTHRD103:Call async methods when in an async method",
         Justification = "the reconnection's token is cancelled before the dispose returns; CancelAsync would cancel it later, and an attempt could start after the dispose")]

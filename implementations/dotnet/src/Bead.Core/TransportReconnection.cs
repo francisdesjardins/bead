@@ -35,6 +35,21 @@ internal static class TransportReconnection
     }
 
     /// <summary>
+    /// Refuses a reconnection as it is called, once its client's state let it through: its fixed
+    /// delay as <see cref="Held"/> does, then a token cancelled already (spec 1.4). Called before the
+    /// state moves and the connection it replaces is let go of, so one refused leaves both alone.
+    /// </summary>
+    public static void AssertStarts(TransportClientReconnectOptions options)
+    {
+        Held(options);
+
+        if (options.CancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(Cancelled, options.CancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Attempts until one opens: the first at once, each next one after its delay, at a delay of zero
     /// in a later turn of the scheduler or context it runs on, never within the one its last failed
     /// in, the token read before each, the first included, and during each wait; an attempt under
