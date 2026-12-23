@@ -1082,3 +1082,120 @@ async fn makes_requests_and_notifications_on_a_clients_router_alone_and_commands
  {
     requester_sides(true).await;
 }
+
+#[tokio::test]
+async fn an_answer_that_does_not_decode_fails_its_call_and_tells_debug_its_failure() {
+    use crate::constants::ProtocolCode;
+    use crate::envelope::FailureRecord;
+    use crate::errors::CallError;
+
+    let fixture = ClientFixture::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&seen);
+
+    fixture.manager.on_debug(Arc::new(move |error, event| {
+        locked(&hearing).push((error.cloned(), event.clone()));
+    }));
+
+    let call = fixture
+        .manager
+        .get_request(&echo(), RequestDependencies::new(TextCodec, JsonCodec))
+        .expect("declared")
+        .call("x".to_owned(), &RequestOptions::default())
+        .expect("called");
+
+    fixture.clock.settle().await;
+    fixture
+        .transport
+        .deliver(&result(1, Bytes::from_static(b"{")));
+
+    let Err(CallError::Failure(failure)) = call.await else {
+        panic!("its failure");
+    };
+
+    assert_eq!(failure.code(), ProtocolCode::PAYLOAD_UNDECODABLE.get());
+
+    let seen = locked(&seen).clone();
+    let [(None, sent), (Some(error), answered)] = seen.as_slice() else {
+        panic!("its call, then its answer with an error: {seen:?}");
+    };
+
+    assert_eq!(
+        (sent.direction, sent.call_id, sent.duration),
+        (DebugDirection::Tx, Some(1), None)
+    );
+    assert_eq!(
+        (answered.direction, answered.call_id, answered.duration),
+        (DebugDirection::Rx, Some(1), Some(0))
+    );
+    assert!(
+        matches!(error.downcast_ref::<CallError>(), Some(CallError::Failure(told)) if told.record() == failure.record()),
+        "{error:?}"
+    );
+    assert_eq!(
+        answered
+            .rx
+            .as_ref()
+            .and_then(|value| value.as_any().downcast_ref::<FailureRecord>()),
+        Some(&failure.record()),
+        "its record as what came"
+    );
+    fixture.router.dispose().await;
+}
+
+#[tokio::test]
+async fn a_command_unanswered_in_time_closes_its_connection_then_tells_debug_why_it_failed() {
+    use crate::errors::CallError;
+
+    let fixture = Fixture::new();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (closing, hearing) = (Arc::clone(&told), Arc::clone(&told));
+
+    fixture.transport.open(&handle_of(1), true);
+
+    let manager = ServiceManager::new(
+        ServiceRouter::Server(fixture.router.clone()),
+        &ServiceManagerOptions {
+            close_connection: Some(Arc::new(move |handle| {
+                locked(&closing).push(format!("closes {handle}"));
+            })),
+            ..ServiceManagerOptions::default()
+        },
+    )
+    .expect("a manager");
+
+    manager.on_debug(Arc::new(move |error, event| {
+        locked(&hearing).push(format!(
+            "{:?} {} {:?}",
+            event.direction,
+            error.map_or_else(|| "sent".to_owned(), ToString::to_string),
+            event.rx
+        ));
+    }));
+
+    let call = manager
+        .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared")
+        .call(
+            "run".to_owned(),
+            &CommandOptions {
+                close_on_timeout: Some(true),
+                timeout: Some(Duration::from_millis(10)),
+                ..CommandOptions::new(handle_of(1))
+            },
+        )
+        .expect("called");
+
+    fixture.clock.settle().await;
+    fixture.clock.advance(Duration::from_millis(10)).await;
+    assert!(matches!(call.await, Err(CallError::TimedOut(_))));
+    assert_eq!(
+        *locked(&told),
+        [
+            "Tx sent None".to_owned(),
+            format!("closes {}", handle_of(1)),
+            "Rx no answer came in 10 milliseconds None".to_owned(),
+        ]
+    );
+    fixture.router.dispose().await;
+}
