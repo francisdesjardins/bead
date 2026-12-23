@@ -644,6 +644,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   let linking: Promise<void> | undefined;
   // its reconnection under way, which its fence gives up
   let relinking: AbortController | undefined;
+  // whether a loss is being told, its next link not yet begun, a takeover aside
+  let isGoingDown = false;
   let isLinked = false;
   // ! disposed: final, a call since is its application's misuse
   let isDisposed = false;
@@ -2157,6 +2159,14 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       return Promise.resolve();
     }
 
+    // ! called from a `close` its link's loss tells: judged once that loss is over, since the
+    // attempt shared until then is the lost link's
+    if (isGoingDown) {
+      return Promise.resolve().then(() => {
+        return linked(linkOptions);
+      });
+    }
+
     // * a start while its link links anew after a loss settles as its first start did, a connect
     // awaiting its up (spec 15.21)
     if (isStart && started !== undefined) {
@@ -2305,7 +2315,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     report(new GenericError(`the link of ${id} was taken over by another link of its id`));
   };
 
-  const down = (event?: IBrokerDown): void => {
+  const lose = (event?: IBrokerDown): void => {
     // * a loss heard, whether or not a stop is under way: what its names' operations asked of that
     // link is that link's, read as that loss (spec 15.21)
     nameLink += 1;
@@ -2413,6 +2423,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     });
 
     reconnection = reconnecting;
+  };
+
+  const down = (event?: IBrokerDown): void => {
+    isGoingDown = event?.isTakenOver !== true;
+
+    try {
+      lose(event);
+    } finally {
+      isGoingDown = false;
+    }
   };
 
   // * its link ended in place with what is under way, its adapter stopped once its start under way

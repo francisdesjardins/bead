@@ -712,7 +712,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 // * a link starts: the last stop is shared no more, and a stop called from now on
                 // stops this link
                 _stopped = null;
-                _starting = _scheduler.Run(() =>
+
+                // ! behind the turn under way, which may be its last link's loss still being told
+                _starting = _scheduler.RunBehind(() =>
                 {
                     return Link(record);
                 });
@@ -2109,6 +2111,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
             {
                 isLinked = true;
                 _live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                // ! no reconnection: the start that is over is shared no more from here, or a connect
+                // made as its connections close would await a link nothing starts
+                if (!_options.Reconnects && !down.IsTakenOver)
+                {
+                    _starting = null;
+                }
             }
         }
 
@@ -2180,11 +2189,6 @@ public sealed class BrokerParticipant : IAsyncDisposable
         // * no reconnection: it stays down, said so, and the next start or connect links it anew
         if (!_options.Reconnects)
         {
-            lock (_gate)
-            {
-                _starting = null;
-            }
-
             Report(new IOException($"the link of {Id} went down"));
 
             return;

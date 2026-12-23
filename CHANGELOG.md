@@ -275,6 +275,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   start (spec 15.21 and 15.24). A link lost during replay reports no name as refused on that link.
 - C# writes numbers in refusals and failure details using the same form in every culture. This
   includes limits, durations, counts, call numbers and codes.
+- A connect made as a broker participant's link goes down, from its client's `close` listener say,
+  waits for that participant's next link. On the TypeScript side it failed at once with `the link of
+  ada is not up`. Over a participant that doesn't reconnect by itself, it waited on a link nothing
+  started until its timeout, on the C# side and, as threads fell, on the Rust side (spec 15.21).
+- On the Rust side, an HTTP server and the HTTP/JSON gateway write an answer whole before they close
+  its connection over HTTP/1.1. Where the request's body was still to come and the socket could not
+  take the answer at once, a 417 among them, its client read part of it, or nothing. A server that
+  stops also lets the last answer of an idle connection go whole (spec 15.12; RFC 9112 §9.6).
 - The spec names 12.2's three rules in its check order, and the JWT floor's condition names a
   key set given alone. 15.21 says a participant that links anew after a loss holds its inbox and
   asks its names again before anything goes, and cites MQTT 5.0's and AMQP 1.0's end of a session
