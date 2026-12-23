@@ -5182,7 +5182,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    [Fact(Skip = "open: An AMQP 1.0 link's `isLinked` during its stop (docs/support.md, Differences): it reads true until its stop ends the link")]
+    [Fact(Skip = "open: isLinked reads true until its stop ends the link")]
     public async Task Reads_its_link_down_from_its_AMQP_1_0_stop_s_call()
     {
         await using var adapter = AdapterOf();

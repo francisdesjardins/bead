@@ -12,6 +12,8 @@ import {
   poolsOf,
   problemsOf,
   shapeOf,
+  skipProblemsOf,
+  skipsOf,
   spansOf,
 } from '../check-citations.mjs';
 
@@ -33,6 +35,7 @@ const poolsWith = (given) => {
     methods: new Map(),
     functions: new Set(),
     entries: new Set(),
+    skips: [],
     ahead: new Set(),
     ...given,
   };
@@ -492,5 +495,174 @@ describe('cellsOf', () => {
     assert.deepEqual(ceiling(UNTESTED_OPEN + 1), [
       `${SUPPORT}: ${UNTESTED_OPEN + 1} cells of open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`,
     ]);
+  });
+});
+
+// ── The tests skipped on every run ─────────────────────────────────────────────
+
+const TS_TEST = 'implementations/typescript/src/a/__tests__/a.test.ts';
+const CS_TEST = 'implementations/dotnet/tests/Bead.Core.Tests/ATests.cs';
+const RS_TEST = 'implementations/rust/crates/bead/src/a/some_tests.rs';
+
+// what a source's skips are read as: their names and their lines
+const readSkips = (path, ...lines) => {
+  return skipsOf(path, lines.join('\n')).map(({ name, line }) => {
+    return [name, line];
+  });
+};
+
+describe('skipsOf', () => {
+  test("reads a TypeScript skip with no condition, by its test's title or its group's, and no other", () => {
+    assert.deepEqual(
+      readSkips(
+        TS_TEST,
+        "test('stops a wheel', () => {",
+        '  test.skip(',
+        '    true,',
+        "    'divergence: it turns'",
+        '  );',
+        '});',
+        'test(`stops a ${colour} wheel`, () => {',
+        '  test.fixme(true, REASON);',
+        '});',
+        "test.describe('the wheels', () => {",
+        '  test.skip(true, REASON);',
+        "  test('turns a wheel', () => {",
+        "    test.skip(process.platform !== 'win32', 'Windows alone');",
+        '    test.skip(isMissing, REASON);',
+        '    // test.skip(true,',
+        '    reader.skip(true);',
+        '  });',
+        "  test('oils a wheel', () => {",
+        '    test.skip();',
+        '  });',
+        "  test.skip('paints a wheel', () => {});",
+        "  test.describe.skip('the hubs', () => {});",
+        '});'
+      ),
+      [
+        ['stops a wheel', 2],
+        ['stops a … wheel', 8],
+        ['the wheels', 11],
+        ['oils a wheel', 19],
+        ['paints a wheel', 21],
+        ['the hubs', 22],
+      ]
+    );
+    assert.deepEqual(readSkips('tools/__tests__/a.test.mjs', "  test.skip(true, 'x');"), []);
+  });
+
+  test('reads a C# Skip with neither SkipUnless nor SkipWhen, whatever stands beside it, by the method under it', () => {
+    assert.deepEqual(
+      readSkips(
+        CS_TEST,
+        '    [Fact(Skip = "open: a \\"quoted\\" row")]',
+        '    [Trait("a", "b")]',
+        '    public async Task Stops_a_wheel()',
+        '    [Theory(Skip = Reason, Timeout = 5)]',
+        '    public void Turns_a_wheel(int size)',
+        '    [Theory]',
+        '    [InlineData(1, Skip = "no such size", Traits = ["size", "1"])]',
+        '    [InlineData(2, Skip = NoBroker, SkipUnless = nameof(HasBroker), Traits = ["size", "2"])]',
+        '    public void Sizes_a_wheel(int size)',
+        '    [Fact(DisplayName = "Skip = none")]',
+        '    public void Paints_a_wheel()',
+        '    [Fact(Skip = "says SkipUnless = in its text")] // for now',
+        '    public static Task<int> Oils_a_wheel()',
+        '    [Trait("a", "b"), FactAttribute(',
+        '        Skip = "too long for one line")]',
+        '    public void Greases_a_wheel()',
+        '    [Fact(Skip = "a list this reader does not follow"), Slow]',
+        '    public void Trues_a_wheel()',
+        '    [Fact(Skip = NoBroker, SkipUnless = nameof(HasBroker))]',
+        '    public void Weighs_a_wheel()'
+      ),
+      [
+        ['Stops_a_wheel', 1],
+        ['Turns_a_wheel', 4],
+        ['Sizes_a_wheel', 7],
+        ['Oils_a_wheel', 12],
+        ['Greases_a_wheel', 14],
+      ]
+    );
+  });
+
+  test('reads a Rust ignore, with a reason or bare, by the fn under it, and none under a cfg_attr', () => {
+    assert.deepEqual(
+      readSkips(
+        RS_TEST,
+        '#[tokio::test]',
+        '#[ignore = "divergence: it turns"]',
+        'async fn stops_a_wheel_by_its_own_brake() {}',
+        '#[test]',
+        '#[ignore]',
+        '#[should_panic]',
+        'fn turns_a_wheel_by_its_own_weight() {}',
+        '#[cfg_attr(windows, ignore)]',
+        'fn oils_a_wheel_by_its_own_hub() {}'
+      ),
+      [
+        ['stops_a_wheel_by_its_own_brake', 2],
+        ['turns_a_wheel_by_its_own_weight', 5],
+      ]
+    );
+  });
+});
+
+describe('skipProblemsOf', () => {
+  const text = differencesWith([
+    "| A wheel's brake | open | skipped: `a.test.ts` (`stops a wheel`) | its twin skipped: `ATests.Stops_a_wheel` | skipped: `stops_a_wheel_by_…` | x |",
+    "| A wheel's weight | platform | `turns a wheel`, `skips a wheel` | `Turns_a_wheel` | not tested | x |",
+  ]);
+  const skipped = (language, name) => {
+    return { file: 'a', line: 1, language, name };
+  };
+  const ALL = [
+    skipped('TypeScript', 'stops a wheel'),
+    skipped('C#', 'Stops_a_wheel'),
+    skipped('Rust', 'stops_a_wheel_by_its_own_brake'),
+  ];
+
+  test("passes a skipped test its own language's cell cites and says skip of, whole or cut by …, its class before it or not, and a title that holds the word itself", () => {
+    assert.deepEqual(skipProblemsOf(text, ALL), []);
+  });
+
+  test("fails one no row cites, one another language's cell cites, one whose name a citation only begins, one with no name, and one a cell cites as its proof", () => {
+    for (const [language, name] of [
+      ['TypeScript', 'paints a wheel'],
+      ['TypeScript', 'Stops_a_wheel'],
+      ['C#', 'Stops_a_wheel_twice'],
+      ['Rust', undefined],
+      ['TypeScript', 'turns a wheel'],
+      ['C#', 'Turns_a_wheel'],
+    ]) {
+      const problems = skipProblemsOf(text, [...ALL, skipped(language, name)]);
+
+      assert.equal(problems.length, 1, name);
+      assert.match(problems[0], /is skipped on every run, and no \S+ cell/, name);
+    }
+  });
+
+  test('fails one of a program the matrix has no column for', () => {
+    const [skip] = skipsOf(
+      'builder/src/__tests__/a.test.ts',
+      "test.skip('stops a wheel', () => {});"
+    );
+
+    assert.match(skipProblemsOf(text, [...ALL, skip]).join(), /has no column in docs\/support\.md/);
+  });
+
+  test('fails a cell that says skip and cites no skipped test, each cell of a language whose files were not read among them', () => {
+    assert.match(
+      skipProblemsOf(text, [ALL[0], ALL[2]]).join('\n'),
+      /^docs\/support\.md:\d+: the C# cell of the row A wheel's brake says `skip`, and cites no test/
+    );
+    assert.equal(skipProblemsOf(text, []).length, 3);
+  });
+
+  test('holds every test the repository skips on every run', () => {
+    const { text: matrix, pools } = repositoryOf();
+
+    assert.deepEqual(skipProblemsOf(matrix, pools.skips), []);
   });
 });

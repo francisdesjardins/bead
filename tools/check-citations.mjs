@@ -10,7 +10,8 @@
 // time, a case's label, a row of the document, or a literal LITERALS lists with its reason. Each
 // language cell of the differences places a citation, a tool's run or a row or a section it sends
 // the reader to among them, or says a word of the legend, MARKERS; the cells of open rows that hold
-// by no test are counted against UNTESTED_OPEN.
+// by no test are counted against UNTESTED_OPEN. A language cell of the differences says `skip` where
+// it cites a test of its side skipped on every run, and nowhere else; each of those tests is cited so.
 //
 //   node tools/check-citations.mjs             docs/support.md, with its floors and its cells
 //   node tools/check-citations.mjs <file…>     those Markdown files alone, with no floor
@@ -18,12 +19,22 @@
 // What it does not reach: a name tied to the file cited before it, so a name declared twice
 // survives the drop of one; a span of no citation's shape outside the parentheses after a file, a
 // one-word title among them; a one-word name inside them that stays a literal of some test file.
+// Nor these skips: one with a condition, whatever the condition gives on each CI job; one at run
+// time, xUnit's `Assert.Skip` and its kin, Playwright's `testInfo.skip`; a test declared skipped
+// under a title a name holds, `test.skip(TITLE, body)`; a trial's `with_ignored_flag`; a test that
+// prints it is skipped and returns, as the Rust side's do with no broker; `cfg_attr(…, ignore)`;
+// node:test's `skip`; a C# `Explicit`, or a `Skip` whose list of attributes ends on one with no
+// argument; a call in a file that is no test file, a helper's; and an entry of a conformance file its
+// `differs` excuses, which spec/check.py holds. A running test cited beside a skipped one, in a cell
+// that says `skip`, may be skipped unseen. A `test.skip(true` under an `if` is read as every run's:
+// its condition goes in the call.
 //
 // Exit 1 on a held span placed by nothing, with its file, its line and its row; on a literal
 // LITERALS lists that no span of docs/support.md holds; and, on the default run, on a kind whose
 // citations placed fall under its floor in FLOORS, on a language cell of the differences that
-// places no citation and says no word of MARKERS, and on more cells of open rows held by no test
-// than UNTESTED_OPEN.
+// places no citation and says no word of MARKERS, on more cells of open rows held by no test than
+// UNTESTED_OPEN, on a test skipped on every run that no cell of its language cites and says `skip`
+// of, and on a cell that says `skip` and cites none.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -527,6 +538,93 @@ const entriesOf = (value) => {
   });
 };
 
+// the 1-based line of an offset
+const lineOf = (source, at) => {
+  return source.slice(0, at).split('\n').length;
+};
+
+// a TypeScript skip with no condition: `test.skip(true, reason)`, named by the title of the test or
+// the group it follows, a hole of a template `…`; a bare `test.skip()`; a test or a group declared
+// skipped, `test.skip(title, body)`, by its own
+const scriptSkipsOf = (source) => {
+  const calls = /^[ \t]*test(?:\.\w+)*\.(?:skip|fixme)\(\s*(?:true\b|['"`)])/gm;
+
+  return [...source.matchAll(calls)].map((call) => {
+    const before = source.slice(0, call.index + call[0].length);
+    const title = [...before.matchAll(/\btest(?:\.\w+)*\(\s*(?=['"`])/g)].at(-1);
+
+    return {
+      name: title && stringAt(source, title.index + title[0].length)?.join(ELLIPSIS),
+      line: lineOf(source, call.index),
+    };
+  });
+};
+
+// a C# skip with no condition: a test's attribute or a row of its data whose `Skip` has neither
+// `SkipUnless` nor `SkipWhen` beside it, named by the method under it. An attribute's lines end
+// where another's, or a method's, begins
+const cSharpSkipsOf = (source) => {
+  const attributes =
+    /^[ \t]*\[(?:.*?, )?(?:Fact|Theory|\w+Data)(?:Attribute)?\(((?:"(?:\\.|[^"\\\n])*"|[^"\n]|\n(?!\s*(?:\[[A-Z]|public\b)))*?)\)\]/gm;
+
+  return [...source.matchAll(attributes)].flatMap((attribute) => {
+    const bare = attribute[1].replace(/"(?:\\.|[^"\\\n])*"/g, '""');
+
+    if (!/\bSkip\s*=/.test(bare) || /\bSkip(?:Unless|When)\s*=/.test(bare)) {
+      return [];
+    }
+    const after = source.slice(attribute.index + attribute[0].length);
+
+    return [
+      {
+        name: after.match(/^[ \t]*public\s+[^(\n]*?([\p{L}\p{N}_]+)\s*\(/mu)?.[1],
+        line: lineOf(source, attribute.index),
+      },
+    ];
+  });
+};
+
+// a Rust skip with no condition: `#[ignore]`, with its reason or without, named by the `fn` under it
+const rustSkipsOf = (source) => {
+  return [...source.matchAll(/^[ \t]*#\[ignore\b/gm)].map((attribute) => {
+    const after = source.slice(attribute.index);
+
+    return {
+      name: after.match(/^[ \t]*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)/m)?.[1],
+      line: lineOf(source, attribute.index),
+    };
+  });
+};
+
+// the matrix's column each implementation's tests are cited in
+const COLUMNS = Object.freeze([
+  ['implementations/typescript/', 'TypeScript'],
+  ['implementations/dotnet/', 'C#'],
+  ['implementations/rust/', 'Rust'],
+]);
+
+/**
+ * The tests a file skips on every run, `{ file, line, language, name }`: those a skip with no
+ * condition stands on, in a `*.test.ts`, a C# test file or a Rust file. The language is the matrix's
+ * column that cites the file's tests, or none: the builder's and an example's have no column.
+ */
+export const skipsOf = (path, source) => {
+  const language = COLUMNS.find(([folder]) => {
+    return path.startsWith(folder);
+  })?.[1];
+  const read = path.endsWith('.test.ts')
+    ? scriptSkipsOf
+    : isCSharpTest(path)
+      ? cSharpSkipsOf
+      : path.endsWith('.rs')
+        ? rustSkipsOf
+        : undefined;
+
+  return (read?.(source) ?? []).map((skip) => {
+    return { file: path, language, ...skip };
+  });
+};
+
 const add = (map, key, value) => {
   if (!map.has(key)) {
     map.set(key, []);
@@ -577,6 +675,7 @@ export const poolsOf = (root) => {
     methods: new Map(),
     functions: new Set(),
     entries: new Set(),
+    skips: [],
     ahead: aheadOf(read('spec/check.py')),
   };
 
@@ -588,6 +687,9 @@ export const poolsOf = (root) => {
     }
   }
   for (const path of listed) {
+    if (/\.(?:ts|cs|rs)$/.test(path)) {
+      pools.skips.push(...skipsOf(path, read(path)));
+    }
     const tested = [isScriptTest, isCSharpTest, isRustTest].some((is) => {
       return is(path);
     });
@@ -859,9 +961,11 @@ const LANGUAGES = Object.freeze(['TypeScript', 'C#', 'Rust']);
 // a tool's run, its script a path and its arguments after it: `tools/protobuf-conformance.mjs rust`
 const TOOL_RUN = /^(\S+\.(?:mjs|py|sh|ps1)) \S/;
 
-// each row of the differences, `{ title, kind, cells, line }`, its cells by their column's heading,
-// a cell's escaped bars kept as written
-const differencesOf = (text) => {
+/**
+ * Each row of the matrix's differences, `{ title, kind, cells, line }`, its cells by their column's
+ * heading, a cell's escaped bars kept as written.
+ */
+export const differencesOf = (text) => {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const start = lines.indexOf(DIFFERENCES);
   const rows = [];
@@ -972,12 +1076,70 @@ export const cellsOf = (text, pools) => {
   });
 };
 
+// ── The tests skipped on every run ─────────────────────────────────────────────
+
+const NAMING = new Set([KIND.method, KIND.function, KIND.sentence, KIND.named]);
+
+// whether a cell cites a test by its name, whole or cut by `…`, a C# method's class aside
+const cites = (cell, name) => {
+  return spansOf(`| ${cell} |`).some((span) => {
+    const kind = shapeOf(span.text, { inParentheses: span.inParentheses });
+    const cited = kind === KIND.method ? span.text.replace(/^.*\./, '') : span.text;
+
+    return NAMING.has(kind) && patternOf(cited).test(name);
+  });
+};
+
+// the word of a cell for a test its side skips on every run: one cited without it runs, and proves
+// what the cell says. A title's own word, in its span, is none
+const SKIPPED = /\bskip/i;
+
+/**
+ * Why the tests skipped on every run fail against the differences of a text, one line each, or
+ * nothing: a test no cell of its language cites and says `skip` of, and a cell that says `skip` and
+ * cites none, which is also what a reader that lost its files gives.
+ */
+export const skipProblemsOf = (text, skips) => {
+  const cells = differencesOf(text).flatMap(({ title, cells: byLanguage, line }) => {
+    return LANGUAGES.flatMap((language) => {
+      const cell = byLanguage[language] ?? '';
+
+      return SKIPPED.test(cell.replace(/`[^`]*`/g, '')) ? [{ title, line, language, cell }] : [];
+    });
+  });
+  const isCitedBy = ({ language, name }, cell) => {
+    return cell.language === language && name !== undefined && cites(cell.cell, name);
+  };
+  const uncited = skips.filter((skip) => {
+    return !cells.some((cell) => {
+      return isCitedBy(skip, cell);
+    });
+  });
+  const stale = cells.filter((cell) => {
+    return !skips.some((skip) => {
+      return isCitedBy(skip, cell);
+    });
+  });
+
+  return [
+    ...uncited.map(({ file, line, language, name = 'a test with no name read' }) => {
+      return language === undefined
+        ? `${file}:${line}: ${name} is skipped on every run, and its program has no column in ${SUPPORT}: it runs, or it goes`
+        : `${file}:${line}: ${name} is skipped on every run, and no ${language} cell of the differences of ${SUPPORT} cites it and says \`skip\``;
+    }),
+    ...stale.map(({ title, line, language }) => {
+      return `${SUPPORT}:${line}: the ${language} cell of the row ${title} says \`skip\`, and cites no test read as skipped on every run`;
+    }),
+  ];
+};
+
 // ── Check ──────────────────────────────────────────────────────────────────────
 
 /**
  * Why the citations of a Markdown text fail against the pools, one line each, or nothing: each held
  * span placed by nothing; and, unless `options.file` names the text, docs/support.md being read,
- * each literal LITERALS lists that no span holds and each kind placed under its floor.
+ * each literal LITERALS lists that no span holds, each kind placed under its floor, and what
+ * `skipProblemsOf` says.
  */
 export const problemsOf = (text, pools, options = {}) => {
   const file = options.file ?? SUPPORT;
@@ -1033,6 +1195,7 @@ export const problemsOf = (text, pools, options = {}) => {
       `${SUPPORT}: ${untested} cells of open rows hold by no test, over UNTESTED_OPEN, ${UNTESTED_OPEN}`
     );
   }
+  problems.push(...skipProblemsOf(text, pools.skips));
 
   return problems;
 };
@@ -1063,6 +1226,6 @@ if (import.meta.main) {
   }, 0);
 
   console.log(
-    `${total} citations placed: ${counts.paths} paths, ${counts.titles} titles, ${counts['C#']} C#, ${counts.Rust} Rust, ${counts.listed} listed`
+    `${total} citations placed: ${counts.paths} paths, ${counts.titles} titles, ${counts['C#']} C#, ${counts.Rust} Rust, ${counts.listed} listed; ${pools.skips.length} tests skipped on every run`
   );
 }
