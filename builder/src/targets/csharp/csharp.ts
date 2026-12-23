@@ -25,6 +25,7 @@ import {
   FileDescriptorSetSchema,
 } from '@bufbuild/protobuf/wkt';
 
+import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
   LEGACY_REQUIRED_FEATURE,
@@ -119,22 +120,10 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
     const registry = set === undefined ? undefined : createFileRegistry(set);
     const rules = judgedMessagesOf(blueprint);
     const descOf = (fullName: string): DescMessage => {
-      const message = registry?.getMessage(fullName);
-
-      if (message === undefined) {
-        throw new Error(`${fullName}: no message of buf's set`);
-      }
-
-      return message;
+      return foundOf(registry?.getMessage(fullName), fullName);
     };
     const messageOf = (fullName: string): string => {
-      const type = types.get(fullName);
-
-      if (type === undefined) {
-        throw new Error(`${fullName}: no message of buf's set`);
-      }
-
-      return type;
+      return foundOf(types.get(fullName), fullName);
     };
     // a file a `.proto` file, or a service with no `proto` member: never two sources in one, so
     // `generate` sees, and refuses, two files at one path

@@ -197,6 +197,18 @@ export const hasWork = (value: IValuePlan | undefined): boolean => {
   return value !== undefined && (value.judgments.length > 0 || value.message !== undefined);
 };
 
+/** Whether a field's plan judges a value, whatever its `required`: its own, an item, a key or a map's value. */
+export const judgesValues = (plan: IFieldPlan): boolean => {
+  return [plan.value, plan.items, plan.keys, plan.values].some(hasWork);
+};
+
+/** The numbers of an `in` or a `not_in` a set can hold: NaN equals nothing, and a set may take it as itself. */
+export const settableOf = (values: readonly INumber[]): INumber[] => {
+  return values.filter((each) => {
+    return each.text !== 'NaN';
+  });
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 };

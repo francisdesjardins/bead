@@ -19,7 +19,7 @@
 import type { DescEnum, DescField, DescMessage } from '@bufbuild/protobuf';
 import { FeatureSet_FieldPresence } from '@bufbuild/protobuf/wkt';
 
-import { enumOfField, fieldOf } from '../../descriptors.ts';
+import { definedNumbersOf, enumOfField, fieldOf, localNameOf } from '../../descriptors.ts';
 import type { FieldType, IFieldRulesEntry, ScalarName } from '../../model/blueprint.ts';
 import {
   hasWork,
@@ -29,9 +29,11 @@ import {
   type INumber,
   type IRuleSite,
   type IValuePlan,
+  judgesValues,
   scalarOf,
+  settableOf,
 } from '../../model/rules.ts';
-import { compilePattern } from '../../patterns/pattern.ts';
+import { tableOfPattern } from '../../patterns/pattern.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import { identifierOf, toSnakeCase } from './names.ts';
@@ -206,18 +208,12 @@ export const printRustValidators = (
 
     return unique;
   };
-  // a message's name in its package, its enclosing messages' before it
-  const localOf = (message: DescMessage): string => {
-    const packageName = message.file.proto.package;
-
-    return packageName === '' ? message.typeName : message.typeName.slice(packageName.length + 1);
-  };
 
   for (const plan of plans) {
     functions.set(
       plan.fullName,
       uniqueOf(
-        `rules_of_${toSnakeCase(localOf(messageOf(plan.fullName)).replaceAll('.', '_'))}`,
+        `rules_of_${toSnakeCase(localNameOf(messageOf(plan.fullName)).replaceAll('.', '_'))}`,
         takenFunctions
       )
     );
@@ -237,7 +233,7 @@ export const printRustValidators = (
     const message = messageOf(plan.fullName);
     const type = typeOf(plan.fullName);
     const rules = functions.get(plan.fullName) ?? '';
-    const prefix = upperOf(localOf(message).replaceAll('.', '_'));
+    const prefix = upperOf(localNameOf(message).replaceAll('.', '_'));
     const constants: string[] = [];
     const parts: { readonly name: string; readonly lines: readonly string[] }[] = [];
     const constantOf = (
@@ -413,17 +409,9 @@ export const printRustValidators = (
               : kind === 'float' || kind === 'double'
                 ? 'f64'
                 : (INTEGERS[kind]?.type ?? 'i64');
-          // ! NaN equals nothing, so no list holds it
           const list = constantOf(`${details.site}_VALUES`, {
             type: `&[${element}]`,
-            value: [
-              `&[${test.values
-                .filter((each) => {
-                  return each.text !== 'NaN';
-                })
-                .map(numberLiteralOf)
-                .join(', ')}]`,
-            ],
+            value: [`&[${settableOf(test.values).map(numberLiteralOf).join(', ')}]`],
           });
           const held =
             'enum' in details.type || scalarOf(details.type) === 'float'
@@ -473,15 +461,7 @@ export const printRustValidators = (
           return `${measured} ${operator} ${integerLiteralOf(test.value)}`;
         }
         case 'pattern': {
-          const compiled = compilePattern(test.pattern);
-
-          if (compiled.kind !== 'table') {
-            throw new Error(
-              `the pattern ${JSON.stringify(test.pattern)}, which beadc check refuses first`
-            );
-          }
-
-          const { table } = compiled;
+          const table = tableOfPattern(test.pattern);
           const numbers = (each: readonly number[]): string => {
             return `&[${each
               .map((number) => {
@@ -561,15 +541,7 @@ export const printRustValidators = (
             );
           }
 
-          const numbers = [
-            ...new Set(
-              details.enumOf.values.map((each) => {
-                return each.number;
-              })
-            ),
-          ].sort((one, other) => {
-            return one - other;
-          });
+          const numbers = definedNumbersOf(details.enumOf);
           const defined = constantOf(`${upperOf(details.enumOf.name)}_DEFINED`, {
             type: '&[i32]',
             value: [
@@ -751,14 +723,7 @@ export const printRustValidators = (
       const closedValue = enumOf !== undefined && !enumOf.open && entry.label === undefined;
 
       if (entry.label === 'repeated' || entry.label === 'map') {
-        const member = entry.label === 'map' ? fieldPlan.values : fieldPlan.items;
-
-        if (
-          fieldPlan.value.judgments.length === 0 &&
-          required === undefined &&
-          !hasWork(member) &&
-          !hasWork(fieldPlan.keys)
-        ) {
+        if (required === undefined && !judgesValues(fieldPlan)) {
           return;
         }
 
@@ -882,7 +847,7 @@ export const printRustValidators = (
         }
       } else {
         // * a singular field: its value read once, judged where it is set
-        const work = fieldPlan.value.judgments.length > 0 || fieldPlan.value.message !== undefined;
+        const work = hasWork(fieldPlan.value);
 
         if (!work && required === undefined) {
           return;

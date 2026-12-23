@@ -10,6 +10,7 @@ import {
   type IPatternTable,
   matchesTable,
   PATTERN_CELLS_MAXIMUM,
+  tableOfPattern,
 } from '../pattern.ts';
 
 // ── A pattern's table ─────────────────────────────────────────────────────────
@@ -402,4 +403,11 @@ test('walks one cell a character, a lone surrogate read as U+FFFD', () => {
   // the inputs a backtracking engine never ends, in time linear in the text
   expect(matchesTable(tableOf('^(a+)+$'), `${'a'.repeat(100_000)}!`)).toBe(false);
   expect(matchesTable(tableOf('[a-z]{1,1000}[0-9]'), 'a'.repeat(65_536))).toBe(false);
+});
+
+test('the table of a pattern beadc check takes, and an error for one it refuses', () => {
+  expect(tableOfPattern('^a$')).toEqual(tableOf('^a$'));
+  expect(() => {
+    tableOfPattern('(');
+  }).toThrow('the pattern "(", which beadc check refuses first');
 });

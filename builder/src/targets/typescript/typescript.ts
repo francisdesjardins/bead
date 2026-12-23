@@ -20,6 +20,7 @@ import { create, createRegistry, type DescMessage, fromBinary } from '@bufbuild/
 import { CodeGeneratorRequestSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { createEcmaScriptPlugin } from '@bufbuild/protoplugin';
 
+import { foundOf } from '../../descriptors.ts';
 import {
   type IServiceEntry,
   LEGACY_REQUIRED_FEATURE,
@@ -142,13 +143,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
       generateTs: (schema) => {
         const registry = createRegistry(...schema.allFiles);
         const messageOf = (fullName: string): DescMessage => {
-          const message = registry.getMessage(fullName);
-
-          if (message === undefined) {
-            throw new Error(`${fullName}: no message of buf's set`);
-          }
-
-          return message;
+          return foundOf(registry.getMessage(fullName), fullName);
         };
 
         for (const [name, services] of files) {
