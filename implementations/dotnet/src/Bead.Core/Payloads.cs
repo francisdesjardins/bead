@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -605,12 +604,12 @@ internal static class Payloads
             _written.Advance(1);
         }
 
-        // a string's text, or its refusal: GetString throws on a surrogate alone that an escape wrote
+        // a string's text, or its refusal: ToString throws on a surrogate alone that an escape wrote
         private string TextOf(JsonElement value)
         {
             try
             {
-                return value.GetString() ?? throw new UnreachableException();
+                return value.ToString();
             }
             catch (InvalidOperationException reason)
             {
