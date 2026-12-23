@@ -1241,11 +1241,14 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
     // ! a write that failed is one over a socket's, a stream's or a WebSocket's fault alone: MQTTnet
     // wraps any fault of its send in that type, an encoding's among them, which ends no link. Its
-    // types of a link it knows down derive from it, and that link's end is told already or about to be
+    // types of a link it knows down derive from it, and that link's end is told already or about to be.
+    // A cancel its caller did not ask for is one too: ClientWebSocket fails a send so once its read
+    // found the connection ended, and MQTTnet a write whose socket was let go of
     private static bool IsFailedWrite(Exception reason)
     {
-        return reason is MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
-            and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException);
+        return reason is OperationCanceledException
+            or (MqttCommunicationException { InnerException: SocketException or IOException or WebSocketException }
+                and not (MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException));
     }
 
     // the failure a CONNACK gives its start, in its order: its Reason Code, its Session Present, its Maximum QoS
