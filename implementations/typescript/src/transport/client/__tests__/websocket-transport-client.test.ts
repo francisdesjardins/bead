@@ -1593,6 +1593,77 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         expect(client.isOpen()).toBe(true);
       });
 
+      // spec 1.4
+      test('refuses a fixed delay out of bounds as reconnect is called, nothing changed', async () => {
+        const aborted = AbortSignal.abort();
+        const told: string[] = [];
+        let connectionCount = 0;
+
+        server.on('connection', () => {
+          connectionCount += 1;
+        });
+        await client.connect({ host, port });
+        client.on('reconnect', () => {
+          told.push('reconnect');
+        });
+        client.on('close', () => {
+          told.push('close');
+        });
+
+        // * refused as it is called: after its state's guards, before its signal
+        for (const [delay, written] of [
+          [0.4, '0.4'],
+          [2 ** 31, '2147483648'],
+          [Infinity, 'Infinity'],
+        ] as const) {
+          await expect(client.reconnect({ delay, signal: aborted }), written).rejects.toThrow(
+            new ProgrammerError(
+              `a delay is 0 for at once, or a number of milliseconds from 1 to 2147483647, not ${written}`
+            )
+          );
+        }
+
+        // nothing changed: open, no connection drawn, no reconnect told and no close
+        expect([client.isOpen(), connectionCount, told]).toEqual([true, 1, []]);
+
+        // its state's guards first: a client never connected says so
+        await using never = createWebSocketTransportClient({ WebSocket: TrackedWebSocket });
+
+        await expect(never.reconnect({ delay: Infinity })).rejects.toThrow(
+          new ProgrammerError('the transport client was never connected')
+        );
+      });
+
+      test('cancels a reconnection before its first attempt when its start listener cancels', async () => {
+        const cancelling = new AbortController();
+        const told: string[] = [];
+        let connectionCount = 0;
+
+        server.on('connection', () => {
+          connectionCount += 1;
+        });
+        client.on('close', () => {
+          told.push('close');
+        });
+        client.on('reconnect', () => {
+          told.push('reconnect');
+          cancelling.abort();
+        });
+        await client.connect({ host, port });
+        await expect(
+          client.reconnect({ delay: 0, maximumAttempts: 1, signal: cancelling.signal })
+        ).rejects.toMatchObject(RECONNECTION_CANCELLED);
+        // the connection it replaced let go of, which its server hears
+        await expect
+          .poll(() => {
+            return server.clients.size;
+          })
+          .toBe(0);
+
+        // its start told and no close, no attempt made
+        expect([client.isClosed(), told, connectionCount]).toEqual([true, ['reconnect'], 1]);
+      });
+
       test('throws a ReconnectException from what its socket threw when the server is gone', async () => {
         const failed = new Promise<unknown>((resolve) => {
           client.once('close', () => {
