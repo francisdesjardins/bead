@@ -106,10 +106,11 @@ public sealed class HappyEyeballsTests
             return attempt.Address;
         }));
 
-        // each attempt 250 milliseconds after the one before it, which had not connected
+        // each attempt 250 milliseconds after the one before it, which had not connected; a Windows
+        // timer can fire a tick early, 15.6 milliseconds
         for (var index = 1; index < tried.Count; index += 1)
         {
-            Assert.InRange(tried[index].At - tried[index - 1].At, TimeSpan.FromMilliseconds(240), TimeSpan.FromSeconds(2));
+            Assert.InRange(tried[index].At - tried[index - 1].At, TimeSpan.FromMilliseconds(230), TimeSpan.FromSeconds(2));
         }
     }
 

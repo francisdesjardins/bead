@@ -516,8 +516,6 @@ public sealed class MemoryTransportClient : IClientTransport
         }
 
         ArgumentNullException.ThrowIfNull(given);
-        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
-        AssertClient(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
         var options = given with
@@ -528,6 +526,10 @@ public sealed class MemoryTransportClient : IClientTransport
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+
+        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
+        AssertClient(given);
+
         var (token, isAttempt) = call;
         var connecting = new CancellationTokenSource();
 

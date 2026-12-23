@@ -187,14 +187,24 @@ copy or resets as a second acceptor's (15.18); that refused, or the name lost a 
 same link, is its link lost, so the core's next link wants the name again and reports it unserved
 where its broker still refuses it. While it is attached again, the name is held: a subscription to it is
 held at once, and its unsubscription or a stop lets it go at once, its session ended and its
-receiver never given credit (15.33). A sending session that ends refuses each publication it held, the
-link kept, and the next publication begins another; on the sending side the wall is per session: an
-OPEN to a name its client may not call fails each OPEN in flight beside it. A subscription past the
-OPEN's `channel-max` is refused, naming it, before it begins a session. A name's first subscription
-not held within `connectTimeout` fails, its session ended and its receiver never given credit, its
-link kept. A first ATTACH holds nothing yet, so its failure is the name's alone; a re-attach's loses
-the link because the participant counts that name held. A session ended counts against channel-max
-until its broker's END comes, since rhea and AMQPNetLite free its channel only then. A link of its
+receiver never given credit (15.33). A sending session that ends, or whose sender its broker
+detaches, which the adapter then ends, refuses each publication it held, the link kept, and the next
+publication begins another; on the sending side the wall is per session: an OPEN to a name its
+client may not call fails each OPEN in flight beside it. A subscription that the names held and
+asked leave no session under the OPEN's `channel-max` is refused at once, naming it. A name's first
+subscription not held within `connectTimeout` fails, its session ended and its receiver never given
+credit, its link kept. A first ATTACH holds nothing yet, so its failure is the name's alone; a
+re-attach's loses the link because the participant counts that name held. Every session counts
+against channel-max from its BEGIN until its broker's END comes, since rhea and AMQPNetLite free its
+channel only then. The management keeps one channel, one session at a time, so that a stop can
+always ask its inbox's deletion. Any other session that finds no channel waits: a name attached
+again first, since its bound passed loses the link; then a sending session; then a name asked, which
+fails alone. A sending session begun after the start has its sender attached within one
+`connectTimeout`, its channel, its BEGIN and its ATTACH's answer awaited, or the link is lost: a
+broker that answers heartbeats and none of those is broken, and a server that can send nothing would
+go on taking OPENs. Credit is how a broker asks a sender to wait, and has no such bound. A link
+takes four sessions beside its names, its inbox's, its two senders' and the one its stop asks its
+inbox's deletion on, so an OPEN that gives fewer fails its start. A link of its
 own whose ATTACH is answered with no terminus of its own is refused (spec 15.33; Transport §2.6.3).
 
 **A subscription is a receiver of its queue, unsettled, `first`, with no `max-message-size`, under

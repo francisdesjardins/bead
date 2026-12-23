@@ -244,9 +244,9 @@ incoming message goes once the core takes it. The participant's GONE is its Will
 The adapter's `MqttPacketGuard` checks each packet's Remaining Length against its
 `MaximumPacketSize` before reading its body (spec 15.29,
 [`docs/support.md`](../../docs/support.md), "Leveled down"). An unreadable acknowledgement or a
-packet past that bound ends the MQTT link without an MQTT DISCONNECT. Over an open WebSocket that
-can still write, the adapter starts or answers the closing handshake. The failed start or link
-loss is told at once. MQTTnet's automation is off: no reconnection, resubscription, offline queue
+packet past that bound ends the MQTT link without an MQTT DISCONNECT. Read once a stop's DISCONNECT
+is written, it is dropped and ends nothing. Over an open WebSocket that can still write, the adapter
+starts or answers the closing handshake. The failed start or link loss is told at once. MQTTnet's automation is off: no reconnection, resubscription, offline queue
 or alias, each incarnation a client of its own. Its handles' type is `MQTT`.
 
 ```csharp
@@ -276,20 +276,24 @@ ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start,
 later answer serving nothing; what it throws fails it, an `IOException` its cause. Its start waits
 `ConnectTimeout`, 30 s by default, for its password, where it asks its provider, and its CONNACK;
 a subscription waits for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept.
-A stop drains what it was handed, sends one UNSUBSCRIBE per filter and awaits its UNSUBACKs within
-`ConnectTimeout`, then asks for its DISCONNECT of 0x00 within another `ConnectTimeout`. Over a WebSocket it sends a close of 1000
-after the DISCONNECT and waits for the connection to end, up to five seconds or the time left for
-its DISCONNECT, whichever comes first. Once it asks for its DISCONNECT, it hands on and
-acknowledges nothing more (spec 15.26). The options' string says whether a password or a provider
-is set, never its value.
+
+A stop sends what it was handed and one UNSUBSCRIBE per filter, then awaits the UNSUBACKs and the
+settle of each message it handed on, all within one `ConnectTimeout` of its call. It then sends a
+DISCONNECT of 0x00 and closes its connection, within another `ConnectTimeout`. Over TCP it ends its
+writing and reads until its broker's end. Over a WebSocket it sends a close of 1000 and awaits its
+broker's. Either wait lasts five seconds from the DISCONNECT at most. A message read or settled once
+the DISCONNECT is asked is never acknowledged. A stop asked again settles with the one under way, as
+a dispose does, and a start is refused until then (spec 15.26).
+
+The options' string says whether a password or a provider is set, never its value.
 
 Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read. A
 loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
 its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
 naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0. A failed start
 sends no MQTT DISCONNECT. A stop that finds the MQTT link up can send its DISCONNECT before the
-start settles. If an unreadable packet ends the link during stop, the stop settles without a down
-event (spec 15.26, 15.29). A subscription or a publication its token gives up once what it asked
+start settles. If an unreadable packet ends the link before a stop's DISCONNECT is written, the stop
+settles without a down event (spec 15.26, 15.29). A subscription or a publication its token gives up once what it asked
 may have gone, at either QoS,
 a publication at most once given up before its packet is written among them, retires its link, so
 that nothing of it enters another: what else its link was asked fails with an `IOException` saying

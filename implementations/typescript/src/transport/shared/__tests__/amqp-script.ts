@@ -129,6 +129,8 @@ export interface IAmqpScriptedLink {
   releaseBegins(): void;
   /** Answers each DETACH the policy held, in its order. */
   releaseDetaches(): void;
+  /** Answers the END held longest, alone. */
+  releaseEnd(): void;
   /** Answers each END whose answer the policy held, in its order. */
   releaseEnds(): void;
   /** Holds until `isDone`, within `within` ms; refuses past it. */
@@ -719,6 +721,9 @@ export const createAmqpScript = async (options?: {
         for (const release of heldDetaches.splice(0)) {
           release();
         }
+      },
+      releaseEnd: () => {
+        heldEnds.shift()?.();
       },
       releaseEnds: () => {
         for (const release of heldEnds.splice(0)) {

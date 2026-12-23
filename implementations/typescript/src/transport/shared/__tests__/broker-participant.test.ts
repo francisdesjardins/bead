@@ -63,6 +63,16 @@ const settled = (): Promise<void> => {
   return new Promise(setImmediate);
 };
 
+/**
+ * Three seconds of real time, in which what must not happen would: past the two seconds of spec
+ * 15.12, Node's one-second check and a server's heartbeat.
+ */
+const silence = (): Promise<void> => {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 3_000);
+  });
+};
+
 /** Waits, a millisecond at a time, until `condition` holds; past two seconds, fails naming `what`. */
 const until = async (condition: () => boolean, what: string): Promise<void> => {
   for (let count = 0; count < 2_000 && !condition(); count += 1) {
@@ -5235,6 +5245,45 @@ test.describe('broker participant', () => {
     }
   });
 
+  test('asks its broker for no name again once its stop let them go, though its CLOSEs bring its full group back under maximumConnections (spec 15.18, 15.21)', async () => {
+    const control = createNameControl();
+    const controlled = await controlledOf(control, { maximumConnections: 1 });
+    const client = await connectedOf(controlled.broker, 'client');
+    const { promise: stopping, resolve: freeStop } = Promise.withResolvers<void>();
+
+    try {
+      // * its full group's let-go answered before the stop: one still held would keep back a name
+      // asked again, and hide it
+      await untilHolds(() => {
+        return controlled.participant.names.size === 0 && controlled.served.opened === 1;
+      });
+
+      const asked = askedOf(control, 'subscribe');
+
+      control.stopping = stopping;
+
+      const stopped = outcomeOf(controlled.participant.stop());
+
+      await silence();
+      expect(askedOf(control, 'subscribe') - asked, 'asked again as it stops').toBe(0);
+      expect(stopped.isSettled, 'its stop held').toBe(false);
+      freeStop();
+      await untilHolds(() => {
+        return stopped.isSettled;
+      });
+      control.stopping = undefined;
+      await controlled.participant.start();
+      await settled();
+      expect(askedOf(control, 'subscribe') - asked, 'asked at its next link').toBe(1);
+      expect(holdingOf(controlled)).toEqual({ gauge: 1, names: ['interop'] });
+    } finally {
+      freeStop();
+      passAll(control);
+      await client.participant.stop();
+      await controlled.participant.stop();
+    }
+  });
+
   test('serves at its next start a name its stop could not let go, asking its broker for it again, and lets it go at the stop after (spec 15.21)', async () => {
     for (const isRefused of [false, true]) {
       const what = isRefused ? 'its subscription refused' : 'its subscription granted';
@@ -5268,7 +5317,11 @@ test.describe('broker participant', () => {
           control.subscribes[0]?.refuse();
           expect(await starting, what).toContain(REFUSED.message);
           expect(askedOf(control, 'subscribe') - subscribed, what).toBe(1);
-          expect(holdingOf(controlled), what).toEqual({ gauge: 1, names: ['interop'] });
+
+          // * its failed start asks that let-go again, and the name goes
+          await settled();
+          expect(controlled.told.slice(from), what).toEqual(['interop let go']);
+          expect(holdingOf(controlled), what).toEqual({ gauge: 0, names: [] });
 
           continue;
         }
@@ -5298,6 +5351,58 @@ test.describe('broker participant', () => {
         passAll(control);
         await client?.participant.stop();
         await controlled.participant.stop();
+      }
+    }
+  });
+
+  test('asks no name of a server whose start failed as its participant links anew, and serves them all at its next start (spec 15.21)', async () => {
+    test.setTimeout(20_000);
+
+    for (const isLinkedBefore of [true, false]) {
+      const what = isLinkedBefore ? 'over a participant linked' : 'as it linked its participant';
+      const control = createNameControl();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(createMemoryBroker().adapter({ id: 'server' })),
+        heartbeat: Infinity,
+      });
+      const server = participant.transportServer({ names: ['orders', 'admin'] });
+
+      try {
+        if (isLinkedBefore) {
+          await participant.start();
+        }
+
+        control.isHoldingSubscribes = true;
+
+        const starting = outcomeOf(server.start());
+
+        await untilHolds(() => {
+          return control.subscribes.length === 2;
+        });
+        control.subscribes[0]?.grant();
+        await settled();
+        control.subscribes[1]?.refuse();
+        await untilHolds(() => {
+          return starting.isSettled;
+        });
+        expect(starting.error?.message, what).toContain(REFUSED.message);
+
+        const asked = askedOf(control, 'subscribe');
+
+        control.isHoldingSubscribes = false;
+        await participant.stop();
+        await participant.start();
+        await silence();
+        expect(askedOf(control, 'subscribe') - asked, `${what}: at its next link`).toBe(0);
+        expect([...participant.names], what).toEqual([]);
+
+        await server.start();
+        expect(askedOf(control, 'subscribe') - asked, `${what}: at its next start`).toBe(2);
+        expect([...participant.names], what).toEqual(['orders', 'admin']);
+        expect(server.gauges().counts['names'], what).toBe(2);
+      } finally {
+        passAll(control);
+        await participant.stop();
       }
     }
   });

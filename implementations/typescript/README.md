@@ -1484,9 +1484,10 @@ Its `[Symbol.asyncDispose]()` stops it and ends it for good, its adapter's liste
 announcement let go: its `start()`, or a connect, reconnect or server's start over it, made after it,
 is refused as a misuse, a `ProgrammerError`, before anything moves. A participant no longer in use is
 disposed, by `await using` or that call. While its link is up, a server transport waits for the
-broker to acknowledge each subscription at start and each release at stop. Its start fails if a
-subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
-gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+broker to acknowledge each subscription at start and each release at stop. Its start fails at the
+first subscription refused, and lets go of each name it asked. Its stop refuses any OPEN it still
+holds with 503 `busy`. The `names` gauge counts each name from its subscription acknowledgement to
+its release acknowledgement.
 If the link is lost or the participant stops, a pending start can settle with a name still wanted
 for the next link, and a pending stop can settle without a release acknowledgement.
 
@@ -1544,18 +1545,21 @@ connection that ends right behind it loses the link once, and its start still su
 CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
 Session Present of 1, or by its Maximum QoS of 0. A failed start sends no MQTT DISCONNECT. If its
 WebSocket is open and can still write, the adapter starts or answers the closing handshake
-(spec 15.26).
+(spec 15.26). Its Will is the participant's GONE, QoS 1, RETAIN 0, with a Will Delay Interval of 0.
 
-Its Will is the participant's GONE, QoS 1, RETAIN 0, with a Will Delay Interval of 0. Its stop
-takes no new publications, drains what was handed to it and sends one UNSUBSCRIBE per filter. It
-waits for their UNSUBACKs within `connectTimeout`, then sends a DISCONNECT of 0x00 within another `connectTimeout`. Over a
-WebSocket it then sends a close of 1000 and waits for the connection to end, up to the
-five-second close bound or the time left for its DISCONNECT, whichever comes first. Nothing read
-once it asks for its DISCONNECT is handed on or acknowledged. In Node, a broker's WebSocket
-close loses the link as it is read. In a page, the browser answers the close and reports the
-connection closed. A DISCONNECT of 0x8E marks that loss as a takeover. MQTT.js reconnects nothing,
-subscribes nothing again and holds nothing while down. What is asked of a link that is down is
-refused at once. A subscription or a publication its signal gives up once what it
+Its stop takes no new publications. It sends what it was handed and one UNSUBSCRIBE per filter, then
+awaits the UNSUBACKs and the settle of each message it handed on, all within one `connectTimeout` of
+its call. It then sends a DISCONNECT of 0x00 and closes its connection, within another
+`connectTimeout`. Over TCP it ends its writing, under TLS with its `close_notify`, and reads until
+its broker's end. Over a WebSocket it sends a close of 1000 and awaits its broker's. Either wait
+lasts five seconds from the DISCONNECT at most. A message read or settled once the DISCONNECT is
+asked is never acknowledged. A stop asked again settles with the one under way, and a start is
+refused until then (spec 15.26).
+
+In Node, a broker's WebSocket close loses the link as it is read. In a page, the browser answers the
+close and reports the connection closed. A DISCONNECT of 0x8E marks that loss as a takeover. MQTT.js
+reconnects nothing, subscribes nothing again and holds nothing while down. What is asked of a link
+that is down is refused at once. A subscription or a publication its signal gives up once what it
 asked may have gone retires its link, a publication at most once given up before its packet is
 written among them, so that nothing of it enters another link: what else its link was asked fails,
 saying that what it was asked was given up once it may have gone. A publication that waits on its
@@ -1581,7 +1585,8 @@ table does not name, or a SUBACK or UNSUBACK with a count of codes other than on
 code of 0x80 or more, the guard gives MQTT.js 0x80 and the refusal names the broker's own code. An
 unreadable MQTT packet loses the link without an MQTT DISCONNECT. Over an open WebSocket that can
 still write, the adapter starts or answers the closing handshake while the link reports its loss.
-A stop already under way settles without a down event. Its leg is secure under TLS or to the
+A stop whose DISCONNECT is unwritten settles without a down event; read once that DISCONNECT is
+written, the packet is dropped and ends nothing. Its leg is secure under TLS or to the
 loopback. The deployment's half — its access control by the participant's id, its Client Identifier
 tied to what it authenticated, its queues and its receive maximum — is spec 15.31's.
 
@@ -1644,9 +1649,10 @@ declaration, its binding and its receiver. A name's subscription waits as long f
 its ATTACH's answer: past it, it fails, its link kept, and its session ends then, or once it begins,
 its receiver never given credit; a let-go of that name settles at once (spec 15.34). On it a session
 holds its inbox's receiver, one each name it serves, one sends to inboxes and one to names, each
-sender to the anonymous terminus; a name past what its broker's channel-max leaves is refused before
-its session begins, a session it ended counting until its broker's END comes. Its inbox is a queue `<root>.i.<id>` declared
-exclusive, classic and not durable through RabbitMQ's management on that connection
+sender to the anonymous terminus; a name that the names it holds and asks leave no session under its
+broker's channel-max is refused at once; any other session waits for the channel that an ended one
+holds until its broker's END, within `connectTimeout`. Its inbox is a queue `<root>.i.<id>`
+declared exclusive, classic and not durable through RabbitMQ's management on that connection
 (`amqp-management`), then bound to its root's topic exchange by its name, so that it ends with the
 connection; a second link of its id is refused it while the first holds it. Its stop, within
 `connectTimeout` of its call, takes no publication, sends what waits on its senders' credit and
@@ -1671,8 +1677,9 @@ receive bound, the largest within `maximumMessageSize`, 16,777,216 bytes by defa
 no parcel. The end of its connection, of its inbox's session or of its receiver is its link lost; a
 name's receiver its broker ends is attached again once, on a session of its own, and that refused,
 or the name lost again, is its link lost; a sending session that ends refuses what it held, its link
-kept. The deployment's half — its users, its topic exchange and names' queues, its permissions, its
-queues' bounds and its heartbeat — is spec 15.38's.
+kept, and the next one is lost with its link where its sender is not attached within
+`connectTimeout`. The deployment's half — its users, its topic exchange and names' queues, its
+permissions, its queues' bounds and its heartbeat — is spec 15.38's.
 
 `spec/transports.json`'s cases over AMQP 1.0 play against a RabbitMQ 4.4.0 of the run's own, which
 the root's [`tools/amqp-broker.mjs`](../../tools/amqp-broker.mjs) starts by its digest:

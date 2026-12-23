@@ -6,14 +6,21 @@
 
 // dependencies
 
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { type AddressInfo, createServer, type Socket } from 'node:net';
+import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { mock } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { MqttClient } from 'mqtt';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
+import { build } from 'esbuild';
 import {
   parser,
   generate,
@@ -37,7 +44,7 @@ import {
   TRANSPORT_MQTT,
 } from '../mqtt-broker-adapter';
 import { LARGEST_PACKET_SIZE, largestPayload } from '../mqtt-packets';
-import type { IBrokerDown, IBrokerMessage, IBrokerStart } from '../types';
+import type { BrokerDelivery, IBrokerDown, IBrokerMessage, IBrokerStart } from '../types';
 import { createLinkRelay } from '../../server/__tests__/link-relay';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
 import { createFrameRelay, unwholeOf } from './frame-relay';
@@ -456,9 +463,15 @@ const rawUpgradeOf = async (answer: (head: string) => string) => {
   };
 };
 
-// a frame a broker writes, unmasked, of a payload under 126 bytes
-const frameOf = (opcode: number, payload: readonly number[] = []): Buffer => {
-  return Buffer.from([0x80 | opcode, payload.length, ...payload]);
+// a frame a broker writes, unmasked, of a payload under 64 KiB
+const frameOf = (opcode: number, payload: readonly number[] | Uint8Array = []): Buffer => {
+  const { length } = payload;
+
+  return Buffer.from([
+    0x80 | opcode,
+    ...(length < 126 ? [length] : [126, length >> 8, length & 0xff]),
+    ...payload,
+  ]);
 };
 
 // a close frame of `code` and `reason`, or of no body where no code is given
@@ -508,21 +521,31 @@ interface IRawWsLink {
   readonly closes: { code: number | undefined; reason: string }[];
   /** Its connection's end as its broker read it: a FIN, a reset, or neither yet. */
   readonly end: { isFin: boolean; isReset: boolean };
-  /** Every frame read after its 101, in its order. */
+  /** Every frame read whole after its 101, in its order. */
   readonly frames: IRawFrame[];
+  /** How many frames came whole before the one it holds, none held yet as `isHeld` is `false`. */
+  heldAt: number;
+  /** Whether its broker reads nothing more, held at the head of a frame of `holdsAt` bytes. */
+  isHeld: boolean;
   /** Every MQTT packet its binary frames carried, in its order. */
   readonly packets: Packet[];
+  /** Its broker reads again. */
+  resume: () => void;
   /** Its broker's socket, open on its own side until it ends it. */
   readonly socket: Socket;
+  /** How many bytes came of a frame not whole. */
+  unread: () => number;
 }
 
 /**
  * A broker that answers its upgrade by hand and reads and writes raw frames after its 101, its
  * sockets half-open, which `ws`'s own server cannot be: it answers a close by itself. A CONNECT is
  * answered by a CONNACK of 0x00 unless `isAnswered` is `false`; `onPacket` is told each packet, and
- * `onClose` each close frame.
+ * `onClose` each close frame. It stops reading at the head of the first frame of `holdsAt` bytes or
+ * more, until it resumes.
  */
 const rawWsBrokerOf = async (options?: {
+  holdsAt?: number;
   isAnswered?: boolean;
   onClose?: (link: IRawWsLink) => void;
   onPacket?: (link: IRawWsLink, packet: Packet) => void;
@@ -533,12 +556,26 @@ const rawWsBrokerOf = async (options?: {
       closes: [],
       end: { isFin: false, isReset: false },
       frames: [],
+      heldAt: -1,
+      isHeld: false,
       packets: [],
+      resume: () => {
+        link.isHeld = false;
+        readFrames(Buffer.alloc(0));
+        socket.resume();
+      },
       socket,
+      unread: () => {
+        return chunks.reduce((sum, { length }) => {
+          return sum + length;
+        }, 0);
+      },
     };
     const reader = parser({ protocolVersion: 5 });
     let head = '';
-    let buffered = Buffer.alloc(0);
+    // the bytes of frames not read yet, joined once `needed` of them came
+    let chunks: Buffer[] = [];
+    let needed = 2;
 
     links.push(link);
     reader.on('packet', (packet: Packet) => {
@@ -557,12 +594,25 @@ const rawWsBrokerOf = async (options?: {
       link.end.isReset = true;
     });
 
-    // * each frame unmasked as it comes whole, its extended length of 16 bits read
+    // * each frame unmasked as it comes whole, its extended length of 16 or 64 bits read
     const readFrames = (chunk: Buffer): void => {
-      buffered = Buffer.concat([buffered, chunk]);
+      chunks.push(chunk);
+
+      if (link.isHeld || link.unread() < needed) {
+        return;
+      }
+
+      let buffered = Buffer.concat(chunks);
+      const isShortOf = (bytes: number): boolean => {
+        needed = bytes;
+
+        return buffered.length < bytes;
+      };
 
       for (;;) {
-        if (buffered.length < 2) {
+        chunks = [buffered];
+
+        if (isShortOf(2)) {
           return;
         }
 
@@ -571,19 +621,34 @@ const rawWsBrokerOf = async (options?: {
         let offset = 2;
 
         if (length === 126) {
-          if (buffered.length < 4) {
+          if (isShortOf(4)) {
             return;
           }
 
           length = buffered.readUInt16BE(2);
           offset = 4;
+        } else if (length === 127) {
+          if (isShortOf(10)) {
+            return;
+          }
+
+          length = Number(buffered.readBigUInt64BE(2));
+          offset = 10;
+        }
+
+        if (length >= (options?.holdsAt ?? Infinity) && link.heldAt < 0) {
+          link.heldAt = link.frames.length;
+          link.isHeld = true;
+          socket.pause();
+
+          return;
         }
 
         const mask = isMasked ? buffered.subarray(offset, offset + 4) : Buffer.alloc(4);
 
         offset += isMasked ? 4 : 0;
 
-        if (buffered.length < offset + length) {
+        if (isShortOf(offset + length)) {
           return;
         }
 
@@ -662,6 +727,364 @@ const NO_DOWN_WAIT = 1_500;
 
 // how long a case waits on the real clock once its test clock stands 1 ms before a bound
 const BOUND_WAIT = 250;
+
+// how long a case waits for what a loss or its broker's end brings at once
+const LOSS_WAIT = 1_500;
+
+const MEBIBYTE = 1_048_576;
+const REASON_SUCCESS = 0x00;
+
+const PINGRESP = Uint8Array.of(0xd0, 0x00);
+// a packet of the reserved type 0 (MQTT 5.0 §2.1.2), which no client reads
+const UNREADABLE = Uint8Array.of(0x00, 0x00);
+const BEAT = Object.freeze([...Buffer.from('beat')]);
+// the payload of a publication asked behind a frame under way, which its broker must never read
+const MARKER = Uint8Array.of(0x02);
+
+/** A PUBLISH of QoS 1 to its inbox as written, its payload its identifier. */
+const inboxBytes = (messageId: number): Buffer => {
+  return generate(
+    publishOf({
+      messageId,
+      payload: Uint8Array.of(messageId >> 8, messageId & 0xff),
+      topic: 'bead/i/ada',
+    }),
+    { protocolVersion: 5 }
+  );
+};
+
+/** An UNSUBACK of 0x00 to `unsubscribe`, as written. */
+const unsubackBytes = (unsubscribe: Packet): Buffer => {
+  return Buffer.from(ackBytes(11, { codes: [0x00], identifier: unsubscribe.messageId ?? 0 }));
+};
+
+// 1 MiB of publications at most once to its inbox, 1 KiB each: past what any stream holds unread
+const FLOOD_PACKETS = (() => {
+  const one = generate(publishOf({ payload: new Uint8Array(1_024), qos: 0, topic: 'bead/i/ada' }), {
+    protocolVersion: 5,
+  });
+
+  return Buffer.concat(
+    Array.from({ length: 1_024 }, () => {
+      return one;
+    })
+  );
+})();
+// the same, each packet one binary frame
+const FLOOD = (() => {
+  const length = FLOOD_PACKETS.length / 1_024;
+  const frame = frameOf(0x2, FLOOD_PACKETS.subarray(0, length));
+
+  return Buffer.concat(
+    Array.from({ length: 1_024 }, () => {
+      return frame;
+    })
+  );
+})();
+
+/** An adapter of `ID` to `broker`, over a WebSocket. */
+const wsAdapterOf = (
+  broker: { readonly url: string },
+  options?: Partial<IMqttBrokerAdapterOptions>
+): IMqttBrokerAdapter => {
+  return createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url, ...options });
+};
+
+/** A broker that grants each SUBSCRIBE and lets each filter go at once. */
+const answerAsHeld = (link: IRawWsLink, packet: Packet): void => {
+  if (packet.cmd === 'subscribe') {
+    link.socket.write(
+      frameOf(0x2, ackBytes(9, { codes: [0x01], identifier: packet.messageId ?? 0 }))
+    );
+  } else if (packet.cmd === 'unsubscribe') {
+    link.socket.write(frameOf(0x2, unsubackBytes(packet)));
+  }
+};
+
+/** A broker that answers its client's close by its own, then ends its writing. */
+const answerClose = (link: IRawWsLink): void => {
+  link.socket.write(closeFrameOf(1000));
+  link.socket.end();
+};
+
+/** A stop under way, and whether it settled. */
+interface IWatched {
+  readonly isSettled: boolean;
+}
+
+const watched = (stopping: Promise<void>): IWatched => {
+  const stop = { isSettled: false };
+
+  void stopping.finally(() => {
+    stop.isSettled = true;
+  });
+
+  return stop;
+};
+
+/** Whether `stop` settles within `milliseconds` of the real clock. */
+const isWithin = async (stop: IWatched, milliseconds: number): Promise<boolean> => {
+  const deadline = Date.now() + milliseconds;
+
+  while (!stop.isSettled && Date.now() < deadline) {
+    await sleep(5);
+  }
+
+  return stop.isSettled;
+};
+
+/** Whether a down is told at once. */
+const isTold = async (downs: readonly IBrokerDown[]): Promise<boolean> => {
+  const deadline = Date.now() + LOSS_WAIT;
+
+  while (downs.length === 0 && Date.now() < deadline) {
+    await sleep(5);
+  }
+
+  return downs.length > 0;
+};
+
+/**
+ * `link`'s adapter end closed, rather than its writing alone: what its broker writes after meets a
+ * reset (RFC 9293 §3.6.1), where one that still reads drops it.
+ */
+const expectClosed = async (link: IScriptedLink): Promise<void> => {
+  link.write(PINGRESP);
+  await sleep(BOUND_WAIT);
+
+  if (!link.isClosed) {
+    link.write(PINGRESP);
+  }
+
+  expect(await closedWithin(link)).toBe(true);
+};
+
+/**
+ * Publications at most once of 1 MiB asked of `adapter`, each once the one before is taken, until its
+ * broker, which reads nothing, holds one unwritten: how many were taken, and what that one fails with.
+ */
+const stallOf = async (
+  adapter: IMqttBrokerAdapter
+): Promise<{ taken: number; unwritten: Promise<unknown> }> => {
+  for (let taken = 0; taken < 64; taken += 1) {
+    const payload = new Uint8Array(MEBIBYTE);
+
+    payload[0] = taken;
+
+    const outcome = { isSettled: false };
+    const publishing = failureOf(adapter.publish({ payload, topic: INBOX })).finally(() => {
+      outcome.isSettled = true;
+    });
+
+    await Promise.race([publishing, sleep(BOUND_WAIT)]);
+
+    if (!outcome.isSettled) {
+      return { taken, unwritten: publishing };
+    }
+  }
+
+  throw new Error('its broker reads nothing, and 64 MiB went');
+};
+
+/** The first byte of each payload of 1 MiB read whole, in its order. */
+const wholeOf = (link: Pick<IScriptedLink, 'packets'>): number[] => {
+  return link.packets
+    .filter((packet) => {
+      return packet.cmd === 'publish' && packet.payload.length === MEBIBYTE;
+    })
+    .map((packet) => {
+      return (packet as { payload: Buffer }).payload[0] ?? -1;
+    });
+};
+
+/** What a stalled link's broker read: each publication taken, whole, in order, and no DISCONNECT. */
+const expectTaken = (link: Pick<IScriptedLink, 'packets'>, taken: number): void => {
+  const whole = wholeOf(link);
+
+  expect(whole).toEqual([...whole.keys()]);
+  expect(whole.length).toBeGreaterThanOrEqual(taken);
+  expect(cmdsOf(link)).not.toContain('disconnect');
+};
+
+/** 64 publications of 1 MiB, asked of a link whose broker stopped reading at the first. */
+interface IHold {
+  /** The first of them neither taken nor failed. */
+  readonly firstUnsettled: () => number;
+  /** What gives each up. */
+  readonly givingUp: readonly AbortController[];
+  /** What each settles with, a failure or nothing. */
+  readonly settling: readonly Promise<unknown>[];
+  /** The index of each taken. */
+  readonly taken: readonly number[];
+}
+
+/** `adapter`'s broker held at the head of a frame of 1 MiB, 64 of them asked, each in its own turn. */
+const holdOf = async ({
+  adapter,
+  link,
+}: {
+  adapter: IMqttBrokerAdapter;
+  link: IRawWsLink;
+}): Promise<IHold> => {
+  const givingUp: AbortController[] = [];
+  const settling: Promise<unknown>[] = [];
+  const settled = new Set<number>();
+  const taken: number[] = [];
+
+  for (let index = 0; index < 64; index += 1) {
+    const payload = new Uint8Array(MEBIBYTE);
+    const signal = new AbortController();
+
+    payload[0] = index;
+    givingUp.push(signal);
+    settling.push(
+      adapter
+        .publish({ payload, signal: signal.signal, topic: INBOX })
+        .then(
+          () => {
+            taken.push(index);
+
+            return undefined;
+          },
+          (error: unknown) => {
+            return error;
+          }
+        )
+        .finally(() => {
+          settled.add(index);
+        })
+    );
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+
+  await until(() => {
+    return link.isHeld;
+  });
+  expect(link.isHeld).toBe(true);
+  // ! until both systems' buffers are full: on Linux they take whole frames past the held one, its
+  // close behind them
+  await sleep(BOUND_WAIT);
+
+  return {
+    firstUnsettled: () => {
+      return settling.findIndex((_, index) => {
+        return !settled.has(index);
+      });
+    },
+    givingUp,
+    settling,
+    taken,
+  };
+};
+
+/**
+ * What its broker read of `hold` once it read again, to its connection's end: whole publications in
+ * their order, each taken among them, then at most the leading pieces of one more, never its payload
+ * nor what waited behind; `pongs` of its ping, and no frame after its close. A last frame may be cut
+ * short where `isCut` alone.
+ */
+const expectReadPastHold = (
+  link: IRawWsLink,
+  { hold, isCut = false, pongs = 0 }: { hold: IHold; isCut?: boolean; pongs?: number }
+): void => {
+  const whole = wholeOf(link);
+  const past = link.frames.slice(link.heldAt);
+  const last = past.findLastIndex(({ payload }) => {
+    return payload.length >= MEBIBYTE;
+  });
+  const pieces = Buffer.concat(
+    past
+      .slice(last + 1)
+      .filter(({ opcode }) => {
+        return opcode === 0x2;
+      })
+      .map(({ payload }) => {
+        return payload;
+      })
+  );
+  // * what MQTT.js writes of a PUBLISH before its payload: its header and its topic, then its
+  // identifier at least once and its properties, a packet in pieces
+  const qos =
+    (
+      link.packets.findLast(({ cmd }) => {
+        return cmd === 'publish';
+      }) as IPublishPacket | undefined
+    )?.qos ?? 1;
+  const head = generate(
+    publishOf({ messageId: 1, payload: new Uint8Array(MEBIBYTE), qos, topic: 'bead/i/ada' }),
+    { protocolVersion: 5 }
+  ).subarray(0, -MEBIBYTE);
+
+  expect(whole).toEqual([...whole.keys()]);
+  expect(whole.length).toBeLessThan(64);
+  expect(whole).toEqual(expect.arrayContaining([...hold.taken]));
+  expect(pieces.length).toBeLessThanOrEqual(head.length);
+  expect(pieces.subarray(0, 16)).toEqual(head.subarray(0, Math.min(16, pieces.length)));
+  expect(cmdsOf(link)).not.toContain('disconnect');
+  expect(
+    link.frames.filter(({ opcode }) => {
+      return opcode === 0xa;
+    })
+  ).toEqual(
+    Array.from({ length: pongs }, () => {
+      return { opcode: 0xa, payload: Buffer.from(BEAT) };
+    })
+  );
+
+  if (link.closes.length > 0) {
+    expect(link.frames.at(-1)?.opcode).toBe(0x8);
+  }
+
+  if (!isCut) {
+    expect(link.unread()).toBe(0);
+  }
+};
+
+/** A relay in front of `port` that keeps the length of each TLS record its client writes, whole. */
+const recordRelayOf = async (port: number) => {
+  const records: number[] = [];
+  const sockets = new Set<Socket>();
+  let buffered = Buffer.alloc(0);
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    const onward = connect({ allowHalfOpen: true, host: '127.0.0.1', port });
+
+    for (const socket of [client, onward]) {
+      sockets.add(socket);
+      socket.on('error', () => {});
+    }
+
+    client.on('data', (chunk: Buffer) => {
+      buffered = Buffer.concat([buffered, chunk]);
+
+      // * a record's header: its type, its version, then its length on two bytes (RFC 8446 §5.1)
+      while (buffered.length >= 5 && buffered.length >= 5 + buffered.readUInt16BE(3)) {
+        const length = 5 + buffered.readUInt16BE(3);
+
+        records.push(length);
+        buffered = buffered.subarray(length);
+      }
+    });
+    client.pipe(onward).pipe(client);
+  });
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  return {
+    port: (server.address() as AddressInfo).port,
+    records,
+    [Symbol.asyncDispose]: async () => {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
+      server.close();
+      await once(server, 'close');
+    },
+  };
+};
 
 // definition
 
@@ -5716,6 +6139,1314 @@ test.describe('createMqttBrokerAdapter', () => {
       }).toThrow(ProgrammerError);
     }
   });
+
+  // ── its stop's waits and its close, over TCP and over a WebSocket (spec 15.26) ──
+
+  test('acknowledges each MQTT publication it handed on as it stops before its DISCONNECT goes', async () => {
+    // * its inbox let go by an UNSUBACK its broker writes beside a PUBLISH of QoS 1: before it, settled
+    // as it is heard or later, and behind it, settled later
+    for (const arm of [
+      { isLater: false, isPublishFirst: true },
+      { isLater: true, isPublishFirst: true },
+      { isLater: true, isPublishFirst: false },
+    ]) {
+      await using peer = await createMqttScript();
+      const adapter = adapterOf(peer);
+      const heard = { count: 0 };
+
+      adapter.on('message', (message) => {
+        heard.count += 1;
+
+        if (arm.isLater) {
+          setImmediate(() => {
+            message.settle();
+          });
+        } else {
+          message.settle();
+        }
+      });
+
+      const link = await linkUp({ adapter, script: peer });
+      const subscribing = adapter.subscribe(INBOX);
+
+      await subackOf(link, 1);
+      await subscribing;
+
+      const stopping = adapter.stop();
+      const unsubscribe = await link.next('unsubscribe');
+      const parts = [inboxBytes(9), unsubackBytes(unsubscribe)];
+
+      link.write(Buffer.concat(arm.isPublishFirst ? parts : parts.toReversed()));
+      await stopping;
+      expect(adapter.unsettled).toBe(0);
+      expect(await closedWithin(link)).toBe(true);
+
+      const after = cmdsOf(link).slice(cmdsOf(link).indexOf('unsubscribe') + 1);
+
+      if (arm.isPublishFirst) {
+        expect(heard.count).toBe(1);
+      }
+
+      expect(after, JSON.stringify(arm)).toEqual([
+        ...Array.from({ length: heard.count }, () => {
+          return 'puback';
+        }),
+        'disconnect',
+      ]);
+    }
+  });
+
+  test('acknowledges nothing it settles once its MQTT stop asked its DISCONNECT, the message counted until its link ends', async () => {
+    await using broker = await rawWsBrokerOf({
+      onPacket: (link, packet) => {
+        answerAsHeld(link, packet);
+
+        if (packet.cmd === 'disconnect') {
+          link.socket.write(FLOOD);
+        }
+      },
+    });
+    const clock = createTestClock();
+    const adapter = wsAdapterOf(broker, { connectTimeout: 500, [PLATFORM]: clock });
+    const { downs, messages } = heardOf(adapter);
+
+    await adapter.start();
+    await adapter.subscribe(INBOX);
+    const link = broker.links[0]!;
+
+    link.socket.write(frameOf(0x2, inboxBytes(9)));
+    await until(() => {
+      return messages.length > 0;
+    });
+
+    const stop = watched(adapter.stop());
+
+    expect(adapter.isLinked, 'its link down from its call').toBe(false);
+    await until(() => {
+      return cmdsOf(link).includes('unsubscribe');
+    });
+    await clock.tickAsync(499);
+    await sleep(BOUND_WAIT);
+    expect(cmdsOf(link), 'none before its bound').not.toContain('disconnect');
+
+    await clock.tickAsync(1);
+    await until(() => {
+      return link.closes.length > 0;
+    });
+    expect(cmdsOf(link).at(-1)).toBe('disconnect');
+    expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+    expect(adapter.unsettled).toBe(1);
+
+    messages[0]!.settle();
+    await sleep(BOUND_WAIT);
+    expect(adapter.unsettled, 'counted until its link ends').toBe(1);
+
+    const frames = link.frames.length;
+
+    link.socket.write(closeFrameOf(1000));
+    link.socket.end();
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expect(link.frames).toHaveLength(frames);
+    expect(cmdsOf(link)).not.toContain('puback');
+    expect(messages).toHaveLength(1);
+    expect(adapter.unsettled).toBe(0);
+    expect(downs).toEqual([]);
+  });
+
+  test('drops an MQTT publication read before its DISCONNECT is asked and not handed on by then', async () => {
+    // * read before its stop, held by MQTT.js behind the one handed on
+    {
+      await using broker = await rawWsBrokerOf({ onPacket: answerAsHeld });
+      const clock = createTestClock();
+      const adapter = wsAdapterOf(broker, { connectTimeout: 500, [PLATFORM]: clock });
+      const { messages } = heardOf(adapter);
+
+      await adapter.start();
+      await adapter.subscribe(INBOX);
+      const link = broker.links[0]!;
+
+      link.socket.write(frameOf(0x2, [...inboxBytes(9), ...inboxBytes(10)]));
+      await until(() => {
+        return messages.length > 0;
+      });
+
+      const stop = watched(adapter.stop());
+
+      await until(() => {
+        return cmdsOf(link).includes('unsubscribe');
+      });
+      await clock.tickAsync(500);
+      await until(() => {
+        return link.closes.length > 0;
+      });
+      expect(cmdsOf(link).at(-1)).toBe('disconnect');
+      expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+      await sleep(BOUND_WAIT);
+      expect(stop.isSettled).toBe(false);
+
+      link.socket.write(closeFrameOf(1000));
+      link.socket.end();
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      await until(() => {
+        return link.end.isFin || link.end.isReset;
+      });
+      expect(messages).toHaveLength(1);
+      expect(cmdsOf(link)).not.toContain('puback');
+    }
+
+    // * read once its DISCONNECT went, and 1 MiB behind it
+    await using broker = await rawWsBrokerOf({
+      onClose: (link) => {
+        link.socket.write(closeFrameOf(1000));
+        link.socket.end();
+      },
+      onPacket: (link, packet) => {
+        if (packet.cmd === 'disconnect') {
+          link.socket.write(frameOf(0x2, inboxBytes(9)));
+          link.socket.write(FLOOD);
+        }
+      },
+    });
+    const adapter = wsAdapterOf(broker);
+    const { messages } = heardOf(adapter);
+
+    await adapter.start();
+    expect(await isWithin(watched(adapter.stop()), LOSS_WAIT)).toBe(true);
+    expect(messages).toEqual([]);
+    expect(cmdsOf(broker.links[0]!)).toEqual(['connect', 'disconnect']);
+    expect(broker.links[0]!.closes).toEqual([{ code: 1000, reason: '' }]);
+  });
+
+  test('acknowledges each MQTT publication it heard before its DISCONNECT where its broker keeps sending during its stop', async () => {
+    await using peer = await createMqttScript();
+    const clock = createTestClock();
+    const adapter = adapterOf(peer, { connectTimeout: 500, [PLATFORM]: clock });
+    const heard: number[] = [];
+    // each settled before its DISCONNECT was asked
+    const acknowledged: number[] = [];
+    let isAsked = false;
+
+    adapter.on('message', (message) => {
+      const identifier = Buffer.from(message.payload).readUInt16BE();
+
+      heard.push(identifier);
+      setTimeout(() => {
+        if (!isAsked) {
+          acknowledged.push(identifier);
+        }
+
+        message.settle();
+      }, 50);
+    });
+
+    let link!: IScriptedLink;
+
+    await withClients(async (clients) => {
+      link = await linkUp({ adapter, script: peer });
+      clients[0]!.on('packetsend', ({ cmd }: Packet) => {
+        isAsked ||= cmd === 'disconnect';
+      });
+    });
+
+    const subscribing = adapter.subscribe(INBOX);
+
+    await subackOf(link, 1);
+    await subscribing;
+
+    const calledAt = Date.now();
+    const stop = watched(adapter.stop());
+    const unsubscribe = await link.next('unsubscribe');
+
+    link.write(Buffer.concat([inboxBytes(1), unsubackBytes(unsubscribe)]));
+
+    let identifier = 1;
+
+    // * more in one write than its bound leaves time to settle, so that the next one is dropped
+    // before its DISCONNECT is written
+    link.write(
+      Buffer.concat(
+        Array.from({ length: 30 }, () => {
+          identifier += 1;
+
+          return inboxBytes(identifier);
+        })
+      )
+    );
+
+    const flowing = setInterval(() => {
+      identifier += 1;
+      link.write(inboxBytes(identifier));
+    }, 10);
+
+    try {
+      await sleep(500 - (Date.now() - calledAt));
+      await clock.tickAsync(500);
+      await link.next('disconnect');
+    } finally {
+      clearInterval(flowing);
+    }
+
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    expect(heard[0], 'the one ahead of its UNSUBACK heard').toBe(1);
+
+    const pubacks = link.packets
+      .filter(({ cmd }) => {
+        return cmd === 'puback';
+      })
+      .map(({ messageId }) => {
+        return messageId;
+      });
+
+    expect(pubacks[0]).toBe(1);
+    expect(pubacks).toEqual(acknowledged);
+    expect(cmdsOf(link).at(-1)).toBe('disconnect');
+    expect(adapter.unsettled).toBe(0);
+  });
+
+  test('holds its stop over MQTT over TCP until its broker’s end, what it wrote and its DISCONNECT read whole though its broker wrote after its stop', async () => {
+    await using peer = await createMqttScript({ isHalfOpen: true });
+    const adapter = adapterOf(peer, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+    const { downs } = heardOf(adapter);
+    const link = await linkUp({ adapter, script: peer });
+
+    link.pause();
+
+    for (let index = 0; index < 8; index += 1) {
+      expect(await adapter.publish({ payload: new Uint8Array(16_384), topic: INBOX })).toBe(
+        BROKER_PUBLISHED.TAKEN
+      );
+    }
+
+    const stop = watched(adapter.stop());
+
+    await sleep(BOUND_WAIT);
+    link.write(PINGRESP);
+    await sleep(BOUND_WAIT);
+    expect(stop.isSettled).toBe(false);
+
+    link.resume();
+    expect(await link.ended).toBe('fin');
+    expect(cmdsOf(link)).toEqual([
+      'connect',
+      ...Array.from({ length: 8 }, () => {
+        return 'publish';
+      }),
+      'disconnect',
+    ]);
+    expect((link.packets.at(-1) as { reasonCode?: number }).reasonCode ?? 0).toBe(0);
+    await sleep(BOUND_WAIT);
+    expect(stop.isSettled, 'its broker’s side open').toBe(false);
+
+    link.end();
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([]);
+  });
+
+  test('ends its stop over MQTT over TCP five seconds after its DISCONNECT is written or at its connect timeout, its broker silent', async () => {
+    // * its close's 5 seconds, then its DISCONNECT's connectTimeout, the shorter
+    for (const { bound, connectTimeout } of [
+      { bound: 5_000, connectTimeout: 30_000 },
+      { bound: 1_000, connectTimeout: 1_000 },
+    ]) {
+      await using peer = await createMqttScript({ isHalfOpen: true });
+      const clock = createTestClock();
+      const adapter = adapterOf(peer, { connectTimeout, [PLATFORM]: clock });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+      const stop = watched(adapter.stop());
+
+      expect(await link.ended).toBe('fin');
+      expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+      await until(() => {
+        return duesOn(clock).includes(5_000);
+      });
+      await clock.tickAsync(bound - 1);
+      await sleep(BOUND_WAIT);
+      expect(stop.isSettled, String(bound)).toBe(false);
+
+      await clock.tickAsync(1);
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      await expectClosed(link);
+      await sleep(NO_DOWN_WAIT);
+      expect(downs).toEqual([]);
+      expect(duesOn(clock), 'no timer left').toEqual([]);
+    }
+  });
+
+  test('ends its writing over MQTT over TLS with its close_notify at its stop', async () => {
+    for (const maxVersion of ['TLSv1.2', 'TLSv1.3'] as const) {
+      await using peer = await createMqttScript({
+        isHalfOpen: true,
+        tls: { cert: TLS_FIXTURE.cert, key: TLS_FIXTURE.key, maxVersion },
+      });
+      await using relay = await recordRelayOf(Number(new URL(peer.url).port));
+      const adapter = createMqttBrokerAdapter({
+        id: ID,
+        password: PASSWORD,
+        tls: { authorities: TLS_FIXTURE.cert },
+        url: `mqtts://localhost:${String(relay.port)}`,
+      });
+      const link = await linkUp({ adapter, script: peer });
+
+      await sleep(100);
+
+      const before = relay.records.length;
+      const stop = watched(adapter.stop());
+
+      expect(await link.ended).toBe('fin');
+      expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+      await until(() => {
+        return relay.records.length > before + 1;
+      });
+      // * its DISCONNECT's record, then its close_notify's, before its FIN
+      expect(relay.records.slice(before + 1), maxVersion).toEqual([
+        maxVersion === 'TLSv1.2' ? 31 : 24,
+      ]);
+      link.end();
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    }
+  });
+
+  test('ends its connection over MQTT over TCP at its connect timeout where its DISCONNECT is still unwritten, or at once where its link is lost first', async () => {
+    // * at its bound, its link still up
+    {
+      await using peer = await createMqttScript({ isHalfOpen: true });
+      const clock = createTestClock();
+      const adapter = adapterOf(peer, {
+        connectTimeout: 1_000,
+        delivery: BROKER_DELIVERIES.AT_MOST_ONCE,
+        [PLATFORM]: clock,
+      });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+
+      link.pause();
+
+      const { taken, unwritten } = await stallOf(adapter);
+      const stop = watched(adapter.stop());
+
+      await until(() => {
+        return duesOn(clock).includes(1_000);
+      });
+      await clock.tickAsync(999);
+      await sleep(BOUND_WAIT);
+      expect(stop.isSettled).toBe(false);
+      await clock.tickAsync(1);
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      expect(await unwritten).toBeInstanceOf(GenericError);
+      link.resume();
+      expect(await link.ended).toBe('fin');
+      expectTaken(link, taken);
+      await expectClosed(link);
+      await sleep(NO_DOWN_WAIT);
+      expect(downs).toEqual([]);
+    }
+
+    // * where its link is lost first: its broker's end, a packet it cannot read, a PUBACK of 0x01,
+    // and its broker's end behind a PUBLISH of QoS 1, which ends nothing by itself
+    await Promise.all(
+      [
+        (link: IScriptedLink) => {
+          link.end();
+        },
+        (link: IScriptedLink) => {
+          link.write(UNREADABLE);
+        },
+        (link: IScriptedLink) => {
+          link.write(Uint8Array.from(pubackBytes(1, 0x01)));
+        },
+        async (link: IScriptedLink, { stop }: { stop: IWatched }) => {
+          link.write(inboxBytes(9));
+          await sleep(BOUND_WAIT);
+          expect(stop.isSettled, 'a PUBLISH is no loss').toBe(false);
+          link.end();
+        },
+      ].map(async (lose) => {
+        await using peer = await createMqttScript({ isHalfOpen: true });
+        const adapter = adapterOf(peer, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+        const { downs, messages } = heardOf(adapter);
+        const link = await linkUp({ adapter, script: peer });
+
+        link.pause();
+
+        const { taken, unwritten } = await stallOf(adapter);
+        const stop = watched(adapter.stop());
+
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled).toBe(false);
+        await lose(link, { stop });
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        expect(await unwritten).toBeInstanceOf(GenericError);
+        link.resume();
+        expect(await link.ended).toBe('fin');
+        expectTaken(link, taken);
+        await expectClosed(link);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+        expect(messages).toEqual([]);
+      })
+    );
+  });
+
+  test('drops what it reads over MQTT over TCP once its stop ended its writing, a packet it cannot read and a publication at least once among it', async () => {
+    const stopped = async () => {
+      const peer = await createMqttScript({ isHalfOpen: true });
+      const adapter = adapterOf(peer);
+      const heard = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+      const stop = watched(adapter.stop());
+
+      expect(await link.ended).toBe('fin');
+      expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+
+      return { ...heard, link, peer, stop };
+    };
+
+    await Promise.all([
+      // (a) a packet it cannot read, a PUBACK of 0x01, a PUBLISH past its Maximum Packet Size
+      ...[UNREADABLE, Uint8Array.from(pubackBytes(UNUSED, 0x01)), Uint8Array.from(PAST_BYTES)].map(
+        async (bytes) => {
+          const { downs, link, peer, stop } = await stopped();
+          await using _ = peer;
+
+          link.write(bytes);
+          await sleep(BOUND_WAIT);
+          expect(stop.isSettled, String(bytes[0])).toBe(false);
+          link.end();
+          expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+          await sleep(NO_DOWN_WAIT);
+          expect(downs).toEqual([]);
+        }
+      ),
+      // (b) a PUBLISH of QoS 1, and 1 MiB of publications at most once behind it
+      (async () => {
+        const { downs, link, messages, peer, stop } = await stopped();
+        await using _ = peer;
+
+        link.write(Buffer.concat([inboxBytes(9), FLOOD_PACKETS]));
+        link.end();
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(messages).toEqual([]);
+        expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+        expect(downs).toEqual([]);
+      })(),
+      // (c) a Topic Alias, on which MQTT.js destroys its stream
+      (async () => {
+        const { downs, link, peer, stop } = await stopped();
+        await using _ = peer;
+
+        link.write(Uint8Array.of(0x30, 0x06, 0x00, 0x00, 0x03, 0x23, 0x00, 0x01));
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+      })(),
+    ]);
+  });
+
+  test('sends no PINGREQ and waits on past its Keep Alive over MQTT over TCP once its stop asked its DISCONNECT', async () => {
+    await using peer = await createMqttScript({ isHalfOpen: true });
+    const adapter = adapterOf(peer, { keepAlive: 1_000 });
+    const { downs } = heardOf(adapter);
+    const link = await linkUp({ adapter, script: peer });
+    const stop = watched(adapter.stop());
+
+    expect(await link.ended).toBe('fin');
+    // * past a PINGREQ at 1 s, its PINGRESP's 500 ms and Node's check of its timers, a second late at
+    // most
+    await sleep(3_000);
+    expect(stop.isSettled).toBe(false);
+    expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+    link.end();
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([]);
+  });
+
+  test('loses its link at once at its broker’s end over MQTT, a write its broker does not read under way', async () => {
+    const options = { delivery: BROKER_DELIVERIES.AT_MOST_ONCE, keepAlive: 60_000 };
+
+    await Promise.all([
+      (async () => {
+        await using peer = await createMqttScript({ isHalfOpen: true });
+        const adapter = adapterOf(peer, options);
+        const { downs } = heardOf(adapter);
+        const link = await linkUp({ adapter, script: peer });
+
+        link.pause();
+
+        const { taken, unwritten } = await stallOf(adapter);
+
+        link.end();
+        expect(await isTold(downs)).toBe(true);
+        expect(await unwritten).toBeInstanceOf(GenericError);
+        link.resume();
+        expect(await link.ended).toBe('fin');
+        expectTaken(link, taken);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([{ isTakenOver: false }]);
+        await adapter.stop();
+      })(),
+      (async () => {
+        await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+        const adapter = wsAdapterOf(broker, options);
+        const { downs } = heardOf(adapter);
+
+        await adapter.start();
+        const link = broker.links[0]!;
+        const { taken, unwritten } = await stallOf(adapter);
+
+        link.socket.end();
+        expect(await isTold(downs)).toBe(true);
+        expect(await unwritten).toBeInstanceOf(GenericError);
+        link.resume();
+        await until(() => {
+          return link.end.isFin || link.end.isReset;
+        });
+        expect(link.end).toEqual({ isFin: true, isReset: false });
+        expectTaken(link, taken);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([{ isTakenOver: false }]);
+        await adapter.stop();
+      })(),
+    ]);
+  });
+
+  test('settles a stop of its MQTT link asked again with the one under way, its start refused meanwhile', async () => {
+    const isRefused = async (adapter: IMqttBrokerAdapter): Promise<void> => {
+      expect(await failureOf(adapter.start())).toMatchObject({
+        message: 'the link of ada is up already',
+      });
+    };
+
+    // (a) its DISCONNECT unwritten
+    {
+      await using peer = await createMqttScript({ isHalfOpen: true });
+      const clock = createTestClock();
+      const adapter = adapterOf(peer, {
+        connectTimeout: 1_000,
+        delivery: BROKER_DELIVERIES.AT_MOST_ONCE,
+        [PLATFORM]: clock,
+      });
+      const { downs } = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+
+      link.pause();
+      await stallOf(adapter);
+
+      const stop = watched(adapter.stop());
+
+      await until(() => {
+        return duesOn(clock).includes(1_000);
+      });
+      await clock.tickAsync(500);
+
+      const again = watched(adapter.stop());
+
+      await isRefused(adapter);
+      await clock.tickAsync(499);
+      await sleep(BOUND_WAIT);
+      expect([stop.isSettled, again.isSettled]).toEqual([false, false]);
+      await clock.tickAsync(1);
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      expect(await isWithin(again, LOSS_WAIT)).toBe(true);
+      await sleep(NO_DOWN_WAIT);
+      expect(downs).toEqual([]);
+    }
+
+    // (b) its DISCONNECT written, over TCP
+    {
+      await using peer = await createMqttScript({ isHalfOpen: true });
+      const adapter = adapterOf(peer, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+      const link = await linkUp({ adapter, script: peer });
+      const stop = watched(adapter.stop());
+
+      expect(await link.ended).toBe('fin');
+
+      const again = watched(adapter.stop());
+
+      await isRefused(adapter);
+      await sleep(BOUND_WAIT);
+      expect([stop.isSettled, again.isSettled]).toEqual([false, false]);
+      link.end();
+      expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+      expect(await isWithin(again, LOSS_WAIT)).toBe(true);
+
+      const next = await linkUp({ adapter, script: peer });
+
+      expect(adapter.isLinked).toBe(true);
+      next.end();
+      await adapter.stop();
+    }
+
+    // (c) and over a WebSocket
+    await using broker = await rawWsBrokerOf();
+    const adapter = wsAdapterOf(broker, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const stop = watched(adapter.stop());
+
+    await until(() => {
+      return link.closes.length > 0;
+    });
+
+    const again = watched(adapter.stop());
+
+    await isRefused(adapter);
+    await sleep(BOUND_WAIT);
+    expect([stop.isSettled, again.isSettled]).toEqual([false, false]);
+    link.socket.write(closeFrameOf(1000));
+    link.socket.end();
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    expect(await isWithin(again, LOSS_WAIT)).toBe(true);
+    await adapter.start();
+    expect(adapter.isLinked).toBe(true);
+    broker.links[1]!.socket.destroy();
+    await adapter.stop();
+  });
+
+  test('ends its MQTT stop at once where its link is lost while it waits for a message to be settled', async () => {
+    const stopping = async (options?: Partial<IMqttBrokerAdapterOptions>) => {
+      const peer = await createMqttScript({ isHalfOpen: true });
+      const adapter = adapterOf(peer, options);
+      const heard = heardOf(adapter);
+      const link = await linkUp({ adapter, script: peer });
+
+      link.write(inboxBytes(9));
+      await until(() => {
+        return heard.messages.length > 0;
+      });
+
+      const stop = watched(adapter.stop());
+
+      await sleep(BOUND_WAIT);
+      expect(stop.isSettled).toBe(false);
+
+      return { ...heard, adapter, link, peer, stop };
+    };
+
+    await Promise.all([
+      // * its broker's end, and a reset
+      ...['end', 'cut'].map(async (loss) => {
+        const { adapter, downs, link, peer, stop } = await stopping();
+        await using _ = peer;
+
+        link[loss as 'cut' | 'end']();
+        expect(await isWithin(stop, LOSS_WAIT), loss).toBe(true);
+        expect(adapter.unsettled).toBe(0);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+        expect(cmdsOf(link)).toEqual(['connect']);
+      }),
+      // * its broker's close over a WebSocket
+      (async () => {
+        await using broker = await rawWsBrokerOf();
+        const adapter = wsAdapterOf(broker);
+        const { downs, messages } = heardOf(adapter);
+
+        await adapter.start();
+        const link = broker.links[0]!;
+
+        link.socket.write(frameOf(0x2, inboxBytes(9)));
+        await until(() => {
+          return messages.length > 0;
+        });
+
+        const stop = watched(adapter.stop());
+
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled).toBe(false);
+        link.socket.write(closeFrameOf(1001));
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        expect(adapter.unsettled).toBe(0);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+        expect(cmdsOf(link)).toEqual(['connect']);
+      })(),
+      // * its broker's end behind more bytes than its stream takes: read once its first bound passed
+      (async () => {
+        const clock = createTestClock();
+        const { downs, link, peer, stop } = await stopping({
+          connectTimeout: 500,
+          [PLATFORM]: clock,
+        });
+        await using _ = peer;
+
+        link.write(FLOOD_PACKETS);
+        link.end();
+        await clock.tickAsync(499);
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled, 'its first bound').toBe(false);
+        await clock.tickAsync(1);
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+      })(),
+      // * a packet it cannot read behind that message, its broker keeping the connection open
+      (async () => {
+        const clock = createTestClock();
+        const { downs, link, peer, stop } = await stopping({
+          connectTimeout: 500,
+          [PLATFORM]: clock,
+        });
+        await using _ = peer;
+
+        link.write(UNREADABLE);
+        await clock.tickAsync(500);
+        await until(() => {
+          return duesOn(clock).includes(500);
+        });
+        await clock.tickAsync(499);
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled, 'its second bound').toBe(false);
+        await clock.tickAsync(1);
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+      })(),
+    ]);
+  });
+
+  test('ends its MQTT stop at once where its link is lost while it waits for a PUBACK, what it awaited failing with that loss', async () => {
+    await Promise.all(
+      [
+        (link: IScriptedLink) => {
+          link.end();
+        },
+        (link: IScriptedLink) => {
+          link.cut();
+        },
+        (link: IScriptedLink) => {
+          link.write(UNREADABLE);
+        },
+      ].map(async (lose) => {
+        await using peer = await createMqttScript({ isHalfOpen: true });
+        const adapter = adapterOf(peer);
+        const { downs } = heardOf(adapter);
+        const link = await linkUp({ adapter, script: peer });
+        const publishing = failureOf(
+          adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'bob'] })
+        );
+
+        await link.next('publish');
+
+        const stop = watched(adapter.stop());
+
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled).toBe(false);
+        lose(link);
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        expect(await publishing).toMatchObject({
+          message: expect.stringContaining('the link of ada went down'),
+        });
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+        expect(cmdsOf(link)).not.toContain('disconnect');
+      })
+    );
+  });
+
+  // * a broker that stops reading from here on, a frame its link writes under way
+
+  test('answers its broker’s close over an MQTT WebSocket once the frame it is writing is written, and drops the packets queued behind it', async () => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+    const adapter = wsAdapterOf(broker);
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+
+    // * one packet, several messages: MQTT.js writes it in pieces
+    const single = adapter.publish({ payload: Uint8Array.of(1), topic: INBOX });
+
+    await until(() => {
+      return cmdsOf(link).includes('publish');
+    });
+    expect(link.frames.length - 1).toBeGreaterThan(1);
+    link.socket.write(
+      frameOf(0x2, pubackBytes(link.packets.at(-1)?.messageId ?? 0, REASON_SUCCESS))
+    );
+    expect(await single).toBe(BROKER_PUBLISHED.TAKEN);
+
+    const hold = await holdOf({ adapter, link });
+    const marker = failureOf(adapter.publish({ payload: MARKER, topic: INBOX }));
+
+    await sleep(BOUND_WAIT);
+    link.socket.write(closeFrameOf(1001, 'going away'));
+    expect(await isTold(downs)).toBe(true);
+    expect(await marker).toBeInstanceOf(GenericError);
+    await Promise.all(hold.settling);
+    expect(hold.taken).toEqual([]);
+
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold });
+    expect(link.closes).toEqual([{ code: 1001, reason: 'going away' }]);
+    expect(link.end).toEqual({ isFin: true, isReset: false });
+    link.socket.end();
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    await adapter.stop();
+  });
+
+  // * its marker given up behind the frame under way, at `delivery`
+  const givesUpBehindAFrame = async (delivery: BrokerDelivery): Promise<void> => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE, onClose: answerClose });
+    const adapter = wsAdapterOf(broker, { delivery });
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const hold = await holdOf({ adapter, link });
+    const givingUp = new AbortController();
+    const marker = failureOf(
+      adapter.publish({ payload: MARKER, signal: givingUp.signal, topic: INBOX })
+    );
+
+    await sleep(BOUND_WAIT);
+    givingUp.abort();
+    expect(await marker).toBeInstanceOf(CancelError);
+    expect(await isTold(downs)).toBe(true);
+    await Promise.all(hold.settling);
+
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold });
+    expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+    expect(link.end).toEqual({ isFin: true, isReset: false });
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    await adapter.stop();
+  };
+
+  test('closes its MQTT WebSocket with 1000 once the frame it is writing is written when a publication at least once is given up, and drops the packets queued behind it', async () => {
+    await givesUpBehindAFrame(BROKER_DELIVERIES.AT_LEAST_ONCE);
+  });
+
+  test('closes its MQTT WebSocket with 1000 once the frame it is writing is written when a publication at most once is given up before it is written, and drops the packets queued behind it', async () => {
+    await givesUpBehindAFrame(BROKER_DELIVERIES.AT_MOST_ONCE);
+  });
+
+  test('answers its broker’s close behind a ping over an MQTT WebSocket once the frame it is writing is written', async () => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+    const adapter = wsAdapterOf(broker);
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const hold = await holdOf({ adapter, link });
+
+    link.socket.write(Buffer.concat([frameOf(0x9, BEAT), closeFrameOf(1001, 'going away')]));
+    expect(await isTold(downs)).toBe(true);
+
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold, pongs: 1 });
+    expect(link.closes).toEqual([{ code: 1001, reason: 'going away' }]);
+    // * its pong, then its answer, nothing between them
+    expect(
+      link.frames.slice(-2).map(({ opcode }) => {
+        return opcode;
+      })
+    ).toEqual([0xa, 0x8]);
+    link.socket.end();
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    await adapter.stop();
+  });
+
+  test('ends its stop over an MQTT WebSocket once its connect timeout passed, its DISCONNECT unwritten behind the frame it is writing', async () => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+    const clock = createTestClock();
+    const adapter = wsAdapterOf(broker, { connectTimeout: 500, [PLATFORM]: clock });
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const hold = await holdOf({ adapter, link });
+    const stop = watched(adapter.stop());
+
+    // * its drain's bound, no PUBACK coming, then its DISCONNECT's
+    await clock.tickAsync(500);
+    await until(() => {
+      return duesOn(clock).includes(500);
+    });
+    await clock.tickAsync(499);
+    await sleep(BOUND_WAIT);
+    expect(stop.isSettled).toBe(false);
+    await clock.tickAsync(1);
+    expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([]);
+
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold, isCut: true });
+    expect(link.closes).toEqual([]);
+    expect(link.end).toEqual({ isFin: true, isReset: false });
+  });
+
+  test('closes its MQTT WebSocket with 1000 once the frame it is writing is written when the publication at most once it carries is given up', async () => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE, onClose: answerClose });
+    const adapter = wsAdapterOf(broker, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const hold = await holdOf({ adapter, link });
+
+    await sleep(BOUND_WAIT);
+
+    const first = hold.firstUnsettled();
+
+    hold.givingUp[first]!.abort();
+    expect(await hold.settling[first]).toBeInstanceOf(CancelError);
+    expect(await isTold(downs)).toBe(true);
+    await Promise.all(hold.settling);
+
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold });
+    expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+    expect(link.end).toEqual({ isFin: true, isReset: false });
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    await adapter.stop();
+  });
+
+  // * a ping before its marker is given up, or once its link is lost, and the pongs its broker reads
+  const pingsBehindAFrame = async (options: { isLost: boolean; pongs: number }): Promise<void> => {
+    await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE, onClose: answerClose });
+    const adapter = wsAdapterOf(broker);
+    const { downs } = heardOf(adapter);
+
+    await adapter.start();
+    const link = broker.links[0]!;
+    const hold = await holdOf({ adapter, link });
+    const givingUp = new AbortController();
+    const marker = failureOf(
+      adapter.publish({ payload: MARKER, signal: givingUp.signal, topic: INBOX })
+    );
+
+    await sleep(BOUND_WAIT);
+
+    if (!options.isLost) {
+      link.socket.write(frameOf(0x9, BEAT));
+      await sleep(BOUND_WAIT);
+    }
+
+    givingUp.abort();
+    expect(await marker).toBeInstanceOf(CancelError);
+    expect(await isTold(downs)).toBe(true);
+
+    if (options.isLost) {
+      link.socket.write(frameOf(0x9, BEAT));
+    }
+
+    await sleep(BOUND_WAIT);
+    link.resume();
+    await until(() => {
+      return link.end.isFin || link.end.isReset;
+    });
+    expectReadPastHold(link, { hold, pongs: options.pongs });
+    expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+    expect(link.end).toEqual({ isFin: true, isReset: false });
+    await sleep(NO_DOWN_WAIT);
+    expect(downs).toEqual([{ isTakenOver: false }]);
+    await adapter.stop();
+  };
+
+  test('closes its MQTT WebSocket with 1000 once the frame it is writing is written when a ping came behind it and a publication is given up', async () => {
+    await pingsBehindAFrame({ isLost: false, pongs: 1 });
+  });
+
+  test('ends its MQTT WebSocket with no close where the frame it is writing is still unwritten 5 seconds after its broker’s close', async () => {
+    for (const elapsed of [4_999, 5_000]) {
+      await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+      const clock = createTestClock();
+      const adapter = wsAdapterOf(broker, { [PLATFORM]: clock });
+      const { downs } = heardOf(adapter);
+
+      await adapter.start();
+      const link = broker.links[0]!;
+      const hold = await holdOf({ adapter, link });
+
+      link.socket.write(closeFrameOf(1001, 'going away'));
+      expect(await isTold(downs)).toBe(true);
+      await until(() => {
+        return duesOn(clock).includes(5_000);
+      });
+      expect(duesOn(clock)).toContain(5_000);
+      await clock.tickAsync(elapsed);
+      link.resume();
+      await until(() => {
+        return link.end.isFin || link.end.isReset;
+      });
+      expect(link.end.isFin || link.end.isReset).toBe(true);
+      expectReadPastHold(link, { hold, isCut: elapsed === 5_000 });
+      expect(link.closes, String(elapsed)).toEqual(
+        elapsed === 5_000 ? [] : [{ code: 1001, reason: 'going away' }]
+      );
+      link.socket.end();
+      await sleep(NO_DOWN_WAIT);
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      await adapter.stop();
+    }
+  });
+
+  test('answers no ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing', async () => {
+    await pingsBehindAFrame({ isLost: true, pongs: 0 });
+  });
+
+  test('ends its stop at once over an MQTT WebSocket where its link is lost before its DISCONNECT is written, its close behind the frame it is writing', async () => {
+    const losses = [
+      closeFrameOf(1001, 'going away'),
+      frameOf(0x2, UNREADABLE),
+      frameOf(0x2, pubackBytes(1, 0x01)),
+      // * a PUBLISH of QoS 1, which ends nothing, then its broker's close
+      frameOf(0x2, inboxBytes(9)),
+    ];
+
+    await Promise.all(
+      losses.map(async (loss, index) => {
+        await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+        const adapter = wsAdapterOf(broker, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
+        const { downs, messages } = heardOf(adapter);
+
+        await adapter.start();
+        const link = broker.links[0]!;
+        const hold = await holdOf({ adapter, link });
+        const stop = watched(adapter.stop());
+
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled).toBe(false);
+        link.socket.write(loss);
+
+        if (index === 3) {
+          await sleep(BOUND_WAIT);
+          expect(stop.isSettled, 'a PUBLISH is no loss').toBe(false);
+          link.socket.write(closeFrameOf(1001, 'going away'));
+        }
+
+        expect(await isWithin(stop, LOSS_WAIT), String(index)).toBe(true);
+        link.resume();
+        await until(() => {
+          return link.closes.length > 0;
+        });
+        link.socket.end();
+        await until(() => {
+          return link.end.isFin || link.end.isReset;
+        });
+        expectReadPastHold(link, { hold });
+        expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+        expect(messages).toEqual([]);
+      })
+    );
+  });
+
+  test('hears its link’s loss behind a ping over an MQTT WebSocket, a write its broker does not read under way', async () => {
+    const options = { delivery: BROKER_DELIVERIES.AT_MOST_ONCE, keepAlive: 60_000 };
+    const held = async () => {
+      const broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
+      const adapter = wsAdapterOf(broker, options);
+      const heard = heardOf(adapter);
+
+      await adapter.start();
+      const link = broker.links[0]!;
+
+      await holdOf({ adapter, link });
+
+      return { ...heard, adapter, broker, link };
+    };
+
+    await Promise.all([
+      // (a) its link up, its broker ending its side with no close
+      (async () => {
+        const { adapter, broker, downs, link } = await held();
+        await using _ = broker;
+
+        link.socket.write(frameOf(0x9, BEAT));
+        await sleep(100);
+        link.socket.end();
+        expect(await isTold(downs)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([{ isTakenOver: false }]);
+        await adapter.stop();
+      })(),
+      // (b) its stop asked: its broker's close, a packet it cannot read, its broker's end
+      ...[closeFrameOf(1001, 'going away'), frameOf(0x2, UNREADABLE), undefined].map(
+        async (loss) => {
+          const { adapter, broker, downs, link } = await held();
+          await using _ = broker;
+          const stop = watched(adapter.stop());
+
+          await sleep(BOUND_WAIT);
+          expect(stop.isSettled).toBe(false);
+          link.socket.write(frameOf(0x9, BEAT));
+          await sleep(100);
+
+          if (loss === undefined) {
+            link.socket.end();
+          } else {
+            link.socket.write(loss);
+          }
+
+          expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+          await sleep(NO_DOWN_WAIT);
+          expect(downs).toEqual([]);
+        }
+      ),
+    ]);
+  });
+
+  test('drops what it reads over an MQTT WebSocket once its DISCONNECT is written, a packet it cannot read among it', async () => {
+    await Promise.all(
+      [UNREADABLE, Uint8Array.from(pubackBytes(UNUSED, 0x01)), Uint8Array.from(PAST_BYTES)].map(
+        async (bytes) => {
+          await using broker = await rawWsBrokerOf();
+          const adapter = wsAdapterOf(broker);
+          const { downs, messages } = heardOf(adapter);
+
+          await adapter.start();
+          const link = broker.links[0]!;
+          const stop = watched(adapter.stop());
+
+          await until(() => {
+            return link.closes.length > 0;
+          });
+          expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
+          expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+          link.socket.write(frameOf(0x2, bytes));
+          await sleep(BOUND_WAIT);
+          expect(stop.isSettled, String(bytes[0])).toBe(false);
+          link.socket.write(closeFrameOf(1000));
+          link.socket.end();
+          expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+          await sleep(NO_DOWN_WAIT);
+          expect(downs).toEqual([]);
+          expect(messages).toEqual([]);
+        }
+      )
+    );
+  });
+
+  test('reads on to its broker’s close over an MQTT WebSocket once its link is lost, what its broker sends meanwhile dropped', async () => {
+    // * a publication given up as it awaits its PUBACK, then a message left unsettled besides, 1 MiB
+    // behind it
+    for (const isHeld of [false, true]) {
+      await using broker = await rawWsBrokerOf({
+        onClose: (link) => {
+          for (let index = 0; index < 3; index += 1) {
+            link.socket.write(frameOf(0x2, INBOX_PUBLISH));
+          }
+        },
+      });
+      const adapter = wsAdapterOf(broker);
+      const { downs, messages } = heardOf(adapter);
+
+      await adapter.start();
+      const link = broker.links[0]!;
+
+      if (isHeld) {
+        link.socket.write(Buffer.concat([frameOf(0x2, inboxBytes(9)), FLOOD]));
+        await until(() => {
+          return messages.length > 0;
+        });
+        await sleep(BOUND_WAIT);
+      }
+
+      const heard = messages.length;
+      const givingUp = new AbortController();
+      const publishing = failureOf(
+        adapter.publish({ payload: Uint8Array.of(1), signal: givingUp.signal, topic: INBOX })
+      );
+
+      await until(() => {
+        return cmdsOf(link).includes('publish');
+      });
+      givingUp.abort();
+      expect(await publishing).toBeInstanceOf(CancelError);
+      await until(() => {
+        return link.closes.length > 0;
+      });
+      expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+
+      const answeredAt = Date.now();
+
+      link.socket.write(closeFrameOf(1000));
+      link.socket.end();
+      await until(() => {
+        return link.end.isFin || link.end.isReset;
+      });
+      expect(Date.now() - answeredAt, String(isHeld)).toBeLessThan(LOSS_WAIT);
+      expect(link.end).toEqual({ isFin: true, isReset: false });
+      await sleep(NO_DOWN_WAIT);
+      expect(messages).toHaveLength(heard);
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      await adapter.stop();
+    }
+  });
+
+  test('links over a WebSocket in Node from a one-file bundle that holds MQTT.js, no package beside it', async () => {
+    await using broker = await wsBrokerOf();
+    const folder = await mkdtemp(join(tmpdir(), 'bead-bundle-'));
+
+    try {
+      const outfile = join(folder, 'link.mjs');
+
+      await build({
+        // * MQTT.js is CommonJS, which asks Node's own modules by `require`
+        banner: {
+          js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+        },
+        bundle: true,
+        external: ['bufferutil', 'utf-8-validate'],
+        format: 'esm',
+        logLevel: 'silent',
+        outfile,
+        platform: 'node',
+        stdin: {
+          contents: `
+            import { createMqttBrokerAdapter } from '../mqtt-broker-adapter';
+
+            const adapter = createMqttBrokerAdapter({ id: 'ada', password: 'secret', url: process.argv[2] });
+
+            await adapter.start();
+            console.log(String(adapter.isLinked));
+            await adapter.stop();
+          `,
+          loader: 'ts',
+          resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+        },
+      });
+
+      const { stdout } = await promisify(execFile)(process.execPath, [outfile, broker.url], {
+        cwd: folder,
+        timeout: PATIENCE,
+      });
+
+      expect(stdout.trim()).toBe('true');
+    } finally {
+      await rm(folder, { force: true, recursive: true });
+    }
+  });
 });
 
 test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
@@ -6034,8 +7765,16 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
           return options.wsOptions;
         })
       ).toEqual([
-        { maxPayload: 104_857_600, perMessageDeflate: false },
-        { maxPayload: 268_435_460, perMessageDeflate: false },
+        {
+          finishRequest: expect.any(Function),
+          maxPayload: 104_857_600,
+          perMessageDeflate: false,
+        },
+        {
+          finishRequest: expect.any(Function),
+          maxPayload: 268_435_460,
+          perMessageDeflate: false,
+        },
       ]);
       expect(LARGEST_PACKET_SIZE).toBe(268_435_460);
     });

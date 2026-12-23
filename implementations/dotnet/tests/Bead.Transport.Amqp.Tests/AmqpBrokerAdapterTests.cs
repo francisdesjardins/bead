@@ -2738,11 +2738,11 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((true, 0, 2), (adapter.IsLinked, downs.Count, messages.Count));
         await adapter.Stop();
 
-        // * a channel-max of 4, its inbox and its two senders on channels 0 to 2, two names failed
-        // past their bound on 3 and 4, neither their ATTACH nor their END answered: their sessions
-        // hold their channels until their broker's END, and a third name, the first past channel-max,
-        // is refused before its session begins, its link kept (AMQP 1.0 §2.7.1)
-        _script.ChannelMax = 4;
+        // * a channel-max of 5, two names failed past their bound, neither their ATTACH nor their END
+        // answered: their sessions hold their channels until their broker's END, and a third name
+        // waits for one, failed at its own bound with no session begun, its link kept (AMQP 1.0
+        // §2.7.1)
+        _script.ChannelMax = 5;
 
         await using var bounded = AdapterOf((options) =>
         {
@@ -2770,7 +2770,8 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             return bounded.Subscribe(["bead", "s", "third"]).WaitAsync(TimeSpan.FromSeconds(10), Cancelled);
         });
 
-        Assert.Contains("Cannot allocate more handles", $"{past.Message} {past.InnerException?.Message}", StringComparison.Ordinal);
+        Assert.IsType<TimeoutException>(past);
+        Assert.Equal("the subscription of ada to bead.s.third was not held within 1000 ms, its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5", past.Message);
 
         // ! no BEGIN for it: one would have come before the TRANSFER of a publication made after it (AMQP 1.0 §2.4)
         Assert.Equal(BrokerPublished.Taken, await bounded.Publish(new BrokerPublication { Topic = PeerInbox, Payload = new byte[] { 1 } }).WaitAsync(Patience, Cancelled));
@@ -2779,6 +2780,709 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         {
             return false;
         };
+    }
+
+    // spec 15.34
+    [Fact]
+    public async Task Waits_for_the_channel_an_ended_session_holds_begins_each_name_s_session_as_its_broker_s_END_comes_in_the_order_asked_and_fails_one_past_its_connectTimeout_naming_channel_max_its_link_kept_spec_15_34()
+    {
+        await Task.WhenAll(InTurn(), PastItsBound());
+
+        static async Task InTurn()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Adapter.Unsubscribe(NameOf("two")).WaitAsync(Patience, Cancelled);
+            await narrow.Withheld(2);
+
+            var begins = narrow.Begins;
+            var three = narrow.Adapter.Subscribe(NameOf("three"));
+            var four = narrow.Adapter.Subscribe(NameOf("four"));
+
+            // * past what the names held and asked leave, one is refused at once, beginning none
+            Assert.Equal("its broker's channel-max, 5, leaves the link of ada no session for its name bead.s.five: it serves 0 names", (await FailureOf(() =>
+            {
+                return narrow.Adapter.Subscribe(NameOf("five"));
+            })).Message);
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, false, false), (narrow.Begins, three.IsCompleted, four.IsCompleted));
+
+            await narrow.Answered();
+            await three.WaitAsync(Patience, Cancelled);
+            Assert.Equal((begins + 1, false), (narrow.Begins, four.IsCompleted));
+            await narrow.Answered();
+            await four.WaitAsync(Patience, Cancelled);
+            Assert.Equal((begins + 2, true, 0), (narrow.Begins, narrow.Adapter.IsLinked, narrow.Downs.Count));
+            narrow.AssertWithinChannelMax();
+        }
+
+        static async Task PastItsBound()
+        {
+            await using var narrow = await NarrowLink.Of((5, TimeSpan.FromSeconds(1)), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Adapter.Unsubscribe(NameOf("two")).WaitAsync(Patience, Cancelled);
+            await narrow.Withheld(2);
+
+            var begins = narrow.Begins;
+            var failed = await FailureOf(() =>
+            {
+                return narrow.Adapter.Subscribe(NameOf("three"));
+            });
+
+            Assert.IsType<TimeoutException>(failed);
+            Assert.Equal("the subscription of ada to bead.s.three was not held within 1000 ms, its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5", failed.Message);
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, true, 0), (narrow.Begins, narrow.Adapter.IsLinked, narrow.Downs.Count));
+        }
+    }
+
+    // spec 15.34
+    [Fact]
+    public async Task Lets_go_at_once_of_a_name_whose_session_waits_for_a_channel_beginning_none_spec_15_34()
+    {
+        await Task.WhenAll(Asked(), AttachedAgain(), AtItsStop());
+
+        static async Task Asked()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Withheld(1);
+
+            var begins = narrow.Begins;
+            var three = narrow.Adapter.Subscribe(NameOf("three"));
+
+            await narrow.Adapter.Unsubscribe(NameOf("three")).WaitAsync(AtOnce, Cancelled);
+            Assert.Equal("the name bead.s.three was let go as it attached", (await FailureOf(() =>
+            {
+                return three;
+            })).Message);
+            await narrow.Answered();
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, true, 0), (narrow.Begins, narrow.Adapter.IsLinked, narrow.Downs.Count));
+        }
+
+        static async Task AttachedAgain()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Connection.Detach(narrow.Connection.LinkOf("/queues/bead.s.two"), new Error(new Symbol("amqp:resource-deleted")));
+            await narrow.Withheld(2);
+
+            var begins = narrow.Begins;
+
+            await narrow.Adapter.Unsubscribe(NameOf("two")).WaitAsync(AtOnce, Cancelled);
+            await narrow.Answered();
+            await narrow.Answered();
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, true, 0), (narrow.Begins, narrow.Adapter.IsLinked, narrow.Downs.Count));
+        }
+
+        static async Task AtItsStop()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            // * a publication its sender has no credit for keeps its stop's drain open
+            narrow.Script.SenderCredit = 0;
+
+            var detached = narrow.Sender("parcels");
+
+            await narrow.Connection.Detach(detached);
+            await narrow.Ended(detached);
+
+            var from = narrow.Connection.Mark;
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await narrow.Connection.Next(
+                (frame) =>
+                {
+                    return frame.Performative is Attach;
+                },
+                from: from);
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Withheld(1);
+
+            var begins = narrow.Begins;
+            var three = narrow.Adapter.Subscribe(NameOf("three"));
+            var stopping = narrow.Adapter.Stop();
+
+            await narrow.Answered();
+            narrow.IsWithholding = false;
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, false, false, false), (narrow.Begins, published.IsCompleted, three.IsCompleted, stopping.IsCompleted));
+
+            // * its drain ended, the name that waited fails with the stop
+            await narrow.Connection.Credit((narrow.Sender("parcels"), 1));
+            Assert.Equal(BrokerPublished.Taken, await published.WaitAsync(Patience, Cancelled));
+            Assert.Equal("the link of ada stopped", (await FailureOf(() =>
+            {
+                return three;
+            })).Message);
+            await stopping.WaitAsync(Patience, Cancelled);
+            Assert.Empty(narrow.Downs);
+        }
+    }
+
+    // spec 15.33, 15.34
+    [Fact]
+    public async Task Attaches_a_lost_name_again_before_a_sending_session_and_a_new_name_that_wait_for_a_channel_none_past_its_broker_s_channel_max_spec_15_33_15_34()
+    {
+        await Task.WhenAll(
+            BeforeASendingSession(),
+            BeforeANewName(),
+            InTheirOrder(),
+            PastItsBound(),
+            WithItsLinkLost((connection) =>
+            {
+                connection.Cut();
+
+                return Task.CompletedTask;
+            }),
+            WithItsLinkLost((connection) =>
+            {
+                return connection.Close(new Error(new Symbol("amqp:connection:forced")));
+            }));
+
+        static async Task BeforeASendingSession()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Withheld(1);
+
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await narrow.LostName(("two", 2));
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((false, true, 0), (published.IsCompleted, narrow.Adapter.IsLinked, narrow.Downs.Count));
+
+            // * its own session's END last, and its publication goes
+            await narrow.Answered();
+            Assert.Equal(BrokerPublished.Taken, await published.WaitAsync(Patience, Cancelled));
+            narrow.AssertWithinChannelMax();
+        }
+
+        static async Task BeforeANewName()
+        {
+            await using var narrow = await NarrowLink.Of((5, TimeSpan.FromSeconds(1)), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Withheld(1);
+
+            var three = narrow.Adapter.Subscribe(NameOf("three"));
+
+            await narrow.LostName(("two", 2));
+            Assert.Contains("its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5", (await FailureOf(() =>
+            {
+                return three;
+            })).Message, StringComparison.Ordinal);
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((true, 0), (narrow.Adapter.IsLinked, narrow.Downs.Count));
+            narrow.AssertWithinChannelMax();
+        }
+
+        static async Task InTheirOrder()
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Withheld(2);
+
+            // * the name asked first, and served after the sending session all the same
+            var three = narrow.Adapter.Subscribe(NameOf("three"));
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await narrow.Answered();
+            Assert.Equal(BrokerPublished.Taken, await published.WaitAsync(Patience, Cancelled));
+            Assert.False(three.IsCompleted);
+            await narrow.Answered();
+            await three.WaitAsync(Patience, Cancelled);
+            narrow.AssertWithinChannelMax();
+        }
+
+        // the lost name given no channel within its bound: its link lost, saying so
+        static async Task PastItsBound()
+        {
+            await using var narrow = await NarrowLink.Of((5, TimeSpan.FromSeconds(1)), "one", "two");
+
+            // * a publication without an outcome, which fails in the loss's words
+            narrow.Script.Holding = (frame) =>
+            {
+                return frame.Performative is AmqpEnd or AmqpTransfer;
+            };
+
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await narrow.Connection.Detach(narrow.Connection.LinkOf("/queues/bead.s.two"));
+            Assert.Equal("the link of ada could not attach its name bead.s.two again within 1000 ms, its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5", (await FailureOf(() =>
+            {
+                return published;
+            })).Message);
+            Assert.Single(narrow.Downs);
+        }
+
+        // each of the three waiting as the link is lost, the session that holds the lowest channel
+        // among the ended ones: its down told once, and each wait failed in the loss's words
+        static async Task WithItsLinkLost(Func<ScriptedConnection, Task> lose)
+        {
+            await using var narrow = await NarrowLink.Of((5, Long), "one", "two");
+
+            narrow.IsWithholding = true;
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Adapter.Unsubscribe(NameOf("one")).WaitAsync(Patience, Cancelled);
+            await narrow.Connection.Detach(narrow.Connection.LinkOf("/queues/bead.s.two"));
+            await narrow.Withheld(3);
+
+            var begins = narrow.Begins;
+            var waiting = new[] { narrow.Adapter.Subscribe(NameOf("three")), narrow.Adapter.Publish(ToPeer) };
+
+            await lose(narrow.Connection);
+
+            var failures = new List<string>();
+
+            foreach (var each in waiting)
+            {
+                failures.Add((await FailureOf(() =>
+                {
+                    return each;
+                })).Message);
+                Assert.Single(narrow.Downs);
+            }
+
+            Assert.All(failures, (failure) =>
+            {
+                Assert.StartsWith("the link of ada was lost: ", failure, StringComparison.Ordinal);
+            });
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, false, 1), (narrow.Begins, narrow.Adapter.IsLinked, narrow.Downs.Count));
+        }
+    }
+
+    // spec 15.33, 15.34
+    [Fact]
+    public async Task Begins_its_next_sending_session_once_a_channel_is_free_its_publications_waiting_in_it_and_loses_its_link_where_its_sender_is_not_attached_within_its_connectTimeout_spec_15_33_15_34()
+    {
+        await Task.WhenAll(
+            OnceFree(),
+            PastItsBound("END"),
+            PastItsBound("BEGIN"),
+            PastItsBound("ATTACH"),
+            AtItsStop(),
+            GivenUpAtItsStop(),
+            OutOfItsGate());
+
+        static async Task OnceFree()
+        {
+            await using var narrow = await NarrowLink.Of((4, Long), "one");
+
+            narrow.IsWithholding = true;
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Withheld(1);
+
+            var begins = narrow.Begins;
+            var watch = Stopwatch.StartNew();
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, false, true), (narrow.Begins, published.IsCompleted, narrow.Adapter.IsLinked));
+            await narrow.Answered();
+            Assert.Equal(BrokerPublished.Taken, await published.WaitAsync(Patience, Cancelled));
+
+            // * past the bound it had, its sender attached within it
+            await Task.Delay(Long + TimeSpan.FromSeconds(1) - watch.Elapsed, Cancelled);
+            Assert.Equal((true, 0), (narrow.Adapter.IsLinked, narrow.Downs.Count));
+            narrow.AssertWithinChannelMax();
+        }
+
+        // each sender's session past its bound, its broker's END, its BEGIN or its ATTACH withheld
+        static async Task PastItsBound(string withheld)
+        {
+            foreach (var (sender, publication) in new[] { ("inboxes", ToPeer), ("names", ToName) })
+            {
+                await using var narrow = await NarrowLink.Of((4, TimeSpan.FromSeconds(1)), "one");
+                var link = narrow.Sender(sender == "inboxes" ? "parcels" : "opens");
+
+                if (withheld == "END")
+                {
+                    narrow.IsWithholding = true;
+                    await narrow.Connection.Detach(link);
+                    await narrow.Withheld(1);
+                }
+                else
+                {
+                    await narrow.Connection.End(link.Channel);
+                    await narrow.Ended(link);
+                    narrow.Script.Holding = (frame) =>
+                    {
+                        return withheld == "BEGIN" ? frame.Performative is Begin : frame.Performative is Attach { Role: false };
+                    };
+                }
+
+                var why = withheld == "END" ? ", no session of its link freed a channel under its broker's channel-max, 4" : "";
+
+                Assert.Equal($"the link of ada was lost: its sender to {sender} was not attached within 1000 ms, its connectTimeout{why}", (await FailureOf(() =>
+                {
+                    return narrow.Adapter.Publish(publication);
+                })).Message);
+                Assert.Equal((false, 1), (narrow.Adapter.IsLinked, narrow.Downs.Count));
+            }
+        }
+
+        static async Task AtItsStop()
+        {
+            await using var narrow = await NarrowLink.Of((4, TimeSpan.FromSeconds(6)), "one");
+
+            narrow.IsWithholding = true;
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Withheld(1);
+
+            var published = narrow.Adapter.Publish(ToPeer);
+
+            await Task.Delay(TimeSpan.FromSeconds(4), Cancelled);
+
+            var stopping = narrow.Adapter.Stop();
+
+            // * 3 seconds past its session's bound, and short of the stop's own
+            await Task.Delay(TimeSpan.FromSeconds(5), Cancelled);
+            Assert.Equal((false, false), (published.IsCompleted, stopping.IsCompleted));
+            Assert.Equal("the link of ada stopped", (await FailureOf(() =>
+            {
+                return published;
+            })).Message);
+            await stopping.WaitAsync(Patience, Cancelled);
+            Assert.Empty(narrow.Downs);
+        }
+
+        // ! a session no publication waits for any more, begun as the stop asks its inbox's deletion,
+        // would take the channel kept for that request
+        static async Task GivenUpAtItsStop()
+        {
+            await using var narrow = await NarrowLink.Of((4, Long), "one");
+            using var given = new CancellationTokenSource();
+
+            narrow.IsWithholding = true;
+            await narrow.Connection.Detach(narrow.Sender("parcels"));
+            await narrow.Withheld(1);
+
+            var published = narrow.Adapter.Publish(ToPeer with { CancellationToken = given.Token });
+
+            await given.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            {
+                return published;
+            });
+            narrow.Script.Holding = (frame) =>
+            {
+                return IsRequestOf(frame, "DELETE");
+            };
+
+            var stopping = narrow.Adapter.Stop();
+
+            await narrow.Connection.Next((frame) =>
+            {
+                return IsRequestOf(frame, "DELETE");
+            });
+
+            var begins = narrow.Begins;
+
+            await narrow.Answered();
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((begins, false), (narrow.Begins, stopping.IsCompleted));
+            await narrow.Connection.Answer(narrow.Connection.Transfers.Last((transfer) =>
+            {
+                return transfer.IsRequest;
+            }), ("200", new Map { ["message_count"] = 0UL }));
+            await stopping.WaitAsync(Patience, Cancelled);
+        }
+
+        // ! begun out of the adapter's gate: its library ends a connection's sessions under the lock it
+        // begins one under, and each end takes that gate
+        static async Task OutOfItsGate()
+        {
+            var clock = new AskingClock();
+            await using var script = AmqpScript.Start();
+            await using var adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = script.Uri, Platform = clock });
+            var connection = await LinkUp((adapter, script));
+            var ended = connection.Links.First((link) =>
+            {
+                return link.Name.StartsWith("parcels", StringComparison.Ordinal);
+            }).Channel;
+
+            await connection.End(ended);
+            await connection.Next((frame) =>
+            {
+                return frame.Performative is AmqpEnd && frame.Channel == ended;
+            });
+            clock.Asks = () =>
+            {
+                return adapter.IsLinked;
+            };
+            Assert.Equal(BrokerPublished.Taken, await adapter.Publish(ToPeer).WaitAsync(Patience, Cancelled));
+            clock.Asks = null;
+            Assert.True(clock.IsAnswered);
+        }
+    }
+
+    // spec 15.33, 15.34
+    [Fact]
+    public async Task Links_under_a_channel_max_of_3_one_session_of_its_management_at_a_time_and_fails_its_start_under_one_of_2_naming_it_spec_15_33_15_34()
+    {
+        await using (var narrow = await NarrowLink.Of((3, Long)))
+        {
+            // * its inbox's, its two senders' and one of its management's, its stop's one more
+            Assert.Equal(4, narrow.Begins);
+            await narrow.Adapter.Stop().WaitAsync(Patience, Cancelled);
+            Assert.Equal(5, narrow.Begins);
+            Assert.Contains(narrow.Connection.Frames, (frame) =>
+            {
+                return IsRequestOf(frame, "DELETE");
+            });
+            narrow.AssertWithinChannelMax();
+        }
+
+        // * under two, no link, and no session begun
+        _script.ChannelMax = 2;
+
+        await using var adapter = AdapterOf();
+        var starting = adapter.Start();
+        var connection = await _script.Connection();
+
+        Assert.Equal("its broker's channel-max, 2, leaves the link of ada 3 sessions, and it takes 4", (await FailureOf(() =>
+        {
+            return starting;
+        })).Message);
+        await connection.Closed.WaitAsync(Patience, Cancelled);
+        Assert.Empty(connection.Of<Begin>());
+
+        // * its management's END withheld as it links: no session begins beside it past its bound, and
+        // its start fails
+        _script.ChannelMax = 3;
+        _script.Holding = (frame) =>
+        {
+            return frame.Performative is AmqpEnd;
+        };
+
+        await using var bounded = AdapterOf((options) =>
+        {
+            return options with { ConnectTimeout = TimeSpan.FromSeconds(1) };
+        });
+        var bounding = await Started((bounded, _script));
+
+        Assert.IsType<TimeoutException>(await FailureOf(() =>
+        {
+            return bounded.Subscribe(Inbox);
+        }));
+        Assert.Equal((3, false), (bounding.Of<Begin>().Count, bounded.IsLinked));
+    }
+
+    // spec 15.33
+    [Fact]
+    public async Task Ends_the_session_of_a_sender_its_broker_detached_its_channel_free_for_the_next_spec_15_33()
+    {
+        await using var narrow = await NarrowLink.Of((9, Long), "one");
+
+        for (var count = 1; count <= 12; count += 1)
+        {
+            var detached = narrow.Sender("parcels");
+            var from = narrow.Connection.Mark;
+
+            await narrow.Connection.Detach(detached, new Error(new Symbol("amqp:not-found")));
+            await narrow.Connection.Next(
+                (frame) =>
+                {
+                    return frame.Performative is AmqpEnd && frame.Channel == detached.Channel;
+                },
+                from: from);
+            Assert.Equal(BrokerPublished.Taken, await narrow.Adapter.Publish(ToPeer).WaitAsync(Patience, Cancelled));
+        }
+
+        Assert.Equal((true, 0), (narrow.Adapter.IsLinked, narrow.Downs.Count));
+        narrow.AssertWithinChannelMax();
+    }
+
+    // what shows that nothing happens: past the 2 seconds of spec 15.12 and every platform's check
+    private static readonly TimeSpan Silence = TimeSpan.FromSeconds(3);
+
+    // a connect timeout no silence reaches, and what settles short of it
+    private static readonly TimeSpan Long = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AtOnce = TimeSpan.FromSeconds(2);
+
+    private static readonly BrokerPublication ToPeer = new() { Topic = PeerInbox, Payload = new byte[] { 1 } };
+    private static readonly BrokerPublication ToName = new() { Topic = Name, Payload = new byte[] { 1 } };
+
+    private static string[] NameOf(string name)
+    {
+        return ["bead", "s", name];
+    }
+
+    // a clock that asks something of another thread as its next timer is made, once `Asks` is given
+    private sealed class AskingClock : TimeProvider
+    {
+        public Func<bool>? Asks { get; set; }
+
+        public bool IsAnswered { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (Asks is { } asks)
+            {
+                IsAnswered = Task.Run(asks).Wait(AtOnce);
+            }
+
+            return base.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    // a link of its own under a channel-max its test names, serving names, the ENDs it sends withheld
+    // once told, until the test answers each in the order they came
+    private sealed class NarrowLink : IAsyncDisposable
+    {
+        private readonly ConcurrentQueue<ushort> _withheld = new();
+        private volatile bool _isWithholding;
+
+        private NarrowLink((ushort ChannelMax, TimeSpan ConnectTimeout) bounds)
+        {
+            Script = AmqpScript.Start();
+            Script.ChannelMax = bounds.ChannelMax;
+            Script.Holding = (frame) =>
+            {
+                if (!_isWithholding || frame.Performative is not AmqpEnd)
+                {
+                    return false;
+                }
+
+                _withheld.Enqueue(frame.Channel);
+
+                return true;
+            };
+            Adapter = new AmqpBrokerAdapter(new AmqpBrokerAdapterOptions { Id = Id, Password = Password, Uri = Script.Uri, ConnectTimeout = bounds.ConnectTimeout });
+            (_, Downs) = HeardOf(Adapter);
+        }
+
+        public AmqpScript Script { get; }
+
+        public AmqpBrokerAdapter Adapter { get; }
+
+        public ScriptedConnection Connection { get; private set; } = null!;
+
+        public ConcurrentQueue<BrokerDown> Downs { get; }
+
+        public bool IsWithholding
+        {
+            get
+            {
+                return _isWithholding;
+            }
+
+            set
+            {
+                _isWithholding = value;
+            }
+        }
+
+        // the sessions it began
+        public int Begins
+        {
+            get
+            {
+                return Connection.Of<Begin>().Count;
+            }
+        }
+
+        public static async Task<NarrowLink> Of((ushort ChannelMax, TimeSpan ConnectTimeout) bounds, params string[] names)
+        {
+            var narrow = new NarrowLink(bounds);
+
+            narrow.Connection = await LinkUp((narrow.Adapter, narrow.Script));
+
+            foreach (var name in names)
+            {
+                await narrow.Adapter.Subscribe(NameOf(name)).WaitAsync(Patience, Cancelled);
+            }
+
+            return narrow;
+        }
+
+        // its sender of a kind, the last attached: `parcels`, to inboxes, or `opens`, to names
+        public ScriptedLink Sender(string kind)
+        {
+            return Connection.Links.Last((link) =>
+            {
+                return link.Name.StartsWith(kind, StringComparison.Ordinal);
+            });
+        }
+
+        // until it withholds `count` ENDs
+        public async Task Withheld(int count)
+        {
+            await AmqpBrokerAdapterTests.Until(() =>
+            {
+                return _withheld.Count == count;
+            });
+            Assert.Equal(count, _withheld.Count);
+        }
+
+        // answers the END withheld first
+        public async Task Answered()
+        {
+            Assert.True(_withheld.TryDequeue(out var channel));
+            await Connection.AnswerEnd(channel);
+        }
+
+        // a held name's receiver detached, its session's END, the `Count`th withheld, answered at once,
+        // until that name is attached again
+        public async Task LostName((string Name, int Count) lost)
+        {
+            var address = $"/queues/bead.s.{lost.Name}";
+            var from = Connection.Mark;
+            var channel = Connection.LinkOf(address).Channel;
+
+            await Connection.Detach(Connection.LinkOf(address), new Error(new Symbol("amqp:resource-deleted")));
+            await Withheld(lost.Count);
+            await Connection.AnswerEnd(channel);
+            await Connection.Next(
+                (frame) =>
+                {
+                    return IsAttachOf(frame, address);
+                },
+                from: from);
+        }
+
+        // until the adapter's END came for a link's session, whose channel no other took before
+        public Task<ScriptedFrame> Ended(ScriptedLink link)
+        {
+            return Connection.Next((frame) =>
+            {
+                return frame.Performative is AmqpEnd && frame.Channel == link.Channel;
+            });
+        }
+
+        public void AssertWithinChannelMax()
+        {
+            Assert.All(Connection.Frames, (frame) =>
+            {
+                Assert.InRange(frame.Channel, 0, Script.ChannelMax);
+            });
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _isWithholding = false;
+            await Script.DisposeAsync();
+            await Adapter.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -4478,6 +5182,21 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.True(adapter.IsLinked);
             await adapter.Stop();
         }
+    }
+
+    [Fact(Skip = "open: An AMQP 1.0 link's `isLinked` during its stop (docs/support.md, Differences): it reads true until its stop ends the link")]
+    public async Task Reads_its_link_down_from_its_AMQP_1_0_stop_s_call()
+    {
+        await using var adapter = AdapterOf();
+
+        await LinkUp((adapter, _script));
+        Assert.True(adapter.IsLinked);
+
+        var stopping = adapter.Stop();
+
+        Assert.False(adapter.IsLinked);
+        await stopping;
+        Assert.False(adapter.IsLinked);
     }
 
     [Theory]

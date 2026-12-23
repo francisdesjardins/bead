@@ -32,6 +32,7 @@ import {
   BrokerRefusedError,
   CONNECT_DEFAULTS,
   createBrokerTransportClient,
+  type IBrokerTransportClientConnectOptions,
 } from '../broker-transport-client';
 
 // constants
@@ -1014,6 +1015,81 @@ test.describe('createBrokerTransportClient', () => {
       'closed still, no reconnect told, no wait told'
     ).toEqual([true, 0, []]);
 
+    await server.stop();
+    await participant.stop();
+  });
+
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const broker = createMemoryBroker();
+    const { participant, server } = await servingOf(broker);
+    const signal = AbortSignal.abort();
+
+    // ! a participant's dispose closes its clients: up to it, no check meets a client open
+    for (const [index, [given, { isDisposed = false, isParticipantDisposed = false }, refusal]] of (
+      [
+        // its dispose before its timeout
+        [
+          { server: 'not a token', signal, timeout: 0 },
+          { isDisposed: true, isParticipantDisposed: true },
+          'the transport client is disposed',
+        ],
+        // its timeout before its server's name
+        [
+          { server: 'not a token', signal, timeout: 0 },
+          { isParticipantDisposed: true },
+          "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+        ],
+        // its server's name before its participant's dispose
+        [
+          { server: 'not a token', signal },
+          { isParticipantDisposed: true },
+          'a server\'s name is a token of base64url\'s alphabet, 1 to 64 characters, not "not a token"',
+        ],
+        // its participant's dispose before its signal
+        [
+          { server: 'other', signal },
+          { isParticipantDisposed: true },
+          'the participant ada-3 is disposed',
+        ],
+        // its state before its signal
+        [{ server: 'other', signal }, {}, 'the transport client is already open'],
+      ] as readonly [
+        IBrokerTransportClientConnectOptions,
+        { isDisposed?: boolean; isParticipantDisposed?: boolean },
+        string,
+      ][]
+    ).entries()) {
+      const ada = createBrokerParticipant({
+        adapter: broker.adapter({ id: `ada-${String(index)}` }),
+      });
+      const client = ada.transportClient();
+
+      await client.connect({ server: 'interop' });
+
+      if (isDisposed) {
+        await client[Symbol.asyncDispose]();
+      }
+
+      if (isParticipantDisposed) {
+        await ada[Symbol.asyncDispose]();
+      }
+
+      await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+      await ada[Symbol.asyncDispose]();
+    }
+
+    // * its signal, on a client that connected before: its state and its kept target as they were
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const client = ada.transportClient();
+
+    await client.connect({ server: 'interop' });
+    await client.disconnect();
+    await expect(client.connect({ server: 'other', signal })).rejects.toBeInstanceOf(CancelError);
+    expect(client.isClosed()).toBe(true);
+    await client.reconnect({ delay: 1 });
+    expect(client.isOpen()).toBe(true);
+    await ada[Symbol.asyncDispose]();
     await server.stop();
     await participant.stop();
   });
