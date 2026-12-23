@@ -26,6 +26,51 @@ public sealed class BrokerTransportClientTests
             callback(state);
         }
 
+        // begins `work` within it: each continuation it awaits is posted here
+        public Task Begin(Func<Task> work)
+        {
+            var caller = Current;
+
+            SetSynchronizationContext(this);
+
+            try
+            {
+                return work();
+            }
+            finally
+            {
+                SetSynchronizationContext(caller);
+            }
+        }
+
+        // runs what was posted, each within it, until `task` completes: what one awaits next is
+        // posted here as well
+        public async Task Pump(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(BrokerPair.Patience, Cancelled);
+
+                if (_posted.Reader.TryRead(out var posted))
+                {
+                    await Begin(() =>
+                    {
+                        posted.Callback(posted.State);
+
+                        return Task.CompletedTask;
+                    });
+                }
+            }
+        }
+
+        public int Count
+        {
+            get
+            {
+                return _posted.Reader.Count;
+            }
+        }
+
         public async Task Until(Task task)
         {
             while (!task.IsCompleted)
@@ -984,6 +1029,106 @@ public sealed class BrokerTransportClientTests
         Assert.Equal(ReadyState.Closed, connected.ReadyState);
         Assert.Empty(told);
         Assert.Empty(tapped);
+    }
+
+    // spec 15.21, 1.4
+    [Fact]
+    public async Task Refuses_a_reconnect_for_its_participant_disposed_before_a_fixed_delay_out_of_bounds_or_a_signal_cancelled()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = await pair.Connect();
+
+        await pair.ClientParticipant.DisposeAsync();
+        await BrokerPair.Until(
+            () =>
+            {
+                return client.ReadyState == ReadyState.Closed;
+            },
+            "closed as its participant is disposed");
+        Assert.Equal("the participant client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(Timeout.InfiniteTimeSpan), CancellationToken = new CancellationToken(true) });
+        })).Message);
+    }
+
+    [Fact]
+    public async Task Cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels()
+    {
+        await using var pair = await BrokerPair.Of();
+        await using var client = await pair.Connect();
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var told = new ConcurrentQueue<string>();
+
+        ((IRouterClientTransport)client).Reconnect += cancelling.Cancel;
+        ((IRouterClientTransport)client).Reconnect += () =>
+        {
+            told.Enqueue("reconnect");
+        };
+        client.Close += (_, _) =>
+        {
+            told.Enqueue("close");
+        };
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = cancelling.Token }).WaitAsync(BrokerPair.Patience, Cancelled);
+        });
+
+        await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal("the reconnection was cancelled", cancelled.Message);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        // its start told and no close, no attempt made
+        Assert.Equal(["reconnect"], told);
+        Assert.Single(pair.Opened);
+    }
+
+    // ! the wait's end is held in the test's context as the dispose comes: the attempt its wait wakes
+    // finds a client closed (spec 15.15)
+    [Fact]
+    public async Task A_dispose_made_as_the_wait_of_a_reconnection_ends_reopens_no_connection()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Clock = clock });
+        await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = clock });
+        await using var client = ada.Client();
+        var continuations = new HeldContinuations();
+        var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // its first attempt refused: nothing serves the name yet
+        await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        });
+
+        var reconnecting = continuations.Begin(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions
+            {
+                Delay = new TransportClientReconnectDelay(TimeSpan.FromSeconds(60)),
+                Tap = (_, _) =>
+                {
+                    waits.SetResult();
+                },
+            });
+        });
+
+        await continuations.Pump(waits.Task);
+
+        var (_, heard) = await PeerOf(broker);
+
+        Assert.Equal(0, continuations.Count);
+        await clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(1, continuations.Count);
+        await client.DisposeAsync().AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+        await continuations.Pump(Task.WhenAny(reconnecting));
+
+        Assert.Equal(TransportReconnection.Cancelled, (await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return reconnecting;
+        })).Message);
+        await ada.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Empty(heard);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
     }
 
     // spec 15.15, 15.21
