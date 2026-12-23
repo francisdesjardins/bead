@@ -152,10 +152,13 @@ export const withCargoLockMembers = (text, version, { members } = {}) => {
 // and how many ranges it holds
 export const withLockRanges = (text, version) => {
   let count = 0;
-  const moved = text.replace(/("Bead\.[\w.]+": "\[)\d+\.\d+\.\d+(, \)")/g, (_, open, close) => {
-    count += 1;
-    return `${open}${version}${close}`;
-  });
+  const moved = text.replace(
+    /("FrancisDesjardins\.Bead\.[\w.]+": "\[)\d+\.\d+\.\d+(, \)")/g,
+    (_, open, close) => {
+      count += 1;
+      return `${open}${version}${close}`;
+    }
+  );
   return { text: moved, count };
 };
 
@@ -709,7 +712,7 @@ export const prepare = (root, options = {}) => {
   }
   if (ranges === 0) {
     throw new Error(
-      `no project range, "Bead.<Name>": "[x.y.z, )", in the ${locks.length} lock files of implementations/dotnet and examples`
+      `no project range, "FrancisDesjardins.Bead.<Name>": "[x.y.z, )", in the ${locks.length} lock files of implementations/dotnet and examples`
     );
   }
   // * each C# project's public surface: what changed since the last release becomes what this one
