@@ -56,8 +56,8 @@ the messages it reads, take `tls`, or present a credential on the upgrade.
 Nothing reconnects a client by itself. Call `client.reconnect()` from the transport's `close` event, whose
 first argument says whether the close was clean. It connects again with the last connect's options, up to 5
 times, a second apart. `delay`, `maximumAttempts`, `signal` and `tap` change that. The transport
-emits `reconnect` once per call, before the first attempt. On a connection still open, that is the only sign
-it was replaced: no `close` comes.
+emits `reconnect` once for each `reconnect()`, before its first attempt. On a connection still open, that is
+the only sign it was replaced: no `close` comes.
 
 A subscription ends with its connection. The services tell each one through `dropped`, and the application
 subscribes again. The
@@ -458,8 +458,9 @@ Such a call runs at the destination in the session the relay holds there. `serve
 as `beforeRoute`, lends that session to every requester with a session at the relay, at every destination.
 
 A destination registered on a connection dies with it, and keeps its id until you unregister it. When the
-same device comes back, register its new connection with `replaces`. A failure reads `DESTINATION_UNREACHABLE` when nothing
-was tried, and `DESTINATION_LOST` when the procedure may have run. A relay carries no subscription.
+same device comes back, register its new connection with `replaces`. A failure reads
+`DESTINATION_UNREACHABLE` when nothing was tried, and `DESTINATION_LOST` when the procedure may have run. A
+relay carries no subscription.
 [The specification, section 14](../../spec/spec.md#14-relays) has the rest.
 
 ## Transports
@@ -595,7 +596,8 @@ user name.
 
 A password over `mqtt` or `ws` to another machine is refused, a container's name included, unless you say
 `securedElsewhere: true`. That adds no TLS: it says that something the adapter cannot see protects the link.
-The link still counts as in the clear for a call's `JWT` or `ELSEWHERE`.
+The link still counts as in the clear for a call's `JWT` or `ELSEWHERE`, unless it is a server's and its
+transport says `secure: true`.
 
 By default a message is delivered at least once, and the participant drops the repeats. The access rules,
 queue bounds and other settings the broker needs are in
