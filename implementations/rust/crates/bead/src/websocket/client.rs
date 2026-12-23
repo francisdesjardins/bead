@@ -24,8 +24,8 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::error::Error as WsError;
 
 use crate::HEARTBEAT;
-use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
-use crate::duration::{NEVER, hold};
+use crate::clock::{SharedClock, SystemClock};
+use crate::duration::hold;
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
 use crate::judgement::connect_target::ConnectTarget;
@@ -36,6 +36,7 @@ use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::target::{Target, target_of};
+use crate::net::timing::{Armed, timer_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -53,7 +54,11 @@ use crate::websocket::heartbeat::{Heartbeat, HeartbeatHooks, Reads, hold_heartbe
 use crate::websocket::meter::{FrameMeterOptions, Meter, Metering};
 use crate::websocket_frame::{GOING_AWAY, NORMAL_CLOSURE};
 
-// its tests name it
+// its tests name these
+#[cfg(test)]
+use crate::clock::{Schedule, Timer};
+#[cfg(test)]
+use crate::duration::NEVER;
 #[cfg(test)]
 use crate::transport::RECONNECTION_CANCELLED;
 
@@ -127,7 +132,8 @@ pub struct WebSocketTransportClientConnectOptions {
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,
-    /// How long it waits for its server: 30 seconds when none; [`NEVER`] waits without end.
+    /// How long it waits for its server: 30 seconds when none; [`NEVER`](crate::NEVER)
+    /// waits without end.
     pub timeout: Option<Duration>,
     /// What gives the connect up: one cancelled already refuses it before anything moves. Its own
     /// connect's alone: a reconnection replays the rest of these options, never this signal.
@@ -213,9 +219,6 @@ struct Settings {
     maximum_message_frames: u64,
     tls: ClientTls,
 }
-
-// a timer armed, and its wait
-type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
 // a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
 // the target its connect named, written before anything moved
@@ -417,29 +420,6 @@ fn failure_of(failed: &Failed) -> RouterError {
     };
 
     RouterError::Other(Arc::new(io::Error::other(message)))
-}
-
-/// A timer of `timeout` on `clock`, its wait to poll: none for [`NEVER`], nor where the clock arms
-/// none.
-fn timer_of(clock: &SharedClock, timeout: Duration) -> Option<Armed> {
-    if timeout == NEVER {
-        return None;
-    }
-
-    let (woken, wait) = oneshot::channel::<()>();
-    let mut woken = Some(woken);
-
-    clock
-        .arm(
-            Schedule::Once(timeout),
-            Box::new(move || {
-                if let Some(woken) = woken.take() {
-                    woken.send(()).ok();
-                }
-            }),
-        )
-        .ok()
-        .map(|timer| (timer, wait))
 }
 
 impl ClientInner {

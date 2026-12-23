@@ -23,4 +23,6 @@ pub(crate) mod racing;
 pub(crate) mod resettable;
 #[cfg(any(feature = "websocket", feature = "http"))]
 pub(crate) mod target;
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) mod timing;
 pub(crate) mod tls;

@@ -45,6 +45,7 @@ use crate::lock::locked;
 use crate::net::bounds::hold_count;
 use crate::net::racing::{RacingOptions, Resolve, connect_racing};
 use crate::net::target::target_of;
+use crate::net::timing::{Armed, timer_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, connect_tls, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -469,29 +470,6 @@ fn connect_error(error: hyper_util::client::legacy::Error) -> TransportError {
     TransportError::Connect(ConnectError::caused(message, Arc::new(error)))
 }
 
-/// A timer of `timeout` on `clock`, its wait to poll: none for [`NEVER`], nor where the clock arms
-/// none.
-fn timer_of(clock: &SharedClock, timeout: Duration) -> Option<Armed> {
-    if timeout == NEVER {
-        return None;
-    }
-
-    let (woken, wait) = oneshot::channel::<()>();
-    let mut woken = Some(woken);
-
-    clock
-        .arm(
-            Schedule::Once(timeout),
-            Box::new(move || {
-                if let Some(woken) = woken.take() {
-                    woken.send(()).ok();
-                }
-            }),
-        )
-        .ok()
-        .map(|timer| (timer, wait))
-}
-
 // waits `delay` on `clock`, or until `ended` is cancelled; a delay of 0 a turn of the runtime's
 async fn paused_for(clock: &SharedClock, (delay, ended): (Duration, &CancellationToken)) {
     if delay.is_zero() {
@@ -653,9 +631,6 @@ struct Settings {
     pause: Duration,
     wait: Duration,
 }
-
-// a timer armed, and its wait
-type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
 // a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
 // the URL its connect named, written before anything moved
