@@ -525,6 +525,16 @@ export const parseConfig = (
 
     return keeps === undefined ? {} : { keepHttpOptions: keeps };
   };
+  const refuseUnread = (
+    given: Record<string, unknown>,
+    details: { readonly key: string; readonly keys: ReadonlySet<string> }
+  ): void => {
+    for (const name of Object.keys(given)) {
+      if (!details.keys.has(name)) {
+        refuse(`${details.key}.${name}, a key beadc does not read`);
+      }
+    }
+  };
   // a mapping of `keys` alone, at `key`
   const mappingOf = (
     given: unknown,
@@ -534,11 +544,7 @@ export const parseConfig = (
       return refuse(`${details.key} is a mapping of ${details.holds}`);
     }
 
-    for (const name of Object.keys(given)) {
-      if (!details.keys.has(name)) {
-        refuse(`${details.key}.${name}, a key beadc does not read`);
-      }
-    }
+    refuseUnread(given, details);
 
     return given;
   };
@@ -790,6 +796,45 @@ export const parseConfig = (
       ...(gateway !== undefined && 'runtime' in gateway ? { runtime: gateway['runtime'] } : {}),
     };
   };
+  const refuseMessages = (messages: unknown, key: string): void => {
+    if (!messagesOf().includes(messages)) {
+      refuse(`${key}.messages is generate or external`);
+    }
+  };
+  // two transports whose keys render as one field of `record` in Rust, refused
+  const refuseOneField = (
+    transports: readonly { readonly key: string }[] = [],
+    details: { readonly key: string; readonly record: string }
+  ): void => {
+    // ! a key is not folded (spec 16.6 folds names alone), and snake case lowers an acronym into
+    // one word: getHTTP and getHttp are one field
+    const fields = new Map<string, string>();
+
+    for (const transport of transports) {
+      const field = toSnakeCase(transport.key);
+      const other = fields.get(field);
+
+      if (other !== undefined) {
+        refuse(
+          `${details.key}: ${other} and ${transport.key} are one field of ${details.record} in Rust, ${field}: rename one of them`
+        );
+      }
+
+      fields.set(field, transport.key);
+    }
+  };
+  // the module a TypeScript output imports a runtime from, at `key`
+  const moduleOf = (given: unknown, key: string): string => {
+    if (!isText(given) || path.isAbsolute(given)) {
+      return refuse(`${key} is a package's name, or a path relative to out`);
+    }
+
+    if (RELATIVE.test(given) && EXTENSION.test(given)) {
+      refuse(`${key}: ${given} names no extension; importExtension gives it`);
+    }
+
+    return given;
+  };
   // a C# output, its keys read or refused: a namespace for a blueprint's services, and only then
   const csharpOutputOf = (given: Record<string, unknown>, key: string): ICSharpOutput => {
     const source = value['source'];
@@ -799,11 +844,7 @@ export const parseConfig = (
 
     const sides = sidesOf(given, key);
 
-    for (const name of Object.keys(given)) {
-      if (!CSHARP_KEYS.has(name)) {
-        refuse(`${key}.${name}, a key beadc does not read`);
-      }
-    }
+    refuseUnread(given, { key, keys: CSHARP_KEYS });
 
     if (fromBlueprint && namespace === undefined) {
       refuse(
@@ -821,9 +862,7 @@ export const parseConfig = (
       refuse(`${key}.namespace is a C# namespace, identifiers of letters, digits and _ by dots`);
     }
 
-    if (!messagesOf().includes(messages)) {
-      refuse(`${key}.messages is generate or external`);
-    }
+    refuseMessages(messages, key);
 
     return {
       language: 'csharp',
@@ -843,48 +882,18 @@ export const parseConfig = (
     const messages = given['messages'] ?? Messages.GENERATE;
     const sides = sidesOf(given, key);
 
-    for (const name of Object.keys(given)) {
-      if (!RUST_KEYS.has(name)) {
-        refuse(`${key}.${name}, a key beadc does not read`);
-      }
-    }
+    refuseUnread(given, { key, keys: RUST_KEYS });
 
-    if (!messagesOf().includes(messages)) {
-      refuse(`${key}.messages is generate or external`);
-    }
+    refuseMessages(messages, key);
 
-    // ! a key is not folded (spec 16.6 folds names alone), and snake case lowers an acronym into
-    // one word: getHTTP and getHttp are one field of SERVED_PROCEDURES
-    const fields = new Map<string, string>();
-
-    for (const transport of sides.server?.transports ?? []) {
-      const field = toSnakeCase(transport.key);
-      const other = fields.get(field);
-
-      if (other !== undefined) {
-        refuse(
-          `${key}.server.transports: ${other} and ${transport.key} are one field of SERVED_PROCEDURES in Rust, ${field}: rename one of them`
-        );
-      }
-
-      fields.set(field, transport.key);
-    }
-
-    // * a client's keys are the wiring's fields alike
-    const clientFields = new Map<string, string>();
-
-    for (const transport of sides.client?.transports ?? []) {
-      const field = toSnakeCase(transport.key);
-      const other = clientFields.get(field);
-
-      if (other !== undefined) {
-        refuse(
-          `${key}.client.transports: ${other} and ${transport.key} are one field of the wiring in Rust, ${field}: rename one of them`
-        );
-      }
-
-      clientFields.set(field, transport.key);
-    }
+    refuseOneField(sides.server?.transports, {
+      key: `${key}.server.transports`,
+      record: 'SERVED_PROCEDURES',
+    });
+    refuseOneField(sides.client?.transports, {
+      key: `${key}.client.transports`,
+      record: 'the wiring',
+    });
 
     return {
       language: 'rust',
@@ -920,49 +929,23 @@ export const parseConfig = (
 
     const sides = sidesOf(given, key);
 
-    for (const name of Object.keys(given)) {
-      if (!TYPESCRIPT_KEYS.has(name)) {
-        refuse(`${key}.${name}, a key beadc does not read`);
-      }
-    }
+    refuseUnread(given, { key, keys: TYPESCRIPT_KEYS });
 
     const importExtension = given['importExtension'] ?? 'ts';
-    const runtime = given['runtime'] ?? DEFAULT_RUNTIME;
-    const protoRuntime = given['protoRuntime'] ?? DEFAULT_PROTO_RUNTIME;
-    const httpRuntime = sides.runtime ?? DEFAULT_HTTP_RUNTIME;
     const messages = given['messages'] ?? Messages.GENERATE;
 
     if (!(IMPORT_EXTENSIONS as readonly unknown[]).includes(importExtension)) {
       refuse(`${key}.importExtension is none, js or ts`);
     }
 
-    if (!isText(runtime) || path.isAbsolute(runtime)) {
-      return refuse(`${key}.runtime is a package's name, or a path relative to out`);
-    }
+    const runtime = moduleOf(given['runtime'] ?? DEFAULT_RUNTIME, `${key}.runtime`);
+    const protoRuntime = moduleOf(
+      given['protoRuntime'] ?? DEFAULT_PROTO_RUNTIME,
+      `${key}.protoRuntime`
+    );
+    const httpRuntime = moduleOf(sides.runtime ?? DEFAULT_HTTP_RUNTIME, `${key}.gateway.runtime`);
 
-    if (RELATIVE.test(runtime) && EXTENSION.test(runtime)) {
-      refuse(`${key}.runtime: ${runtime} names no extension; importExtension gives it`);
-    }
-
-    if (!isText(protoRuntime) || path.isAbsolute(protoRuntime)) {
-      return refuse(`${key}.protoRuntime is a package's name, or a path relative to out`);
-    }
-
-    if (RELATIVE.test(protoRuntime) && EXTENSION.test(protoRuntime)) {
-      refuse(`${key}.protoRuntime: ${protoRuntime} names no extension; importExtension gives it`);
-    }
-
-    if (!isText(httpRuntime) || path.isAbsolute(httpRuntime)) {
-      return refuse(`${key}.gateway.runtime is a package's name, or a path relative to out`);
-    }
-
-    if (RELATIVE.test(httpRuntime) && EXTENSION.test(httpRuntime)) {
-      refuse(`${key}.gateway.runtime: ${httpRuntime} names no extension; importExtension gives it`);
-    }
-
-    if (!messagesOf().includes(messages)) {
-      refuse(`${key}.messages is generate or external`);
-    }
+    refuseMessages(messages, key);
 
     if ((messages === Messages.EXTERNAL) !== 'messagesOut' in given) {
       refuse(`${key}.messagesOut names where messages: external finds them, and only then`);
