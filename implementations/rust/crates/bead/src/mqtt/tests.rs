@@ -7417,8 +7417,17 @@ async fn leaves_what_it_took_to_its_broker_where_its_link_over_mqtt_over_tcp_is_
         })
         .await;
 
+        // ! its PINGREQ read before it publishes: behind packets no one reads, the platform's
+        // buffers may leave it unwritten
+        if loss.is_none() {
+            until(|| clock.dues().contains(&Duration::from_secs(2))).await;
+            clock.advance(Duration::from_secs(2)).await;
+            assert_eq!(peer.next().await, vec![0xC0, 0], "its PINGREQ");
+            until(|| clock.dues().contains(&Duration::from_secs(1))).await;
+        }
+
         for index in 0..8 {
-            let asked = BrokerPublication::new(inbox(), Bytes::from(vec![index; 16_384]));
+            let asked = BrokerPublication::new(inbox(), Bytes::from(vec![index; 8_192]));
 
             assert_eq!(
                 adapter.publish(asked).await.unwrap(),
@@ -7426,28 +7435,17 @@ async fn leaves_what_it_took_to_its_broker_where_its_link_over_mqtt_over_tcp_is_
             );
         }
 
-        let is_pinged = loss.is_none();
-
         if let Some(loss) = loss {
             peer = loss.of(peer).await.unwrap();
         } else {
-            // * its Keep Alive, then half of it with no PINGRESP
-            until(|| clock.dues().contains(&Duration::from_secs(2))).await;
-            clock.advance(Duration::from_secs(2)).await;
-            until(|| clock.dues().contains(&Duration::from_secs(1))).await;
-            // its PINGREQ written
-            rest(QUIET).await;
+            // * half its Keep Alive with no PINGRESP
             clock.advance(Duration::from_secs(1)).await;
         }
 
         until(|| !heard.downs().is_empty()).await;
         assert_eq!(heard.downs(), vec![down(false)], "{loss:?}: its link lost");
 
-        let mut read = peer.read_on().await;
-
-        if is_pinged {
-            assert_eq!(read.packets.pop(), Some(vec![0xC0, 0]), "its PINGREQ");
-        }
+        let read = peer.read_on().await;
 
         assert_eq!(
             read.packets

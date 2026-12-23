@@ -2175,10 +2175,16 @@ impl ParticipantState {
                 return;
             }
 
+            // ! no reconnection: the start that is over is shared no more as soon as its link is
+            // down, or a connect made as its connections close would await a link nothing starts
+            if !config.reconnects && !down.is_taken_over {
+                status.starting = None;
+            }
+
+            config.live.send_replace(false);
+
             Arc::clone(&status.record)
         };
-
-        config.live.send_replace(false);
 
         let peers: Vec<(String, Pair)> = self
             .connections
@@ -2223,7 +2229,6 @@ impl ParticipantState {
 
         // * no reconnection: it stays down, said so, and the next start or connect links it anew
         if !config.reconnects {
-            locked(&config.status).starting = None;
             config.report(&reported(format!("the link of {} went down", config.id)));
 
             return;
@@ -3225,7 +3230,11 @@ impl BrokerParticipant {
                     status.starting = Some(Arc::clone(&starting));
                     drop(status);
                     self.inner.owner.cover(async move {
-                        let linked = link(&inner, &record).await;
+                        // * begun once the turn under way is over, which may be its last link's loss
+                        let linked = match inner.owner.run(|_state| ()).await {
+                            Ok(()) => link(&inner, &record).await,
+                            Err(_gone) => Err(BrokerError::failed("the participant is gone")),
+                        };
 
                         reply.outcome.send_replace(Some(linked));
                     });

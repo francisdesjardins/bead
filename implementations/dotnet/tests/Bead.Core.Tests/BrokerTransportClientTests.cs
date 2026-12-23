@@ -1005,6 +1005,46 @@ public sealed class BrokerTransportClientTests
     }
 
     // spec 15.21
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connects_over_its_participant_s_next_link_where_it_connects_again_as_its_link_s_loss_closes_it_whether_or_not_that_participant_reconnects_by_itself(bool reconnects)
+    {
+        var broker = new MemoryBroker();
+        await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var ada = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var calling = new CallingAdapter(ada);
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions { Reconnects = reconnects });
+        await using var client = participant.Client();
+        var again = new ConcurrentQueue<Task>();
+
+        await server.Start();
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        client.Close += (_, _) =>
+        {
+            again.Enqueue(client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled }));
+        };
+        ada.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return !again.IsEmpty;
+            },
+            "closed as its link goes down");
+        await Assert.Single(again).WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+
+        // * a start called now shares that link
+        await participant.Start();
+        Assert.True(participant.IsLinked);
+        Assert.Equal(2, calling.Calls.Count((call) =>
+        {
+            return call == "start";
+        }));
+    }
+
+    // spec 15.21
     [Fact]
     public async Task Retries_its_connect_when_its_adapter_refuses_its_link_s_start_as_its_participant_s_own_reconnection_does()
     {

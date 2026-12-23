@@ -89,9 +89,9 @@ and AMQPNetLite connect each address in turn: against a server on `127.0.0.1` al
   250 ms, each kept until one connects (§5), ordered by RFC 6724 (§4).
 - **[RFC 6724 §2.1](https://www.rfc-editor.org/rfc/rfc6724#section-2.1)**: the default policy gives
   `::1/128` precedence 50 and IPv4 35, so `::1` first; a host may configure another.
-- **[RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066#section-3)** and
-  **[RFC 9110 §7.2](https://www.rfc-editor.org/rfc/rfc9110#section-7.2)**: a request names its host
-  in its TLS server name and its `Host`.
+- **[RFC 6066 §3](https://www.rfc-editor.org/rfc/rfc6066#section-3)** gives TLS a domain without its
+  final dot. **[RFC 9110 §7.2](https://www.rfc-editor.org/rfc/rfc9110#section-7.2)** gives the request
+  the authority of its target.
 
 **The options not taken.**
 
@@ -140,14 +140,16 @@ name that ends in `.localhost`, read as its side's URL host parser reads it, to 
 asks it of software that makes the security decision 13.4 makes, and RFC 6761 §6.3 lets it. So the
 condition on which Secure Contexts trusts such a name holds on every dialer Bead owns.
 
-The host is read once, by the side's URL host parser, a broker's URL's host as a special scheme's;
-the address read is connected and named, and a host the parser fails on is refused before any
-socket opens, and before anything moves: a transport client's state, its security and the target a
-reconnection replays stay as they were.
+A client reads the host once as the URL Standard reads a special scheme's host, whatever the
+scheme. It refuses a host it cannot read or a reading outside a host name before opening a socket
+(spec 13.4). A transport client keeps its state, security and saved connect target on that refusal.
 
-The judgement does not change (0010): `localhost.` and a name that ends in `.localhost.` stay off
-the loopback, the two departures from Secure Contexts named in 13.4, since a server compares a host
-as it comes and refuses both (15.12), and a client and a server read one set of names.
+The client uses the host it read for the dial and the request's authority. Where Bead handles TLS
+directly, it omits a domain's final dot in the TLS server name and the certificate check
+(spec 13.4, 15.39).
+
+`localhost.` and names under `.localhost.` stay off the loopback (0010). A server compares an
+authority as it comes and refuses these forms under its default host policy (spec 15.12).
 
 ### The race, `127.0.0.1` first
 
@@ -172,10 +174,10 @@ departure:
 
 ### The name kept, whatever the scheme
 
-The request names the host as its URL serializes it, in its `Host` (or `:authority`) and in its TLS
-server name alike: only the address it connects to is Bead's own. The rule holds for `ws`, `wss`,
-`http`, `https`, `mqtt`, `mqtts`, `amqp` and `amqps` alike, since a name's destination does not
-depend on its scheme, and the connectors that carry it take none.
+The request names a localhost name as its URL serializes it, in its `Host` (or `:authority`) and in
+its TLS server name alike: only the address it connects to is Bead's own. The rule holds for `ws`,
+`wss`, `http`, `https`, `mqtt`, `mqtts`, `amqp` and `amqps` alike, since a name's destination does
+not depend on its scheme, and the connectors that carry it take none.
 
 ### A failed connect says why, and nothing points the name elsewhere
 

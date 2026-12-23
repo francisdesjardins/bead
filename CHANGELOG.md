@@ -7,104 +7,68 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-15
+## [0.19.0] - 2026-12-23
 
 ### Added
 
-- On the TypeScript side, `ITransportClientDefineOptions.dropped`, which a transport's
-  `[dispose]` calls for a disconnect it drops while that disconnect waits on its server, so that
-  the client's dispose tells its close (spec 15.15). A `[dispose]` that never calls it gets no
-  close from the shared half.
-- `tools/cargo-lock-align.mjs` moves each crate of a Cargo lock to the newest version the lock
-  holds of a dependency, where cargo takes the move. A cargo update puts errno, rustix, tempfile,
-  winapi-util and the platform verifier back on ring's `windows-sys` 0.52, which cargo-deny refuses
-  as a duplicate. CI's Rust job runs the tool's `--check` before cargo-deny and names the command
-  that fixes the locks.
-- `tools/check-versions.mjs` holds beadc's, the page's and each example's TypeScript half's
-  `engines.node` to the TypeScript side's. CI's `site` job runs the page's check and its deploy's
-  tests on that floor, Node 24.9, too.
+- TypeScript custom client transports can use `ITransportClientDefineOptions.dropped` to tell the
+  close of a disconnect interrupted by disposal (spec 15.15).
+- `node tools/cargo-lock-align.mjs --check` checks whether the Cargo locks can use fewer
+  dependency versions. Run it without `--check` to apply the alignment.
+- The version gate checks a `fix/<version>-*` branch against the matching release, including its
+  guide pins.
+- The version gate checks that beadc, the site and the TypeScript examples declare the runtime's
+  Node floor. Site CI also checks the build and deployment tests on Node 24.9.
+- An implementation in another language has new conformance data to play. `spec/limits.json` holds
+  the ranges of the limits and the first refusal among them (spec 12.2, 15.3, 15.11).
+  `spec/vectors.json` has the groups `pathnames`, `pathnameRefusals`, `connectTargets`,
+  `connectTargetRefusals` and `mqttConnect`. `spec/metrics.json` has the group
+  `maximumProcedures`, the ceilings a metrics registry takes and refuses.
 
 ### Changed
 
 - The spec moves to 0.22.0 (`spec-v0.22.0`), the debugging companion, `spec/debugging.md`, to
   0.14.0 (`debugging-v0.14.0`), and the transcoding's companion, `spec/transcoding.md`, to 0.12.0
   (`transcoding-v0.12.0`).
-- **Breaking:** a client transport's dispose leaves it closed once the dispose settles, failed
-  or not, on every side and every client transport, the Web Worker's among them. Disposed before
-  any connect, it no longer stays `uninitialized`. Disposed as it connects, it no longer reads
-  `connecting` until that connect ends. In both cases a send, or a call through its router, then
-  fails as a disconnection and counts `closed` where it failed by its ready state and counted
-  `error`: a `DisconnectError` for a `ReadyStateError` on the TypeScript side, a
-  `DisconnectException` for a `ReadyStateException` on the C# side, and a
-  `CallError::Disconnected` for a `CallError::ReadyState` on the Rust side. Disposed as it
-  reconnects or disconnects, it reads `closed` at once where it read `reconnecting` or `closing`.
-  The refusal and its count stay. A dispose that finds a disconnect still waiting on its server
-  tells that disconnect's close once, as the disconnect asked, before the dispose settles, and a
-  router's waiting calls fail as a disconnection: the WebSocket client transports told no close
-  there, and the HTTP ones told it after the dispose. A client's facade shows the state through its
-  transport (spec 15.15, debugging 9.7).
-- **Breaking:** each router limit has a range (spec 12.2), and a router refuses a value outside
-  it as it is built, in one sentence naming the limit, its range and the value. The same
-  sentence refuses a value that is not a whole number, in an order 12.2 states. A payload, an
-  envelope and a chunk are at most 1,073,741,823 bytes. A failure's detail is at most 16,777,215
-  bytes, since it is read into a string and escaped. `windowBytes`, `maximumAnsweringCalls`,
-  `maximumTransfers` and `maximumChunkRuns` are at most 2,147,483,647, and the transfer budget at
-  most 2⁵³ − 1 bytes. Over HTTP, a `maximumEnvelopeBytes` past 1,073,741,823 is refused under its
-  own name. A WebSocket server's default `maximumUnsentBytes` stops at 2⁵³ − 1. A router judges its
-  limits, the `JWT` floor included, before its credentials, its pacing and its intake. A server or a
-  client built with its transport over HTTP or a WebSocket now judges its limits as it is built, the
-  floor included, before its message bound and its transport's options, and derives none of them
-  from a limit out of range. Before, the TypeScript and C# HTTP servers named
-  `maximumWaitingExchanges` for a `maximumAnsweringCalls` of 0, the C# WebSocket server named a
-  negative `MaximumUnsentBytes` for a count out of range, both sides' clients and WebSocket servers
-  named a transport option given beside a bad limit; the TypeScript router named its credentials or
-  its pacing before a bad limit, and the C# router its pacing or its intake. The HTTP gateway judges
-  its limits as it is built, and the floor under `bearer-jwt`. Before, every side's gateway judged
-  its limits only as each exchange built its client, and answered 500 to every exchange for a bad
-  limit. None judged the floor: a `bearer-jwt` gateway under it served each caller whose request fit
-  its chunk, and is now refused as it is built. The message bound is a whole number from
-  `maximumEnvelopeBytes` to 1,073,741,823, from 64 on a transport built alone (spec 15.3), and is
-  refused in 12.2's sentence. The TypeScript client lost a bound past 2,147,483,647 without a word.
-  An HTTP server's default `maximumOutboxBytes` is twice its router's envelope (spec 15.12). A
-  metrics registry's `maximumProcedures` is a whole number from 1 to 2,147,483,647 (debugging 7.4).
-  On the TypeScript side, the WebSocket transports and facades take the message bound as
-  `maximumMessageBytes`. The paths that use `ws` pass it as `maxPayload`. A count's refusal
-  writes its value as a limit's does, a string in quotes and a whole number in plain digits. A refused value JSON
-  cannot write, or that a primitive's JSON would misreport, is named by its kind, and a bigint keeps
-  its `n`. On the C# side, `RouterLimits.BufferedBytesBudget` is a `long`, so an application built
-  against 0.18 must be rebuilt.
+- **Breaking:** A disposed client transport is closed when disposal settles, even if disposal
+  fails. A send or router call after disposal fails as a disconnection and counts as `closed`.
+  Disposal tells the close for a disconnect still waiting on its server exactly once before it
+  settles and fails any waiting router calls as a disconnection. A client facade reads this state
+  from its transport (spec 15.15, debugging 9.7).
+- **Breaking:** Routers, HTTP and WebSocket facades, and HTTP gateways validate router limits and
+  the JWT payload floor during construction, before deriving transport bounds or checking later
+  options. A refusal names the limit, the supplied value and its inclusive range. Payload,
+  envelope and chunk limits top out at 1,073,741,823 bytes. Failure detail tops out at 16,777,215
+  bytes. `windowBytes`, `maximumAnsweringCalls`, `maximumTransfers` and `maximumChunkRuns` top out
+  at 2,147,483,647. The transfer budget tops out at 2⁵³ − 1 bytes. The same cap applies to the
+  derived WebSocket server `maximumUnsentBytes`. A transport's message bound runs from
+  `maximumEnvelopeBytes` to 1,073,741,823 bytes, with a minimum of 64 bytes for a standalone
+  transport. The default HTTP server `maximumOutboxBytes` is twice its router's envelope limit. A
+  metrics registry's `maximumProcedures` is a whole number from 1 to 2,147,483,647 (spec 12.2,
+  15.3 and 15.12, debugging 7.4). Generated server wiring documents the HTTP outbox bound and the
+  gateway's unsent bound.
+- **Breaking:** In TypeScript, use `maximumMessageBytes` in place of `maxPayload` on WebSocket
+  transports and facades. The old name is ignored: options that still hold it keep the default
+  bound, and the compiler refuses it only where it is written in place. Bead passes the value as
+  `maxPayload` on paths that use `ws`.
+- **Breaking:** C# changes `RouterLimits.BufferedBytesBudget` to `long`. Rebuild assemblies that
+  use the 0.18 property.
 - beadc runs buf 1.76.0. `beadc breaking` holds an enum value's JSON name,
   `buf:ENUM_VALUE_SAME_JSON_NAME`, under `API`, and under `WIRE` where the category `HTTP` is held.
   A finding on an option stands at its `option` keyword, where protoc places it.
-- **Breaking:** spec 15.12 reads an empty name before a port, as in `Host: :8080` or the target
-  `http://:8080/`, as no host, as RFC 9110 §4.2.1 asks. The TypeScript and Rust servers and gateways
-  answer it 400 unmarked over HTTP/1.1 and HTTP/1.0, at an HTTP address, at a WebSocket's address
-  and at a gateway, whatever their hosts, and tell no refusal. Over HTTP/2 an HTTP address and a
-  gateway reset its stream `PROTOCOL_ERROR`. They took it under `hosts: ['*']` and refused it 403
-  `host-refused` otherwise. The C# side's Kestrel already answered it so. `spec/transports.json`
-  and `spec/transcoding.json` hold the HTTP/1 answers.
-- **Breaking:** over HTTP/2, spec 15.12 reads an empty authority as no host, in an `:authority` or
-  in a `host` where no `:authority` comes, as RFC 9110 §4.2.1 asks, and reads a `host` in two
-  lines there as none. Every server and gateway resets the stream of such a request,
-  `PROTOCOL_ERROR` and whatever its hosts, before it would answer an unmet `Expect` 417. The one
-  exception is an empty `:authority` beside a non-empty `host` on the C# side: Kestrel hands that
-  request on as one with the `host` alone, which is then judged. The Rust and C# servers and
-  gateways answered an empty `host` 403 `host-refused`, took it under `hosts: ['*']`, and answered
-  it 417 beside an unmet `Expect`. An HTTP/2 proxy may forward such a request when the HTTP/1.1
-  request it carries has an empty `Host` (RFC 9113 §8.3.1). The Rust ones read two `host` lines by
-  the first. The C# gateway refused a request with neither field, or with an empty `:authority`
-  alone, 403, took it under `*`, and answered it 417 beside an unmet `Expect`. The TypeScript
-  side's Node already reset each.
-- **Breaking:** a broker adapter's id is a token, as a participant's is (spec 15.16): an
-  adapter is refused as it is built given one that is not, on every side. Its URL takes one form
-  on every side: a scheme followed by `://`, no `\`, an authority, and a port of digits from 1 to
-  65,535. The TypeScript side took `ws:host` and a port of 0, the C# side a port of 0, and the Rust
-  side a signed port. Its other refusals as built come in one order on every side: its bounds and
-  its id, its URL, its `tls`, its authentication, then its password in the clear. The C# AMQP 1.0
-  adapter refuses an IPv6 literal followed by anything but its port, as the MQTT 5 adapter does.
-  The TypeScript MQTT 5 adapter in a page refuses a URL of `mqtt` or `mqtts`, which MQTT.js
-  carried over a WebSocket at `/`. The TypeScript side's WebSocket request percent-encodes `[` and
-  `]` in its path and query, as RFC 3986 asks.
+- **Breaking:** An HTTP/1 request with an empty host before the port receives an unmarked 400 at
+  HTTP, WebSocket and gateway addresses. Over HTTP/2, an empty host before the port, an empty
+  `:authority`, or a missing, empty or repeated `host` when `:authority` is absent reset the
+  stream with `PROTOCOL_ERROR` before the `Expect` check. On C#, Kestrel can pass an empty
+  `:authority` beside a nonempty `host` through as a request with that `host` alone (spec 15.12).
+- **Breaking:** the TypeScript MQTT 5 adapter takes MQTT.js `^5.17.0`, its optional peer, where it
+  took `^5.16.1`. MQTT.js 5.17 answers a packet it cannot read with a DISCONNECT of its own and
+  destroys its stream; the adapter still ends its link with no DISCONNECT (spec 15.29).
+- **Breaking:** MQTT 5 and AMQP 1.0 adapters require a token as their ID and an absolute broker
+  URL with an authority. The URL uses `://` and omits backslashes. In the authority, an IPv6
+  literal may be followed only by its port. An explicit port is a decimal number from 1 to 65,535.
+  The constructors validate bounds and ID, URL, TLS, authentication and the cleartext-password
+  rule in that order. In a TypeScript page, use `ws` or `wss` for MQTT 5 (spec 15.16).
 - **Breaking:** a transport client's `pathname`, over HTTP and over a WebSocket, and an HTTP
   transport server's are written as the URL Standard's `pathname` setter writes them, on every
   side, but for `|`, which is written `%7C` as a Chromium page writes it (spec 15.40). The space
@@ -113,40 +77,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as `/`, dot segments are resolved, and a percent escape is kept as given. A server serves the
   path its `pathname` writes, so `/bead path` serves `/bead%20path`. A `pathname` whose path holds
   `%00` is refused: by a client at its connect, and by a server as it is built.
-- **Breaking:** a connect refused for its host or its `pathname` leaves the client as it was, on
-  every side: its state, its security and the target a reconnection replays. The TypeScript and
-  Rust sides ended it closed.
+- **Breaking:** An HTTP or WebSocket connect checks disposal, timeout, port, host, path, WebSocket
+  upgrade credential, client state and cancellation in that order. The port must be a whole number
+  from 0 to 65,535. An invalid target leaves the client's state, security and reconnect target
+  untouched. TypeScript throws `ProgrammerError` for an invalid port. C# throws
+  `ArgumentOutOfRangeException`. A refused host gives the message
+  `the host given is no host name a client dials` (spec 15.15).
 - **Breaking:** each C# package's ID is qualified by its owner, as record 0008 has it: `Bead.Core`
   ships as `FrancisDesjardins.Bead.Core`, and so on for the eight. Assemblies and namespaces keep
   their names. An application renames its `PackageReference`s and its `nuget.config`'s pattern,
   `FrancisDesjardins.Bead.*`, which `beadc init` writes.
-- A server transport's stop, a participant's stop and a name let go at `maximumConnections` behave
-  alike on the TypeScript, C# and Rust sides (spec 15.21, debugging 13.5). An answer from a lost
-  link tells and reports nothing, whenever it comes, and the next link waits for none. A start, a
-  stop or a let-go under way on a link settles once its participant hears that link lost, or once
-  its participant's stop ended it, and never waits for an answer no broker sends then. Two stops ask
-  a name's let-go once and tell it once. A name let go before its broker held it is never told. A
-  name whose let-go fails stays held: an OPEN its stopped or full server refuses asks that let-go
-  again, the server's next start asks its subscription again, and a later stop or the link's end
-  lets it go. A server's stop hands a pending subscription's unsubscription before its CLOSEs. Over
-  AMQP, a subscription its unsubscription met fails, and so does that unsubscription when the link
-  is lost first (spec 15.34).
-- A broker participant's link connects until `up`, once its inbox and the names it asks before
-  `up` are subscribed, and `isLinked` reads true only then. A loss heard before `up` tells nothing
-  and fails that attempt, which counts against `maximumAttempts` and waits its `delay` before the
-  next. The TypeScript side, since 0.18.3, told a second `link` event `down` there and linked anew
-  at once. A takeover heard then tells `taken-over`, unless a stop is under way. The `names` events
-  of a link that connects are told just before its `up`, and a `link` event names the incarnation
-  drawn as its link started. A server's transport holds an OPEN its broker hands it before its
-  participant's `up`, as a half-open connection within `maximumConnections`, and answers it once
-  the link is up. A client's connect waiting for `up` fails at once when its participant is taken
-  over or its reconnection ends, and a participant's stop before `up` lets go of no name itself.
-  Every name held as the link connects is told just before `up`, to a listener that came meanwhile
-  too, and a stop as the link connects reports nothing of a subscription its adapter's stop fails. A
-  server's stop called as its participant tells `up` refuses each held OPEN 503. On the TypeScript
-  side, a start called while the participant links anew settles at once, sharing its first start,
-  as on the C# and Rust sides; it waited for that reconnection's `up` (spec 15.18, 15.21, debugging
-  13.5, 13.8).
+- A server or participant stop, and a group that reaches `maximumConnections`, release a name once
+  even when two stops wait for the same unsubscribe. An operation on a lost link settles when the
+  participant hears the loss. Late answers have no effect. A name released before its subscription
+  settles is never reported as held. If an unsubscribe fails, the name remains held until a later
+  release or the link ends. A stopped or full server can retry the release when it refuses an
+  OPEN. A server stop hands the unsubscribe for a pending subscription to the adapter before
+  sending its CLOSEs (spec 15.21, 15.34 and debugging 13.5). Over AMQP 1.0, an unsubscribe that
+  interrupts a subscription fails that subscription. Loss of the link before settlement fails the
+  unsubscribe too. A participant that stops before `up` lets its adapter end the link and its
+  subscriptions. It suppresses a subscription failure caused by the adapter's stop (spec 15.21).
+- A broker participant tells `up` once its inbox is held and its name subscription attempts
+  settle. An attempt lost before `up` counts toward the reconnection limit and tells no second
+  `down`. A takeover tells `taken-over` unless the participant is stopping. Each link event names
+  that attempt's incarnation. A listener that joins during the attempt hears the held names just
+  before `up`, in acknowledgement order. A server answers the OPENs it held after `up`, or refuses
+  them with 503 if the server stops in the `up` callback. A connect waiting for the link fails
+  immediately on takeover or when reconnection ends. On the TypeScript side, reconnection ending
+  fails the connect with `ConnectError`, using the reported reason. A participant start during
+  automatic relink shares the first start's outcome (spec 15.18, 15.21, debugging 13.5 and 13.8).
 - A broker participant that links anew asks every name of its started servers' transports together
   once its broker holds its inbox, in the order the transports were made, and tells `up` once each
   has settled. The C# and Rust sides waited for each server in turn, and the TypeScript side asked
@@ -155,41 +114,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `up` and its servers' transports have answered the OPENs they held, the participant resets each
   peer whose CLOSE its broker did not take as it stopped. The TypeScript side reset them before
   `up`, so a peer read that RESET before its new connection's ACCEPT (spec 15.21).
-- Over MQTT 5, a subscription whose SUBACK has not come within `connectTimeout` fails, its link
-  kept, and its adapter lets its filter go by an UNSUBSCRIBE sent then, so a SUBACK that comes later
-  holds nothing. Over AMQP 1.0, a name's subscription not held within `connectTimeout` fails, its
-  session ended and its receiver never given credit. A server's start fails on it as on a refusal.
-  As its participant links anew, such a name is reported not served and left unheld, and `up` goes
-  on without it; nothing asks it again until its server's next start, its group's next return under
-  `maximumConnections`, or the next link (spec 15.21, 15.24, 15.27, 15.30, 15.34, 15.37). On the
-  TypeScript side, an ordinary connection open or end used to retry the subscription.
+- The TypeScript and Rust MQTT 5 adapters limit in-flight QoS 1 publications to the broker's
+  CONNACK Receive Maximum. Publications that wait keep their order (spec 15.27).
+- A broker subscription fails if it exceeds the adapter's `connectTimeout`. MQTT 5 sends
+  UNSUBSCRIBE at the deadline and ignores a late SUBACK for that subscription. AMQP 1.0 ends the
+  ungranted name's session without giving its receiver credit. A refused or timed-out name fails a
+  server's first start. On relink, the participant reports a started server's failed name and
+  leaves it unheld. The next server start, the group's next return under `maximumConnections`, or
+  the next link can retry it. Opening or ending a connection leaves it unheld (spec 15.21, 15.24,
+  15.27, 15.30, 15.34 and 15.37).
 - A broker participant reports a name not served as `the name <name> is not served: <reason>`, its
   adapter's reason alone. Every adapter words a subscription its broker refuses as
   `the broker of <id> refused the subscription to <topic>: <reason>`, and a subscription past its
   bound as `the subscription of <id> to <topic> had no SUBACK within <ms> ms, its connectTimeout`
   over MQTT 5 or `… was not held within <ms> ms, its connectTimeout` over AMQP 1.0.
-- A participant's `largestUnsentBytes` ceiling is that of the connection with the most unsent bytes,
-  the smallest ceiling among connections tied (debugging 13.8).
-- The support matrix's row on a `Transfer-Encoding: chunked` with trailing space and tab states
-  that a Node built on its system's llhttp reads it as that llhttp does, Alpine's `nodejs` among
-  them. It cites RFC 9112 §5.1 and RFC 9110 §5.5, which exclude a field value's trailing whitespace
-  before it is evaluated.
-- Every side answers 417 to an `Expect` other than `100-continue` alone over HTTP/1.1 and
-  HTTP/2, a list or two lines among them, once HTTP's own refusals are judged and before the
-  host. An `Expect` that holds no member is served as if absent (spec 15.12, transcoding 10.1).
-- At a WebSocket's address, the TypeScript side ignores `Expect` and judges each request itself,
-  with no 100 and no 417 (spec 15.2).
-- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
-  application's own is handed any `Expect` as it came, where a value other than `100-continue`
-  alone was answered 417.
+- The `largestUnsentBytes` ceiling comes from the connection with the most unsent bytes. When
+  connections tie, it uses the smallest ceiling among them. Rust reports ceilings for both
+  `unsentBytes` and `largestUnsentBytes` (debugging 13.8).
+- For a TypeScript deployment using a system llhttp build, the HTTP parser determines how it
+  handles trailing whitespace in `Transfer-Encoding: chunked`.
+- **Breaking:** Over HTTP/1.1 and HTTP/2, a Bead HTTP server or gateway answers 417 when `Expect`
+  contains anything other than `100-continue` alone. It applies this check after HTTP framing
+  checks and before judging the host. An empty `Expect` is treated as absent. HTTP/1.0 ignores
+  `Expect` (spec 15.12, transcoding 10.1).
+- At a TypeScript WebSocket address, Bead ignores `Expect` and applies the upgrade checks directly
+  (spec 15.2).
+- **Breaking:** A TypeScript HTTP transport or gateway built with `createServer` passes the
+  `Expect` header through to application routes. With `100-continue`, the first body read sends
+  the pending head or one 100 response if the application has yet to send a head.
 - Over HTTP/2, the TypeScript side resets `NO_ERROR` the stream of an answer written before its
   request's body ended, read or not, and keeps its session (spec 15.12).
-- **Breaking:** a connect checks disposal first, then timeout, port, host, path, WebSocket upgrade
-  credential, client state and the caller's signal (spec 15.15). It refuses a port that is outside
-  0 to 65,535 or is not a whole number before it changes the client or dials. TypeScript throws
-  `ProgrammerError` and C# throws `ArgumentOutOfRangeException`. C# and Rust WebSocket clients
-  checked the credential before the host. A refused host's words name nothing of it:
-  `the host given is no host name a client dials`.
 - **Breaking:** every client holds the host it reads to a host name (spec 13.4): an IPv6 address,
   or labels of letters, digits, `-` and `_`, each 1 to 63 octets with no `-` at either end, in at
   most 253 octets besides a final dot, a label in `xn--` holding Punycode that decodes to a valid
@@ -198,9 +152,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   words. The TypeScript and Rust sides dialed hosts .NET's `Uri` refuses, `a!b.localhost`,
   `a*b.localhost` and `a..localhost` among them. Every side dialed `-a.localhost` and a label
   past 63 octets, which rustls and .NET on Linux cannot name under TLS, and the TypeScript side
-  dialed `xn--a.localhost`. `spec/vectors.json` moves eight entries from `connectTargets` to
-  `connectTargetRefusals`, `a!b.localhost` and `-aé.localhost` among them, and both groups gain
-  the grammar's edges.
+  dialed `xn--a.localhost`.
 - The playground mascot keeps one face from scene to scene: the bar's mark shows it while a scene
   is read and changes it only to show a call's end or to play its eclipse.
 - The documents are brought to 0.19.0: the records, their index and the READMEs state what 0.19.0
@@ -226,10 +178,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The Rust HTTP/JSON gateway writes a subscription's first failure after its result, even when
-  another failure arrives while the first waits to be written.
+- The Rust HTTP/JSON gateway writes the first subscription failure after its result, even if
+  another failure arrives while the first is waiting to be written.
 - The Rust HTTP and WebSocket clients refuse a host that `http::Uri` cannot hold before judging
   the path, in the host's words and with no cause (spec 15.15).
+- The C# HTTP client accepts a handler's equivalent normalized request URI as the same target when
+  checking whether the handler followed a redirect.
 - At the end of the playground mascot's eclipse, the arc fills from the first bead to the last as
   the three beads return.
 - With reduced motion, the playground mascot can play its eclipse again as soon as the corona
@@ -250,6 +204,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   signal ended before the dispose's turn.
 - On the TypeScript side, an MQTT adapter's start over a WebSocket fails in words that name its
   upgrade's refusal: a status other than 101, another accept key, or an extension it did not offer.
+- The TypeScript MQTT 5 WebSocket adapter percent-encodes `[` and `]` in the upgrade path and query.
 - On the C# side, a broker participant that links anew no longer fails that attempt when a started
   server's stop begins as its broker refuses one of that server's names. The refusal fails nothing
   and is reported nowhere, as on the TypeScript and Rust sides (spec 15.21).
@@ -258,21 +213,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its absence. The
   TypeScript side starts a WebSocket link to an IPv6 literal, and the Rust side takes a URL with a
   space or a tab at either end, as the URL Standard does.
-- On the TypeScript side, the WebSocket client transport's quick disconnect tells its close
-  within its call, so a dispose made right after it no longer settles before that close (spec
-  15.15).
 - On the C# side, a client transport's dispose lets go of what it holds even when cancelling its
   reconnection throws. The dispose still fails with that throw (spec 15.15).
 - On the C# side, the dispose of a client or of a client transport cancels its reconnection
   before it returns. A dispose made by a listener of `reconnect` could let an attempt start after
   it (spec 15.15).
-- On the C# side, a client transport's dispose no longer cancels the `DELETE` of a disconnect
-  still waiting on its server, nor reports that cancellation as the HTTP executor's failure, and
-  the HTTP client transport's quick disconnect tells its close before a dispose made right after
-  it settles (spec 15.15).
-- On a server the TypeScript transport's or gateway's `createServer` builds, a route of the
-  application's own gets its 100 as it first reads its body, once, whoever writes it; a route that
-  set its head before that read gets the head sent then.
+- The C# HTTP client lets a disconnect's pending DELETE finish within its own deadline when the
+  transport is disposed (spec 15.15).
+- The TypeScript WebSocket and C# HTTP client transports tell a quick disconnect's close during
+  that disconnect, before a subsequent disposal settles.
 - The C# transport closes its connection in stages behind a preflight whose request declares a
   body (spec 15.12).
 - The C# side subscribes again, at its next link, a name its broker granted on a link lost before
@@ -284,14 +233,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The C# clients refuse a host .NET's `Uri` cannot hold, `a..localhost`, in the host's words before
   anything moves. The WebSocket client threw a `UriFormatException` and ended `Closed`, judged
   secure.
-- An attempt to link a broker participant that fails once its adapter's link is established, its
-  inbox's subscription refused for instance, ends that link by its adapter's stop. On the C# and
-  Rust sides that includes a server's start that links its participant and meets a refused name.
-  Every later attempt and start failed with `the link of <id> is up already` until the participant
-  stopped (spec 15.21).
-- On the C# side, a participant counts its link's loss as its adapter tells it. A loss as its names
-  subscribed could still tell `up`, report a name not served, and accept a held OPEN on the dead
-  link (spec 15.21).
+- A broker participant stops an adapter it has already started when its link attempt fails. The
+  next attempt can start a fresh link. On C# and Rust, this includes a refused subscription during
+  a server's first start over a new participant link (spec 15.21).
 - On the C# side over AMQP 1.0, the adapter tells its link lost before it fails a name's pending
   subscription, whether its broker's CLOSE names an error or none. A server's start failed in the
   words of a refusal its broker never gave (spec 15.21, 15.24, 15.34).
@@ -327,23 +271,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   broker and the Rust client over a broker read their target first (spec 15.15).
 - On the C# and Rust sides, the `departures` gauge counts the peers whose departure its broker
   holds, as its documentation says; it counted those asked (debugging 13.8).
-- On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
-  (debugging 13.8).
 - The C# and Rust clients word a send refused while open as TypeScript does: the transport client
   lost its connection, not open.
-- On the TypeScript side, a connect waiting on a broker participant's link fails with a
-  `ConnectError` when that link's reconnection ends, in the words its end is reported in, as on the
-  C# and Rust sides. It failed with a `GenericError` (spec 15.21).
-- On the C# side, a broker participant tells its link down before it settles a server's start
-  whose name's subscription that loss ended, when its adapter fails that subscription after
-  telling the loss (spec 15.21, 15.24).
-- On the C# side, every refusal writes its numbers alike in every culture. This includes router
-  limits, durations, the message bound, the metrics registry's ceiling, transport counts, the
-  intake limits `maximumUntakenEnvelopes` and `maximumUntakenBytes` (spec 15.12), the pacing limits, a
-  notification's window, a key set's `MaximumWaitingCalls`, a procedure's payload limit, and each
-  refusal or failure detail that names a count, a call or a code. Under sv-SE, among other
-  cultures, a refused value under zero was written with U+2212, where the TypeScript side writes
-  `-1`.
+- On C#, a broker link lost during subscription replay fails before the participant can tell `up`
+  or accept a held OPEN. A loss that ends a pending server start tells `down` before settling that
+  start (spec 15.21 and 15.24). A link lost during replay reports no name as refused on that link.
+- C# writes numbers in refusals and failure details using the same form in every culture. This
+  includes limits, durations, counts, call numbers and codes.
+- A connect made as a broker participant's link goes down, from its client's `close` listener say,
+  waits for that participant's next link. On the TypeScript side it failed at once with `the link of
+  ada is not up`. Over a participant that doesn't reconnect by itself, it waited on a link nothing
+  started until its timeout, on the C# side and, as threads fell, on the Rust side (spec 15.21).
+- On the Rust side, an HTTP server and the HTTP/JSON gateway write an answer whole before they close
+  its connection over HTTP/1.1. Where the request's body was still to come and the socket could not
+  take the answer at once, a 417 among them, its client read part of it, or nothing. A server that
+  stops also lets the last answer of an idle connection go whole (spec 15.12; RFC 9112 §9.6).
 - The spec names 12.2's three rules in its check order, and the JWT floor's condition names a
   key set given alone. 15.21 says a participant that links anew after a loss holds its inbox and
   asks its names again before anything goes, and cites MQTT 5.0's and AMQP 1.0's end of a session
@@ -403,7 +345,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   still send `localhost.` through Node's global `fetch` and `WebSocket`, two rows of
   `docs/support.md`. The AMQP 1.0 adapters send the name without the dot as their SASL init's
   `hostname`, under PLAIN and EXTERNAL and in the clear too (spec 15.33); the C# side sent none
-  under EXTERNAL. `spec/vectors.json`'s connect targets gain `tlsServerName`.
+  under EXTERNAL.
 - On the TypeScript side, the default WebSocket client in Node opens `wss` to the loopback behind a
   server that prefers HTTP/2 and upgrades over HTTP/1.1, as `node:http2`'s secure server with
   `allowHTTP1` does. Its connect failed with `1006`, at `localhost` and at an IP address alike.
@@ -412,9 +354,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   IPv4-mapped.
 - The C# HTTP server and gateway answer a `Host` whose brackets hold no IPv6 address, `[abcd]`
   among them, 400 unmarked and close its connection, whatever their hosts, and reset its stream
-  over HTTP/2 (spec 15.12). They answered it 403 `host-refused`, or served it under `Hosts` `*`. A
-  WebSocket endpoint mounted on an application's own Kestrel answers it 400 over HTTP/2 too, where
-  it answered 403.
+  over HTTP/2 (spec 15.12). They answered it 403 `host-refused`, or served it under `Hosts` `*`.
 - The C# side no longer reads an IPv6 address whose IPv4 tail has a leading zero, `::1.2.3.04`, as
   RFC 3986 asks: in a `Host`, a server's address, a `TrustedProxies` entry and an
   `X-Forwarded-For` entry.
@@ -434,23 +374,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
-- A broker adapter's refusals as built name nothing of its URL on every side. Every
-  side printed some of it in some refusal: the TypeScript and Rust sides the whole URL in each URL
-  refusal, the C# side the whole URL in its IPv6 and TLS refusals and its scheme or its host in
-  others, a token in its query among it. The C# and Rust options print their URL without its user
-  information, query or fragment.
+- Broker adapters redact the URL in constructor errors on every side. C# and Rust omit user
+  information, query and fragment when formatting adapter options.
 - `semver` 7.8.6 in the TypeScript side and beadc, and 6.3.2 with 7.8.6 in their fuzz harnesses,
   past advisory GHSA-rfgr-cjwv-66j6.
-- The TypeScript transport clients read a connect's host as the URL Standard's host parser reads it,
-  as the C# and Rust sides do. A host holding `/`, `?`, `#`, `\`, `@`, a tab or a line break, or
-  `[::1]:80`, is refused before anything moves. With `ws` and a credential, `dev.localhost/x`
-  reached the platform's resolver judged secure, `localhost/x` dialed port 80, and `user@127.0.0.1`
-  sent `Authorization: Basic`. Each client judges, dials, names and hands on the host it read. In a
-  page, they refuse a host their browser's `URL` writes with `%` or a space: Chromium 159 read `x y`
-  as `x%20y`.
-- The C# side refuses a host outside ASCII where .NET's `IdnMapping` reads it otherwise than
-  UTS #46, under NLS or invariant globalization. Under NLS it read `faß.example` as `fass.example`
-  and connected there.
+- TypeScript HTTP and WebSocket clients parse a connect host before updating state or dialing.
+  They use the parsed host for security checks, dialing and request authority. Page clients reject
+  a host if the browser renders it with a space or percent escape. C# rejects non-ASCII hosts when
+  its globalization mode cannot apply UTS #46.
 - The Rust gateway caller, `HttpCaller`, refuses as it is built a URL whose port is no whole number
   from 0 to 65,535, or whose IP literal is followed by text that is no port (transcoding 12.2). It
   took `https://api.example:84430` and called port 443 of that host, the caller's credential with

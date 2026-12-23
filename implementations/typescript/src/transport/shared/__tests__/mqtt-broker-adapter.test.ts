@@ -6604,21 +6604,28 @@ test.describe('createMqttBrokerAdapter', () => {
     };
 
     await Promise.all([
-      // (a) a packet it cannot read, a PUBACK of 0x01, a PUBLISH past its Maximum Packet Size
-      ...[UNREADABLE, Uint8Array.from(pubackBytes(UNUSED, 0x01)), Uint8Array.from(PAST_BYTES)].map(
-        async (bytes) => {
-          const { downs, link, peer, stop } = await stopped();
-          await using _ = peer;
+      // (a) a packet it cannot read, a PUBACK of 0x01, a PUBLISH past its Maximum Packet Size, and
+      // what no broker may send it: a Topic Alias, a PUBREL, a second CONNACK, an AUTH
+      ...[
+        UNREADABLE,
+        Uint8Array.from(pubackBytes(UNUSED, 0x01)),
+        Uint8Array.from(PAST_BYTES),
+        Uint8Array.of(0x30, 0x06, 0x00, 0x00, 0x03, 0x23, 0x00, 0x01),
+        Uint8Array.of(0x62, 0x02, 0x00, 0x01),
+        Uint8Array.of(0x20, 0x03, 0x00, 0x00, 0x00),
+        Uint8Array.of(0xf0, 0x00),
+      ].map(async (bytes) => {
+        const { downs, link, peer, stop } = await stopped();
+        await using _ = peer;
 
-          link.write(bytes);
-          await sleep(BOUND_WAIT);
-          expect(stop.isSettled, String(bytes[0])).toBe(false);
-          link.end();
-          expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
-          await sleep(NO_DOWN_WAIT);
-          expect(downs).toEqual([]);
-        }
-      ),
+        link.write(bytes);
+        await sleep(BOUND_WAIT);
+        expect(stop.isSettled, String(bytes[0])).toBe(false);
+        link.end();
+        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
+        await sleep(NO_DOWN_WAIT);
+        expect(downs).toEqual([]);
+      }),
       // (b) a PUBLISH of QoS 1, and 1 MiB of publications at most once behind it
       (async () => {
         const { downs, link, messages, peer, stop } = await stopped();
@@ -6630,16 +6637,6 @@ test.describe('createMqttBrokerAdapter', () => {
         await sleep(NO_DOWN_WAIT);
         expect(messages).toEqual([]);
         expect(cmdsOf(link)).toEqual(['connect', 'disconnect']);
-        expect(downs).toEqual([]);
-      })(),
-      // (c) a Topic Alias, on which MQTT.js destroys its stream
-      (async () => {
-        const { downs, link, peer, stop } = await stopped();
-        await using _ = peer;
-
-        link.write(Uint8Array.of(0x30, 0x06, 0x00, 0x00, 0x03, 0x23, 0x00, 0x01));
-        expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
-        await sleep(NO_DOWN_WAIT);
         expect(downs).toEqual([]);
       })(),
     ]);
@@ -6884,7 +6881,8 @@ test.describe('createMqttBrokerAdapter', () => {
         await sleep(NO_DOWN_WAIT);
         expect(downs).toEqual([]);
       })(),
-      // * a packet it cannot read behind that message, its broker keeping the connection open
+      // * a packet it cannot read behind that message, its broker keeping the connection open: read
+      // once its first bound passed
       (async () => {
         const clock = createTestClock();
         const { downs, link, peer, stop } = await stopping({
@@ -6894,16 +6892,13 @@ test.describe('createMqttBrokerAdapter', () => {
         await using _ = peer;
 
         link.write(UNREADABLE);
-        await clock.tickAsync(500);
-        await until(() => {
-          return duesOn(clock).includes(500);
-        });
         await clock.tickAsync(499);
         await sleep(BOUND_WAIT);
-        expect(stop.isSettled, 'its second bound').toBe(false);
+        expect(stop.isSettled, 'its first bound').toBe(false);
         await clock.tickAsync(1);
         expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
         await sleep(NO_DOWN_WAIT);
+        expect(cmdsOf(link)).toEqual(['connect']);
         expect(downs).toEqual([]);
       })(),
     ]);
