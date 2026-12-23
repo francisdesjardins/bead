@@ -386,6 +386,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   do. A C# publication cut short by its link's loss fails with that loss's `IOException`.
 - The C# MQTT 5 adapter leaves its socket buffers and its linger to the system. At MQTTnet's 8 KiB,
   a link over TCP carried about 1.4 MB/s over the loopback on Linux.
+- On Windows, the Rust side's MQTT 5 link keeps no second handle on its socket. A process started as
+  the link connected could inherit that handle, and the connection then stayed open until the
+  process exited.
 - A client leaves a host's final dot out of its TLS server name over every dialer it owns, and
   checks its server's certificate against that name (spec 13.4, 15.39; RFC 6066 §3). `localhost.`
   is named `localhost` there, while its dial, its judgement and its request's `Host` keep the dot.

@@ -75,9 +75,7 @@ use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
 use crate::judgement::security::{holds_user_information, is_broker_url_well_formed, printable_of};
-use crate::mqtt::link::{
-    Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open, ready_reset,
-};
+use crate::mqtt::link::{Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open};
 use crate::mqtt::packets::{
     Connect, FIRST_FAILURE, GRANTED_QOS_1, LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE,
     MqttAcknowledgement, MqttConnack, MqttPacket, MqttPublish, MqttPublishShapeOptions,
@@ -90,6 +88,7 @@ use crate::mqtt::quota::{Queued, SendQuota};
 use crate::mqtt::websocket::{echo_of, normal_closure};
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::{RacingOptions, Resolve};
+use crate::net::resettable::Resetter;
 use crate::net::tls::{ClientTls, TlsOptions, read_tls};
 use crate::owner::{Owned, Owner, WeakOwner};
 use crate::platform::{self, Handle};
@@ -1016,8 +1015,6 @@ struct Closing {
     outgoing: mpsc::UnboundedSender<Outgoing>,
     ended: CancellationToken,
     aborted: CancellationToken,
-    // ! held to its end: a handle on its socket keeps it open
-    _resetter: Option<socket2::Socket>,
     timer: Option<Arc<dyn Timer>>,
     out: Out,
 }
@@ -1041,7 +1038,7 @@ struct Link {
     // its reader let go, and its writer's, at its end
     ended: CancellationToken,
     aborted: CancellationToken,
-    resetter: Option<socket2::Socket>,
+    resetter: Resetter,
     // ! cancelled as its link retires, before its down: its writer then drops each packet it has not
     // begun
     closing: CancellationToken,
@@ -1215,7 +1212,7 @@ struct Working {
     outgoing: mpsc::UnboundedSender<Outgoing>,
     ended: CancellationToken,
     aborted: CancellationToken,
-    resetter: Option<socket2::Socket>,
+    resetter: Resetter,
     closing: CancellationToken,
     websocket: Option<Handshake>,
 }
@@ -3283,7 +3280,7 @@ impl State {
     // queued and its closing handshake run on
     fn end_connection(&mut self, (serial, link): (u64, &mut Link), ending: Ending) {
         if matches!(ending, Ending::Reset) {
-            ready_reset(link.resetter.as_ref());
+            link.resetter.ready();
         }
 
         let is_answer = matches!(ending, Ending::Answered(_));
@@ -3328,7 +3325,6 @@ impl State {
                 outgoing: link.outgoing.clone(),
                 ended: core::mem::take(&mut link.ended),
                 aborted: link.aborted.clone(),
-                _resetter: link.resetter.take(),
                 timer,
                 out: link.out,
             },

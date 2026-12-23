@@ -31,6 +31,7 @@ use crate::mqtt::packets::{
 };
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::recording;
+use crate::net::resettable::{Resettable, Resetter};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::testing::mqtt_script::{
     Connack, Kind, MqttScript, MqttScriptOptions, Publish, Scripted, ScriptedLink, connack,
@@ -6549,8 +6550,7 @@ pub(in crate::mqtt) struct PacketsRead {
 /// ends its own side only as its test does.
 pub(in crate::mqtt) struct Peer {
     socket: Box<dyn Duplex>,
-    // ! let go as it ends: a handle of its own keeps its socket open
-    resetter: Option<socket2::Socket>,
+    resetter: Resetter,
     held: Vec<u8>,
 }
 
@@ -6620,9 +6620,7 @@ impl Peer {
 
     /// Its connection reset.
     fn reset(self) {
-        if let Some(resetter) = self.resetter {
-            resetter.set_linger(Some(Duration::ZERO)).ok();
-        }
+        self.resetter.ready();
     }
 
     /// Its client's connection closed whole: what it writes meets a reset (RFC 9293 §3.6.1).
@@ -6691,7 +6689,8 @@ impl RawLink {
             .await
             .unwrap()
             .unwrap();
-        let resetter = socket2::SockRef::from(&socket).try_clone().ok();
+        let socket = Resettable::new(socket);
+        let resetter = socket.resetter();
         let socket: Box<dyn Duplex> = if is_tls {
             let config = tls::pki_server_config(&tls::PkiServerOptions {
                 requires_certificate: Some(false),
@@ -7535,4 +7534,57 @@ async fn ends_its_connection_over_mqtt_with_no_disconnect_where_its_stop_is_aske
 
     assert!(read.packets.is_empty(), "no DISCONNECT");
     assert_eq!(read.end, ReadEnd::Fin, "its connection ended");
+}
+
+// ! a process started as a socket is duplicated can inherit the duplicate, which holds the connection
+// open until that process exits
+#[cfg(windows)]
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "processes started beside the test's own thread, as its links open"
+)]
+async fn ends_its_connection_over_mqtt_whatever_process_is_started_as_it_opens() {
+    let is_over = CancellationToken::new();
+    // ! 2,000 processes in all, each waited for, and none once its links are over, one that panics or
+    // hangs included: with no bound they exhaust the machine
+    let starting: Vec<_> = (0..8)
+        .map(|_| {
+            let is_over = is_over.clone();
+
+            std::thread::spawn(move || {
+                for _ in 0..250 {
+                    if is_over.is_cancelled() {
+                        return;
+                    }
+
+                    std::process::Command::new("cmd")
+                        .args(["/c", "exit"])
+                        .output()
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    let links = spawn(async {
+        let mut ends = Vec::new();
+
+        for _ in 0..200 {
+            let mut link = RawLink::up(false, |_| {}).await;
+
+            link.peer.write(&[0, 0]).await;
+            ends.push(link.peer.read_on().await.end);
+        }
+
+        ends
+    });
+    let ends = crate::testing::patience(Duration::from_secs(30), links).await;
+
+    is_over.cancel();
+
+    for thread in starting {
+        thread.join().unwrap();
+    }
+
+    assert_eq!(ends.unwrap().unwrap(), vec![ReadEnd::Fin; 200]);
 }

@@ -138,7 +138,7 @@ async fn ends_its_mqtt_websocket_without_a_reset_when_its_stop_times_out_after_i
 
     let (stopped, stopping) = oneshot::channel();
     // Keep the Close out of the writer while it sends the DISCONNECT on the real connection.
-    let (close_held, written, aborted) = turn(&adapter, |state| {
+    let (close_held, written, aborted, resetter) = turn(&adapter, |state| {
         let (hold, mut queued) = mpsc::unbounded_channel();
         let wire = core::mem::replace(&mut state.link.as_mut().unwrap().outgoing, hold);
         state.stop(stopped);
@@ -153,6 +153,7 @@ async fn ends_its_mqtt_websocket_without_a_reset_when_its_stop_times_out_after_i
             close_held,
             Arc::clone(&link.disconnect_written),
             link.aborted.clone(),
+            link.resetter.clone(),
         )
     })
     .await;
@@ -164,9 +165,11 @@ async fn ends_its_mqtt_websocket_without_a_reset_when_its_stop_times_out_after_i
     let end = patience(patience_limit, broker.frame()).await.unwrap();
     assert!(
         matches!(end, Ok(None)),
-        "a FIN after DISCONNECT, got {end:?}, its DISCONNECT written: {}, its connection aborted: {}",
+        "a FIN after DISCONNECT, got {end:?}, its DISCONNECT written: {}, its connection aborted: \
+         {}, its reset asked: {}",
         written.load(Ordering::SeqCst),
-        aborted.is_cancelled()
+        aborted.is_cancelled(),
+        resetter.is_ready()
     );
     assert!(!adapter.is_linked());
 }
