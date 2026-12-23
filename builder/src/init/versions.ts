@@ -24,7 +24,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's peer `undici`, for an HTTP client. */
   undici: '^8',
   /** The side's peer `mqtt`, for MQTT 5. */
-  mqtt: '^5.16.1',
+  mqtt: '^5.17.0',
   /** The side's peer `rhea`, for AMQP 1.0. */
   rhea: '^3.0.5',
   /** The side's `engines.node`. */
