@@ -630,8 +630,16 @@ public sealed class HttpGateway : IAsyncDisposable
                 return;
             }
 
-            using var body = new MemoryStream();
-            var refused = await BodyOf(context, body);
+            byte[] body;
+            Refused? refused;
+
+            // ! the buffer it is read into, up to twice its size, is let go of here: a call may wait and a
+            // stream may last, and the budget of the bodies being read no longer counts it
+            using (var read = new MemoryStream())
+            {
+                refused = await BodyOf(context, read);
+                body = refused is null ? read.ToArray() : [];
+            }
 
             if (refused is null)
             {
@@ -654,7 +662,7 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             // 11. its binding, its reading, then its call
-            await Call(context, (served, target, body.ToArray(), notified, address));
+            await Call(context, (served, target, body, notified, address));
         }
         finally
         {

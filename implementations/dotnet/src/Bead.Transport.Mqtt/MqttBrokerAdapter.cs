@@ -1135,7 +1135,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         return new ObjectDisposedException(null, $"the adapter of {Id} is disposed");
     }
 
-    // * whether what follows an IP literal in its authority, as it was written, is its port or
     // a Maximum Packet Size, a Four Byte Integer no larger than the largest packet MQTT 5 writes
     private static void AssertPacketSize((string Name, long Value) bound)
     {
