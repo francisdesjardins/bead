@@ -105,7 +105,7 @@ A call a hook refuses is answered `ACCESS_DENIED`, with the hook's `Detail`.
 **The client presents.** A TypeScript client gives its default credential as it is built, and
 renews it when a call is refused `SESSION_REQUIRED`: the router withdraws it, and every call that
 would present it fails before it goes until the application gives it another. From the
-[TypeScript side's README](../../implementations/typescript/README.md#the-bead-envelope):
+[TypeScript side's README](../../implementations/typescript/README.md#credentials):
 
 ```ts
 const client = createWebSocketClient({ credential: { scheme: CredentialScheme.JWT, token } });

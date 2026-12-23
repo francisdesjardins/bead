@@ -445,7 +445,7 @@ type of its owner, in a partial file named after both under `src/`, the type nam
 TypeScript module it is the twin of, in PascalCase (`RouterRequester`, `ServiceTrace`,
 `HttpRequestExchange<TConnection>`); nothing of a part is reachable from outside its owner. One
 row names no part: `router-limits.ts`, whose twin is the public `RouterLimits`, outside the owner.
-The TypeScript side's README holds the same table:
+The TypeScript side's README links to this table:
 
 | TypeScript module                           | C# file                                                      | What it holds                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
