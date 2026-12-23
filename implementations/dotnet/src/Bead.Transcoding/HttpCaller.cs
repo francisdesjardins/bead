@@ -158,7 +158,7 @@ public sealed class HttpCaller : IDisposable
         return after.Length == 0 || after[0] is ':' or '/' or '\\';
     }
 
-    /// <summary>Calls a procedure on its default route and reads its typed result.</summary>
+    /// <summary>Calls a procedure on its default route and reads its typed result; a null value is an <see cref="ArgumentNullException"/>, nothing sent.</summary>
     /// <typeparam name="TResult">The result's generated type.</typeparam>
     public async Task<TResult> Call<TResult>(HttpRoute route, object? value, HttpCallOptions? options = null)
     {
@@ -174,7 +174,7 @@ public sealed class HttpCaller : IDisposable
         return Read<TResult>(route.Result, bytes);
     }
 
-    /// <summary>Reads a procedure's result then notifications; an ended or truncated stream fails, and never reconnects.</summary>
+    /// <summary>Reads a procedure's result then notifications; an ended or truncated stream fails, and never reconnects; a null value is an <see cref="ArgumentNullException"/> as it is first read, nothing sent.</summary>
     /// <typeparam name="TResult">The result's generated type.</typeparam>
     /// <typeparam name="TNotification">The notification's generated type.</typeparam>
     public IAsyncEnumerable<HttpEvent<TResult, TNotification>> Subscribe<TResult, TNotification>(HttpRoute route, object? value, HttpCallOptions? options = null)
