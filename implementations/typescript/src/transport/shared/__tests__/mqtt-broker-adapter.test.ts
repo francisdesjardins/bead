@@ -7339,6 +7339,63 @@ test.describe('createMqttBrokerAdapter', () => {
       )
     );
   });
+
+  test('reads on to its broker’s close over an MQTT WebSocket once its link is lost, what its broker sends meanwhile dropped', async () => {
+    // * a publication given up as it awaits its PUBACK, then a message left unsettled besides, 1 MiB
+    // behind it
+    for (const isHeld of [false, true]) {
+      await using broker = await rawWsBrokerOf({
+        onClose: (link) => {
+          for (let index = 0; index < 3; index += 1) {
+            link.socket.write(frameOf(0x2, INBOX_PUBLISH));
+          }
+        },
+      });
+      const adapter = wsAdapterOf(broker);
+      const { downs, messages } = heardOf(adapter);
+
+      await adapter.start();
+      const link = broker.links[0]!;
+
+      if (isHeld) {
+        link.socket.write(Buffer.concat([frameOf(0x2, inboxBytes(9)), FLOOD]));
+        await until(() => {
+          return messages.length > 0;
+        });
+        await sleep(BOUND_WAIT);
+      }
+
+      const heard = messages.length;
+      const givingUp = new AbortController();
+      const publishing = failureOf(
+        adapter.publish({ payload: Uint8Array.of(1), signal: givingUp.signal, topic: INBOX })
+      );
+
+      await until(() => {
+        return cmdsOf(link).includes('publish');
+      });
+      givingUp.abort();
+      expect(await publishing).toBeInstanceOf(CancelError);
+      await until(() => {
+        return link.closes.length > 0;
+      });
+      expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
+
+      const answeredAt = Date.now();
+
+      link.socket.write(closeFrameOf(1000));
+      link.socket.end();
+      await until(() => {
+        return link.end.isFin || link.end.isReset;
+      });
+      expect(Date.now() - answeredAt, String(isHeld)).toBeLessThan(LOSS_WAIT);
+      expect(link.end).toEqual({ isFin: true, isReset: false });
+      await sleep(NO_DOWN_WAIT);
+      expect(messages).toHaveLength(heard);
+      expect(downs).toEqual([{ isTakenOver: false }]);
+      await adapter.stop();
+    }
+  });
 });
 
 test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {

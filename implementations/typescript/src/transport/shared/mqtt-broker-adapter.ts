@@ -246,6 +246,10 @@ interface IClosingSocket {
   on?:
     | ((type: 'upgrade', listener: (response: { readonly socket: IEndingSocket }) => void) => void)
     | undefined;
+  /** Node's `ws` alone: its reads stopped, which its stream does on each message it refuses. */
+  pause?: (() => void) | undefined;
+  /** Node's `ws` alone: its reads taken up again. */
+  resume?: (() => void) | undefined;
   /** Node's `ws` alone: its connection ended at once, no close sent. */
   terminate?: (() => void) | undefined;
 }
@@ -515,6 +519,11 @@ const holdClose = (
 
   if (terminate !== undefined) {
     socket.terminate = (): void => {
+      // ! `ws` pauses its socket on each message its stream refuses, and a destroyed one refuses all:
+      // read on, or its broker's close is never read
+      socket.pause = noop;
+      socket.resume?.();
+
       if (socket.readyState === WEBSOCKET_OPEN) {
         close(NORMAL_CLOSURE);
         first('its client ended its connection');
