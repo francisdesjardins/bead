@@ -20,7 +20,8 @@ import {
   pascalOfSnake,
   upperFirst,
 } from '../targets/names.ts';
-import { isBrokerKind, type IWiredTransport, type TransportKind } from '../model/selection.ts';
+import { INDENT, indented, joined } from '../targets/lines.ts';
+import { isBrokerKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
 import {
   brokerVariablesOf,
@@ -30,6 +31,7 @@ import {
   serverVariablesOf,
 } from './environment.ts';
 import type { IPlannedService, IProject } from './init.ts';
+import { holds, sidesOf } from './sides.ts';
 import { CSHARP_VERSIONS } from './versions.ts';
 
 // constants
@@ -95,15 +97,6 @@ const LINES = [
 
 // helpers
 
-// lines indented one level, each line of a joined piece among them, an empty line kept empty
-const indented = (lines: readonly string[]): string[] => {
-  return lines.flatMap((line) => {
-    return line.split('\n').map((each) => {
-      return each === '' ? '' : `    ${each}`;
-    });
-  });
-};
-
 const lowerFirst = (name: string): string => {
   return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
 };
@@ -119,23 +112,7 @@ const typeOf = (service: IPlannedService, suffix: string): string => {
 export const csharpProject = (project: IProject): ReadonlyMap<string, string> => {
   const files = new Map<string, string>();
   const root = pascalOfSnake(project.name);
-  const served = project.services.filter((service) => {
-    return service.serving;
-  });
-  const calling = project.services.filter((service) => {
-    return service.calling;
-  });
-  const answering = calling.filter((service) => {
-    return service.commands.length > 0;
-  });
-  const server = project.server ?? [];
-  const client = project.client ?? [];
-  const holds = (side: readonly IWiredTransport[], kind: TransportKind): boolean => {
-    return side.some((transport) => {
-      return transport.kind === kind;
-    });
-  };
-  const every = [...server, ...client];
+  const { served, calling, answering, server, client, every } = sidesOf(project);
   // * each Bead package the choices need, FrancisDesjardins.Bead.Core through each
   const packages = [
     ...(holds(every, 'websocket') ? ['FrancisDesjardins.Bead.Transport.WebSockets'] : []),
@@ -185,7 +162,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
 
     return `${callback}<${bindingOf(procedure.request)}, ${bindingOf(procedure.result)}, ${failureOf(service, procedure)}>`;
   };
-  // a resolver's lambda at `indent`: init's own echo answered, every other failing its call
+  // a resolver's lambda, its first line its own, at `indent` past it: init's own echo answered, every
+  // other failing its call
   const lambdaOf = (
     procedure: IProcedureEntry,
     details: { readonly service: string; readonly indent: string }
@@ -194,7 +172,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
 
     if (project.own && procedure.procedureName === 'echo') {
       return [
-        `${indent}(request, response) =>`,
+        '(request, response) =>',
         `${indent}{`,
         `${indent}    // * init's own contract: it answers its request's text`,
         `${indent}    return response.Answer(request.Payload);`,
@@ -203,7 +181,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
     }
 
     return [
-      `${indent}(request, response) =>`,
+      '(request, response) =>',
       `${indent}{`,
       procedure.procedureKind === 'notifies'
         ? `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.Notify.${upperFirst(procedure.procedureName)}`
@@ -300,16 +278,13 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             `        return new ${typeOf(service, 'Resolvers')}`,
             '        {',
             ...service.resolved.flatMap((procedure) => {
-              const lines = lambdaOf(procedure, {
-                service: lowerFirst(service.name),
-                indent: '            ',
+              return joined(`            ${upperFirst(procedure.procedureName)} = `, {
+                lines: lambdaOf(procedure, {
+                  service: lowerFirst(service.name),
+                  indent: '            ',
+                }),
+                tail: ',',
               });
-
-              return [
-                `            ${upperFirst(procedure.procedureName)} = ${String(lines[0]).trim()}`,
-                ...lines.slice(1, -1),
-                `${String(lines.at(-1))},`,
-              ];
             }),
             '        };',
             '    }',
@@ -346,9 +321,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             '    {',
             `        _ = ${lowerFirst(service.name)};`,
             '',
-            `        return ${String(lines[0]).trim()}`,
-            ...lines.slice(1, -1),
-            `${String(lines.at(-1))};`,
+            ...joined('        return ', { lines, tail: ';' }),
             '    }',
             '}',
             '',
@@ -389,7 +362,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   // * the commands' resolvers, over each client class
   const commandOf = (procedure: IProcedureEntry, indent: string): string[] => {
     return [
-      `${indent}(request, response) =>`,
+      '(request, response) =>',
       `${indent}{`,
       `${indent}    // TODO: answer ${procedure.procedureName}`,
       `${indent}    throw new NotImplementedException("TODO: answer ${procedure.procedureName}");`,
@@ -419,13 +392,10 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             `        return new ${typeOf(service, 'CommandResolvers')}`,
             '        {',
             ...service.commands.flatMap((procedure) => {
-              const lines = commandOf(procedure, '            ');
-
-              return [
-                `            ${upperFirst(procedure.procedureName)} = ${String(lines[0]).trim()}`,
-                ...lines.slice(1, -1),
-                `${String(lines.at(-1))},`,
-              ];
+              return joined(`            ${upperFirst(procedure.procedureName)} = `, {
+                lines: commandOf(procedure, '            '),
+                tail: ',',
+              });
             }),
             '        };',
             '    }',
@@ -459,9 +429,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             '    {',
             `        _ = ${lowerFirst(service.name)};`,
             '',
-            `        return ${String(lines[0]).trim()}`,
-            ...lines.slice(1, -1),
-            `${String(lines.at(-1))};`,
+            ...joined('        return ', { lines, tail: ';' }),
             '    }',
             '}',
             '',
@@ -608,7 +576,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       "// * the run: its last error a line, under the project's name, and exit 1",
       'try',
       '{',
-      ...indented([
+      ...indented(INDENT, [
         `await using var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
         '{',
         `    Services = new ${wiring}Services${data}`,

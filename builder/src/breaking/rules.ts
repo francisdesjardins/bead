@@ -24,6 +24,7 @@ import {
   canonicalOf,
   compareNumbers,
   judgedMessagesOf,
+  NUMBER_TYPE_MEMBERS,
   textOf as scalarOf,
 } from '../model/rules.ts';
 
@@ -58,21 +59,7 @@ const MAXIMA = new Set(['max_len', 'max_bytes', 'max_items', 'max_pairs']);
 const NESTED = new Set(['items', 'keys', 'values']);
 
 // a type member whose values are numbers, by the scalar each judges
-const NUMBER_TYPES = new Set([
-  'float',
-  'double',
-  'int32',
-  'int64',
-  'uint32',
-  'uint64',
-  'sint32',
-  'sint64',
-  'fixed32',
-  'fixed64',
-  'sfixed32',
-  'sfixed64',
-  'enum',
-]);
+const NUMBER_TYPES = new Set([...NUMBER_TYPE_MEMBERS, 'enum']);
 
 const TYPE_MEMBERS = new Set([...NUMBER_TYPES, 'bool', 'string', 'bytes', 'repeated', 'map']);
 

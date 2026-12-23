@@ -124,6 +124,23 @@ export const createServiceResolver = <Handle extends string>(
       // out of the flow a type follows here
       let isAnswered = false as boolean;
       let requestPayload: RequestPayload;
+      // the request decoded, answered as failed, told with `reason` where anyone listens
+      const fail = (reason: unknown): Promise<void> => {
+        if (started !== undefined && !signal.aborted) {
+          trace(procedure, {
+            callId: header.callId,
+            connectionHandle,
+            direction: 'tx',
+            error: reason,
+            isAnswered: true,
+            rx: requestPayload,
+            started,
+            type,
+          });
+        }
+
+        return router.respond({ failure: router.failures.procedureFailed }, target).catch(noop);
+      };
 
       // a router that did not ask its admission leaves it here, before the payload is read; one that
       // throws answers the request as failed, and its reason goes on to the router
@@ -185,20 +202,7 @@ export const createServiceResolver = <Handle extends string>(
         } catch (reason) {
           // a rule that fails to judge is its side's own error, answered as a resolver's that
           // throws, and why goes on for the router to report
-          if (started !== undefined && !signal.aborted) {
-            trace(procedure, {
-              callId: header.callId,
-              connectionHandle,
-              direction: 'tx',
-              error: reason,
-              isAnswered: true,
-              rx: requestPayload,
-              started,
-              type,
-            });
-          }
-
-          await router.respond({ failure: router.failures.procedureFailed }, target).catch(noop);
+          await fail(reason);
 
           throw reason;
         }
@@ -317,20 +321,7 @@ export const createServiceResolver = <Handle extends string>(
         if (!isAnswered) {
           isAnswered = true;
 
-          if (started !== undefined && !signal.aborted) {
-            trace(procedure, {
-              callId: header.callId,
-              connectionHandle,
-              direction: 'tx',
-              error: reason,
-              isAnswered: true,
-              rx: requestPayload,
-              started,
-              type,
-            });
-          }
-
-          await router.respond({ failure: router.failures.procedureFailed }, target).catch(noop);
+          await fail(reason);
         }
 
         throw reason;
