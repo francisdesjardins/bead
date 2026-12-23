@@ -131,7 +131,7 @@ What to know before shipping it:
   terminates TLS. A server on the loopback counts as secure; one behind a proxy on the same machine
   that serves the network in the clear says `Secure = false`. Behind a proxy, `TrustedProxies` and
   `UnnamedProxies` say whose `X-Forwarded-For` the server believes
-  ([the C# side's README](../../implementations/dotnet/README.md)).
+  ([the C# side's README](../../implementations/dotnet/README.md#hosts-origins-and-proxies)).
 - A token renewed that resolves to the same identifier, its issuer with its `sid` or its `sub`,
   keeps the subscriptions its session bounds.
 

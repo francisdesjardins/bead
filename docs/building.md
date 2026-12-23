@@ -42,11 +42,12 @@ dotnet test --solution Bead.slnx
 Every warning is an error, and every public member has a doc comment. Each project under `src` keeps its
 public surface in two files: `PublicAPI.Shipped.txt` is what the last release shipped, and
 `PublicAPI.Unshipped.txt` is what changed since. The build fails on a public symbol neither lists, and on
-a listed one that is gone.
+a listed one that is gone. A symbol you remove gets a line in `PublicAPI.Unshipped.txt`, `*REMOVED*`
+before it, and a release brings `PublicAPI.Shipped.txt` up to date with those lines.
 
 With `CI=true`, a restore that would change a `packages.lock.json` fails. The core's tests generate
 `Probe` from `spec/codecs.proto` at each build, so nothing generated is committed for them. The
-[C# README](../implementations/dotnet/README.md) describes the layout and the modules.
+[C# README](../implementations/dotnet/README.md) describes the projects and how the core is split.
 
 ## Rust
 
@@ -166,6 +167,8 @@ run, with a password drawn for it, and stop it when the command ends:
 ```sh
 cd implementations/typescript && node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt
 cd implementations/typescript && node ../../tools/amqp-broker.mjs run -- yarn test:amqp
+cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Transport.Mqtt.Tests
+cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Transport.Amqp.Tests
 cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"
 cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=AMQP"
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports
