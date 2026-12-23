@@ -180,7 +180,10 @@ async fn assert_takes(bytes: usize, options: &WebSocketClientOptions) {
     client.transport().listen(Arc::new(Taking(taking)));
     connect(&client, port).await;
 
-    let mut raw = accepting.await.expect("accepted");
+    let mut raw = patience(PATIENCE, accepting)
+        .await
+        .expect("accepted in time")
+        .expect("accepted");
 
     raw.socket
         .send(Message::Binary(Bytes::from(vec![0_u8; bytes])))

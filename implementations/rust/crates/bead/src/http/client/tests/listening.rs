@@ -430,57 +430,43 @@ async fn listens_again_from_where_it_was_when_a_listen_is_lost_at_once_then_late
 #[tokio::test]
 async fn counts_its_connection_lost_once_its_listens_were_lost_for_its_inactivity_timeout_and_tells_the_server()
  {
-    let clock = stepping();
-    let options = HttpTransportClientOptions {
-        clock: Some(on_clock(&clock)),
-        inactivity_timeout: Some(Duration::from_millis(40)),
-        ..HttpTransportClientOptions::default()
-    };
-    let faked = losing_on(usize::MAX, &options).await;
-
-    // its last wait ends at its timeout, never after it
-    until(|| faked.fake.listens() == 2).await;
-    armed(&clock, 2).await;
-    clock.advance(Duration::from_millis(39)).await;
-
-    assert_eq!(
-        (faked.client.ready_state(), faked.fake.listens()),
-        (ReadyState::Open, 2),
-        "open"
-    );
-
-    clock.advance(Duration::from_millis(1)).await;
-
-    assert_eq!(faked.told.closed(1).await, vec![(false, false)], "lost");
-
-    // at once, then no later than its timeout, then no more
-    until(|| faked.fake.methods().last().map(String::as_str) == Some("DELETE")).await;
-    assert_eq!(faked.fake.listens(), 3, "three listens");
-    assert_eq!(INACTIVITY_TIMEOUT, Duration::from_secs(300), "its default");
-    armed(&clock, 0).await;
-
-    // a timeout within the second wait's range: whichever is drawn, it ends at its timeout
-    for _ in 0..20 {
-        let drawn = losing_on(
+    // The first drawn wait is 500 to 1,000 ms. Expiry cuts it in the first case and
+    // cuts the following wait in the second, after one timed retry.
+    for (timeout_ms, before_expiry) in [(40_u64, 2), (1_002, 3)] {
+        let clock = stepping();
+        let faked = losing_on(
             usize::MAX,
             &HttpTransportClientOptions {
-                inactivity_timeout: Some(Duration::from_millis(700)),
-                ..options.clone()
+                clock: Some(on_clock(&clock)),
+                inactivity_timeout: Some(Duration::from_millis(timeout_ms)),
+                ..HttpTransportClientOptions::default()
             },
         )
         .await;
 
-        until(|| drawn.fake.listens() == 2).await;
+        until(|| faked.fake.listens() == 2).await;
         armed(&clock, 2).await;
-        clock.advance(Duration::from_millis(699)).await;
-
-        assert_eq!(drawn.client.ready_state(), ReadyState::Open, "open");
-
+        clock
+            .advance(Duration::from_millis(timeout_ms.saturating_sub(2)))
+            .await;
+        until(|| faked.fake.listens() == before_expiry).await;
+        armed(&clock, 2).await;
         clock.advance(Duration::from_millis(1)).await;
 
-        assert_eq!(drawn.told.closed(1).await, vec![(false, false)], "lost");
+        assert_eq!(
+            (faked.client.ready_state(), faked.fake.listens()),
+            (ReadyState::Open, before_expiry),
+            "open before {timeout_ms} ms"
+        );
+
+        clock.advance(Duration::from_millis(1)).await;
+        assert_eq!(faked.told.closed(1).await, vec![(false, false)], "lost");
+        until(|| faked.fake.methods().last().map(String::as_str) == Some("DELETE")).await;
+        assert_eq!(faked.fake.listens(), before_expiry + 1, "one final listen");
         armed(&clock, 0).await;
     }
+
+    assert_eq!(INACTIVITY_TIMEOUT, Duration::from_secs(300), "its default");
 }
 
 #[tokio::test]

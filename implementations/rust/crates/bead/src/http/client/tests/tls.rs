@@ -31,11 +31,19 @@ async fn uses_http_1_1_against_a_tls_server_that_offers_http_2_too() {
         let mut requests = Vec::new();
         for index in 0..2 {
             let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
+            assert_ne!(
+                reader.read_line(&mut line).await.unwrap(),
+                0,
+                "the request line"
+            );
             requests.push(line.trim_end().to_owned());
             loop {
                 line.clear();
-                reader.read_line(&mut line).await.unwrap();
+                assert_ne!(
+                    reader.read_line(&mut line).await.unwrap(),
+                    0,
+                    "the request head"
+                );
                 if line == "\r\n" {
                     break;
                 }
@@ -60,7 +68,10 @@ async fn uses_http_1_1_against_a_tls_server_that_offers_http_2_too() {
         .disconnect(&TransportClientDisconnectOptions::default())
         .expect("an open client")
         .await;
-    let (negotiated, requests) = serving.await.unwrap();
+    let (negotiated, requests) = patience(PATIENCE, serving)
+        .await
+        .expect("both requests read in time")
+        .unwrap();
     assert_eq!(negotiated, b"http/1.1");
     assert_eq!(requests, ["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"]);
     client.dispose().await.unwrap();
