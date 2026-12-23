@@ -13,7 +13,7 @@ public sealed class NullForgivingAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         "BEAD001",
         "Null-forgiving operator",
-        "Give the value a type that says it is there, or throw an UnreachableException where nothing can make it null",
+        "Give the value a type that says it is there, or throw an UnreachableException where no type can say it",
         "Reliability",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);

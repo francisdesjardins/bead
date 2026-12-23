@@ -3336,6 +3336,34 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.False(own.Adapter.IsLinked);
     }
 
+    /// <summary>Loses its MQTT link where a write is cancelled that its caller did not cancel, as a socket ended under it does.</summary>
+    [Fact]
+    public async Task Loses_its_MQTT_link_where_a_write_is_cancelled_that_its_caller_did_not_cancel()
+    {
+        HeldConnectedClient? held = null;
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with
+            {
+                ConnectTimeout = TimeSpan.FromMilliseconds(500),
+                ClientOf = (client) =>
+                {
+                    return held = new HeldConnectedClient(client);
+                },
+            };
+        });
+
+        Assert.NotNull(held);
+        held.SendFailure = new OperationCanceledException();
+
+        Assert.Equal("the link of ada was lost: a write of its failed", Assert.IsType<IOException>(await FailureOf(() =>
+        {
+            return own.Adapter.Publish(PublicationOf((0, 16)));
+        })).Message);
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+    }
+
     /// <summary>Leaves its MQTT link to its stop where a write of its failed and nothing it read tells that end.</summary>
     [Fact]
     public async Task Leaves_its_MQTT_link_to_its_stop_where_a_write_of_its_failed_and_nothing_it_read_tells_that_end()

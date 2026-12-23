@@ -456,3 +456,21 @@ test.describe('createClient', () => {
     await expect(reconnecting).rejects.toBeInstanceOf(DisconnectError);
   });
 });
+
+test('each client built with its transport gives its router the intake its options give', () => {
+  const intake = { maximumUntakenEnvelopes: 0 };
+
+  for (const build of [
+    () => {
+      return createWebSocketClient({ intake });
+    },
+    () => {
+      return createHTTPClient({ intake });
+    },
+    () => {
+      return createWorkerClient({ intake, transport: { worker: { postMessage: noop } } });
+    },
+  ]) {
+    expect(build).toThrow(ProgrammerError);
+  }
+});

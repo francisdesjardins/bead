@@ -17,7 +17,7 @@
 //     [--category WIRE|API]
 //   node src/cli.ts init <name>
 //   node src/cli.ts init <name> --language typescript|csharp|rust [--server <kind>[,<kind>]]
-//     [--client <kind>[,<kind>]] [--layout file|procedure] [--contract <folder>]
+//     [--client <kind>[,<kind>]] [--gateway] [--layout file|procedure] [--contract <folder>]
 //     [--procedure <selector>]...
 //   node src/cli.ts wrapper beadc.sh|beadc.ps1
 //   node src/cli.ts clean [--all]
@@ -97,7 +97,7 @@ const USAGE = [
   '  breaking --against <folder, - or blueprint>',
   '                                holds the input to an earlier release, writing nothing',
   '  init <name>                   writes a contract here, its .proto, its beadc.yaml and its wrappers',
-  '  init <name> --language <language> [--server <kinds>] [--client <kinds>]',
+  '  init <name> --language <language> [--server <kinds>] [--client <kinds>] [--gateway]',
   '                                writes one service here, in that language, that runs',
   "  wrapper beadc.sh|beadc.ps1    prints a wrapper that runs beadc's image",
   "  clean [--all]                 takes out the work areas of runs gone, under the system's",
@@ -107,8 +107,9 @@ const USAGE = [
   '       --descriptor-set-out <file> (blueprint, from a .proto),',
   '       --category WIRE|API (breaking, API by default), --except <RULE>@<subject> or',
   '       buf:<RULE>@<path> (breaking, any finding: a subject as its line prints it)',
-  '       --language typescript|csharp|rust, --server and --client websocket (init, a service',
-  '       over WebSocket), --layout file|procedure, --contract <folder>, a contract under this one,',
+  '       --language typescript|csharp|rust, --server and --client websocket,http,mqtt,amqp, one or',
+  '       more, --gateway, an HTTP gateway beside the server, --layout file|procedure,',
+  '       --contract <folder>, a contract under this one (init, a service),',
   '       --procedure Service/procedure or Service/* (init, repeated; every procedure when none),',
   '       --all (clean), --help (this usage)',
 ].join('\n');

@@ -75,12 +75,6 @@ export const createWebSocketClient = (options?: IWebSocketClientOptions): WebSoc
       services: options?.services,
       transport: createWebSocketTransportClient({ ...options?.transport, maximumMessageBytes }),
     },
-    {
-      credential: options?.credential,
-      credentials: options?.credentials,
-      devtools: options?.devtools,
-      limits,
-      metricsRegistry: options?.metricsRegistry,
-    }
+    { ...options, limits }
   );
 };

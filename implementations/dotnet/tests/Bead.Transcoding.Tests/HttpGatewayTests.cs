@@ -3797,7 +3797,12 @@ public sealed class HttpGatewayTests
             using var own = await client.GetAsync(new Uri("/own", UriKind.Relative), Cancelled);
             using var book = await client.GetAsync(new Uri("/v1/books/2", UriKind.Relative), Cancelled);
             using var none = await client.GetAsync(new Uri("/nope", UriKind.Relative), Cancelled);
+            // paths whose last segment has a dot, which ASP.NET Core's own fallback takes for files
+            using var document = await client.GetAsync(new Uri("/openapi.json", UriKind.Relative), Cancelled);
+            using var file = await client.GetAsync(new Uri("/nope.txt", UriKind.Relative), Cancelled);
 
+            Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+            Assert.Equal(("path-unknown", HttpStatusCode.NotFound), (file.Headers.GetValues("bead-refusal").Single(), file.StatusCode));
             Assert.Equal("its own", await own.Content.ReadAsStringAsync(Cancelled));
             Assert.Equal("{\"name\":\"2\",\"title\":\"A tale\"}", await book.Content.ReadAsStringAsync(Cancelled));
             Assert.Equal(("path-unknown", HttpStatusCode.NotFound), (none.Headers.GetValues("bead-refusal").Single(), none.StatusCode));

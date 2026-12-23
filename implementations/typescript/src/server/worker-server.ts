@@ -50,14 +50,6 @@ export const createWorkerServer = <Data = unknown>(
       sessions: options.sessions,
       transport: createWorkerTransportServer(options.transport),
     },
-    {
-      closeOnCommandTimeout: options.closeOnCommandTimeout,
-      connectionInactivityTimeout: options.connectionInactivityTimeout,
-      credentials: options.credentials,
-      limits: options.limits,
-      metricsRegistry: options.metricsRegistry,
-      pacing: options.pacing,
-      relay: options.relay,
-    }
+    options
   );
 };
