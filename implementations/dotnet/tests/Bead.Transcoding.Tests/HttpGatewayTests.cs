@@ -1830,6 +1830,29 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
+    public async Task Reads_as_empty_a_body_whose_read_the_server_it_is_mounted_on_cancelled_never_as_one_too_slow()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var reported = ReportedBy(gateway);
+        var (application, port) = await MountedBehindReader(gateway);
+
+        try
+        {
+            var empty = await Exchanged(port, EchoOctetsOf(port, (["content-length: 0", "connection: close"], "")));
+            var cancelled = await Exchanged(port, EchoOctetsOf(port, (["content-length: 13", "connection: close", "x-reader: cancelled"], "{\"anInt32\":1}")));
+
+            Assert.Equal((400, null, empty.Body), (cancelled.Status, cancelled.Fields.GetValueOrDefault("bead-refusal"), cancelled.Body));
+            Assert.Empty(reported);
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
+    [Fact]
     public async Task Reads_from_its_start_a_body_the_server_it_is_mounted_on_buffered()
     {
         await using var service = await TranscodingService.Start();
@@ -6260,8 +6283,8 @@ public sealed class HttpGatewayTests
 
     // a request's body read before the gateway takes it, by its x-reader: taken whole, two bytes
     // peeked, its reader completed, its first read examined and left, or buffered and read whole,
-    // in part or through its reader, or copied into a stream of the middleware's own; any other,
-    // untouched
+    // in part or through its reader, copied into a stream of the middleware's own, or its next read
+    // cancelled; any other, untouched
     private static async Task ReadBefore(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
@@ -6323,6 +6346,12 @@ public sealed class HttpGatewayTests
 
                     await request.Body.CopyToAsync(copy, aborted);
                     request.Body = copy;
+
+                    break;
+                }
+            case "cancelled":
+                {
+                    request.BodyReader.CancelPendingRead();
 
                     break;
                 }

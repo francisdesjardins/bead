@@ -113,6 +113,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
         var applied = PolicyApplied(options);
 
+        // as HttpPolicy.Of checks a policy, whose bounds may each be absent; a gateway has every one
         HostsAndOrigins.AssertHosts(applied.Hosts, nameof(HttpGatewayOptions.Hosts));
         HostsAndOrigins.AssertOrigins(applied.Origins, nameof(HttpGatewayOptions.Origins));
         _proxyTrust = Bead.TrustedProxies.TrustOf((applied.TrustedProxies, nameof(HttpGatewayOptions.TrustedProxies)), (applied.UnnamedProxies, nameof(HttpGatewayOptions.UnnamedProxies)));
@@ -594,7 +595,6 @@ public sealed class HttpGateway : IAsyncDisposable
 
             return;
         }
-
 
         // what its stream notifies, where it is one
         var notified = served.Route.Notification is { } payload && AcceptsStream(request) ? payload : null;
