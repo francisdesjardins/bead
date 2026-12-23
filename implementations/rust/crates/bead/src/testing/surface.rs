@@ -83,10 +83,24 @@ pub struct Consumer {
 }
 
 // a library a consumer names: its name, and its rlib
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Library {
     name: String,
     path: PathBuf,
+    bytes: OnceLock<Result<Vec<u8>, String>>,
+}
+
+impl Library {
+    // the archive's bytes, read once with its refusal shared by every consumer too
+    fn bytes(&self) -> Result<&[u8], String> {
+        match self.bytes.get_or_init(|| {
+            fs::read(&self.path)
+                .map_err(|error| format!("{} is unread: {error}", self.path.display()))
+        }) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) => Err(error.clone()),
+        }
+    }
 }
 
 // what cargo builds for the running test's package: each library's rlib, and the folder of every
@@ -161,6 +175,7 @@ fn built() -> Result<Built, String> {
                 libraries.push(Library {
                     name: name.replace('-', "_"),
                     path,
+                    bytes: OnceLock::new(),
                 });
             }
         }
@@ -178,8 +193,8 @@ fn libraries() -> Result<&'static Built, String> {
 }
 
 // the rlibs of `name` among `built`, the newest first
-fn candidates_of(built: &[Library], name: &str) -> Result<Vec<PathBuf>, String> {
-    let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
+fn candidates_of<'a>(built: &'a [Library], name: &str) -> Result<Vec<&'a Library>, String> {
+    let mut found: Vec<(SystemTime, &Library)> = Vec::new();
 
     for library in built.iter().filter(|library| library.name == name) {
         let modified = library
@@ -188,12 +203,12 @@ fn candidates_of(built: &[Library], name: &str) -> Result<Vec<PathBuf>, String> 
             .and_then(|metadata| metadata.modified())
             .map_err(|error| format!("{} has no time: {error}", library.path.display()))?;
 
-        found.push((modified, library.path.clone()));
+        found.push((modified, library));
     }
 
     found.sort_by_key(|(modified, _)| core::cmp::Reverse(*modified));
 
-    Ok(found.into_iter().map(|(_, path)| path).collect())
+    Ok(found.into_iter().map(|(_, library)| library).collect())
 }
 
 // the hash cargo gives an rlib's name, `-<hash>`, which a library built against it records as its
@@ -215,28 +230,23 @@ fn holds(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 // each crate's rlib: the newest one a library taken before names, else the newest
-fn libraries_of(built: &[Library], crates: &[String]) -> Result<Vec<Library>, String> {
-    let mut taken: Vec<Library> = Vec::new();
-    let mut read: Vec<Vec<u8>> = Vec::new();
+fn libraries_of<'a>(built: &'a [Library], crates: &[String]) -> Result<Vec<&'a Library>, String> {
+    let mut taken: Vec<&Library> = Vec::new();
+    let mut read: Vec<&[u8]> = Vec::new();
 
     for name in crates {
         let candidates = candidates_of(built, name)?;
         let named = candidates.iter().find(|candidate| {
-            suffix_of(candidate)
+            suffix_of(&candidate.path)
                 .is_some_and(|suffix| read.iter().any(|bytes| holds(bytes, suffix.as_bytes())))
         });
-        let path = named
+        let library = named
             .or_else(|| candidates.first())
-            .ok_or_else(|| format!("no library {name} among the test's"))?
-            .clone();
+            .copied()
+            .ok_or_else(|| format!("no library {name} among the test's"))?;
 
-        read.push(
-            fs::read(&path).map_err(|error| format!("{} is unread: {error}", path.display()))?,
-        );
-        taken.push(Library {
-            name: name.clone(),
-            path,
-        });
+        read.push(library.bytes()?);
+        taken.push(library);
     }
 
     Ok(taken)
@@ -245,7 +255,7 @@ fn libraries_of(built: &[Library], crates: &[String]) -> Result<Vec<Library>, St
 // the compiler's arguments that name the libraries, one a line, as an `@` file gives them: each
 // crate taken by `--extern`, and every folder cargo wrote to by `-L dependency=`, too many for
 // Windows' command line
-fn arguments_of(built: &Built, taken: &[Library]) -> String {
+fn arguments_of(built: &Built, taken: &[&Library]) -> String {
     let mut arguments = String::new();
 
     for library in taken {
@@ -440,3 +450,6 @@ impl Drop for Consumer {
         fs::remove_dir_all(&self.directory).ok();
     }
 }
+
+#[cfg(test)]
+mod tests;

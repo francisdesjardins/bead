@@ -312,13 +312,9 @@ const ACKNOWLEDGED = Object.freeze({
 
 const ALL_CAPABILITIES = Object.freeze({ expiry: true, will: true });
 
-// ! what fails the callback of a message dropped once its stop asked its DISCONNECT, which MQTT.js
-// tells back as its client's `error` (`failCustomAck`, handlers/publish.js): no loss of its link,
-// which taken for one would cut its stop before its DISCONNECT, its will going
+// what fails the callback of a message dropped once its stop asked its DISCONNECT, which MQTT.js
+// tells back as its client's `error` (`failCustomAck`, handlers/publish.js): no loss of its link
 const DROPPED = new Error('dropped once its DISCONNECT is asked');
-
-// MQTT.js's word on an acknowledgement of a kind its pending request takes none of, read whole
-const UNANSWERED_ACK = /^Protocol error: \w+ does not answer /u;
 
 const encoder = new TextEncoder();
 
@@ -396,11 +392,10 @@ const isFailure = (error: unknown): error is Error => {
   return error instanceof Error;
 };
 
-// ! its parser's refusal of a packet, which leaves its stream standing and its parser astray
-// (MQTT 5.0 §4.13.1): every other `error` MQTT.js tells of a link up ends its stream first, but its
-// word on an acknowledgement read whole; a bump of MQTT.js re-reads each `emit('error'`
-const isUnreadable = (client: MqttClient, error: Error): boolean => {
-  return !client.stream.destroyed && !UNANSWERED_ACK.test(error.message);
+// ! whether its DISCONNECT is written: MQTT.js ends its stream as soon as its write is accepted, so
+// `writableEnded` alone is true with that DISCONNECT still behind what its broker does not read
+const isWritten = ({ stream }: MqttClient): boolean => {
+  return stream.writableEnded && stream.writableLength === 0;
 };
 
 // ! a new object for each link, never frozen, which MQTT.js writes a `wss` link's TLS options into:
@@ -950,11 +945,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
   // * a stop whose link is lost before its DISCONNECT is written ends there, where MQTT.js would wait
   // for that write its whole bound (spec 15.26)
   const cutShort = (incarnation: IIncarnation): void => {
-    const { stream } = incarnation.client;
-
-    // ! MQTT.js ends its stream as soon as its write is accepted: `writableEnded` alone is true with
-    // the DISCONNECT still behind what its broker does not read
-    if (!stream.writableEnded || stream.writableLength > 0) {
+    if (!isWritten(incarnation.client)) {
       incarnation.cut?.();
     }
   };
@@ -1222,8 +1213,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         // its DISCONNECT and within its connectTimeout, nothing it reads handed on (spec 15.26); over
         // a WebSocket, its hold does
         if (incarnation.hold === undefined) {
-          // ! MQTT.js parses what comes meanwhile, and destroys its stream on a Topic Alias, a PUBREL,
-          // a second CONNACK or an AUTH, which ends the stop there
           incarnation.client.stream.once('finish', () => {
             bound = platform.setTimeout(end, MQTT_CLOSE_TIMEOUT);
           });
@@ -1644,32 +1633,36 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       }
     });
 
-    // a packet its client cannot read before its CONNACK put its link up, which then loses it
-    let unreadable: Error | undefined;
-
-    // * a packet its client cannot read closes its network connection, no DISCONNECT, its link
-    // lost once its CONNACK put it up, and at its stop alike, its stop ended while its DISCONNECT is
-    // unwritten (spec 15.26, 15.29)
-    client.on('error', (error) => {
-      if (error === DROPPED || !isUnreadable(client, error)) {
+    // * a packet its client cannot read ends its link, no DISCONNECT, its start failed before its
+    // CONNACK, and its stop ended at its stop (spec 15.26, 15.29): retired as MQTT.js asks for its
+    // DISCONNECT of 0x81, before a byte of it goes and before MQTT.js fails what that link awaits
+    client.on('packetsend', (packet: Packet) => {
+      if (packet.cmd !== 'disconnect' || packet.reasonCode !== REASON.MALFORMED_PACKET) {
         return;
       }
 
+      // * one its stop released, behind a message it held, before it asked its own DISCONNECT
       if (held.isRetired) {
-        cutShort(held);
+        client.stream.destroy();
 
         return;
       }
 
-      const lost = new GenericError(
-        `the link of ${id} went down: its broker sent a packet its client cannot read: ${error.message}`,
-        { cause: error }
+      // ! its will goes (docs/support.md, "Leveled down"); a bump of MQTT.js re-reads
+      // _onParserError, and _writePacket, which tells packetsend before it writes
+      retire(
+        held,
+        new GenericError(
+          `the link of ${id} went down: its broker sent a packet its client cannot read`
+        )
       );
+    });
 
-      if (held.isLinked || held.ending !== undefined) {
-        retire(held, lost);
-      } else {
-        unreadable ??= lost;
+    // * one it cannot read once its stop asked its DISCONNECT ends that stop while its DISCONNECT is
+    // unwritten (spec 15.29)
+    client.on('error', (error) => {
+      if (held.isRetired && 'code' in error && error.code === REASON.MALFORMED_PACKET) {
+        cutShort(held);
       }
     });
 
@@ -1825,17 +1818,6 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
 
           resolve();
-
-          // ! its parser tells its refusal of a packet as it reads it, ahead of the CONNACK it read
-          // before in that read, which MQTT.js handles after: its link up, then lost once MQTT.js
-          // handled that CONNACK, which would otherwise arm its Keep Alive on an ended client
-          const lost = unreadable;
-
-          if (lost !== undefined) {
-            queueMicrotask(() => {
-              retire(held, lost);
-            });
-          }
         });
         client.connect();
 
@@ -1857,8 +1839,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
         });
         guardPackets(client.stream, {
-          isReadOn: () => {
-            return held.isStopping;
+          // ! nothing read once its DISCONNECT is written ends its stop, where MQTT.js would destroy
+          // its stream on a packet it refuses (spec 15.29)
+          isDropping: () => {
+            return held.isStopping && isWritten(client);
           },
           maximumPacketSize,
           onRefusal: ({ code, identifier, type }) => {
@@ -1922,15 +1906,16 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             return;
           }
 
-          if (isFailure(error)) {
+          // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
+          // it (spec 15.27): its guard trips on any other, so none reaches here; read before
+          // MQTT.js's own failure, which it gives beside a code of 0x80 or more and names no code
+          const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0];
+
+          if (code === undefined) {
             reject(toError(error));
 
             return;
           }
-
-          // ! its one code, its broker's own, 0x00 or 0x11 letting it go and 0x80 or more refusing
-          // it (spec 15.27): its guard trips on any other, so none reaches here
-          const code = (unsuback as { granted?: number[] } | undefined)?.granted?.[0] as number;
 
           if (code !== REASON.SUCCESS && code !== REASON.NO_SUBSCRIPTION_EXISTED) {
             reject(

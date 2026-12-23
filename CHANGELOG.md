@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-15
+## [0.19.0] - 2026-12-23
 
 ### Added
 
@@ -61,6 +61,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `:authority`, or a missing, empty or repeated `host` when `:authority` is absent reset the
   stream with `PROTOCOL_ERROR` before the `Expect` check. On C#, Kestrel can pass an empty
   `:authority` beside a nonempty `host` through as a request with that `host` alone (spec 15.12).
+- **Breaking:** the TypeScript MQTT 5 adapter takes MQTT.js `^5.17.0`, its optional peer, where it
+  took `^5.16.1`. MQTT.js 5.17 answers a packet it cannot read with a DISCONNECT of its own and
+  destroys its stream; the adapter still ends its link with no DISCONNECT (spec 15.29).
 - **Breaking:** MQTT 5 and AMQP 1.0 adapters require a token as their ID and an absolute broker
   URL with an authority. The URL uses `://` and omits backslashes. In the authority, an IPv6
   literal may be followed only by its port. An explicit port is a decimal number from 1 to 65,535.

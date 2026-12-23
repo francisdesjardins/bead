@@ -14,8 +14,8 @@
   },
   "devDependencies": {
     "mermaid": "12.4.1",
-    "playwright-core": "1.65.2",
-    "wrangler": "4.172.0"
+    "playwright-core": "1.66.0",
+    "wrangler": "4.173.1"
   },
   "resolutions": {
     "ws": "^8.23.0"
