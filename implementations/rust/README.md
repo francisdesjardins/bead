@@ -40,8 +40,7 @@ The C compiler builds aws-lc-rs, the cryptography under rustls. The four feature
 
 `francisdesjardins-bead-protobuf` has a feature `transcoding` too, for protobuf's JSON. An output of beadc
 with a `gateway` needs it, beside `gateway` on the core. The messages beadc writes also need `buffa` and
-`buffa-descriptor` in your `Cargo.toml`, at the one version
-[`examples/hello`](../../examples/hello/README.md#what-a-project-outside-this-repository-writes-instead)
+`buffa-descriptor` in your `Cargo.toml`, at the one version [`examples/hello`](../../examples/hello/rust/Cargo.toml)
 gives.
 
 ## A client

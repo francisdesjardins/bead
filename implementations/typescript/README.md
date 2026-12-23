@@ -55,9 +55,9 @@ the messages it reads, take `tls`, or present a credential on the upgrade.
 
 Nothing reconnects a client by itself. Call `client.reconnect()` from the transport's `close` event, whose
 first argument says whether the close was clean. It connects again with the last connect's options, up to 5
-times, a second apart. `delay`, `maximumAttempts`, `signal` and `tap` change that. The transport
-emits `reconnect` once for each `reconnect()`, before its first attempt. On a connection still open, that is
-the only sign it was replaced: no `close` comes.
+times, a second apart. `delay` and `maximumAttempts` change that, `signal` cancels it, and `tap` hears each
+delay. The transport emits `reconnect` once for each `reconnect()`, before its first attempt. On a
+connection still open, that is the only sign it was replaced: no `close` comes.
 
 A subscription ends with its connection. The services tell each one through `dropped`, and the application
 subscribes again. The
@@ -343,8 +343,8 @@ await greeter.command.clock('now')({ connectionHandle });
 ```
 
 `on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works
-after it. `proceduresWithoutResolver()` lists what nobody answers yet, which callers get as
-`PROCEDURE_UNKNOWN`.
+after it. `proceduresWithoutResolver()` lists what nobody answers yet. A call to one of them gets
+`PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
 A resolver answers with a result, a failure its procedure lists, or a refusal of admission. One that throws
 is answered `PROCEDURE_FAILED`: the error goes to the router's `error`, and none of it to the client.
@@ -652,7 +652,7 @@ Every procedure a client calls answers `POST /api/<Service>/<procedure>`, whatev
 `google.api.http` gives it. Guard a procedure with its admission: a proxy's rule on one path leaves the
 others open. A procedure marked `NO_SIDE_EFFECTS` also answers `GET` and `HEAD`, when a query can carry its
 request. Asked for `text/event-stream`, one that notifies answers with its result, then its notifications.
-The document is at `/openapi.json`.
+The document is at `/openapi.json`. `http.prefix` in `beadc.yaml` changes `/api`.
 
 A request's `Authorization` is presented as an `ELSEWHERE`. With `authorization: 'bearer-jwt'`, a `Bearer`
 token is presented as a `JWT`. A failure is an `application/problem+json`.

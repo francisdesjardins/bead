@@ -239,7 +239,8 @@ folder of `.nupkg` files that its `nuget.config` names, and the Git tag. TypeScr
 `<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="<version>" />`.
 Rust uses `bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["websocket", "gateway"] }`,
 `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["transcoding"] }`, Buffa's
-`buffa` and `buffa-descriptor` at the one version its messages are generated for, `=0.9.2`, and,
+`buffa` and `buffa-descriptor` at the one version its messages are generated for, which
+[`rust/Cargo.toml`](rust/Cargo.toml) gives, and,
 for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", git = "https://github.com/francisdesjardins/bead", tag = "v<version>" }`
 among its build dependencies.
 

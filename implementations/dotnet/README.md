@@ -57,7 +57,8 @@ final: calls still waiting fail with a `DisconnectException`, and the client con
 
 Nothing reconnects a client by itself. Call `client.Reconnect()` from the transport's `Close` event, whose
 first argument says whether the close was clean. It connects again with the last connect's options, up to 5
-times, a second apart. `Delay`, `MaximumAttempts`, `CancellationToken` and `Tap` change that.
+times, a second apart. `Delay` and `MaximumAttempts` change that, `CancellationToken` cancels it, and `Tap`
+hears each delay.
 
 A subscription ends with its connection. `client.Services.Dropped` tells each one, and the application
 subscribes again. The [cookbook](../../docs/guides/cookbook-realtime.md#survive-a-dropped-connection) goes
@@ -286,7 +287,8 @@ beadc generates a descriptor for each procedure of a `.proto` service, and a cla
 result, a failure its procedure lists, or a refusal of admission. It runs on the thread pool, so two calls can
 run at once, and what they share needs a lock. `request.Signal` is cancelled when the client cancels or its
 connection closes, since the answer would go nowhere. `ProceduresWithoutResolver()` lists what nobody answers
-yet, which callers get as `PROCEDURE_UNKNOWN`.
+yet. A call to one of them gets `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has
+a resolver.
 
 On the client, a call is curried: the payload first, then its options, as in
 `await hello.SayHello(new SayHelloRequest { Name = "Bead" })()`. The options take a `Timeout`, 5 seconds by
@@ -463,7 +465,7 @@ payload rules. Each request gets its own connection, so a session a procedure op
 
 Every procedure a client calls answers `POST /api/<Service>/<procedure>`, whatever other routes
 `google.api.http` gives it. Guard a procedure with its admission: a proxy's rule on one path leaves the others
-open. The document is at `/openapi.json`.
+open. The document is at `/openapi.json`. `http.prefix` in `beadc.yaml` changes `/api`.
 
 A request's `Authorization` is presented as an `ELSEWHERE`. With
 `Authorization = GatewayAuthorization.BearerJwt`, a `Bearer` token is presented as a `JWT`. A failure is an
