@@ -41,9 +41,9 @@ use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
     CONNECT_CANCELLED as CANCELLED, CONNECT_DISPOSED as DISPOSED, ClientListener, ClientTransport,
-    Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
-    TransportClientDisconnectOptions, TransportClientReconnectOptions, admit_attempts, attempting,
-    caught, caught_future, is_field_value, refused_unless_open, report_client, tell_client,
+    Connect, Listeners, ReadyState, RouterClientTransport, Sent, TransportClientDisconnectOptions,
+    TransportClientReconnectOptions, admit_attempts, caught, caught_future, is_field_value,
+    reconnecting, refused_unless_open, report_client, tell_client,
 };
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
@@ -52,6 +52,10 @@ use crate::websocket::connection::{
 use crate::websocket::heartbeat::{Heartbeat, HeartbeatHooks, Reads, hold_heartbeat};
 use crate::websocket::meter::{FrameMeterOptions, Meter, Metering};
 use crate::websocket_frame::{GOING_AWAY, NORMAL_CLOSURE};
+
+// its tests name it
+#[cfg(test)]
+use crate::transport::RECONNECTION_CANCELLED;
 
 #[cfg(test)]
 mod tests;
@@ -1111,41 +1115,26 @@ impl WebSocketTransportClient {
         Ok(outcome)
     }
 
-    async fn reconnecting(
+    // an attempt of its reconnection: a connect to its target, under the reconnection's signal
+    fn attempt(
         &self,
-        (target, options): (
-            WebSocketTransportClientConnectOptions,
-            TransportClientReconnectOptions,
+        (target, signal): (
+            &WebSocketTransportClientConnectOptions,
+            Option<CancellationToken>,
         ),
-    ) -> Result<(), TransportError> {
-        let inner = &self.inner;
+    ) -> Connect {
+        let state = &self.inner.state;
 
-        attempting((&inner.clock, &options), |signal| {
-            locked(&inner.state).is_attempting = true;
+        locked(state).is_attempting = true;
 
-            let connecting = self.connect(&WebSocketTransportClientConnectOptions {
-                signal,
-                ..target.clone()
-            });
+        let connecting = self.connect(&WebSocketTransportClientConnectOptions {
+            signal,
+            ..target.clone()
+        });
 
-            locked(&inner.state).is_attempting = false;
+        locked(state).is_attempting = false;
 
-            connecting
-        })
-        .await?;
-
-        // the last attempt opened as its signal was cancelled: what it opened goes with it
-        if options
-            .signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
-
-            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-        }
-
-        Ok(())
+        connecting
     }
 }
 
@@ -1356,32 +1345,19 @@ impl ClientTransport for WebSocketTransportClient {
             released(&replaced);
         }
 
-        let (reply, outcome) = oneshot::channel();
-        let client = self.clone();
-        // * its own signal joined with its dispose, which ends it as that signal does
-        let signal = inner.life.signal_of(options.signal.as_ref());
-        let options = TransportClientReconnectOptions {
-            signal: Some(signal.clone()),
-            ..options.clone()
-        };
+        let (client, closing) = (self.clone(), Arc::clone(inner));
 
-        drop(platform::spawn(&inner.runtime, async move {
-            // ! cancelled as it ends, which lets its life forget it
-            let _ended = signal.drop_guard();
-            let reconnected = client.reconnecting((target, options)).await;
-
-            if reconnected.is_err() {
-                locked(&client.inner.state).ready = ReadyState::Closed;
-            }
-
-            reply.send(reconnected).ok();
-        }));
-
-        Ok(Box::pin(async move {
-            outcome
+        Ok(inner.life.reconnect(
+            (options, move || {
+                locked(&closing.state).ready = ReadyState::Closed;
+            }),
+            move |options| async move {
+                reconnecting((&client, &options), |signal| {
+                    client.attempt((&target, signal))
+                })
                 .await
-                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
-        }))
+            },
+        ))
     }
 
     // * open, its connection closed cleanly, as its disconnect does, telling its close, then

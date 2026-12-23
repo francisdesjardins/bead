@@ -1049,3 +1049,33 @@ where
         }
     }
 }
+
+/// The attempts of `client`'s reconnection, as [`attempting`] makes them, each made by `attempt`.
+/// One that opened as its signal was cancelled is disconnected, and the reconnection cancelled.
+///
+/// # Errors
+///
+/// As [`attempting`].
+pub(crate) async fn reconnecting<T, A, F>(
+    (client, options): (&T, &TransportClientReconnectOptions),
+    attempt: A,
+) -> Result<(), TransportError>
+where
+    T: RouterClientTransport,
+    A: FnMut(Option<CancellationToken>) -> F,
+    F: Future<Output = Result<(), TransportError>>,
+{
+    attempting((&client.clock(), options), attempt).await?;
+
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        drop(client.disconnect(&TransportClientDisconnectOptions::default()));
+
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
+}

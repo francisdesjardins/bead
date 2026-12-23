@@ -7,14 +7,18 @@
 //! Each takes effect as it is called, and its future only waits: what the transport's start or stop
 //! gives is awaited by its server's cover, so a future dropped leaves the server's life as it goes.
 
+use core::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::errors::{ProgrammerError, TransportError};
 use crate::router::types::{BoxFuture, RouterError};
-use crate::transport::{CONNECT_CANCELLED, ReadyState, TransportServerAddress};
+use crate::transport::{
+    CONNECT_CANCELLED, RECONNECTION_CANCELLED, ReadyState, TransportClientReconnectOptions,
+    TransportServerAddress,
+};
 
 #[cfg(test)]
 mod tests;
@@ -117,7 +121,7 @@ impl Life {
         // ! called outside the lock: what the transport does as it starts may read its state
         let started = starting();
         let state = Arc::clone(&self.state);
-        let (reply, outcome) = tokio::sync::oneshot::channel();
+        let (reply, outcome) = oneshot::channel();
 
         (self.cover)(Box::pin(async move {
             let bound = started.await;
@@ -380,6 +384,46 @@ impl ClientLife {
         drop(state);
 
         signal
+    }
+
+    /// Reconnects, as `course` does, in a task of its cover's, started as it is called: `course`
+    /// is given `options` with the reconnection's own signal, and `closed` runs once it failed,
+    /// before its caller hears. The future only waits.
+    pub(crate) fn reconnect<C, F, E>(
+        &self,
+        (options, closed): (&TransportClientReconnectOptions, E),
+        course: C,
+    ) -> BoxFuture<Result<(), TransportError>>
+    where
+        C: FnOnce(TransportClientReconnectOptions) -> F + Send + 'static,
+        F: Future<Output = Result<(), TransportError>> + Send,
+        E: Fn() + Send + 'static,
+    {
+        let (reply, outcome) = oneshot::channel();
+        // * its own signal joined with its dispose, which ends it as that signal does
+        let signal = self.signal_of(options.signal.as_ref());
+        let options = TransportClientReconnectOptions {
+            signal: Some(signal.clone()),
+            ..options.clone()
+        };
+
+        (self.cover)(Box::pin(async move {
+            // ! cancelled as it ends, which lets its life forget it
+            let _ended = signal.drop_guard();
+            let reconnected = course(options).await;
+
+            if reconnected.is_err() {
+                closed();
+            }
+
+            reply.send(reconnected).ok();
+        }));
+
+        Box::pin(async move {
+            outcome
+                .await
+                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
+        })
     }
 
     /// Ends it for good, then disposes as `disposing` does, called once, outside its lock. The
