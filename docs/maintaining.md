@@ -363,8 +363,10 @@ By hand, on the design's feature branch:
    CHANGELOG's `[Unreleased]` and the counts of `spec/README.md`'s table. Then `python spec/check.py`, the format,
    the links and the versions.
 2. Each side, in its own folder, with its tests. A test on one side has its twin on the others,
-   named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. Run
-   the tests of what changes while working, then the side's checks and its whole suite.
+   named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. A part of
+   the core, the manager or the HTTP server has its tests in the file named after it: those that go
+   through the owner under the owner's describe, the others under the part's own. Run the tests of
+   what changes while working, then the side's checks and its whole suite.
 3. The integration: the generators again, with nothing more moving; every command
    `node tools/ci-scope.mjs --local` prints, in the order above, each side's coverage held to its
    floor and the brokers' suites among them; the interop both ways.

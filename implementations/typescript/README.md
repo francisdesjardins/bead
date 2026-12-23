@@ -239,9 +239,10 @@ refused `CREDENTIAL_UNSUPPORTED`.
 
 Each call runs in one session. A call that presents a `JWT` or an `ELSEWHERE` runs in that credential's
 session, and `session.data` holds a `JWT`'s claims. Any other call runs in its connection's session, when a
-procedure has opened one with `server.sessions.set`. Its two inactivity timeouts are `Infinity` unless you
-give them, so give the ones your security policy asks for. The connection's timeout closes the connection.
-The session's ends the session and its subscriptions, and the connection stays.
+procedure has opened one with `server.sessions.set`, and an `OPAQUE` that does not match it is refused. You
+open it with two inactivity timeouts, `Infinity` unless you give them, so give the ones your security policy
+asks for. The connection's timeout closes the connection. The session's ends the session and its
+subscriptions, and the connection stays.
 
 `server.requireSession` is the admission that lets in only a call with a session. Two calls end a
 credential's session before its time: `server.router.endSession(identifier)` ends one, and
@@ -407,10 +408,11 @@ the server, and one sent with a `key` replaces the one waiting under the same ke
 latest value, and an event sent without a key keeps every one. A queue past 64 notifications or 1 MiB ends
 the subscription with `CAPACITY_EXCEEDED`. The server's `pacing` option moves both bounds.
 
-A callback that never settles stops a paced subscription, which is why you ask for pacing. To space
-notifications in time instead, do it around `notify`.
+Without a window, notifications go out as they are made. With one, a callback that never settles stops its
+subscription. To space notifications in time instead, do it around `notify`.
 
-A connection holds one subscription for each procedure and session. Later ones share the first.
+A client subscribes to a procedure once. While that subscription stands, a second callback joins it and
+sends no request, so its payload goes nowhere.
 
 ### Large payloads and limits
 
