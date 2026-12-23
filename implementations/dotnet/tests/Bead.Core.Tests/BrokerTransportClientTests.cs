@@ -111,6 +111,86 @@ public sealed class BrokerTransportClientTests
         Assert.Equal(ReadyState.Closed, client.ReadyState);
     }
 
+    // ! the gate its connect's last turn and its dispose take is held until both wait for it, the
+    // turn first: whichever takes it first then, what opened is let go of
+    [Fact]
+    public async Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
+    {
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Scheduler = scheduler });
+        var (peer, heard) = await PeerOf(broker);
+        await using var client = participant.Client();
+        var continuations = new HeldContinuations();
+        var caller = SynchronizationContext.Current;
+        var gate = (Lock)typeof(BrokerTransportClient).GetField("_gate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client)!;
+        Task connecting;
+
+        await participant.Start();
+        SynchronizationContext.SetSynchronizationContext(continuations);
+        try
+        {
+            connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(caller);
+        }
+
+        var opener = await OpenerOf(heard);
+
+        await scheduler.WhenIdle();
+        await continuations.RunOne();
+        await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
+        await scheduler.WhenIdle();
+
+        using var released = new ManualResetEventSlim(false);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = Task.Run(() =>
+        {
+            lock (gate)
+            {
+                held.SetResult();
+                released.Wait(BrokerPair.Patience, Cancelled);
+            }
+        }, Cancelled);
+        Task disposing;
+
+        await held.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+        try
+        {
+            await continuations.RunOne();
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+            disposing = Task.Run(async () =>
+            {
+                await client.DisposeAsync();
+            }, Cancelled);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+        }
+        finally
+        {
+            released.Set();
+        }
+
+        await holding.WaitAsync(BrokerPair.Patience, Cancelled);
+        await disposing.WaitAsync(BrokerPair.Patience, Cancelled);
+        await continuations.Until(Task.WhenAny(connecting));
+
+        if (connecting.IsFaulted)
+        {
+            Assert.IsType<ConnectException>(connecting.Exception.InnerException);
+        }
+
+        await BrokerPair.Until(() =>
+        {
+            return heard.Any((parcel) =>
+            {
+                return parcel.Kind is BrokerParcelKinds.Close or BrokerParcelKinds.Reset;
+            });
+        }, "the peer hears the connection's end");
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+    }
+
     private static CancellationToken Cancelled
     {
         get
