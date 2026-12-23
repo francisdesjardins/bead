@@ -27,6 +27,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
   one. The guides are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
 
+### Fixed
+
+- On the C# side, a publication under way over MQTT over WebSocket as its broker ends the connection
+  fails with the `IOException` of a lost link. It could fail with an `OperationCanceledException`
+  that its caller never asked for.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added
