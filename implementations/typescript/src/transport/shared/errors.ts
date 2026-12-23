@@ -89,6 +89,13 @@ export const closedWithOf = (
   );
 };
 
+/** A credential no field can carry as it is, refused before it goes (spec 15.5). */
+export const credentialRefusal = (): ProgrammerError => {
+  return new ProgrammerError(
+    'a credential holds visible ASCII, spaces and tabs alone, none first or last'
+  );
+};
+
 /**
  * A name whose subscription failed as its participant linked anew or its server's transport served
  * it again, as it is reported: its adapter's words, the failure kept as `cause`.

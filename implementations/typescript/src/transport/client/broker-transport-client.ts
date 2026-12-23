@@ -19,9 +19,10 @@ import { BROKER_PUBLISHED, CLOSE_EVENT, MESSAGE_EVENT } from '../shared/constant
 import { createPromise } from '../shared/create-promise';
 import {
   ConnectError,
+  credentialRefusal,
   GenericError,
-  ProgrammerError,
   notOpenOf,
+  ProgrammerError,
   ReadyStateError,
   toError,
 } from '../shared/errors';
@@ -476,11 +477,7 @@ export const createBrokerTransportClient = (
 
           // refused before it goes, the connection kept: a field could not carry it as it is
           if (credential !== undefined && !isFieldValue(credential)) {
-            return Promise.reject(
-              new ProgrammerError(
-                'a credential holds visible ASCII, spaces and tabs alone, none first or last'
-              )
-            );
+            return Promise.reject(credentialRefusal());
           }
 
           const bytes = transferableOf(data);
