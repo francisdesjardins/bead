@@ -871,10 +871,7 @@ public sealed class HttpTransportClient : IClientTransport
             if (_http is null)
             {
                 // ! none built anew once disposed: nothing would let go of it
-                if (_life.IsDisposed)
-                {
-                    throw TransportClientLife.Disposed();
-                }
+                _life.ThrowIfDisposed();
 
                 _http = NewHttp(out _httpTls);
             }

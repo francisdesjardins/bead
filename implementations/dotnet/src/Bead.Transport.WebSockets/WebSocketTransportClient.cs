@@ -762,10 +762,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             if (_own is null)
             {
                 // ! none built anew once disposed: nothing would let go of it
-                if (_life.IsDisposed)
-                {
-                    throw TransportClientLife.Disposed();
-                }
+                _life.ThrowIfDisposed();
 
                 _ownTls = _options.Tls is { } given ? Bead.Tls.CredentialsOf(given) : null;
                 _own = new HttpMessageInvoker(OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions

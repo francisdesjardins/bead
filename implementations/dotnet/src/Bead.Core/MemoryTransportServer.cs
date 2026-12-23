@@ -351,7 +351,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
     {
         if (_life.ReadyState != ReadyState.Open)
         {
-            throw new ConnectException($"the in-memory transport server is {NameOf(_life.ReadyState)}, not open");
+            throw new ConnectException($"the in-memory transport server is {NotOpen.NameOf(_life.ReadyState)}, not open");
         }
 
         if (_accepting is { } holding)
@@ -374,7 +374,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
             // own: none drawn once a stop began outlives it
             if (_life.ReadyState != ReadyState.Open)
             {
-                drawn.TrySetException(new ConnectException($"the in-memory transport server is {NameOf(_life.ReadyState)}, not open"));
+                drawn.TrySetException(new ConnectException($"the in-memory transport server is {NotOpen.NameOf(_life.ReadyState)}, not open"));
 
                 return;
             }
@@ -472,12 +472,6 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
             connection.Hold.Drop();
             _listeners.Tell(Close, (isClean, connection.ConnectionHandle));
         });
-    }
-
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
     }
 
     // * in a turn of the server's: a connection it ends, gone from its handles, its client told in

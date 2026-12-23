@@ -62,7 +62,7 @@ internal sealed class TransportServerLife
 
             if (_readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
-                throw new InvalidOperationException($"the transport server is already {NameOf(_readyState)}");
+                throw new InvalidOperationException($"the transport server is already {NotOpen.NameOf(_readyState)}");
             }
 
             _readyState = ReadyState.Connecting;
@@ -160,12 +160,6 @@ internal sealed class TransportServerLife
         {
             dispose.Disposed.SetException(reason);
         }
-    }
-
-    // a state as a message words it: "open", "closing"…
-    private static string NameOf(ReadyState readyState)
-    {
-        return readyState.ToString().ToLowerInvariant();
     }
 
     // yields first, as the TypeScript side's stop starts from a settled promise: the stop is shared

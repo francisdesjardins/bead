@@ -23,33 +23,18 @@ internal sealed class TransportClientLife
     // dispose ends one under way as that token does
     private readonly CancellationTokenSource _disposal = new();
 
-    /// <summary>Whether it was disposed: a connect or a reconnect since is its application's misuse.</summary>
-    public bool IsDisposed
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _disposed is not null;
-            }
-        }
-    }
-
-    /// <summary>What a connect or a reconnect after its dispose is refused with: its application's misuse.</summary>
-    public static ObjectDisposedException Disposed()
-    {
-        return new ObjectDisposedException(null, "the transport client is disposed");
-    }
-
     /// <summary>
-    /// Refuses a connect or a reconnect once disposed, with an <see cref="ObjectDisposedException"/>,
-    /// before anything moves.
+    /// Refuses a connect or a reconnect once disposed, its application's misuse, with an
+    /// <see cref="ObjectDisposedException"/>, before anything moves.
     /// </summary>
     public void ThrowIfDisposed()
     {
-        if (IsDisposed)
+        lock (_gate)
         {
-            throw Disposed();
+            if (_disposed is not null)
+            {
+                throw new ObjectDisposedException(null, "the transport client is disposed");
+            }
         }
     }
 
