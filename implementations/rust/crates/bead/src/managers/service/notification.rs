@@ -288,18 +288,12 @@ where
             state.callbacks.clear();
         }
 
-        let listeners = self.manager.dropped.all();
-
-        for listener in listeners {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        self.manager.dropped.each((
+            |listener: &(dyn Fn(&Procedure, Option<&Failure>) + Send + Sync + 'static)| {
                 listener(&self.procedure, failure);
-            }));
-
-            if let Err(panicked) = called {
-                self.router
-                    .report(&crate::transport::panic_error(&*panicked), None);
-            }
-        }
+            },
+            |error: RouterError| self.router.report(&error, None),
+        ));
     }
 
     fn trigger(
