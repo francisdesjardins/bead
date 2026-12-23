@@ -134,23 +134,56 @@ Delay 0.
 15.24, 15.26): it takes no new publication, and once what it was handed went, each PUBACK come, it
 sends one UNSUBSCRIBE a filter its link asked or holds, its inbox, its names and its peers'
 departures, one whose SUBSCRIBE went with no SUBACK yet among them, all at once, and awaits their
-UNSUBACKs together, 0x00 or 0x11 a subscription let go, the drain and the UNSUBACKs within one
-`connectTimeout` from its call; then its DISCONNECT goes within a `connectTimeout` of its own, an
-UNSUBACK that refuses, or none in time, going on to it, so no will goes ([MQTT-3.14.4-3]). A link
-that is down sends nothing. Once a stop settled, its broker hands the participant nothing, and its
-inbox, and a name no other member serves, find no subscriber. An UNSUBACK is its broker's word,
-which reaches the participant end to end: the subscription is deleted before it goes
-([MQTT-3.10.4-1], [MQTT-3.10.4-2], §3.11.3), where the DISCONNECT's sender closes the network
-connection itself ([MQTT-3.14.4-2]) and a FIN its broker sends back, or the end of a session of
-Expiry 0, is no word a proxy or a gateway carries through. The UNSUBSCRIBEs go after the drain,
-since an UNSUBSCRIBE waits on no Receive Maximum and would overtake a CLOSE that does; one a filter,
-since an UNSUBSCRIBE of every filter passes a CONNACK's Maximum Packet Size, a Protocol Error that
-ends the link with 0x95 and publishes the will ([MQTT-3.2.2-15], §4.13). Over a WebSocket, the
-link sends one close once its 101 was read: 1000 at its stop, after its DISCONNECT, and at every
-other end it makes, and the echo of a close its broker sends first, which loses the link as it is
-read. It then awaits its broker's close and the TCP end within 5 seconds, a bound no option
-changes, and only its stop waits for them (spec 15.26). The value is spec 15.3's default close
-timeout, taken as a fixed bound.
+UNSUBACKs together, 0x00 or 0x11 a subscription let go, then the settle of each message it handed
+on, the drain, the UNSUBACKs and those settles within one `connectTimeout` from its call, each of
+their PUBACKs going before its DISCONNECT ([MQTT-4.3.2-4], [MQTT-4.5.0-2], [MQTT-3.10.4-3]); a
+broker that keeps sending holds it to that bound; then its DISCONNECT goes within a `connectTimeout`
+of its own, an UNSUBACK that refuses, or none in time, going on to it, so no will goes
+([MQTT-3.14.4-3]). A link that is down sends nothing. Its stop settles within two `connectTimeout`s
+of its call, and at once where its link is lost before its DISCONNECT is written, no down told, but
+on C# over a WebSocket behind a ping (`docs/support.md`, Differences). From the moment its
+DISCONNECT is asked, its Keep Alive begins no PINGREQ and loses nothing. A stop asked again while it
+is under way settles with it, C#'s dispose too, and a start until then is refused: a dispose that
+cut that stop would leave its DISCONNECT unsent, and its broker would publish the will
+([MQTT-3.14.4-3]). A message read or settled once its DISCONNECT is asked is never acknowledged, and
+counts as unsettled until its link ends. That departs from [MQTT-4.5.0-2]: a PUBACK would end the
+message unread, while without one its broker SHOULD hand a message of a shared subscription to
+another member of its group (§4.8.2), which Mosquitto 2.1.2 does not. A PUBLISH its broker sends
+behind its last UNSUBACK is handed on if and only if its PUBACK goes before the DISCONNECT. Once a
+stop settled, its broker hands the participant nothing, and its inbox, and a name no other member
+serves, find no subscriber. An UNSUBACK is its broker's word, which reaches the participant end to
+end: the subscription is deleted before it goes ([MQTT-3.10.4-1], [MQTT-3.10.4-2], §3.11.3), where
+the DISCONNECT's sender closes the network connection itself ([MQTT-3.14.4-2]) and a FIN its broker
+sends back, or the end of a session of Expiry 0, is no word a proxy or a gateway carries through.
+The UNSUBSCRIBEs go after the drain, since an UNSUBSCRIBE waits on no Receive Maximum and would
+overtake a CLOSE that does; one a filter, since an UNSUBSCRIBE of every filter passes a CONNACK's
+Maximum Packet Size, a Protocol Error that ends the link with 0x95 and publishes the will
+([MQTT-3.2.2-15], §4.13). Over a WebSocket, the link sends one close once its 101 was read: 1000 at
+its stop, after its DISCONNECT, and at every other end it makes, and the echo of a close its broker
+sends first, which loses the link as it is read. It then awaits its broker's close and the TCP end
+within 5 seconds, a bound no option changes, and only its stop waits for them (spec 15.26). The
+frame it is writing goes whole before its close or its answer, within the same 5 seconds, which run
+from its link's loss or its start's failure, or, at its stop, from the moment its DISCONNECT is
+written. A close its broker sends once its stop asked its DISCONNECT is answered with that
+stop's 1000. From the moment its link is lost, before its down is told, it starts no data frame, so
+a packet it never began to write fails with the link. The value is spec 15.3's default close
+timeout, taken as a fixed bound. Over TCP, its stop ends its writing once its DISCONNECT is written
+and reads on to its broker's end, handing nothing on, within the same 5 seconds and its DISCONNECT's
+`connectTimeout`, so that nothing its broker sends until then resets it and drops its tail or its
+DISCONNECT (RFC 9293 §3.6.1). Every other end over TCP closes its connection at once and asks for no
+reset, but on Rust where a packet is left unwritten (`docs/support.md`, Differences). The system
+resets a connection by itself where its broker's bytes are unread as it closes, or come after it.
+Past a stop's bound, over either transport, or at such an end, a broker that still writes can then
+lose what it has not read: on Windows all of it, on Linux its last part, a stop's DISCONNECT among
+it, its will then published. A broker that reads as it goes loses nothing of a stop. Ending the
+writing first does not prevent that loss. What it reads after its DISCONNECT ends nothing, but on
+TypeScript over TCP, where MQTT.js destroys its stream on three packets: a PUBLISH with a Topic
+Alias, a PUBREL and a second CONNACK. Such an end closes the stop at once. MQTT 5 lets no broker
+send this client any of the three: its CONNECT names no Topic Alias Maximum ([MQTT-3.1.2-27]), it
+subscribes at QoS 1, so no PUBLISH of QoS 2 reaches it whose exchange a PUBREL would close
+([MQTT-3.8.4-8]), and a broker sends one CONNACK a connection ([MQTT-3.2.0-2]). Where one does, and
+more bytes follow, the close is a reset, which can drop the stop's last publications and its
+DISCONNECT, its will then published. Brokers other than Mosquitto are to be tried.
 
 **A participant's stop lets each name it serves go first** (spec 15.18, 15.21, 15.24, 15.27): in its
 turn it hands its adapter one UNSUBSCRIBE of each name its link holds or asked, each kept wanted for
